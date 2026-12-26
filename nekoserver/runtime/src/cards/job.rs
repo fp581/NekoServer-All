@@ -20,6 +20,7 @@ use crate::cardset::volume::Volume;
 pub type Space<'a> =
     &'a mut dyn FnMut(&Volume) -> crate::cardset::error::Res<crate::cardset::planner::Space>;
 use crate::common::{self, Error, Result};
+use crate::words::{counted, listed, Forms, How};
 use crate::Args;
 use serde_json::{json, Value};
 
@@ -68,10 +69,15 @@ pub fn run(a: &Args) -> Result<()> {
                 ..Seen::default()
             },
         )?;
-        println!(
-            "No card of the set is plugged in: nothing was written. {} wait for the next card.",
-            common::plural(counts.1, "file", "files")
+        let said = counted(
+            counts.1,
+            &Forms::new(
+                "None of your backup cards is plugged in: nothing was written. {count} file waits for the next card.",
+                "None of your backup cards is plugged in: nothing was written. {count} files wait for the next card.",
+            ),
+            &[],
         );
+        println!("{said}");
         return Ok(());
     }
     // The jobs' lock first (it may wait for the monthly update), then the set's.
@@ -229,51 +235,49 @@ pub fn left_out(w: &Written, skipped: &Skipped, shown: &Value) -> Vec<String> {
         let newest = shown["next_number"].as_u64().unwrap_or(n + 2) - 1;
         let waiting = shown["files_waiting"].as_u64().unwrap_or(0);
         if waiting > 0 {
-            said.push(format!(
-                "Card {n} is full. {} for card {newest}. Plug in card {newest}",
-                common::plural(waiting, "file waits", "files wait")
+            said.push(counted(
+                waiting,
+                &Forms::new(
+                    "Card {full} is full. {count} file waits for card {newest}. Plug in card {newest}",
+                    "Card {full} is full. {count} files wait for card {newest}. Plug in card {newest}",
+                ),
+                &[("full", &n), ("newest", &newest)],
             ));
         }
     }
     let last = last_card.map(|(_, r)| r);
-    let deferred = last.map_or(0, |r| r.deferred.len());
-    if deferred > 0 {
-        said.push(format!(
-            "{} changed while {} copied. Your server tries {} again at the next copy",
-            common::plural(deferred, "file", "files"),
-            if deferred == 1 { "it was" } else { "they were" },
-            if deferred == 1 { "it" } else { "them" }
-        ));
-    }
-    let larger = last.map_or(0, |r| r.needs_larger_media.len());
-    if larger > 0 {
-        said.push(format!(
-            "{} too big for a card of this size. Use a bigger card for {}",
-            common::plural(larger, "file is", "files are"),
-            if larger == 1 { "it" } else { "them" }
-        ));
-    }
-    if !skipped.unsupported.is_empty() {
-        said.push(format!(
-            "{} a name a backup card cannot store, so {} not on the cards. The name is not readable as text, or its folder path is too long",
-            common::plural(skipped.unsupported.len(), "file has", "files have"),
-            if skipped.unsupported.len() == 1 { "it is" } else { "they are" }
-        ));
-    }
-    if !skipped.other_mount.is_empty() {
-        said.push(format!(
-            "{} on another drive inside a folder you back up, so your server did not copy {}",
-            common::plural(skipped.other_mount.len(), "folder is", "folders are"),
-            if skipped.other_mount.len() == 1 {
-                "it"
-            } else {
-                "them"
-            }
-        ));
-    }
+    let counts = [
+        (last.map_or(0, |r| r.deferred.len()), &DEFERRED),
+        (last.map_or(0, |r| r.needs_larger_media.len()), &TOO_BIG),
+        (skipped.unsupported.len(), &UNSUPPORTED),
+        (skipped.other_mount.len(), &OTHER_DRIVE),
+    ];
+    said.extend(
+        counts
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, forms)| counted(*n, forms, &[])),
+    );
     said
 }
 
+/// What a copy to the cards left out, one whole sentence per cause.
+const DEFERRED: Forms = Forms::new(
+    "{count} file changed while it was copied. Your server tries it again at the next copy",
+    "{count} files changed while they were copied. Your server tries them again at the next copy",
+);
+const TOO_BIG: Forms = Forms::new(
+    "{count} file is too big for a card of this size. Use a bigger card for it",
+    "{count} files are too big for a card of this size. Use a bigger card for them",
+);
+const UNSUPPORTED: Forms = Forms::new(
+    "{count} file has a name a backup card can't store, so it is not on the cards. The name is not readable as text, or its folder path is too long",
+    "{count} files have names a backup card can't store, so they are not on the cards. The name is not readable as text, or its folder path is too long",
+);
+const OTHER_DRIVE: Forms = Forms::new(
+    "{count} folder is on another drive inside a folder you back up, so your server didn't copy it",
+    "{count} folders are on another drive inside a folder you back up, so your server didn't copy them",
+);
 /// The card full message (and the phone alert's words, collect.rs).
 pub fn full_words(n: u64) -> String {
     format!(
@@ -285,17 +289,29 @@ pub fn full_words(n: u64) -> String {
 /// The job's last line in its log.
 fn said(w: &Written, (on, waiting): (u64, u64)) -> String {
     let copied: usize = w.runs.iter().map(|(_, r)| r.committed.len()).sum();
-    let cards: Vec<String> = w.runs.iter().map(|(n, _)| n.to_string()).collect();
-    format!(
-        "Backup cards: {} copied onto card {}; {} on the cards, {} waiting for a card.",
-        common::plural(copied, "file", "files"),
-        if cards.is_empty() {
-            "-".to_string()
-        } else {
-            cards.join(" and ")
-        },
-        on,
-        waiting
+    let cards: Vec<u64> = w.runs.iter().map(|(n, _)| *n).collect();
+    let forms = match cards.len() {
+        0 => Forms::new(
+            "Backup cards: {count} file copied; {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} files copied; {on} on the cards, {waiting} waiting for a card.",
+        ),
+        1 => Forms::new(
+            "Backup cards: {count} file copied onto card {cards}; {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} files copied onto card {cards}; {on} on the cards, {waiting} waiting for a card.",
+        ),
+        _ => Forms::new(
+            "Backup cards: {count} file copied onto cards {cards}; {on} on the cards, {waiting} waiting for a card.",
+            "Backup cards: {count} files copied onto cards {cards}; {on} on the cards, {waiting} waiting for a card.",
+        ),
+    };
+    counted(
+        copied,
+        &forms,
+        &[
+            ("cards", &listed(&cards, How::And)),
+            ("on", &crate::words::number(on)),
+            ("waiting", &crate::words::number(waiting)),
+        ],
     )
 }
 

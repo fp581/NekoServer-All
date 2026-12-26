@@ -182,7 +182,7 @@ fn pool_lacks_a_drive(shown: &str) -> bool {
 /// fewer until the missing drive is replaced (RECOVERY.md shows how).
 fn degraded_notice(path: &str) -> String {
     format!(
-        "Drive return: a drive of the Btrfs pool for {path} is missing, so the pool was mounted on the drives left (degraded). Your data there has one copy fewer until the drive is replaced; the dashboard's Server health → Drives shows the pool, and RECOVERY.md how to replace the drive"
+        "Drive return: a drive of the Btrfs pool for {path} is missing, so the pool was mounted on the drives left (degraded). Your data there has one copy fewer until the drive is replaced; the dashboard's Server health → Drive space and health shows the pool, and RECOVERY.md how to replace the drive"
     )
 }
 
@@ -491,7 +491,7 @@ fn left_out(missed: &[String]) -> Result<()> {
     }
     Err(Error::new(&format!(
         "not everything came back with its drive: {} (journalctl -u nekoserver-drive-return)",
-        missed.join(", ")
+        crate::words::listed(missed.iter(), crate::words::How::And)
     )))
 }
 
@@ -518,7 +518,7 @@ fn bring_back_placed(
             // Mounted by systemd when it was plugged in: its binds may still be down.
             Step::Nothing => missed.extend(binds_back(&folder, back)),
             Step::Wait => println!(
-                "Drive return: the drive for {shown} is not connected; the apps with files there stay stopped until it is back, the others run"
+                "Drive return: the drive for {shown} is not connected; the apps with files there stay stopped until it is connected again, the others run"
             ),
             Step::Remount { release } => {
                 let fstype = record["fstype"].as_str().unwrap_or("");
@@ -568,7 +568,7 @@ fn start_failed_apps(who: &str, missed: &[String]) {
                 "{who}: started {name} again (Docker could not start it while its drive was away)"
             ),
             Err(e) => {
-                println!("{who}: {name} cannot start yet ({e}); it starts once its drive is back")
+                println!("{who}: {name} cannot start yet ({e}); it starts once its drive is connected again")
             }
         }
     }
@@ -756,7 +756,7 @@ fn wait_for_jobs(lock: &Path, max: Duration, who: &str) -> Option<std::fs::File>
     match common::shared_lock_wait(lock, max, max) {
         Ok(held) => Some(held),
         Err(e) => {
-            println!("{who}: {e}; starting the apps anyway. If that job is stuck, the dashboard's Needs attention or  sudo journalctl -u 'nekoserver-*' -n 50  shows which one");
+            println!("{who}: {e}; starting the apps anyway. If that job is stuck, the dashboard's Alerts page or  sudo journalctl -u 'nekoserver-*' -n 50  shows which one");
             None
         }
     }
@@ -768,7 +768,7 @@ fn wait_for_jobs(lock: &Path, max: Duration, who: &str) -> Option<std::fs::File>
 pub(crate) fn start_again(cfgpath: &Path, data: &Path, media: &Path, who: &str) -> Result<()> {
     // A drive of a group's own that is away keeps only that group's apps stopped.
     for name in backup::guard_present(cfgpath, data, media)? {
-        println!("{who}: the drive {name} is not connected; the apps with files there stay stopped until it is back");
+        println!("{who}: the drive {name} is not connected; the apps with files there stay stopped until it is connected again");
     }
     // Docker, Samba and the gateway wait for a job that holds the jobs' lock (a monthly
     // update rolling back, a backup), so they are not started in the middle of it.
@@ -1374,7 +1374,7 @@ mod tests {
         assert_eq!(back, [PathBuf::from("/m"), PathBuf::from("/m/down")]);
         assert!(left_out(&[]).is_ok());
         let said = left_out(&missed).unwrap_err().to_string();
-        assert!(said.contains("/m/dead, /m/broken"), "{said}");
+        assert!(said.contains("/m/dead and /m/broken"), "{said}");
     }
     /// When the gateway does not start (so start_again fails), the apps on the drive are
     /// still tried, and the failure is still said.

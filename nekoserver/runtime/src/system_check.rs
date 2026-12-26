@@ -714,7 +714,14 @@ fn call(argv: &[&str], timeout: u64) -> (i32, String) {
 /// The line the timer's log gets.
 fn said(result: &Value) -> String {
     let count = match result["count"].as_u64() {
-        Some(count) => format!("{count} package updates waiting"),
+        Some(count) => crate::words::counted(
+            count,
+            &crate::words::Forms::new(
+                "{count} package update waiting",
+                "{count} package updates waiting",
+            ),
+            &[],
+        ),
         None => format!(
             "updates not known ({})",
             result["note"].as_str().unwrap_or("None")

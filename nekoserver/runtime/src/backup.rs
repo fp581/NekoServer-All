@@ -2,7 +2,9 @@ use crate::ledger::{self, Ledger, Recorded, LEDGER};
 use crate::{
     common::{self, Error, ErrorKind, Result},
     inventory::{self, Inventory},
-    origin, Args,
+    origin,
+    words::{counted, filled, listed_first, Forms, How, Technical},
+    Args,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -400,22 +402,26 @@ fn path_fits(target: &Path) -> bool {
         .max(partial_name("").len());
     folder + 1 + longest <= PATH_MAX
 }
-/// What the job says about files left out by `path_fits` (`what`: "photo or video",
-/// "photos and videos"), with the grammar right for a single file.
-fn too_long_said((one, many): (&str, &str), files: &[String]) -> String {
-    let shown = common::first_few(files, 10);
-    let (were, folders, they, them) = if files.len() == 1 {
-        ("was", "the folder it is in has", "its", "it")
-    } else {
-        ("were", "the folders they are in have", "their", "them")
-    };
-    format!(
-        "{} {were} not backed up: {folders} such long names that {they} full path in the backup would be longer than Linux allows ({} bytes). Move {them} into a folder with a shorter path, or shorten the folder names. The next backup then copies {them}: {shown}",
-        common::plural(files.len(), one, many),
-        PATH_MAX + 1
+/// What the job says about files left out by `path_fits` (PHOTOS or FILES: whole
+/// sentences for one file and for several).
+fn too_long_said(forms: &Forms, files: &[String]) -> String {
+    counted(
+        files.len(),
+        forms,
+        &[
+            ("limit", &(PATH_MAX + 1)),
+            ("files", &listed_first(files, 10)),
+        ],
     )
 }
-const PHOTOS: (&str, &str) = ("photo or video", "photos and videos");
+const PHOTOS: Forms = Forms::new(
+    "{count} photo or video was not backed up: the folder it is in has such long names that its full path in the backup would be longer than Linux allows ({limit} bytes). Move it into a folder with a shorter path, or shorten the folder names. The next backup then copies it: {files}",
+    "{count} photos and videos were not backed up: the folders they are in have such long names that their full paths in the backup would be longer than Linux allows ({limit} bytes). Move them into a folder with a shorter path, or shorten the folder names. The next backup then copies them: {files}",
+);
+const FILES: Forms = Forms::new(
+    "{count} file was not backed up: the folder it is in has such long names that its full path in the backup would be longer than Linux allows ({limit} bytes). Move it into a folder with a shorter path, or shorten the folder names. The next backup then copies it: {files}",
+    "{count} files were not backed up: the folders they are in have such long names that their full paths in the backup would be longer than Linux allows ({limit} bytes). Move them into a folder with a shorter path, or shorten the folder names. The next backup then copies them: {files}",
+);
 /// Write down the full name behind a shortened version stem (in the folder's NAMES), so
 /// a restore puts the file back under its own name.
 fn remember_name(folder: &Path, stem: &str, name: &str, apply: bool) -> Result<()> {
@@ -823,51 +829,24 @@ impl Integrity {
     }
     /// What was found, without the advice (several trees' findings share one).
     fn findings(&self, what: &str) -> Option<String> {
-        let list = |rows: &Vec<String>| common::first_few(rows, 10);
-        let mut parts = vec![];
-        if !self.damaged.is_empty() {
-            parts.push(format!(
-                "{} {what} {}: {}",
-                self.damaged.len(),
-                if self.damaged.len() == 1 {
-                    "file is damaged (it no longer matches its saved fingerprint and is left as it is)"
-                } else {
-                    "files are damaged (they no longer match their saved fingerprints and are left as they are)"
-                },
-                list(&self.damaged)
-            ));
-        }
-        if !self.both_damaged.is_empty() {
-            parts.push(format!(
-                "CRITICAL: {} no copy left that matches the saved fingerprint. Every copy is left untouched: {}",
-                common::plural(self.both_damaged.len(), "file has", "files have"),
-                list(&self.both_damaged)
-            ));
-        }
-        if !self.missing.is_empty() {
-            parts.push(format!(
-                "{} that {} backed up and checked before {} now missing: {}",
-                common::plural(
-                    self.missing.len(),
-                    &format!("{what} file"),
-                    &format!("{what} files")
-                ),
-                if self.missing.len() == 1 {
-                    "was"
-                } else {
-                    "were"
-                },
-                if self.missing.len() == 1 { "is" } else { "are" },
-                list(&self.missing)
-            ));
-        }
-        if !self.disagree.is_empty() {
-            parts.push(format!(
-                "{} between the media drive and the USB drive, and no saved fingerprint (or two that disagree) tells which copy is right. Both copies are left untouched: {}",
-                common::plural(self.disagree.len(), "file differs", "files differ"),
-                list(&self.disagree)
-            ));
-        }
+        let said = |rows: &Vec<String>, forms: &Forms| {
+            counted(
+                rows.len(),
+                forms,
+                &[("copy", &what), ("files", &listed_first(rows, 10))],
+            )
+        };
+        let parts: Vec<String> = [
+            (&self.damaged, &DAMAGED),
+            (&self.both_damaged, &BOTH_DAMAGED),
+            (&self.missing, &GONE),
+            (&self.disagree, &DISAGREE),
+        ]
+        .into_iter()
+        .filter(|(rows, _)| !rows.is_empty())
+        .map(|(rows, forms)| said(rows, forms))
+        .collect();
+        // Each ends with its list of files, which takes no full stop of its own.
         (!parts.is_empty()).then(|| parts.join(". "))
     }
     fn print(&self, what: &str) {
@@ -878,33 +857,49 @@ impl Integrity {
     /// The log lines with this run's counts (none for a count of 0).
     fn counts(&self, what: &str) -> Vec<String> {
         let mut lines = vec![];
-        if self.newly_verified > 0 {
-            lines.push(format!(
-                "{what}: {} recorded",
-                common::plural(self.newly_verified, "checksum", "checksums")
-            ));
-        }
-        if self.repaired > 0 {
-            lines.push(format!(
-                "{what}: {} replaced from a verified copy (the damaged ones are kept in {QUARANTINE}/)",
-                common::plural(self.repaired, "damaged copy", "damaged copies")
-            ));
-        }
-        if self.unverified > 0 {
-            lines.push(format!(
-                "{what}: {} no recorded checksum yet (unverified until a second copy agrees)",
-                common::plural(self.unverified, "file has", "files have")
-            ));
-        }
-        if self.usb_only > 0 {
-            lines.push(format!(
-                "{what}: {} on the USB drive only (saved before this HDD archive was begun); a restore from the USB drive has them",
-                common::plural(self.usb_only, "file is", "files are")
-            ));
-        }
+        let counts = [
+            (self.newly_verified, Forms::new("{what}: {count} checksum recorded", "{what}: {count} checksums recorded")),
+            (self.repaired, Forms::new(
+                "{what}: {count} damaged copy replaced from a verified copy (the damaged one is kept in {aside}/)",
+                "{what}: {count} damaged copies replaced from a verified copy (the damaged ones are kept in {aside}/)",
+            )),
+            (self.unverified, Forms::new(
+                "{what}: {count} file has no recorded checksum yet (unchecked until a second copy matches it)",
+                "{what}: {count} files have no recorded checksum yet (unchecked until a second copy matches them)",
+            )),
+            (self.usb_only, Forms::new(
+                "{what}: {count} file is on the USB drive only (saved before the photo archive on the media drive was started); a restore from the USB drive has it",
+                "{what}: {count} files are on the USB drive only (saved before the photo archive on the media drive was started); a restore from the USB drive has them",
+            )),
+        ];
+        let named: &crate::words::Named = &[("what", &what), ("aside", &Technical(QUARANTINE))];
+        lines.extend(
+            counts
+                .iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, forms)| counted(*n, forms, named)),
+        );
         lines
     }
 }
+/// What a file check found, one whole sentence per finding (`{copy}`: which backup copy,
+/// "photo archive" or "USB Nextcloud"; `{files}`: the first files, by name).
+const DAMAGED: Forms = Forms::new(
+    "{count} file in the {copy} backup is damaged (it no longer matches its saved fingerprint and is left as it is): {files}",
+    "{count} files in the {copy} backup are damaged (they no longer match their saved fingerprints and are left as they are): {files}",
+);
+const BOTH_DAMAGED: Forms = Forms::new(
+    "CRITICAL: {count} file has no copy left that matches its saved fingerprint. Every copy is left untouched: {files}",
+    "CRITICAL: {count} files have no copy left that matches their saved fingerprints. Every copy is left untouched: {files}",
+);
+const GONE: Forms = Forms::new(
+    "{count} file in the {copy} backup that was backed up and checked before is now missing: {files}",
+    "{count} files in the {copy} backup that were backed up and checked before are now missing: {files}",
+);
+const DISAGREE: Forms = Forms::new(
+    "{count} file differs between the media drive and the USB drive, and no saved fingerprint (or two that disagree) shows which copy is right. Both copies are left untouched: {files}",
+    "{count} files differ between the media drive and the USB drive, and no saved fingerprint (or two that disagree) shows which copy is right. Both copies are left untouched: {files}",
+);
 /// Save one tree's check results in `reports/integrity.json` (read by the dashboard and
 /// by the recovery menu's repair option). Lists are capped; counts are exact.
 ///
@@ -1111,11 +1106,15 @@ fn clear_partials(root: &Path) -> Result<usize> {
         fs::remove_file(common::safe(path)?)?;
     }
     if !found.is_empty() {
-        println!(
-            "Backup: removed {} left by a run that was cut off in {}",
-            common::plural(found.len(), "partial copy", "partial copies"),
-            root.display()
+        let said = counted(
+            found.len(),
+            &Forms::new(
+                "Backup: removed {count} partial copy left by a run that was cut off in {folder}",
+                "Backup: removed {count} partial copies left by a run that was cut off in {folder}",
+            ),
+            &[("folder", &Technical(root.display()))],
         );
+        println!("{said}");
     }
     Ok(found.len())
 }
@@ -1143,9 +1142,15 @@ fn save_inventory(root: &Path, live: &Inventory, ledger: &Ledger, what: &str) ->
     });
     match result {
         Ok((path, true)) => println!(
-            "{what}: noted the {} you have now ({})",
-            common::plural(live.len(), "file", "files"),
-            path.display()
+            "{}",
+            counted(
+                live.len(),
+                &Forms::new(
+                    "{what}: noted the {count} file you have now ({list})",
+                    "{what}: noted the {count} files you have now ({list})",
+                ),
+                &[("what", &what), ("list", &Technical(path.display()))],
+            )
         ),
         Ok((path, false)) => println!("{what}: {}", unchanged_list_said(live.len(), &path)),
         Err(_) => println!("{what}: {}", problem.as_deref().unwrap_or_default()),
@@ -1154,11 +1159,13 @@ fn save_inventory(root: &Path, live: &Inventory, ledger: &Ledger, what: &str) ->
 }
 /// What a run says when its files are the same as in the last list.
 fn unchanged_list_said(count: usize, list: &Path) -> String {
-    let verb = if count == 1 { "is" } else { "are" };
-    format!(
-        "the {} you have now {verb} the same as in the last list ({}), so no new one was written",
-        common::plural(count, "file", "files"),
-        list.display()
+    counted(
+        count,
+        &Forms::new(
+            "the {count} file you have now is the same as in the last list ({list}), so no new one was written",
+            "the {count} files you have now are the same as in the last list ({list}), so no new one was written",
+        ),
+        &[("list", &Technical(list.display()))],
     )
 }
 /// Note that a run starts copying into the tree at `root` (inventory::begin). When the
@@ -1436,26 +1443,59 @@ impl ArchiveRun {
         self.report.print("Archive");
         if self.versions > 0 {
             println!(
-                "Archive: {} kept as dated versions",
-                common::plural(self.versions, "changed file", "changed files")
+                "{}",
+                counted(
+                    self.versions,
+                    &Forms::new(
+                        "Archive: {count} changed file kept as a dated version",
+                        "Archive: {count} changed files kept as dated versions",
+                    ),
+                    &[],
+                )
             );
         }
         if !self.report.too_long.is_empty() {
-            println!("Archive: {}", too_long_said(PHOTOS, &self.report.too_long));
+            println!("Archive: {}", too_long_said(&PHOTOS, &self.report.too_long));
         }
         if self.replaced > 0 {
-            println!("Archive: {} in the way of a file that became a folder (or a folder that became a file); kept in {REPLACED}/{} at the archive's top", common::plural(self.replaced, "saved file was", "saved files were"), self.when);
+            println!(
+                "{}",
+                counted(
+                    self.replaced,
+                    &REPLACED_SAID,
+                    &[
+                        ("aside", &Technical(format!("{REPLACED}/{}", self.when))),
+                        ("place", &"at the archive's top")
+                    ]
+                )
+            );
         }
         if self.waiting > 0 {
-            let (changed, wait) = if self.waiting == 1 {
-                ("file", "waits")
-            } else {
-                ("files", "wait")
-            };
-            println!("Archive: {} {changed} changed in the last {} {wait} for the next run (they may still be being written)", self.waiting, common::plural(self.settle.unwrap_or(0), "second", "seconds"));
+            let seconds = counted(self.settle.unwrap_or(0), &common::SECONDS, &[]);
+            println!(
+                "{}",
+                counted(
+                    self.waiting,
+                    &Forms::new(
+                        "Archive: {count} file changed in the last {seconds} waits for the next run (it may still be being written)",
+                        "Archive: {count} files changed in the last {seconds} wait for the next run (they may still be being written)",
+                    ),
+                    &[("seconds", &seconds)],
+                )
+            );
         }
         if self.in_use > 0 {
-            println!("Archive: {} changed, moved or deleted while being copied; the next run copies them if they are still there", common::plural(self.in_use, "file was", "files were"));
+            println!(
+                "{}",
+                counted(
+                    self.in_use,
+                    &Forms::new(
+                        "Archive: {count} file was changed, moved or deleted while being copied; the next run copies it if it is still there",
+                        "Archive: {count} files were changed, moved or deleted while being copied; the next run copies them if they are still there",
+                    ),
+                    &[],
+                )
+            );
         }
         println!(
             "Archive: {} new verified originals{}",
@@ -1660,7 +1700,17 @@ fn mirror_on(
     // here first, so they never stand in the way of what took their place.
     let followed = follow_moves(&source, &dest, &files, &ledger, apply)?;
     if followed > 0 {
-        println!("Backup: {} the HDD archive kept aside (in {REPLACED}/) moved the same way on the USB drive", common::plural(followed, "saved file", "saved files"));
+        println!(
+            "{}",
+            counted(
+                followed,
+                &Forms::new(
+                    "Backup: {count} saved file the photo archive set aside (in {aside}/) moved the same way on the USB drive",
+                    "Backup: {count} saved files the photo archive set aside (in {aside}/) moved the same way on the USB drive",
+                ),
+                &[("aside", &Technical(REPLACED))],
+            )
+        );
     }
     // The USB copy's own ledger: its records stay, also when the HDD's ledger was lost
     // or is incomplete (they say which copy is good), and the HDD's ledger takes back
@@ -2019,23 +2069,32 @@ impl UsbMirror {
         let report = &self.report;
         report.print("Backup");
         if !report.too_long.is_empty() {
-            println!("Backup: {}", too_long_said(PHOTOS, &report.too_long));
+            println!("Backup: {}", too_long_said(&PHOTOS, &report.too_long));
         }
         if !report.unstorable.is_empty() {
             println!(
-                "Backup: {} not copied because the USB drive (exFAT) cannot store their names (a character exFAT refuses, or the same name as another file but for upper/lower case); they stay safe on the HDD, and a USB drive formatted as ext4 takes them all: {}",
-                common::plural(report.unstorable.len(), "file", "files"),
-                report.unstorable.iter().take(20).cloned().collect::<Vec<_>>().join(", ")
+                "{}",
+                counted(
+                    report.unstorable.len(),
+                    &Forms::new(
+                        "Backup: {count} file not copied because the USB drive (exFAT) can't store its name (a character exFAT refuses, or the same name as another file but for upper/lower case); it is still in the photo archive on the media drive, and a USB drive formatted as ext4 takes it: {files}",
+                        "Backup: {count} files not copied because the USB drive (exFAT) can't store their names (a character exFAT refuses, or the same name as another file but for upper/lower case); they are still in the photo archive on the media drive, and a USB drive formatted as ext4 takes them all: {files}",
+                    ),
+                    &[("files", &listed_first(&report.unstorable, 20))],
+                )
             );
         }
         println!(
-            "Backup: {}{}",
-            common::plural(self.copied, "new verified file", "new verified files"),
-            if self.apply {
-                ""
-            } else {
-                " identified (dry run)"
-            }
+            "{}",
+            counted(
+                self.copied,
+                if self.apply {
+                    &NEW_VERIFIED
+                } else {
+                    &NEW_VERIFIED_DRY
+                },
+                &[],
+            )
         );
     }
 }
@@ -2354,21 +2413,45 @@ fn no_room_for(size: u64, free: u128) -> bool {
 }
 /// What the job says about the files in `files` that the USB drive has no room for.
 fn no_room_said(files: &[String], free: Option<u128>) -> String {
-    let shown = common::first_few(files, 10);
-    let left = free.map_or(String::new(), |bytes| {
-        let amount = if bytes < 1_000_000_000 {
-            format!("{} MB", bytes / 1_000_000)
-        } else {
-            format!("{:.1} GB", bytes as f64 / 1e9)
-        };
-        format!(" ({amount} is free there, and 2 GB of that stays reserved for the database copies and lists)")
-    });
-    format!(
-        "{} not copied: the USB drive has too little room left{left}. Every other file was copied. Make room on the drive or use a bigger one, and the next backup copies {}: {shown}",
-        common::plural(files.len(), "file was", "files were"),
-        if files.len() == 1 { "it" } else { "them" }
+    let shown = listed_first(files, 10);
+    let Some(bytes) = free else {
+        return counted(files.len(), &NO_ROOM, &[("files", &shown)]);
+    };
+    let amount = if bytes < 1_000_000_000 {
+        format!("{} MB", bytes / 1_000_000)
+    } else {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    };
+    counted(
+        files.len(),
+        &NO_ROOM_FREE,
+        &[("files", &shown), ("free", &amount)],
     )
 }
+/// Files the USB drive has no room for. Deleting files on it does not help (the next copy
+/// puts them back): a bigger drive does (collect::USB_FULL).
+const NO_ROOM: Forms = Forms::new(
+    "{count} file was not copied: the USB drive has too little space left. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy; the next backup then copies it: {files}",
+    "{count} files were not copied: the USB drive has too little space left. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy; the next backup then copies them: {files}",
+);
+const NO_ROOM_FREE: Forms = Forms::new(
+    "{count} file was not copied: the USB drive has too little space left ({free} is free there, and 2 GB of that stays reserved for the database copies and lists). Every other file was copied. Use a bigger USB drive, and keep this one as an older copy; the next backup then copies it: {files}",
+    "{count} files were not copied: the USB drive has too little space left ({free} is free there, and 2 GB of that stays reserved for the database copies and lists). Every other file was copied. Use a bigger USB drive, and keep this one as an older copy; the next backup then copies them: {files}",
+);
+/// The USB copy's last line: the new files it copied and checked.
+const NEW_VERIFIED: Forms = Forms::new(
+    "Backup: {count} new verified file",
+    "Backup: {count} new verified files",
+);
+const NEW_VERIFIED_DRY: Forms = Forms::new(
+    "Backup: {count} new verified file identified (dry run)",
+    "Backup: {count} new verified files identified (dry run)",
+);
+/// Saved files moved aside because a file became a folder or a folder a file.
+const REPLACED_SAID: Forms = Forms::new(
+    "{count} saved file was in the way of a file that became a folder (or a folder that became a file); it is kept in {aside} {place}",
+    "{count} saved files were in the way of a file that became a folder (or a folder that became a file); they are kept in {aside} {place}",
+);
 /// `copy_cloud`; `free` gives the bytes free on the drive that holds a folder (tests
 /// stand in for a drive that is nearly full).
 fn copy_cloud_with(
@@ -2727,26 +2810,40 @@ impl CloudRun<'_> {
     fn say(&self) {
         self.report.print("Nextcloud");
         println!(
-            "Nextcloud: {}, {} kept as dated versions, {} skipped while in use",
-            common::plural(self.copied, "new file", "new files"),
-            common::plural(self.versions, "changed file", "changed files"),
-            self.skipped
+            "{}",
+            filled(
+                "Nextcloud: new files: {copied}; changed files kept as dated versions: {versions}; skipped while in use: {skipped}",
+                &[("copied", &self.copied), ("versions", &self.versions), ("skipped", &self.skipped)],
+            )
         );
         if self.replaced > 0 {
-            println!("Nextcloud: {} in the way of a file that became a folder (or a folder that became a file); kept in {REPLACED}/{} beside the user's files", common::plural(self.replaced, "saved file was", "saved files were"), self.when);
+            println!(
+                "Nextcloud: {}",
+                counted(
+                    self.replaced,
+                    &REPLACED_SAID,
+                    &[
+                        ("aside", &Technical(format!("{REPLACED}/{}", self.when))),
+                        ("place", &"beside the user's files")
+                    ]
+                )
+            );
         }
         if !self.unreadable.is_empty() {
             println!(
-                "Nextcloud: {} not copied because their names are not valid text (UTF-8), so the backup cannot record them; rename them: {}",
-                common::plural(self.unreadable.len(), "file", "files"),
-                self.unreadable.iter().take(20).cloned().collect::<Vec<_>>().join(", ")
+                "{}",
+                counted(
+                    self.unreadable.len(),
+                    &Forms::new(
+                        "Nextcloud: {count} file not copied because its name is not valid text (UTF-8), so the backup can't record it; rename it: {files}",
+                        "Nextcloud: {count} files not copied because their names are not valid text (UTF-8), so the backup can't record them; rename them: {files}",
+                    ),
+                    &[("files", &listed_first(&self.unreadable, 20))],
+                )
             );
         }
         if !self.too_long.is_empty() {
-            println!(
-                "Nextcloud: {}",
-                too_long_said(("file", "files"), &self.too_long)
-            );
+            println!("Nextcloud: {}", too_long_said(&FILES, &self.too_long));
         }
         if !self.no_room.is_empty() {
             println!(
@@ -2755,7 +2852,17 @@ impl CloudRun<'_> {
             );
         }
         if self.renamed > 0 {
-            println!("Nextcloud: {} renamed only in upper/lower case since the USB drive (exFAT) saved {}; the drive keeps the earlier spelling, and a restore gives the name of today", common::plural(self.renamed, "file was", "files were"), if self.renamed == 1 { "it" } else { "them" });
+            println!(
+                "{}",
+                counted(
+                    self.renamed,
+                    &Forms::new(
+                        "Nextcloud: {count} file was renamed only in upper/lower case since the USB drive (exFAT) saved it; the drive keeps the earlier spelling, and a restore gives today's name",
+                        "Nextcloud: {count} files were renamed only in upper/lower case since the USB drive (exFAT) saved them; the drive keeps the earlier spelling, and a restore gives today's names",
+                    ),
+                    &[],
+                )
+            );
         }
         self.say_refused();
     }
@@ -2768,16 +2875,28 @@ impl CloudRun<'_> {
             .collect();
         if !exfat.is_empty() {
             println!(
-                "Nextcloud: {} not copied because the USB drive (exFAT) cannot store their names; rename them or use an ext4 USB drive: {}",
-                common::plural(exfat.len(), "file", "files"),
-                exfat.iter().take(20).map(|r| r.as_str()).collect::<Vec<_>>().join(", ")
+                "{}",
+                counted(
+                    exfat.len(),
+                    &Forms::new(
+                        "Nextcloud: {count} file not copied because the USB drive (exFAT) can't store its name; rename it or use an ext4 USB drive: {files}",
+                        "Nextcloud: {count} files not copied because the USB drive (exFAT) can't store their names; rename them or use an ext4 USB drive: {files}",
+                    ),
+                    &[("files", &listed_first(&exfat, 20))],
+                )
             );
         }
         if !self.clashes.is_empty() {
             println!(
-                "Nextcloud: of these, {} differ from another file or folder only in upper/lower case, which exFAT treats as the same name (they would merge): {}",
-                self.clashes.len(),
-                self.clashes.iter().take(20).cloned().collect::<Vec<_>>().join(", ")
+                "{}",
+                counted(
+                    self.clashes.len(),
+                    &Forms::new(
+                        "Nextcloud: of these, {count} differs from another file or folder only in upper/lower case, which exFAT treats as the same name (they would merge): {files}",
+                        "Nextcloud: of these, {count} differ from another file or folder only in upper/lower case, which exFAT treats as the same name (they would merge): {files}",
+                    ),
+                    &[("files", &listed_first(&self.clashes, 20))],
+                )
             );
         }
     }
@@ -2936,12 +3055,13 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
     if !future.is_empty() {
         // Kept on the HDD (and never pruned): made while the clock was wrong, so their
         // names cannot say when. The newest copy with a believable date goes to the USB.
-        problems.push(format!(
-            "{} dated in the future ({}): your server's clock was wrong when {} made. {} still stored, but the newest copy with a believable date was used. Check the clock with: timedatectl",
-            common::plural(future.len(), &format!("{label} database copy is"), &format!("{label} database copies are")),
-            future.join(", "),
-            if future.len() == 1 { "it was" } else { "they were" },
-            if future.len() == 1 { "It is" } else { "They are" }
+        problems.push(counted(
+            future.len(),
+            &Forms::new(
+                "{count} {app} database copy is dated in the future ({copies}): your server's clock was wrong when it was made. It is still stored, but the newest copy with a believable date was used. Check the clock with: timedatectl",
+                "{count} {app} database copies are dated in the future ({copies}): your server's clock was wrong when they were made. They are still stored, but the newest copy with a believable date was used. Check the clock with: timedatectl",
+            ),
+            &[("app", &label), ("copies", &crate::words::listed(&future, How::And))],
         ));
     }
     // The newest copy that still matches the checksum in its note goes to the USB drive.
@@ -2962,25 +3082,28 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
         }
     }
     let Some((name, source, note, expected)) = sound else {
-        let older = if damaged.len() == 1 {
-            String::new()
+        let sentence = if damaged.len() == 1 {
+            "the newest {app} database copy ({newest}) is damaged (it doesn't match its fingerprint), so it was not copied"
         } else {
-            format!(
-                ". The older copies are damaged too ({})",
-                damaged[1..].join(", ")
-            )
+            "the newest {app} database copy ({newest}) is damaged (it doesn't match its fingerprint), so it was not copied. The older copies are damaged too ({older})"
         };
-        return Ok(Some(format!(
-            "the newest {label} database copy ({}) is damaged (it does not match its fingerprint), so it was not copied{older}",
-            damaged[0]
+        return Ok(Some(filled(
+            sentence,
+            &[
+                ("app", &label),
+                ("newest", &damaged[0]),
+                ("older", &crate::words::listed(&damaged[1..], How::And)),
+            ],
         )));
     };
     if !damaged.is_empty() {
-        problems.push(format!(
-            "the newest {label} database {} ({}) failed the fingerprint check and {} skipped. The older copy {name} was copied instead",
-            if damaged.len() == 1 { "copy" } else { "copies" },
-            damaged.join(", "),
-            if damaged.len() == 1 { "was" } else { "were" }
+        problems.push(counted(
+            damaged.len(),
+            &Forms::new(
+                "the newest {app} database copy ({copies}) failed the fingerprint check and was skipped. The older copy {name} was copied instead",
+                "the newest {app} database copies ({copies}) failed the fingerprint check and were skipped. The older copy {name} was copied instead",
+            ),
+            &[("app", &label), ("copies", &crate::words::listed(&damaged, How::And)), ("name", &name)],
         ));
     }
     if expected.is_none() {
@@ -3246,27 +3369,29 @@ fn copy_newest_secrets(sources: &[PathBuf], usb: &Path) -> Result<Option<String>
         damaged.push(run_of(&path));
     }
     let Some((source, manifest)) = sound else {
-        let older = if damaged.len() == 1 {
-            String::new()
+        let sentence = if damaged.len() == 1 {
+            "the newest password list on the media drive ({newest}) is damaged (a file in it doesn't match its fingerprint), so it was not copied to the USB drive. Run setup again to make a new one: sudo bash install.sh"
         } else {
-            format!(
-                ". The older lists are damaged too ({})",
-                damaged[1..].join(", ")
-            )
+            "the newest password list on the media drive ({newest}) is damaged (a file in it doesn't match its fingerprint), so it was not copied to the USB drive. The older lists are damaged too ({older}). Run setup again to make a new one: sudo bash install.sh"
         };
-        return Ok(Some(format!(
-            "the newest password list on the media drive ({}) is damaged (a file in it does not match its fingerprint), so it was not copied to the USB drive{older}. Run setup again to make a new one: sudo bash install.sh",
-            damaged[0]
+        return Ok(Some(filled(
+            sentence,
+            &[
+                ("newest", &damaged[0]),
+                ("older", &crate::words::listed(&damaged[1..], How::And)),
+            ],
         )));
     };
     let run = run_of(&source);
     let expected = |key: &str| manifest["sha256"][key].as_str().unwrap_or("").to_string();
     let skipped = (!damaged.is_empty()).then(|| {
-        format!(
-            "the newest password {} on the media drive ({}) failed the fingerprint check and {} skipped. The older list {run} was copied to the USB drive instead. Run setup again to make a new one: sudo bash install.sh",
-            if damaged.len() == 1 { "list" } else { "lists" },
-            damaged.join(", "),
-            if damaged.len() == 1 { "was" } else { "were" }
+        counted(
+            damaged.len(),
+            &Forms::new(
+                "the newest password list on the media drive ({lists}) failed the fingerprint check and was skipped. The older list {run} was copied to the USB drive instead. Run setup again to make a new one: sudo bash install.sh",
+                "the newest password lists on the media drive ({lists}) failed the fingerprint check and were skipped. The older list {run} was copied to the USB drive instead. Run setup again to make a new one: sudo bash install.sh",
+            ),
+            &[("lists", &crate::words::listed(&damaged, How::And)), ("run", &run)],
         )
     });
     let folder = usb.join(USB_PASSWORDS);
@@ -3971,7 +4096,7 @@ pub fn mark_interrupted(report: &Path, why: &str) -> Result<()> {
     }
     Ok(())
 }
-pub const INTERRUPTED: &str = "This backup stopped half way, because of a power cut or a restart. The apps it had paused were started again, and your earlier backups are safe. The next scheduled backup makes a new one";
+pub const INTERRUPTED: &str = "This backup stopped half way, because your server stopped or restarted while it was running. The apps it had paused were started again, and your earlier backups are not affected. The next scheduled backup makes a new one";
 /// A resume journal whose work is done: removed, and the removal made durable.
 pub fn finish_journal(path: &Path) -> Result<()> {
     fs::remove_file(path)?;
@@ -4168,10 +4293,18 @@ pub fn failed_after_room(root: &Path, removed: &[String], error: Error) -> Error
     let left = common::complete_snapshots(root)
         .map(|found| found.len())
         .unwrap_or(0);
-    Error::new(&format!(
-        "{error}. Before it failed, {} deleted to make room on the drive your backups are on, so {} left. Free up space there",
-        common::plural(removed.len(), "older backup was", "older backups were"),
-        common::plural(left, "backup is", "backups are"),
+    let left = counted(
+        left,
+        &Forms::new("{count} backup is left", "{count} backups are left"),
+        &[],
+    );
+    Error::new(&counted(
+        removed.len(),
+        &Forms::new(
+            "{error}. Before it failed, {count} older backup was deleted to make room on the drive your backups are on, so {left}. Free up space there",
+            "{error}. Before it failed, {count} older backups were deleted to make room on the drive your backups are on, so {left}. Free up space there",
+        ),
+        &[("error", &error), ("left", &left)],
     ))
 }
 /// What the report says when `make_room` removed snapshots (`removed`) and, with the new
@@ -4187,20 +4320,28 @@ pub fn short_history(root: &Path, removed: &[String], keep: u64) -> Result<Optio
         return Ok(None);
     }
     let remain = if keep == 0 {
-        common::plural(left, "backup is left", "backups are left")
+        counted(
+            left,
+            &Forms::new("{count} backup is left", "{count} backups are left"),
+            &[],
+        )
     } else {
-        format!(
-            "{left} of the {} your settings keep are left (app_backup.keep_snapshots)",
-            common::plural(keep, "backup", "backups")
+        counted(
+            keep,
+            &Forms::new(
+                "{left} of the {count} backup your settings keep are left (app_backup.keep_snapshots)",
+                "{left} of the {count} backups your settings keep are left (app_backup.keep_snapshots)",
+            ),
+            &[("left", &left)],
         )
     };
-    let count = common::plural(
+    Ok(Some(json!([counted(
         removed.len(),
-        "older app backup was",
-        "older app backups were",
-    );
-    Ok(Some(json!([format!(
-        "the drive your backups are on was short of space, so {count} deleted to make room for tonight's backup. {remain}"
+        &Forms::new(
+            "the drive your backups are on was short of space, so {count} older app backup was deleted to make room for tonight's backup. {remain}",
+            "the drive your backups are on was short of space, so {count} older app backups were deleted to make room for tonight's backup. {remain}",
+        ),
+        &[("remain", &remain)],
     )])))
 }
 /// Check the drives, take the lock monthly maintenance and the other jobs hold, then
@@ -5044,7 +5185,7 @@ fn archive_result(data: &Path, checks: &Integrity, check: Check) -> Result<Optio
         return Err(Error::new(&problem));
     }
     // Files left out make the run incomplete, as a list of files that could not be written does.
-    let too_long = (!checks.too_long.is_empty()).then(|| too_long_said(PHOTOS, &checks.too_long));
+    let too_long = (!checks.too_long.is_empty()).then(|| too_long_said(&PHOTOS, &checks.too_long));
     Ok(joined(
         [checks.list_problem.clone(), too_long]
             .into_iter()
@@ -5259,7 +5400,7 @@ pub(crate) fn pause_app(
         return Err(Error::new(&format!(
             "{} did not stop for its backup ({} still running)",
             app.name,
-            names.join(", ")
+            crate::words::listed(names.iter(), crate::words::How::And)
         )));
     }
     Ok(writers)
@@ -5299,10 +5440,16 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
         )));
     }
     if let Some(at) = saved["stopped_at"].as_f64() {
+        let seconds = (common::now() - at).max(0.0).round() as u64;
         println!(
-            "{}: started again; it was paused for {} for its backup",
-            app.name,
-            common::plural((common::now() - at).max(0.0).round(), "second", "seconds")
+            "{}",
+            filled(
+                "{app}: started again; it was paused for {seconds} for its backup",
+                &[
+                    ("app", &app.name),
+                    ("seconds", &counted(seconds, &common::SECONDS, &[]))
+                ],
+            )
         );
     }
     finish_journal(journal)
@@ -5320,7 +5467,7 @@ pub(crate) fn say_paused(app: &Paused, stopped: &[(String, String)]) {
     println!(
         "{}: paused ({}) so {}",
         app.name,
-        names.join(", "),
+        crate::words::listed(names.iter(), crate::words::How::And),
         app.holds
     );
 }
@@ -6304,7 +6451,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     let too_long = photos
         .as_ref()
         .filter(|p| !p.too_long.is_empty())
-        .map(|p| too_long_said(PHOTOS, &p.too_long));
+        .map(|p| too_long_said(&PHOTOS, &p.too_long));
     let no_room = photos
         .as_ref()
         .filter(|p| !p.no_room.is_empty())
@@ -6446,8 +6593,8 @@ mod tests {
             "Archive: 1 file has no recorded checksum yet",
             "Archive: 1 file is on the USB drive only",
             "1 file differs between the media drive and the USB drive",
-            "1 photo file that was backed up and checked before is now missing",
-            "CRITICAL: 1 file has no copy left that matches the saved fingerprint",
+            "1 file in the photo backup that was backed up and checked before is now missing",
+            "CRITICAL: 1 file has no copy left that matches its saved fingerprint",
         ] {
             assert!(said.contains(words), "{words} not in {said}");
         }
@@ -7488,7 +7635,7 @@ mod tests {
         let said = copy_newest_dump(&hdd, &usb).unwrap().unwrap();
         assert!(
             said.starts_with(&format!(
-                "the newest Immich database copy ({newest}) is damaged (it does not match its fingerprint), so it was not copied"
+                "the newest Immich database copy ({newest}) is damaged (it doesn't match its fingerprint), so it was not copied"
             )),
             "{said}"
         );
@@ -8248,7 +8395,7 @@ mod tests {
         // Said every week until there is room, never as a failure of the whole copy.
         assert_eq!(run().no_room, ["alice/film.mkv"]);
         let said = no_room_said(&copy.no_room, Some(1_500_000_000));
-        assert!(said.starts_with("1 file was not copied: the USB drive has too little room left (1.5 GB is free there, and 2 GB of that stays reserved"), "{said}");
+        assert!(said.starts_with("1 file was not copied: the USB drive has too little space left (1.5 GB is free there, and 2 GB of that stays reserved"), "{said}");
         assert!(
             said.contains("Every other file was copied") && said.ends_with("alice/film.mkv"),
             "{said}"
@@ -9776,7 +9923,10 @@ mod tests {
         assert!(report.problem("archive").is_none());
         report.damaged = (1..=10).map(|n| format!("photo{n}.jpg")).collect();
         let text = report.findings("archive").unwrap();
-        assert!(text.starts_with("10 archive files are damaged"), "{text}");
+        assert!(
+            text.starts_with("10 files in the archive backup are damaged"),
+            "{text}"
+        );
         assert!(
             text.ends_with("photo10.jpg") && !text.contains("more"),
             "{text}"
@@ -9808,7 +9958,7 @@ mod tests {
         let text = report.problem("USB Nextcloud").unwrap();
         assert!(
             text.contains(
-                "1 USB Nextcloud file that was backed up and checked before is now missing"
+                "1 file in the USB Nextcloud backup that was backed up and checked before is now missing"
             ) && text.starts_with(&settle_advice())
                 && text.ends_with(SETTLE_MORE),
             "{text}"
@@ -9945,13 +10095,13 @@ mod tests {
     }
     #[test]
     fn files_too_deep_are_counted_in_words_that_fit_the_count() {
-        let two = too_long_said(PHOTOS, &["a/1.jpg".into(), "a/2.jpg".into()]);
+        let two = too_long_said(&PHOTOS, &["a/1.jpg".into(), "a/2.jpg".into()]);
         assert!(
             two.starts_with("2 photos and videos were not backed up: the folders they are in have"),
             "{two}"
         );
         assert!(two.contains("Move them into"), "{two}");
-        let one = too_long_said(("file", "files"), &["a/1.txt".into()]);
+        let one = too_long_said(&FILES, &["a/1.txt".into()]);
         assert!(
             one.starts_with("1 file was not backed up: the folder it is in has"),
             "{one}"

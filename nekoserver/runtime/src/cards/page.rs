@@ -274,7 +274,7 @@ pub fn enrol(
         .find(|d| d.mount.as_deref() == Some(wanted.as_path()))
     else {
         return Ok(refuse(
-            "That card is no longer plugged in, or your server cannot open it. Look again.",
+            "That card is no longer plugged in, or your server cannot open it. Press Refresh card list.",
         ));
     };
     if request["acknowledged"] != true {
@@ -304,7 +304,7 @@ pub fn enrol(
         != Some(set_id.clone())
     {
         return Ok(refuse(
-            "Someone started using earlier backup cards again in the meantime. Look again.",
+            "Someone started using earlier backup cards again in the meantime. Press Refresh card list.",
         ));
     }
     let next = store
@@ -317,7 +317,7 @@ pub fn enrol(
         + 1;
     if request["number"].as_u64() != Some(next) {
         return Ok(refuse(&format!(
-            "The page was out of date. This card would be card {next}. Look again."
+            "The page was out of date. This card would be card {next}. Press Refresh card list."
         )));
     }
     let restore_tool = std::fs::read(tool).map_err(|e| common::at(e, tool))?;
@@ -366,10 +366,10 @@ pub fn write_now(place: &Place, cfg: &Value) -> Result<Value> {
     };
     match common::probe(&["systemctl", "start", "--no-block", super::fact("service")], 30) {
         (0, _) => Ok(json!({"ok": true, "message": format!(
-            "Writing to card {} now. It goes on if you close this page. Leave the card in until it ends. The Backups page shows when it does.",
+            "Writing to card {} now. You can close this page: writing continues. Leave the card in until it finishes. The Backups page shows when it does.",
             first.row.sequence_number
         )})),
-        _ => Ok(refuse("The copy onto the card could not start. A backup or an update may be running. The Backups page shows which one.")),
+        _ => Ok(refuse("The copy onto the card couldn't start. A backup or an update may be running. The Backups page shows which one.")),
     }
 }
 

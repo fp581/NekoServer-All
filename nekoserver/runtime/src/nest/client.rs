@@ -21,6 +21,7 @@ use super::invite::Invite;
 use super::restic::{self, Event, Kind, Restic};
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
+use crate::words::{counted, filled, Forms};
 use serde_json::{json, Value};
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
@@ -194,7 +195,7 @@ pub fn cut_off(mut status: Value, now: u64) -> Value {
             status["state"] = json!("failed");
             status["error_kind"] = json!("gave_up");
             status["next_retry_at"] = Value::Null;
-            status["message"] = json!("The backup kept stopping before it could finish. The next scheduled backup tries again. Your earlier backups are safe.");
+            status["message"] = json!("The backup kept stopping before it could finish. The next scheduled backup tries again. Your earlier backups are not affected.");
             return status;
         }
         status["state"] = json!("waiting_retry");
@@ -347,7 +348,7 @@ pub const FINISH_IN_SETUP: &str = "Backups wait until setup's restore has put th
 
 /// What a restore from a restore point the nest no longer has says (its tidy-up removed it
 /// after the page listed it).
-pub const POINT_GONE: &str = "That backup is no longer at the nest: the nest's clean-up deleted it. Look again and choose another backup";
+pub const POINT_GONE: &str = "That backup is no longer at the nest: the nest's clean-up deleted it. Press Refresh backup list and choose another backup";
 
 /// restic's reason for a restore or its listing that failed, said as POINT_GONE when the
 /// restore point is gone.
@@ -1009,10 +1010,13 @@ impl<'a> Backup<'a> {
         } else {
             self.status["unreadable"] =
                 json!({"count": ended.unreadable_count, "items": ended.unreadable});
-            let words = format!(
-                "Backed up, but {} could not be read and {} left out. Files open in another program, or that your server may not read, are skipped.",
-                common::plural(ended.unreadable_count, "file or folder", "files or folders"),
-                if ended.unreadable_count == 1 { "was" } else { "were" }
+            let words = counted(
+                ended.unreadable_count,
+                &Forms::new(
+                    "Backed up, but {count} file or folder couldn't be read and was left out. Files open in another program, or that your server isn't allowed to read, are skipped.",
+                    "Backed up, but {count} files or folders couldn't be read and were left out. Files open in another program, or that your server isn't allowed to read, are skipped.",
+                ),
+                &[],
             );
             self.say("completed_unreadable", &words)?;
         }
@@ -1043,7 +1047,7 @@ impl<'a> Backup<'a> {
             }
             self.status["error_kind"] = json!("gave_up");
             self.status["next_retry_at"] = Value::Null;
-            self.say("failed", &format!("The nest could not be reached for several hours, so this backup stopped trying. The next scheduled backup tries again. Your earlier backups are safe. The last reason: {}", ended.reason))?;
+            self.say("failed", &filled("The nest couldn't be reached for several hours, so this backup stopped trying. The next scheduled backup tries again. The backups already at the nest are not affected. The last reason: {reason}", &[("reason", &ended.reason)]))?;
             return Ok(false);
         };
         let at = super::now() + wait.as_secs();
@@ -1051,14 +1055,21 @@ impl<'a> Backup<'a> {
         // error_kind says why a backup *failed*; a wait to try again is not a failure, so
         // an earlier failure's kind must not stay beside "Trying again".
         self.status["error_kind"] = Value::Null;
-        let words = match ended.kind {
-            Kind::Locked => "The nest is busy with its clean-up of old backups or its weekly check of them. This backup tries again by itself.".to_string(),
-            Kind::Interrupted => "The backup stopped half way. It tries again by itself, and does not send again what the nest already has.".to_string(),
-            Kind::NoRepository => format!("The nest cannot find your backups right now. Your space there may not be connected yet. Trying again by itself in {}.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
-            Kind::Network => format!("The connection to the nest was lost. Trying again by itself in {}. What the nest already has is not sent again.", common::plural(wait.as_secs() / 60, "minute", "minutes")),
-            // Not every failure is the connection: said with restic's own reason.
-            _ => format!("The backup stopped. Trying again by itself in {}. What the nest already has is not sent again. The reason: {}", common::plural(wait.as_secs() / 60, "minute", "minutes"), ended.reason),
-        };
+        let named: &crate::words::Named = &[
+            ("wait", &counted(wait.as_secs() / 60, &common::MINUTES, &[])),
+            ("reason", &ended.reason),
+        ];
+        let words = filled(
+            match ended.kind {
+                Kind::Locked => "The nest is busy with its clean-up of old backups or its weekly check of them. This backup tries again automatically.",
+                Kind::Interrupted => "The backup stopped half way. It tries again automatically, and doesn't send again what the nest already has.",
+                Kind::NoRepository => "The nest can't find your backups right now. Your space there may not be connected yet. Trying again automatically in {wait}.",
+                Kind::Network => "The connection to the nest was lost. Trying again automatically in {wait}. What the nest already has is not sent again.",
+                // Not every failure is the connection: said with restic's own reason.
+                _ => "The backup stopped. Trying again automatically in {wait}. What the nest already has is not sent again. Reason: {reason}",
+            },
+            named,
+        );
         self.say("waiting_retry", &words)?;
         // Waits in steps, so "Back up now" during the wait starts it at once.
         let until = Instant::now() + wait;
@@ -1103,7 +1114,7 @@ impl<'a> Backup<'a> {
             self.invite.from.clone()
         };
         let words = match ended.kind {
-            Kind::StorageFull => format!("The nest is full: this backup did not fit in the {} GB space {who} gives you. Your earlier backups are safe and can still be restored. {}Ask {who} for more room, or back up fewer folders.", self.invite.quota_gb,
+            Kind::StorageFull => format!("The nest is full: this backup did not fit in the {} GB space {who} gives you. Your earlier backups are not affected and can still be restored. {}Ask {who} for more room, or back up fewer folders.", self.invite.quota_gb,
                 if always_saved { "What your apps need to come back was saved on its own, so a new server can still bring them back. " } else { "" }),
             Kind::Credentials => format!("The nest refused your server's login or key. Press Test the connection, or ask {who} for a new invite."),
             Kind::NoRepository => super::connect::not_found(&who),
@@ -1832,7 +1843,7 @@ fn folders_words(paths: &[String]) -> String {
     if paths.is_empty() {
         "none of its folders".to_string()
     } else {
-        paths.join(", ")
+        crate::words::listed(paths.iter(), crate::words::How::And)
     }
 }
 
@@ -1907,7 +1918,7 @@ fn changed_words(paths: &[String], changed: impl Fn(&String) -> bool) -> String 
         .collect();
     match late.is_empty() {
         true => String::new(),
-        false => format!(" {} changed after the earlier try stopped half way, so nothing there was written over. A file that try was writing may be half written. To be sure, also restore those folders into a new folder from the Family Nest page on the dashboard, and compare.", late.join(", ")),
+        false => format!(" {} changed after the earlier try stopped half way, so nothing there was written over. A file that try was writing may be half written. To be sure, also restore those folders into a new folder from the Family Nest page on the dashboard, and compare.", crate::words::listed(late.iter(), crate::words::How::And)),
     }
 }
 
@@ -1917,7 +1928,7 @@ fn changed_words(paths: &[String], changed: impl Fn(&String) -> bool) -> String 
 fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> String {
     let mut not_here = String::new();
     if !left_out.is_empty() {
-        not_here = format!(" These were not restored, because they were on a drive or in an account your server does not have: {}. Restore them from the Family Nest page on the dashboard, into a folder you choose.", left_out.join(", "));
+        not_here = format!(" These were not restored, because they were on a drive or in an account your server does not have: {}. Restore them from the Family Nest page on the dashboard, into a folder you choose.", crate::words::listed(left_out.iter(), crate::words::How::And));
     }
     // A folder the cut-off try wrote into, its drive gone now, may keep a half-written
     // file. The other folders still go back: that drive may never return.
@@ -1927,7 +1938,7 @@ fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> Str
         .map(String::as_str)
         .collect();
     if !late.is_empty() {
-        not_here += &format!(" The earlier try stopped half way while it restored {}. A file there may be half written. Once its drive is connected again, restore it into a new folder and keep that copy.", late.join(", "));
+        not_here += &format!(" The earlier try stopped half way while it restored {}. A file there may be half written. Once its drive is connected again, restore it into a new folder and keep that copy.", crate::words::listed(late.iter(), crate::words::How::And));
     }
     not_here
 }
@@ -2121,7 +2132,7 @@ fn no_room_words(too_big: &[TooBig]) -> String {
         .iter()
         .map(|(path, needed)| format!("{path} (it needs {} more)", super::size_words(*needed)))
         .collect();
-    format!(" These were not restored, because their drive does not have the room plus 2 GB to spare: {}. Restore them from the Family Nest page on the dashboard, into a folder on a drive with more room.", named.join(", "))
+    format!(" These were not restored, because their drive does not have the room plus 2 GB to spare: {}. Restore them from the Family Nest page on the dashboard, into a folder on a drive with more room.", crate::words::listed(named.iter(), crate::words::How::And))
 }
 
 /// Whether `folder` holds no file at any depth: missing, or only empty folders and

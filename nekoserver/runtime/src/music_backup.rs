@@ -2,6 +2,7 @@
 use crate::{
     backup,
     common::{self, Error, Result},
+    words::{counted, listed_first, Forms},
     Args,
 };
 use serde_json::json;
@@ -229,12 +230,15 @@ pub fn run(a: &Args) -> Result<()> {
             &json!({"format":"neko-music-backup-v1","created_at":common::now(),"files":rows,"waiting":waiting}),
         )?;
         if !waiting.is_empty() {
-            println!(
-                "Music: {} changed in the last 10 minutes or added during this backup (still being added?) and {} for the next backup: {}",
-                common::plural(waiting.len(), "file", "files"),
-                if waiting.len() == 1 { "waits" } else { "wait" },
-                waiting.iter().take(10).cloned().collect::<Vec<_>>().join(", ")
+            let said = counted(
+                waiting.len(),
+                &Forms::new(
+                    "Music: {count} file changed in the last 10 minutes or was added during this backup (still being added?) and waits for the next backup: {files}",
+                    "Music: {count} files changed in the last 10 minutes or were added during this backup (still being added?) and wait for the next backup: {files}",
+                ),
+                &[("files", &listed_first(waiting.as_slice(), 10))],
             );
+            println!("{said}");
         }
         Ok(())
     })

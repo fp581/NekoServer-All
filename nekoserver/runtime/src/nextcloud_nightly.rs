@@ -108,10 +108,22 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<St
     )
     .map_err(|error| backup::failed_after_room(&root, &removed, error))?;
     println!(
-        "Nextcloud: nightly backup {} made ({:.1} MB; Nextcloud was paused for {})",
-        made.name,
-        made.bytes as f64 / 1e6,
-        common::plural(made.paused_seconds.round(), "second", "seconds")
+        "{}",
+        crate::words::filled(
+            "Nextcloud: nightly backup {name} made ({size} MB; Nextcloud was paused for {paused})",
+            &[
+                ("name", &made.name),
+                ("size", &format!("{:.1}", made.bytes as f64 / 1e6)),
+                (
+                    "paused",
+                    &crate::words::counted(
+                        made.paused_seconds.round() as u64,
+                        &common::SECONDS,
+                        &[]
+                    )
+                ),
+            ],
+        )
     );
     short_note(&root, &removed, keep)
 }

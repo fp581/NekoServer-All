@@ -130,7 +130,7 @@ fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
     match common::probe(&["systemctl", "start", "--no-block", &unit(place, job)], 30).0 {
         0 => Ok(ok(message)),
         _ => Err(Error::new(
-            "This could not be started. If setup is still running on your server, wait for it to finish and try again.",
+            "This couldn't start. If setup is still running on your server, wait for it to finish and try again.",
         )),
     }
 }
@@ -503,7 +503,7 @@ fn forget(place: &Place) -> Result<Value> {
     }
     let _ = std::fs::remove_file(place.pairing_file());
     let _ = std::fs::remove_dir_all(place.client());
-    Ok(ok("Your server no longer backs up to that nest. Your backups there stay until its owner removes your space."))
+    Ok(ok("Your server stopped sending backups to that nest. Your backups already there stay until its owner deletes your space. Your other backups continue as before."))
 }
 
 /// Refused while a restore from this nest is at work: it writes its progress and result in
@@ -745,7 +745,7 @@ fn backup_now(place: &Place) -> Result<Value> {
     start(
         place,
         "backup",
-        "Backing up now. You can close this page. The backup goes on.",
+        "Backing up now. You can close this page: the backup continues.",
     )
 }
 
@@ -813,7 +813,7 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
     start(
         place,
         "restore",
-        "Restoring. You can close this page. The restore goes on.",
+        "Restoring. You can close this page: the restore continues.",
     )
 }
 

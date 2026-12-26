@@ -4,6 +4,7 @@
 //! the read/write/corruption counters of a Btrfs device). Read from `/sys/block/<md>/md`
 //! and `btrfs device stats`; shown on the dashboard's Server health → Drives and raised as alerts
 //! (collect.rs), so a dying mirror is seen before the second drive goes too.
+use crate::words::{counted, Forms, Technical};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
@@ -99,14 +100,13 @@ fn md_array(block: &Path, name: &str) -> Value {
         .iter()
         .filter(|m| m["errors"].as_u64().unwrap_or(0) > 0)
         .map(|m| {
-            format!(
-                "{} ({})",
-                m["device"].as_str().unwrap_or(""),
-                crate::common::plural(
-                    m["errors"].as_u64().unwrap_or(0),
-                    "corrected read error",
-                    "corrected read errors"
-                )
+            counted(
+                m["errors"].as_u64().unwrap_or(0),
+                &Forms::new(
+                    "{device} ({count} corrected read error)",
+                    "{device} ({count} corrected read errors)",
+                ),
+                &[("device", &Technical(m["device"].as_str().unwrap_or("")))],
             )
         })
         .collect();
@@ -114,7 +114,10 @@ fn md_array(block: &Path, name: &str) -> Value {
     let named = if failed.is_empty() {
         "a drive is missing".to_string()
     } else {
-        format!("the mirror marked {} as failed", failed.join(", "))
+        format!(
+            "the mirror marked {} as failed",
+            crate::words::listed(failed.iter(), crate::words::How::And)
+        )
     };
     let (status, reason) = if NOT_RUNNING.contains(&state.as_str()) {
         (
@@ -138,13 +141,16 @@ fn md_array(block: &Path, name: &str) -> Value {
             format!("The mirror reports an unusual state: {state}"),
         )
     } else if mismatches > 0 {
-        ("warning", format!("A check found that {} between the drives' copies. Run a repair of the mirror (md repair), and check the drives' health", crate::common::plural(mismatches, "block differs", "blocks differ")))
+        ("warning", counted(mismatches, &Forms::new(
+            "A check found that {count} block differs between the drives' copies. Run a repair of the mirror (md repair), and check the drives' health",
+            "A check found that {count} blocks differ between the drives' copies. Run a repair of the mirror (md repair), and check the drives' health",
+        ), &[]))
     } else if !worn.is_empty() {
         (
             "warning",
             format!(
                 "A drive needed several tries to be read. That is an early sign it may be failing: {}",
-                worn.join(", ")
+                crate::words::listed(worn.iter(), crate::words::How::And)
             ),
         )
     } else {
@@ -236,15 +242,15 @@ pub(crate) fn btrfs_pool(uuid: &str, stats: Option<&str>, missing: &[String]) ->
         })
         .collect();
     let (status, reason) = if !missing.is_empty() {
-        ("degraded", format!("Your files there have one copy fewer, because {} is missing. Plug the drive back in or replace it, then have Btrfs make the copies match again", missing.join(", ")))
+        ("degraded", format!("Your files there have one copy fewer, because {} is missing. Plug the drive back in or replace it, then have Btrfs make the copies match again", crate::words::listed(missing.iter(), crate::words::How::And)))
     } else if !corrupted.is_empty() {
-        ("failing", format!("Btrfs found data that reads back wrong on {}. Check the drive's health and its cable. You can repair damaged backup copies from the recovery menu", corrupted.join(", ")))
+        ("failing", format!("Btrfs found data that reads back wrong on {}. Check the drive's health and its cable. You can repair damaged backup copies from the recovery menu", crate::words::listed(corrupted.iter(), crate::words::How::And)))
     } else if !erring.is_empty() {
         (
             "warning",
             format!(
                 "Btrfs counted failed reads or writes. That is an early sign a drive may be failing: {}",
-                erring.join(", ")
+                crate::words::listed(erring.iter(), crate::words::How::And)
             ),
         )
     } else if stats.is_none() {

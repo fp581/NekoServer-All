@@ -32,21 +32,21 @@ const CSP:&str="default-src 'none'; script-src 'self'; style-src 'self'; img-src
 /// Every error the dashboard server answers with. Short, stable codes: the page and
 /// DASHBOARD.md explain each one (E01/E02/E12 are detected by the page itself).
 pub const ERRORS: &[(&str, u16, &str)] = &[
-    ("E10", 503, "No readings yet"),
-    ("E11", 503, "Can’t read the latest readings"),
-    ("E20", 503, "No live readings right now"),
+    ("E10", 503, "Waiting for your server’s status"),
+    ("E11", 503, "Couldn’t load the latest server status"),
+    ("E20", 503, "Live hardware data is unavailable"),
     // Not "fan and light control" (its first job): the control service also unlocks the
     // PIN for app restarts, updates and Ask Neko, where that title made no sense.
     ("E21", 503, "Server controls are unavailable"),
     ("E40", 404, "Page not found"),
-    ("E41", 403, "Open the dashboard from its own address"),
+    ("E41", 403, "Use your dashboard address"),
     ("E42", 400, "This request is not supported"),
-    ("E43", 403, "Enter your PIN to change this"),
-    ("E44", 403, "Wrong PIN"),
-    ("E45", 429, "Too many wrong PINs"),
-    ("E46", 503, "Your change could not be saved"),
-    ("E47", 409, "Not now, your server is busy"),
-    ("E48", 403, "This can’t be stopped from here"),
+    ("E43", 403, "Enter your dashboard PIN"),
+    ("E44", 403, "Incorrect PIN"),
+    ("E45", 429, "Too many PIN attempts"),
+    ("E46", 503, "Couldn’t save your change"),
+    ("E47", 409, "Can’t complete this action right now"),
+    ("E48", 403, "Can’t stop this process here"),
 ];
 /// The HTTP status for a coded answer from the control service.
 fn status_of(code: &str) -> u16 {
@@ -1260,7 +1260,8 @@ fn ask(
     // while each check runs, and real questions would get "Neko is still answering".
     let unlocked = matches!(token, Some(t) if !t.is_empty());
     if !who.local && !unlocked {
-        let locked = json!({"ok": false, "error": "E43", "message": "Enter your PIN to ask Neko"});
+        let locked =
+            json!({"ok": false, "error": "E43", "message": "Enter your dashboard PIN to ask Neko"});
         return reply(
             stream,
             status_of("E43"),

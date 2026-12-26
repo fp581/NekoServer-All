@@ -31,6 +31,7 @@
 //! may go. No time limit ends a hold: the held backups are told on the dashboard with
 //! their size, and a drive that fills says that they are what takes the room.
 use crate::common::{self, Error, Result};
+use crate::words::{counted, filled, Forms};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -217,7 +218,7 @@ impl Held {
             println!(
                 "Backups: {} kept: {}",
                 self.kept_words(names.len(), bytes),
-                names.join(", ")
+                crate::words::listed(names.iter(), crate::words::How::And)
             );
         }
     }
@@ -238,23 +239,31 @@ impl Held {
             .iter()
             .map(|name| crate::backup::tree_bytes(&folder.join(name)))
             .sum();
-        Error::new(&format!(
-            "{short}. The backups from before take part of the room: {}",
-            self.kept_words(held.len(), bytes)
+        Error::new(&filled(
+            "{short}. The backups from before take part of the space: {kept}",
+            &[
+                ("short", &short),
+                ("kept", &self.kept_words(held.len(), bytes)),
+            ],
         ))
     }
     /// "2 backups from before the apps drive was replaced (3.1 GB) are kept until you
     /// restore from them or say on the dashboard that they may go".
     pub(crate) fn kept_words(&self, count: usize, bytes: u128) -> String {
-        let before = match self.kind {
-            "host" => "before Linux was installed again",
-            _ => "before the apps drive was replaced",
+        let forms = match self.kind {
+            "host" => Forms::new(
+                "{count} backup from before Linux was installed again ({size}) is kept until you restore from it, or until you press Delete old backups on the Backups page",
+                "{count} backups from before Linux was installed again ({size}) are kept until you restore from them, or until you press Delete old backups on the Backups page",
+            ),
+            _ => Forms::new(
+                "{count} backup from before the apps drive was replaced ({size}) is kept until you restore from it, or until you press Delete old backups on the Backups page",
+                "{count} backups from before the apps drive was replaced ({size}) are kept until you restore from them, or until you press Delete old backups on the Backups page",
+            ),
         };
-        format!(
-            "{} from {before} ({}) {} saved until you restore from them, or until you press Delete old backups on the dashboard's Backups page",
-            common::plural(count, "backup", "backups"),
-            crate::usb_app_settings::size_said(bytes),
-            if count == 1 { "is" } else { "are" },
+        counted(
+            count,
+            &forms,
+            &[("size", &crate::usb_app_settings::size_said(bytes))],
         )
     }
 
@@ -568,7 +577,7 @@ pub(crate) mod tests {
             "{short}"
         );
         assert!(
-            short.contains("are saved until you restore from them"),
+            short.contains("are kept until you restore from them"),
             "{short}"
         );
         assert_eq!(

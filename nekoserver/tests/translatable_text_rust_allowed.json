@@ -1,0 +1,121 @@
+{
+ "app_snapshot.rs": {
+  "resume": {
+   "English list": 1
+  }
+ },
+ "assist.rs": {
+  "backup_times": {
+   "English list": 1
+  },
+  "redact": {
+   "spliced value": 1
+  },
+  "this_pc": {
+   "English list": 1
+  }
+ },
+ "backup.rs": {
+  "copy_newest_of": {
+   "English list": 2
+  },
+  "damaged": {
+   "English list": 1
+  },
+  "findings": {
+   "English list": 1
+  },
+  "joined": {
+   "English list": 1
+  },
+  "resume_app": {
+   "English list": 1
+  }
+ },
+ "collect.rs": {
+  "extra_drive_name": {
+   "English list": 4
+  },
+  "partial_reason": {
+   "English list": 2,
+   "case change": 3
+  },
+  "undone_reason": {
+   "case change": 1
+  }
+ },
+ "common.rs": {
+  "clear_leftovers": {
+   "English list": 1
+  },
+  "prune_snapshots": {
+   "English list": 1
+  },
+  "sanitize": {
+   "spliced value": 1
+  }
+ },
+ "control.rs": {
+  "report_unreadable": {
+   "English list": 1
+  }
+ },
+ "maintenance.rs": {
+  "apps_running": {
+   "English list": 1
+  },
+  "prune_hdd": {
+   "English list": 1
+  },
+  "restore_images": {
+   "English list": 1
+  },
+  "start_old_apps": {
+   "English list": 1
+  },
+  "whole_failures": {
+   "English list": 2
+  }
+ },
+ "media.rs": {
+  "call": {
+   "spliced value": 1
+  },
+  "subtitles_link": {
+   "spliced value": 1
+  }
+ },
+ "media_folders.rs": {
+  "inside": {
+   "English list": 1
+  }
+ },
+ "nest/client.rs": {
+  "list_words": {
+   "English list": 1
+  }
+ },
+ "nest/connect.rs": {
+  "login_answer": {
+   "spliced value": 1
+  }
+ },
+ "nest/host.rs": {
+  "mount_all": {
+   "English list": 1
+  }
+ },
+ "nest/library.rs": {
+  "add": {
+   "English list": 1
+  },
+  "remove": {
+   "English list": 1
+  }
+ },
+ "system_update.rs": {
+  "stopped_part_way": {
+   "English list": 1
+  }
+ }
+}

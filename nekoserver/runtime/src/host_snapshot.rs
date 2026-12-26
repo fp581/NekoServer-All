@@ -2,7 +2,9 @@
 use crate::{
     app_snapshot, backup,
     common::{self, Error, ErrorKind, Result},
-    origin, Args, VERSION,
+    origin,
+    words::{counted, filled, listed, listed_first, Forms, How, Technical},
+    Args, VERSION,
 };
 use serde_json::{json, Value};
 use std::{
@@ -431,16 +433,26 @@ fn written(name: &str, files: &[Value], root: &Path, left_out: &[String]) -> Str
     let (count, bytes) = copied.fold((0u64, 0u64), |(n, b), r| {
         (n + 1, b.saturating_add(r["size"].as_u64().unwrap_or(0)))
     });
-    format!(
-        "Host snapshot {name} written to {}: {}, {:.1} MB, each copy's checksum recorded{}",
-        root.display(),
-        common::plural(count, "file", "files"),
-        bytes as f64 / 1_000_000.0,
-        if left_out.is_empty() {
-            String::new()
-        } else {
-            format!("; Steam's files left out: {}", left_out.join(", "))
-        }
+    let forms = if left_out.is_empty() {
+        Forms::new(
+            "Host snapshot {name} written to {root}: {count} file, {size} MB, each copy's checksum recorded",
+            "Host snapshot {name} written to {root}: {count} files, {size} MB, each copy's checksum recorded",
+        )
+    } else {
+        Forms::new(
+            "Host snapshot {name} written to {root}: {count} file, {size} MB, each copy's checksum recorded; Steam's files left out: {left_out}",
+            "Host snapshot {name} written to {root}: {count} files, {size} MB, each copy's checksum recorded; Steam's files left out: {left_out}",
+        )
+    };
+    counted(
+        count,
+        &forms,
+        &[
+            ("name", &name),
+            ("root", &Technical(root.display())),
+            ("size", &format!("{:.1}", bytes as f64 / 1_000_000.0)),
+            ("left_out", &listed(left_out, How::And)),
+        ],
     )
 }
 pub fn run(a: &Args) -> Result<()> {
@@ -581,9 +593,9 @@ fn unchanged_while_copied(files: &[Value], missing: &[String], selected: &[Sourc
             .filter(|m| !(missing.contains(m) && after_missing.contains(m)))
             .cloned(),
     );
-    Err(Error::new(&format!(
-        "Files changed while the settings backup copied them ({}), so this backup was not kept. The next one tries again",
-        common::first_few(&changed, 3)
+    Err(Error::new(&filled(
+        "Files changed while the settings backup copied them ({files}), so this backup was not kept. The next one tries again",
+        &[("files", &listed_first(&changed, 3))],
     )))
 }
 /// The HDD's folder of settings backups: root's own and private, without the half-made

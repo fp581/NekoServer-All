@@ -71,7 +71,7 @@ fn busy() -> &'static str {
     fact("busy")
 }
 const NOT_STARTED: &str = "The change could not start, so nothing was changed. Try again. If it keeps failing, run setup again.";
-const STOPPED: &str = "The change stopped half way, because your server restarted or something went wrong. Nothing more will change. Press Look again to see your folders as they are now.";
+const STOPPED: &str = "The change stopped half way, because your server restarted or something went wrong. Nothing more will change. Select Refresh folders to see your folders as they are now.";
 const ASK_PATH: &str =
     "Type the full path of the folder. It starts with /, for example /mnt/nas/films.";
 /// A drive or share that did not answer a look in time (media_locations.py says the same).

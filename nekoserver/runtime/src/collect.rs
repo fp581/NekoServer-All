@@ -2,6 +2,7 @@
 pub(crate) use crate::common::APPS;
 use crate::{
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
+    words::{counted, filled, listed, Forms, How, Technical},
     Args, VERSION,
 };
 use regex::Regex;
@@ -1551,10 +1552,10 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
                     .as_str()
                     .is_some_and(|d| d != "ssd" && d != "media") =>
         {
-            Some("Switched off, because the music backup is turned off in your settings")
+            Some("Off, because the music backup is turned off in your settings")
         }
         "music" if !common::media_group(cfg, "music") => {
-            Some("Switched off, because Music (Navidrome) is not set up")
+            Some("Off, because Music (Navidrome) is not set up")
         }
         // The nightly app backup covers the media apps and Nextcloud: off when none of the
         // media apps is set up (their groups off, or a list of apps that is empty) and
@@ -1565,9 +1566,9 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
                 || !(common::media_group(cfg, "movies") || common::media_group(cfg, "music")))
                 && cfg["nextcloud"]["enabled"] == false =>
         {
-            Some("Switched off, because neither the media apps nor Nextcloud is set up")
+            Some("Off, because neither the media apps nor Nextcloud is set up")
         }
-        "archive" | "database" if !immich => Some("Switched off, because Immich is not set up"),
+        "archive" | "database" if !immich => Some("Off, because Immich is not set up"),
         // "None for now" on setup's storage page (modules/storage.py OFFLINE_WANTED).
         "external"
             if cfg["photos"]["external_backup_wanted"] == false
@@ -1576,13 +1577,13 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
                     .unwrap_or("")
                     .is_empty() =>
         {
-            Some("Switched off, because no removable drive was chosen for the offline backup")
+            Some("Off, because no removable drive was chosen for the offline backup")
         }
         "system_updates" if !wanted(cfg, Kind::Security) => {
-            Some("Switched off, because the weekly security updates are turned off in setup. The setting is \"security_updates\": false")
+            Some("Off, because the weekly security updates are turned off in setup. The setting is \"security_updates\": false")
         }
         "system_updates_monthly" if !wanted(cfg, Kind::All) => {
-            Some("Switched off, because the monthly system updates are turned off in setup. The setting is \"system_updates_monthly\": false")
+            Some("Off, because the monthly Linux updates are turned off in setup. The setting is \"system_updates_monthly\": false")
         }
         _ => None,
     }
@@ -1727,10 +1728,13 @@ fn schedule_stopped(timer: &Value, known: bool, ever_ran: bool) -> Option<String
     if !known {
         None
     } else if timer["installed"] == true && timer["active"] != true {
-        Some("Run setup again to switch its schedule back on.".to_string())
+        Some(
+            "Its schedule is off. Run setup again to switch it back on: sudo bash install.sh"
+                .to_string(),
+        )
     } else if timer["installed"] != true && ever_ran {
         Some(
-            "Its schedule is gone, so it no longer runs. Run setup again to put it back."
+            "Its schedule was removed, so it no longer runs. Run setup again to put it back: sudo bash install.sh"
                 .to_string(),
         )
     } else {
@@ -1799,16 +1803,27 @@ fn old_backups(cfg: &Value, ok: bool) -> Value {
     }
     let host = kinds.contains_key("host");
     let apps = kinds.keys().any(|kind| kind != "host");
-    let before = match (apps, host) {
-        (true, true) => "before the apps drive was replaced or Linux was installed again",
-        (false, true) => "before Linux was installed again",
-        _ => "before the apps drive was replaced",
+    let forms = match (apps, host) {
+        (true, true) => Forms::new(
+            "{count} backup from before the apps drive was replaced or Linux was installed again ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
+            "{count} backups from before the apps drive was replaced or Linux was installed again ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+        ),
+        (false, true) => Forms::new(
+            "{count} backup from before Linux was installed again ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
+            "{count} backups from before Linux was installed again ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+        ),
+        _ => Forms::new(
+            "{count} backup from before the apps drive was replaced ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
+            "{count} backups from before the apps drive was replaced ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+        ),
     };
-    let words = format!(
-        "{} from {before} ({}) {} still stored next to the new ones. They stay until you restore from them or choose to delete them. They take room on the backup drives, and nothing deletes them before then.",
-        common::plural(count, "backup", "backups"),
-        crate::usb_app_settings::size_said(u128::from(bytes)),
-        if count == 1 { "is" } else { "are" },
+    let words = counted(
+        count,
+        &forms,
+        &[(
+            "size",
+            &crate::usb_app_settings::size_said(u128::from(bytes)),
+        )],
     );
     json!({"count": count, "bytes": bytes, "kinds": kinds, "words": words})
 }
@@ -1860,12 +1875,32 @@ fn unfinished_night(journal: &Path, key: &str, now: f64, running: bool) -> Optio
     } else {
         "The update night"
     };
-    let phase = record["phase"]
+    let hours = ((now - since) / 3600.0).floor() as u64;
+    let forms = match record["phase"].as_str() {
+        Some(_) => Forms::new(
+            "{what} stopped half way, at the step \"{phase}\", {count} hour ago. NekoServer tries to finish it every hour. Until it finishes, the nightly backups and setup wait for it. To see its log: {command}",
+            "{what} stopped half way, at the step \"{phase}\", {count} hours ago. NekoServer tries to finish it every hour. Until it finishes, the nightly backups and setup wait for it. To see its log: {command}",
+        ),
+        None => Forms::new(
+            "{what} stopped half way, {count} hour ago. NekoServer tries to finish it every hour. Until it finishes, the nightly backups and setup wait for it. To see its log: {command}",
+            "{what} stopped half way, {count} hours ago. NekoServer tries to finish it every hour. Until it finishes, the nightly backups and setup wait for it. To see its log: {command}",
+        ),
+    };
+    let service = common::SHARED["recovery"]["maintenance"]["service"]
         .as_str()
-        .map(|phase| format!(" at the step \"{phase}\""))
-        .unwrap_or_default();
-    let hours = ((now - since) / 3600.0).floor();
-    Some(format!("{what} stopped half way{phase}, {hours:.0} hours ago. It is tried again every hour. Until it finishes, the nightly backups and setup wait for it. To see its log: sudo journalctl -u {}", common::SHARED["recovery"]["maintenance"]["service"].as_str().unwrap_or("nekoserver-maintenance-resume.service")))
+        .unwrap_or("nekoserver-maintenance-resume.service");
+    Some(counted(
+        hours,
+        &forms,
+        &[
+            ("what", &what),
+            ("phase", &Technical(record["phase"].as_str().unwrap_or(""))),
+            (
+                "command",
+                &Technical(format!("sudo journalctl -u {service}")),
+            ),
+        ],
+    ))
 }
 /// What the dashboard knows of one job: its report, its schedule and whether it is
 /// overdue.
@@ -2159,14 +2194,14 @@ fn job_reason(
     } else if never_succeeded && stale {
         Some(overdue_reason(
             key,
-            "It has not worked once since it was set up",
+            "It hasn't completed once since it was set up.",
         ))
     } else if never_succeeded {
-        Some("No successful run is known yet".to_string())
+        Some("It hasn't completed yet.".to_string())
     } else if stale {
         Some(overdue_reason(
             key,
-            "Its last successful run is too long ago",
+            "It is overdue: its last completed run was too long ago.",
         ))
     } else {
         None
@@ -2175,14 +2210,14 @@ fn job_reason(
 /// What job `key` says while a drive it needs (`drive`, its name) is missing. Not every
 /// job in the list is a backup, so only the backup jobs say "so this backup can't run".
 fn blocked_words(key: &str, drive: &str) -> String {
-    let what = match key {
-        "upgrade" => "NekoServer can't be upgraded",
-        "maintenance" => "the monthly check and snapshot can't run",
-        "updates" => "the apps can't be updated",
-        "update_check" => "new app versions can't be looked for",
-        _ => "this backup can't run",
+    let sentence = match key {
+        "upgrade" => "The {drive} is not connected, so NekoServer can't be upgraded until it is connected again.",
+        "maintenance" => "The {drive} is not connected, so the monthly check and snapshot can't run until it is connected again.",
+        "updates" => "The {drive} is not connected, so the apps can't be updated until it is connected again.",
+        "update_check" => "The {drive} is not connected, so NekoServer can't check for app updates until it is connected again.",
+        _ => "The {drive} is not connected, so this backup can't run until it is connected again.",
     };
-    format!("The {drive} is not connected, so {what} until it is connected again.")
+    filled(sentence, &[("drive", &drive)])
 }
 /// Why job `key` is overdue (`said`), with what to do for the night-only ones. The monthly
 /// check and the update nights run only at night and never make up a missed night in the
@@ -2191,7 +2226,7 @@ fn blocked_words(key: &str, drive: &str) -> String {
 /// catch up when the PC is switched on.
 fn overdue_reason(key: &str, said: &str) -> String {
     if ["maintenance", "updates"].contains(&key) {
-        format!("{said}. It runs only at night and never makes up a missed night in the daytime, so it does not run while the server is switched off at night. Leave the server on overnight, at least on the 1st of the month and on the update night.")
+        filled("{said} It runs only at night and never catches up on a missed night during the day, so it doesn't run while your server is switched off at night. Leave your server on overnight, at least on the 1st of the month and on the update night.", &[("said", &said)])
     } else {
         said.to_string()
     }
@@ -2328,13 +2363,17 @@ fn undone(key: &str, saved: &Value) -> bool {
 fn undone_reason(saved: &Value) -> String {
     let said = text(&saved["reason"]);
     let why = said.split(". ").next().unwrap_or("").trim_end_matches('.');
-    let mut out = "The update was undone. What it changed is back on its previous version and works as before. It is tried again next week.".to_string();
-    if !why.trim().is_empty() {
-        // Whole: the report keeps each of the night's failures whole within its 300.
-        out += &format!(" Why: {}.", capitalised(&whole(why, 300)));
+    if why.trim().is_empty() {
+        return UNDONE.to_string();
     }
-    out
+    // Whole: the report keeps each of the night's failures whole within its 300.
+    filled(
+        "{undone} Reason: {why}.",
+        &[("undone", &UNDONE), ("why", &capitalised(&whole(why, 300)))],
+    )
 }
+/// An app update that was undone, with every app working again (the report's "rolled_back").
+const UNDONE: &str = "The update was undone. What it changed is back on its previous version and works as before. NekoServer tries the update again next week.";
 /// A reason the report cut at its length limit (common::sanitize keeps 300 characters)
 /// ends at its last whole sentence, or else its last whole word and "…", never mid-word.
 fn whole(said: &str, limit: usize) -> String {
@@ -2404,12 +2443,13 @@ fn readable(said: &str) -> String {
 fn failure_reason(saved: &Value) -> String {
     let stage = chars(text(&saved["stage"]), 120);
     let reason = readable(&chars(text(&saved["reason"]), 300));
-    match (stage.is_empty(), reason.is_empty()) {
-        (true, true) => "The last run failed. Its log says why.".to_string(),
-        (false, true) => format!("Failed while {stage}"),
-        (true, false) => format!("Failed: {reason}"),
-        (false, false) => format!("Failed while {stage}: {reason}"),
-    }
+    let sentence = match (stage.is_empty(), reason.is_empty()) {
+        (true, true) => "The last run failed. Its log shows why.",
+        (false, true) => "It failed at this step: {stage}.",
+        (true, false) => "It failed: {reason}",
+        (false, false) => "It failed at this step: {stage}. Reason: {reason}",
+    };
+    filled(sentence, &[("stage", &stage), ("reason", &reason)])
 }
 /// Said after a USB copy that stopped because the drive is full. Making room by deleting
 /// copies on it does not help (the next run copies them again, and a Nextcloud file whose
@@ -2448,9 +2488,12 @@ fn partial_reason(missing: &Value) -> String {
             .map(|s| capitalised(&whole(s, 300)))
             .collect();
         if !said.is_empty() {
-            let mut text = said.iter().take(5).cloned().collect::<Vec<_>>().join(". ");
+            let text = said.iter().take(5).cloned().collect::<Vec<_>>().join(". ");
             if said.len() > 5 {
-                text += &format!(" (and {} more)", said.len() - 5);
+                return filled(
+                    "{first} (and {more} more)",
+                    &[("first", &text), ("more", &(said.len() - 5))],
+                );
             }
             return text;
         }
@@ -2463,30 +2506,43 @@ fn partial_reason(missing: &Value) -> String {
     // Files the USB drive has no room for (said only when there are some).
     let no_room = missing["no_room"].as_u64().unwrap_or(0);
     // Each cause that has files, one sentence each.
-    let causes: Vec<String> = [
-        (in_use, "was in use", "were in use"),
+    let causes = [
+        (in_use, Forms::new("{count} was in use.", "{count} were in use.")),
         (
             names,
-            "has a name the USB drive cannot store",
-            "have names the USB drive cannot store",
+            Forms::new(
+                "{count} has a name the USB drive can't store.",
+                "{count} have names the USB drive can't store.",
+            ),
         ),
         (
             no_room,
-            "is too big for the room left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it does not help)",
-            "are too big for the room left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it does not help)",
+            Forms::new(
+                "{count} is too big for the space left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
+                "{count} are too big for the space left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
+            ),
         ),
-    ]
-    .into_iter()
-    .filter(|(n, _, _)| *n > 0)
-    .map(|(n, one, many)| format!(" {}.", common::plural(n, one, many)))
-    .collect();
+    ];
     let mut parts = vec![];
     if in_use + names + no_room > 0 || listed {
-        parts.push(format!(
-            "{} not copied.{} Their names are in the backup's report, in reports/jobs on the apps drive",
-            common::plural(in_use + names + no_room, "file was", "files were"),
-            causes.concat(),
-        ));
+        let mut sentences = vec![counted(
+            in_use + names + no_room,
+            &Forms::new(
+                "{count} file was not copied.",
+                "{count} files were not copied.",
+            ),
+            &[],
+        )];
+        sentences.extend(
+            causes
+                .iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, forms)| counted(*n, forms, &[])),
+        );
+        sentences.push(
+            "Their names are in the backup's report, in reports/jobs on the apps drive".to_string(),
+        );
+        parts.push(sentences.join(" "));
     }
     // The USB copy of the Immich database (missing, stale or without its version note),
     // a source that could not be copied at all (the Nextcloud folder missing), and the
@@ -3063,12 +3119,12 @@ fn health_advice(id: &str, code: Option<&str>, failing: bool) -> String {
         _ => "Its own health check (SMART) reports errors",
     };
     let what = match (id, failing) {
-        ("os", true) => "it may stop working any day. Your apps and files are on the other drives. Check that Backups shows recent good copies, and put Linux on a new disk soon. RECOVERY.md says how, under \"Replace the OS and reattach the existing store\"",
-        (_, true) => "it may stop working any day, with what is on it. Check that Backups shows recent good copies. Then move it to a new drive while it still works. Connect the new drive and, in the NekoServer folder, run sudo python3 migrate.py list. STORAGE.md says how, under \"Moving to a bigger drive\"",
-        ("os", false) => "it still works, but plan to replace it. Keep the backups going",
-        (_, false) => "it still works, but plan to replace it, and keep the backups going. A new drive takes its place with this command: sudo python3 migrate.py. STORAGE.md says how, under \"Moving to a bigger drive\"",
+        ("os", true) => "It may stop working at any time. Your apps and files are on the other drives. Check that the Backups page shows recent completed backups, and move Linux to a new drive soon. RECOVERY.md explains how, under \"Replace the OS and reattach the existing store\".",
+        (_, true) => "It may stop working at any time, and what is on it with it. Check that the Backups page shows recent completed backups. Then move its files to a new drive while it still works: connect the new drive and, in the NekoServer folder, run sudo python3 migrate.py list. STORAGE.md explains how, under \"Moving to a bigger drive\".",
+        ("os", false) => "It still works, but plan to replace it, and keep the backups running.",
+        (_, false) => "It still works, but plan to replace it, and keep the backups running. To move its files to a new drive, run this command in the NekoServer folder: sudo python3 migrate.py. STORAGE.md explains how, under \"Moving to a bigger drive\".",
     };
-    format!("{found}. {}.", capitalised(what))
+    filled("{found}. {what}", &[("found", &found), ("what", &what)])
 }
 /// backup_secrets.py's key: without it every monthly snapshot holds the app password
 /// files in plain text (the monthly job says so in its log each run; the dashboard
@@ -3234,24 +3290,34 @@ fn share_alerts(s: &Value) -> Vec<(String, String, String)> {
             let stopped = if apps.is_empty() {
                 "Nothing is saved in its place.".to_string()
             } else {
-                let verb = if apps.len() == 1 { "is" } else { "are" };
-                format!(
-                    "{} {verb} stopped until it is connected again, so nothing is saved in its place.",
-                    apps.join(", ")
+                counted(
+                    apps.len(),
+                    &Forms::new(
+                        "{apps} is stopped until the folder is connected again, so nothing is saved in its place.",
+                        "{apps} are stopped until the folder is connected again, so nothing is saved in its place.",
+                    ),
+                    &[("apps", &listed(&apps, How::And))],
                 )
             };
             // A share that answers but is not where the apps see it (a folder chosen before
             // still connected there, or a mount that failed) needs a restart, not the NAS.
-            let (state, help) = if row["answers"] == true {
-                ("is not connected to the apps", "The network storage box answers, but the folder is not connected where the apps can see it. Restart your server: it connects the folder when it starts.")
+            let (title, help) = if row["answers"] == true {
+                ("Shared folder {share} is not connected to the apps", "The network storage box responds, but the folder is not connected where the apps can see it. Restart your server: it connects the folder when it starts.")
             } else {
-                ("does not answer", "Switch the network storage box on, or check its network. The folder then connects again, and the apps start by themselves within a minute.")
+                ("Shared folder {share} is not responding", "Switch on the network storage box, or check its network connection. The folder then connects again, and the apps start automatically within a minute.")
             };
             let share = chars(text(&row["share"]), 80);
+            let path = chars(text(&row["path"]), 120);
+            let named: &crate::words::Named = &[
+                ("share", &crate::words::Given(&share)),
+                ("path", &Technical(&path)),
+                ("stopped", &stopped),
+                ("help", &help),
+            ];
             (
                 format!("share:{}", chars(text(&row["holds"]), 20)),
-                format!("Your shared folder {share} {state}"),
-                format!("{} on {share} is not connected. {stopped} {help}", chars(text(&row["path"]), 120)),
+                filled(title, named),
+                filled("{path} on {share} is not connected. {stopped} {help}", named),
             )
         })
         .collect()
@@ -3297,9 +3363,12 @@ fn docker_silent_since(silent: bool, previous: &Value, cpu: &Value, now: f64) ->
 /// `command`: how Docker is started again ("start", or "restart" when it runs but does
 /// not answer).
 fn docker_down_advice(apps: &[&str], command: &str) -> String {
-    format!(
-        "None of the apps run without it ({}). Restart your server, or start Docker again with this command: sudo systemctl {command} docker. The apps start with it. If a drive is not connected, connect it first. If Docker stops again, this command shows why: sudo journalctl -u docker.service -n 60",
-        apps.join(", ")
+    filled(
+        "Your apps can't run without it: {apps}. Restart your server, or start Docker with this command: {command}. The apps start with it. If a drive is not connected, connect it first. If Docker stops again, this command shows why: sudo journalctl -u docker.service -n 60",
+        &[
+            ("apps", &listed(apps, How::And)),
+            ("command", &Technical(format!("sudo systemctl {command} docker"))),
+        ],
     )
 }
 /// Marks the apps stopped on purpose (`held`), so the page says the drive's one alert
@@ -3396,13 +3465,21 @@ const OLD_RETRY_STEP: &str = "Then press Retry";
 /// there is one, and the command to run. Setup itself is never started from the page:
 /// that would be root's setup run from a web page.
 fn setup_step_detail(step: &Value) -> String {
-    let mut said = text(&step["reason"]).trim().to_string();
-    if !said.is_empty() && !said.ends_with(['.', '!', '?']) {
-        said.push('.');
+    // Setup's own reason (Python wrote it whole), then whole sentences of ours.
+    let mut sentences = vec![];
+    let reason = text(&step["reason"]).trim();
+    if !reason.is_empty() {
+        // A reason from an older setup may end without its full stop.
+        let stop = if reason.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        sentences.push(format!("{reason}{stop}"));
     }
     let fix = text(&step["fix"]);
     if !fix.is_empty() {
-        said.push_str(&format!(" What usually fixes it: {fix}."));
+        sentences.push(filled("What usually fixes it: {fix}.", &[("fix", &fix)]));
         let lines: Vec<&str> = step["fix_steps"]
             .as_array()
             .into_iter()
@@ -3410,12 +3487,18 @@ fn setup_step_detail(step: &Value) -> String {
             .filter_map(Value::as_str)
             .collect();
         for (number, line) in page_steps(step, &lines).into_iter().enumerate() {
-            said.push_str(&format!(" {}. {line}", number + 1));
+            sentences.push(filled(
+                "{number}. {step}",
+                &[("number", &(number + 1)), ("step", &line)],
+            ));
         }
     }
-    said.push_str(" Then run setup again in a terminal on your server. It carries on with this step and keeps what is already done. This page never starts setup itself. The command: sudo bash install.sh");
-    said.trim().to_string()
+    sentences.push(SETUP_AGAIN_FOR_STEP.to_string());
+    sentences.join(" ")
 }
+/// The end of a failed setup step's alert: the page never starts setup itself (that would
+/// be root's setup run from a web page).
+const SETUP_AGAIN_FOR_STEP: &str = "Then run setup again in a terminal on your server. It continues with this step and keeps what is already done. The dashboard can't start setup for you. Command: sudo bash install.sh";
 /// Where the backups are kept, for the page: on the same filesystem as what they copy
 /// (one drive for the apps, the media and the backups, or the disk Linux runs from), and
 /// whether a weekly copy goes to a USB drive of its own.
@@ -3466,24 +3549,22 @@ const SAME_DRIVE: &str = "One drive holds the apps, your files and their backups
 /// setup chose: a reformat gives a drive a new identity, a replaced drive has another,
 /// or another part of the drive is mounted there. "Reconnect it" could not help there;
 /// running setup (after a reformat or replacement on purpose) does.
-fn unavailable_detail(status: &str, stopped: &str) -> String {
-    const WRONG_DRIVE_STEPS: &str = "If you reformatted or replaced this drive on purpose, run setup again so NekoServer learns the new one: sudo bash install.sh. Otherwise connect the drive you chose at setup and restart your server.";
-    match (status == "wrong_drive", stopped.is_empty()) {
-        (true, true) => format!("Another drive is connected in its place, or this one was reformatted or replaced. The apps on it are stopped so nothing is saved there. {WRONG_DRIVE_STEPS}"),
-        (true, false) => format!("Not the drive you chose at setup. Stopped so nothing is saved there: {stopped}. It is another drive, or this one was reformatted or replaced. {WRONG_DRIVE_STEPS}"),
-        (false, true) => "The drive is not connected, or it is not the one you chose at setup. The apps on it are stopped so nothing is saved in its place. Connect it again. Once it is connected again, the apps start by themselves within a minute. If they do not, restart your server.".to_string(),
-        (false, false) => format!("Not connected, or not the drive you chose at setup. Stopped until it is connected again, so nothing is saved in its place: {stopped}. Connect it again. The apps then start by themselves within a minute. If they do not, restart your server."),
-    }
+fn unavailable_detail(status: &str, stopped: &[&str]) -> String {
+    const WRONG_DRIVE_STEPS: &str = "If you reformatted or replaced this drive on purpose, run setup again so NekoServer uses the new one: sudo bash install.sh. Otherwise, connect the drive you chose during setup and restart your server.";
+    let apps = listed(stopped, How::And);
+    let named: &crate::words::Named = &[("apps", &apps), ("steps", &WRONG_DRIVE_STEPS)];
+    let sentence = match (status == "wrong_drive", stopped.is_empty()) {
+        (true, true) => "A different drive is connected in its place, or this drive was reformatted or replaced. The apps that use it are stopped so nothing is saved on the wrong drive. {steps}",
+        (true, false) => "A different drive is connected in its place, or this drive was reformatted or replaced. Stopped so nothing is saved on the wrong drive: {apps}. {steps}",
+        (false, true) => "The drive is not plugged in, or your server can't open it. The apps that use it are stopped so nothing is saved in its place. Connect it again. The apps then start automatically within a minute. If they don't, restart your server.",
+        (false, false) => "The drive is not plugged in, or your server can't open it. Stopped until it is connected again, so nothing is saved in its place: {apps}. Connect it again. The apps then start automatically within a minute. If they don't, restart your server.",
+    };
+    filled(sentence, named)
 }
 /// The quiet reminder of the backup cards: no card of the set written for
 /// `reminder_days` (shared.json) while they are switched on. The phone gets it without a
 /// sound (notify.rs QUIET); a card plugged in overnight ends it.
 pub(crate) const CARDS_QUIET: &str = "cards:quiet";
-pub(crate) fn cards_reminder_days() -> f64 {
-    common::SHARED["cards"]["reminder_days"]
-        .as_f64()
-        .unwrap_or(30.0)
-}
 fn cards_reminder(s: &Value) -> Option<(&'static str, String, String)> {
     let set = &s["cards"]["set"];
     if s["cards"]["enabled"] != true || set["cards"].as_array().is_none_or(|c| c.is_empty()) {
@@ -3501,8 +3582,15 @@ fn cards_reminder(s: &Value) -> Option<(&'static str, String, String)> {
     }
     Some((
         CARDS_QUIET,
-        format!("Backup cards: no card written for {days:.0} days"),
-        "Your newest photos and documents are not on a card yet. Plug one of your backup cards into the server and leave it in overnight, or press Write to the card now on the Backups page. Then store the card somewhere else again.".to_string(),
+        counted(
+            days as u64,
+            &Forms::new(
+                "No backup card written for {count} day",
+                "No backup card written for {count} days",
+            ),
+            &[],
+        ),
+        "Photos and documents added since then are not on a backup card yet. Plug one of your backup cards into the server and leave it in overnight, or write to it now from the Backup cards page. Then store the card somewhere else again.".to_string(),
     ))
 }
 pub(crate) fn alerts(s: &Value) -> Value {
@@ -3641,13 +3729,13 @@ fn kit_alert(out: &mut Alerts, nest: &Value, who: &str, now: u64) {
     }
     let (title, detail) = if kit["outdated_at"].is_u64() {
         (
-            format!("Your Recovery Kit for {who} is out of date"),
-            format!("You saved it before you paired with {who} again. It opens only the space your server backed up to before, not the one your backups go to now. If your server is lost, a new server needs the new kit to get your backups back from {who}. Save the kit again on the Family Nest page. You can save it on a USB key, or keep it on paper or in a password manager and say so there."),
+            filled("Your Recovery Kit for {who} is out of date", &[("who", &who)]),
+            filled("You saved it before your server was paired with {who} again. It opens only the space your server backed up to before, not the one your backups go to now. If your server is lost, a new server needs the new kit to get your backups back from {who}. Save the kit again on the Family Nest page. You can save it on a USB key, or keep it on paper or in a password manager and say so there.", &[("who", &who)]),
         )
     } else {
         (
-            format!("No Recovery Kit is saved for {who}"),
-            format!("If your server is lost, a new server needs the Recovery Kit to get your backups back from {who}. Without it, nobody can. Save it on a USB key on the Family Nest page. Or keep it on paper or in a password manager, and say so there."),
+            filled("No Recovery Kit is saved for {who}", &[("who", &who)]),
+            filled("If your server is lost, a new server needs the Recovery Kit to get your backups back from {who}. Without it, nobody can. Save it on a USB key on the Family Nest page, or keep it on paper or in a password manager and say so there.", &[("who", &who)]),
         )
     };
     out.add(
@@ -3663,7 +3751,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
     let now = s["generated_at"].as_f64().unwrap_or(0.0) as u64;
     for nest in s["nest"]["backups"].as_array().into_iter().flatten() {
         let who = match text(&nest["from"]) {
-            "" => "the family nest",
+            "" => NEST_UNNAMED,
             named => named,
         };
         // Said to the nest's owner too (nest_alerts), in the same words: the nest's tidy-up
@@ -3672,11 +3760,14 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             out.add(
                 format!("nest:dated:{}", nest_alert_id(nest)),
                 "warning",
-                format!("Backups dated in the future at {who}"),
-                &format!(
-                    "{} dated after today. The newest says {}. Until they are gone, the clean-up of old backups at the nest deletes none of your old backups, so that no real backup is deleted in their place. If your server's clock is right, someone may have used your server's key to add them. Check your server, and tell {who}. FAMILY-NEST.md says how the nest's owner deletes them.",
-                    common::plural(count, "backup is", "backups are"),
-                    text(&nest["future"]["newest"])
+                filled("Backups dated in the future at {who}", &[("who", &who)]),
+                &counted(
+                    count,
+                    &Forms::new(
+                        "{count} backup is dated after today. The newest is dated {newest}. Until it is gone, the clean-up of old backups at the nest deletes none of your old backups, so no real backup is deleted in its place. If your server's clock is right, someone may have used your server's key to add it. Check your server, and tell {who}. FAMILY-NEST.md explains how the nest's owner deletes it.",
+                        "{count} backups are dated after today. The newest is dated {newest}. Until they are gone, the clean-up of old backups at the nest deletes none of your old backups, so no real backup is deleted in their place. If your server's clock is right, someone may have used your server's key to add them. Check your server, and tell {who}. FAMILY-NEST.md explains how the nest's owner deletes them.",
+                    ),
+                    &[("newest", &text(&nest["future"]["newest"])), ("who", &who)],
                 ),
             );
         }
@@ -3689,11 +3780,10 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             out.add(
                 format!("nest:backup:{}", nest_alert_id(nest)),
                 "warning",
-                format!("Backups to {who} wait, because it has backups from before"),
-                &format!(
-                    "{} has backups of your home from before your server was paired with it. The newest is from {}. New backups would push them out at the clean-up of old backups, so none are made. Restore them first. You can restore folders on the Family Nest page, or run setup again and choose Restore from a Family Nest: sudo bash install.sh. If you do not need them, press Start new backups on the Family Nest page.",
-                    capitalised(who),
-                    newest.chars().take(10).collect::<String>()
+                filled("Backups to {who} are waiting: it has older backups of your home", &[("who", &who)]),
+                &filled(
+                    "The nest at {who} has backups of your home from before your server was paired with it. The newest is from {newest}. New backups would push them out during the clean-up of old backups, so none are made. Restore what you need first: restore folders on the Family Nest page, or run setup again and choose Restore from a Family Nest: sudo bash install.sh. If you don't need them, press Start new backups on the Family Nest page.",
+                    &[("who", &who), ("newest", &newest.chars().take(10).collect::<String>())],
                 ),
             );
             continue;
@@ -3732,28 +3822,33 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
         );
         let (title, detail) = match (failed, stale, last) {
             (true, _, _) if held => (
-                format!("Backups to {who} wait until setup's restore is done"),
+                filled("Backups to {who} are waiting for setup's restore to finish", &[("who", &who)]),
                 message,
             ),
-            (true, _, _) => (format!("Backups to {who} failed"), message),
+            (true, _, _) => (filled("Backups to {who} failed", &[("who", &who)]), message),
             // Backups run, but with no folder chosen they carry only what the apps need to
             // come back (nest::client::ALWAYS), never the photos and files.
             (false, _, Some(_)) if nothing => {
-                (format!("No folders are backed up to {who}"), message)
+                (filled("No folders are backed up to {who}", &[("who", &who)]), message)
             }
-            (false, _, _) if nothing => (format!("Nothing is being backed up to {who}"), message),
+            (false, _, _) if nothing => (filled("Nothing is being backed up to {who}", &[("who", &who)]), message),
             (false, true, Some(at)) => (
-                format!(
-                    "No backup to {who} for {} days",
-                    now.saturating_sub(at) / 86_400
+                counted(
+                    now.saturating_sub(at) / 86_400,
+                    &Forms::new("No backup to {who} for {count} day", "No backup to {who} for {count} days"),
+                    &[("who", &who)],
                 ),
                 message,
             ),
             _ if !missing.is_empty() => (
-                format!("Some folders are left out of backups to {who}"),
-                format!(
-                    "These folders were not found or are empty, so they are left out: {}. Their drive may not be connected.",
-                    missing.join(", ")
+                filled("Some folders are left out of backups to {who}", &[("who", &who)]),
+                counted(
+                    missing.len(),
+                    &Forms::new(
+                        "This folder was not found or is empty, so it is left out: {folders}. Its drive may not be connected.",
+                        "These folders were not found or are empty, so they are left out: {folders}. Their drive may not be connected.",
+                    ),
+                    &[("folders", &listed(&missing, How::And))],
                 ),
             ),
             _ => continue,
@@ -3766,13 +3861,17 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 _ if nothing && no_folders => {
                     "No folders are chosen for these backups. Only what your apps need to come back goes there, when your server has it, not your photos and files. Choose the folders on the Family Nest page.".to_string()
                 }
-                "" => "The Family Nest page says why. You can also press Test the connection there.".to_string(),
+                "" => "Open the Family Nest page for details. You can also press Test the connection there.".to_string(),
                 said if held => said.to_string(),
-                said => format!("{said} You can press Test the connection on the Family Nest page."),
+                said => filled("{said} You can press Test the connection on the Family Nest page.", &[("said", &said)]),
             },
         );
     }
 }
+/// The nest's name in an alert when its invite named no one (never in practice).
+const NEST_UNNAMED: &str = "your Family Nest";
+/// A family member's name in an alert when theirs is unknown.
+const MEMBER_UNNAMED: &str = "a family member";
 /// A family member whose backups to this nest have stopped (nest::host::late_slots):
 /// the person keeping them hears it too, not only the person backing up.
 fn nest_alerts(out: &mut Alerts, s: &Value) {
@@ -3791,7 +3890,7 @@ fn nest_alerts(out: &mut Alerts, s: &Value) {
 /// future.
 fn slot_alerts(out: &mut Alerts, slot: &Value) {
     let name = match text(&slot["name"]) {
-        "" => "a family member",
+        "" => MEMBER_UNNAMED,
         named => named,
     };
     // The family's server cannot read the nest's check (nest::check), so the words ask
@@ -3800,8 +3899,8 @@ fn slot_alerts(out: &mut Alerts, slot: &Value) {
         out.add(
             format!("nest:check:{}", text(&slot["id"])),
             "critical",
-            format!("The weekly check of {name}'s backups found damage"),
-            &format!("Some of the backups stored here for {name} could not be read back as they were saved, so a restore from their space may fail. Tell {name} today. Their server should make a fresh backup of its important folders to another place, like a USB drive or another nest. Then check your server's media drive: the Drives page shows its health. The same backups are checked again next week."),
+            filled("The weekly check of {name}'s backups found damage", &[("name", &name)]),
+            &filled("Some of the backups stored here for {name} couldn't be read back as they were saved, so a restore from their space may fail. Tell {name} today: their server should make a fresh backup of its important folders to another place, such as a USB drive or another nest. Then check your server's media drive: the Drives page shows its health. The same backups are checked again next week.", &[("name", &name)]),
         );
     }
     // Said to the family too (nest_backup_alerts), in the same words.
@@ -3809,11 +3908,14 @@ fn slot_alerts(out: &mut Alerts, slot: &Value) {
         out.add(
             format!("nest:future:{}", text(&slot["id"])),
             "warning",
-            format!("{name}'s space has backups dated in the future"),
-            &format!(
-                "{} dated after today. The newest says {}. Until they are gone, the clean-up of old backups deletes nothing from this space, so that none of {name}'s real backups is deleted in their place. Tell {name}. Their server's clock may be wrong, or someone may have used their server's key to add them. FAMILY-NEST.md says how to delete those backups once you both know which they are.",
-                common::plural(count, "backup is", "backups are"),
-                text(&slot["future"]["newest"])
+            filled("{name}'s space has backups dated in the future", &[("name", &name)]),
+            &counted(
+                count,
+                &Forms::new(
+                    "{count} backup is dated after today. The newest is dated {newest}. Until it is gone, the clean-up of old backups deletes nothing from this space, so none of {name}'s real backups is deleted in its place. Tell {name}. Their server's clock may be wrong, or someone may have used their server's key to add it. FAMILY-NEST.md explains how to delete it once you both know which one it is.",
+                    "{count} backups are dated after today. The newest is dated {newest}. Until they are gone, the clean-up of old backups deletes nothing from this space, so none of {name}'s real backups is deleted in their place. Tell {name}. Their server's clock may be wrong, or someone may have used their server's key to add them. FAMILY-NEST.md explains how to delete them once you both know which they are.",
+                ),
+                &[("newest", &text(&slot["future"]["newest"])), ("name", &name)],
             ),
         );
     }
@@ -3821,24 +3923,31 @@ fn slot_alerts(out: &mut Alerts, slot: &Value) {
 /// A family member whose backups to this nest have stopped, with the cause the nest knows.
 fn late_alert(out: &mut Alerts, slot: &Value, now: u64) {
     let name = match text(&slot["name"]) {
-        "" => "a family member",
+        "" => MEMBER_UNNAMED,
         named => named,
     };
     if slot["not_mounted"] == true {
         out.add(
             format!("nest:late:{}", text(&slot["id"])),
             "warning",
-            format!("{name}'s space is not connected"),
-            "Their backups cannot reach it. Restart your server. If the Family Nest page still says Its drive is not connected, the space's file system may need a check.",
+            filled("{name}'s space is not connected", &[("name", &name)]),
+            "Their backups can't reach it. Restart your server. If the Family Nest page still says its drive is not connected, the space's file system may need a check.",
         );
         return;
     }
     let days = now.saturating_sub(slot["since"].as_u64().unwrap_or(now)) / 86_400;
-    let title = if slot["never"] == true {
-        format!("No backup from {name} yet, {days} days after their space was made")
+    let forms = if slot["never"] == true {
+        Forms::new(
+            "No backup from {name} yet, {count} day after their space was made",
+            "No backup from {name} yet, {count} days after their space was made",
+        )
     } else {
-        format!("No backup from {name} for {days} days")
+        Forms::new(
+            "No backup from {name} for {count} day",
+            "No backup from {name} for {count} days",
+        )
     };
+    let title = counted(days, &forms, &[("name", &name)]);
     let when = |key: &str| {
         slot["nest_off"][key]
             .as_i64()
@@ -3852,11 +3961,11 @@ fn late_alert(out: &mut Alerts, slot: &Value, now: u64) {
     };
     // The cause the nest knows itself comes first (nest::host::late_slots).
     let detail = if let Some(percent) = slot["full"].as_f64() {
-        format!("Their space here is {percent}% full, so their backups may no longer fit. Make the space bigger with Change size or delete on the Family Nest page, or ask {name} to back up fewer folders. The backups stored here are safe.")
+        filled("Their space here is {percent}% full, so their backups may no longer fit. Make the space bigger on the Family Nest page, or ask {name} to back up fewer folders. The backups already stored here are not affected.", &[("percent", &percent), ("name", &name)])
     } else if slot["nest_off"].is_object() {
-        format!("Your server was off, or its Family Nest timer stopped, from {} to {}, after their last backup came in. So their backups could not reach it. Their next backup should come by itself. If none comes within a day, ask {name}: the Family Nest page on their dashboard says why. The backups stored here are safe.", when("from"), when("until"))
+        filled("Your server was off, or its Family Nest timer was stopped, from {from} to {until}, after their last backup arrived, so their backups couldn't reach it. Their next backup should arrive automatically. If none arrives within a day, ask {name}: the Family Nest page on their dashboard shows why. The backups already stored here are not affected.", &[("from", &when("from")), ("until", &when("until")), ("name", &name)])
     } else {
-        format!("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard says why. The backups stored here are safe.")
+        filled("Their server may be switched off, or its backups stopped. Ask {name}: the Family Nest page on their dashboard shows why. The backups already stored here are not affected.", &[("name", &name)])
     };
     out.add(
         format!("nest:late:{}", text(&slot["id"])),
@@ -3877,12 +3986,15 @@ fn machine_alert(out: &mut Alerts, machine: &Value) {
         out.add(
             format!("nest:machine:{}", text(&machine["suffix"])),
             if signed_out { "critical" } else { "warning" },
-            if signed_out {
-                format!("{what}'s Tailscale machine is signed out")
-            } else {
-                format!("{what}'s Tailscale sign-in runs out soon")
-            },
-            "Family members reach it through Tailscale, so their backups or streaming stop when its sign-in runs out. If the Family Nest page asks, sign it in again there. Then, in the Tailscale admin console under Machines, choose Disable key expiry for it.",
+            filled(
+                if signed_out {
+                    "{what}'s Tailscale machine is signed out"
+                } else {
+                    "{what}'s Tailscale sign-in expires soon"
+                },
+                &[("what", &what)],
+            ),
+            "Family members reach it through Tailscale, so their backups or streaming stop when its sign-in expires. If the Family Nest page asks you to, sign it in again there. Then, in the Tailscale admin console under Machines, choose Disable key expiry for it.",
         );
     }
 }
@@ -3908,7 +4020,7 @@ fn setup_alerts(out: &mut Alerts, s: &Value) {
             "timezone:changed".into(),
             "warning",
             "Your server's time zone changed since setup".into(),
-            &format!("Your server now uses {now} time. The backups and app updates still run at night in {zone} time, as setup set them. So they may now run, and stop the apps, during your day. Run setup again to move them to {now} time: sudo bash install.sh"),
+            &filled("Your server now uses {now} time, but the backups and app updates still run at night in {zone} time, as setup scheduled them. They may now run during your day and stop the apps while they run. To move them to {now} time, run setup again: sudo bash install.sh", &[("now", &Technical(now)), ("zone", &Technical(zone))]),
         );
     }
     if s["backup_place"]["same_drive"] == true && s["backup_place"]["offline"] != true {
@@ -3924,7 +4036,10 @@ fn setup_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             format!("setup:{}", text(&step["id"])),
             "warning",
-            format!("Setup: {} did not finish", text(&step["title"])),
+            filled(
+                "Setup couldn't finish {step}",
+                &[("step", &text(&step["title"]))],
+            ),
             &setup_step_detail(step),
         );
     }
@@ -3943,36 +4058,39 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
             "notifications:delivery".into(),
             "warning",
             "Phone alerts are not being delivered".into(),
-            "Your server could not reach your alert server. Its internet connection is probably down, so check the router. Or its clock is wrong, which this command shows: timedatectl. The alerts wait, and are sent by themselves once the alert server is reached again. If the internet works, run setup again. It sends a test message: sudo bash install.sh",
+            "Your server couldn't reach your alert server. Check that your router and internet connection work, and that the server's clock is right (this command shows it: timedatectl). Waiting alerts are sent automatically once the alert server can be reached. If the internet works, run setup again: it sends a test message. Command: sudo bash install.sh",
         );
     } else if failed {
         out.add(
             "notifications:delivery".into(),
             "warning",
             "Phone alerts are not being delivered".into(),
-            "The last alerts could not be sent to your ntfy topic. Run setup again: it sends a test message. If the alert server refuses the topic's address or access token, setup asks for them again. The command: sudo bash install.sh",
+            "The latest alerts couldn't be sent to your ntfy topic. Run setup again: it sends a test message, and asks for the topic's address or access token again if the alert server refuses them. Command: sudo bash install.sh",
         );
     }
     if s["battery"]["discharging"] == true {
-        let left = s["battery"]["percent"]
-            .as_f64()
-            .map(|p| format!(" ({p:.0}% left)"))
-            .unwrap_or_default();
+        let title = match s["battery"]["percent"].as_f64() {
+            Some(left) => filled(
+                "Your server is running on battery power ({left}% left)",
+                &[("left", &format!("{left:.0}"))],
+            ),
+            None => "Your server is running on battery power".to_string(),
+        };
         out.add(
             "battery".into(),
             "warning",
-            format!("Your server is running on its battery{left}"),
-            "Its charger is unplugged, or the power is off. When the battery runs out, your server goes off at once, in the middle of whatever it is doing, like a backup. Plug the charger in. In a power cut, shut your server down before the battery runs out: sudo poweroff",
+            title,
+            "Its charger is unplugged, or the power is off. When the battery runs out, your server switches off at once, even in the middle of a backup. Plug in the charger. During a power cut, shut down your server before the battery runs out: sudo poweroff",
         );
     }
     if s["home_network"]["status"] == "moved" {
         out.add(
             "home-network".into(),
             "warning",
-            "Home addresses stopped working: your server's address at home changed".into(),
-            &format!(
-                "Your server no longer has the address {} on your home network. You may have a new router, or the router gave it another address. So the apps' home addresses and the shared folders don't answer for now. NekoServer moves them to the new address by itself within about ten minutes. It looks every five minutes, then runs setup again without questions. This page then shows the new addresses. Reserve the address for your server in your router, so it stays. Routers call this a \"DHCP reservation\". If this is still here after half an hour, run setup again on your server: sudo bash install.sh. The Tailscale addresses keep working.",
-                text(&s["home_network"]["address"])
+            "Your server's address on your home network changed".into(),
+            &filled(
+                "Your server no longer has the address {address} on your home network, so the apps' home addresses and the shared folders don't work for now. The Tailscale addresses keep working. NekoServer moves them to the new address automatically within about 10 minutes: it checks every 5 minutes, then runs setup again without questions. This page then shows the new addresses. To stop the address changing, reserve it for your server in your router (a \"DHCP reservation\"). If this alert is still here after 30 minutes, run setup again on your server: sudo bash install.sh",
+                &[("address", &Technical(text(&s["home_network"]["address"])))],
             ),
         );
     }
@@ -3980,8 +4098,8 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             "heartbeat:delivery".into(),
             "warning",
-            "Outage alerts: your server cannot reach the outside monitor".into(),
-            "Your server's check-ins to your outside monitor fail or have stopped, so the monitor cannot warn you of an outage. Check the network and the monitor's ping address.",
+            "Your server can't reach the outside monitor".into(),
+            "Its check-ins to your outside monitor fail or have stopped, so the monitor can't warn you if your server goes down. Check the network connection and the monitor's ping address.",
         );
     }
 }
@@ -3993,39 +4111,46 @@ fn tailscale_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             "tailscale:login".into(),
             "warning",
-            "Phone access is not set up yet".into(),
-            "Your server is not signed in to Tailscale yet, so your phone can't reach the apps away from home. Run setup again, and it walks you through it: sudo bash install.sh. Or run this command and open the link it prints: sudo tailscale up",
+            "Phone access is not set up".into(),
+            "Your server is not signed in to Tailscale yet, so your phone can't reach the apps when you're away from home. Run setup again, which guides you through it: sudo bash install.sh. Or run this command and open the link it shows: sudo tailscale up",
         );
     } else if s["tailscale"]["state"] == "NeedsLogin" || signed_in_until_past(&s["tailscale"]) {
         out.add(
             "tailscale:login".into(),
             "critical",
-            "Phone access is signed out of Tailscale".into(),
-            "Your server's Tailscale sign-in ran out, so the app addresses on your phone stop working. Sign in again with this command: sudo tailscale up. Then, in the Tailscale admin console, choose Disable key expiry for your server.",
+            "Phone access stopped: Tailscale is signed out".into(),
+            "Your server is no longer signed in to Tailscale, so the app addresses on your phone don't work. Sign in again with this command: sudo tailscale up. Then, in the Tailscale admin console, choose Disable key expiry for your server so this doesn't happen again.",
         );
     } else if s["tailscale"]["state"] == "NeedsMachineAuth" {
         out.add(
             "tailscale:off".into(),
             "warning",
-            "Phone access waits: approve your server in Tailscale".into(),
-            "Your server signed in to Tailscale, but your Tailscale account still has to approve it before your phone can reach the apps. In the Tailscale admin console, under Machines, find your server and choose Approve.",
+            "Phone access needs your approval in Tailscale".into(),
+            "Your server is signed in to Tailscale, but your Tailscale account must approve it before your phone can reach the apps. In the Tailscale admin console, under Machines, find your server and choose Approve.",
         );
     } else if s["tailscale"]["state"] == "Stopped" {
         out.add(
             "tailscale:off".into(),
             "warning",
             "Phone access is off: Tailscale is switched off".into(),
-            "Tailscale is switched off on your server, so your phone can't reach the apps away from home. Switch it on again with this command: sudo tailscale up",
+            "Tailscale is switched off on your server, so your phone can't reach the apps when you're away from home. Switch it on with this command: sudo tailscale up",
         );
-    } else if s["tailscale"]["days_left"]
+    } else if let Some(days) = s["tailscale"]["days_left"]
         .as_f64()
-        .is_some_and(|d| d <= EXPIRY_WARNING_DAYS)
+        .filter(|d| *d <= EXPIRY_WARNING_DAYS)
     {
         out.add(
             "tailscale:expiry".into(),
             "warning",
-            "Phone access stops soon: your Tailscale sign-in runs out".into(),
-            "In the Tailscale admin console, under Machines, open your server's menu and choose Disable key expiry, so it stays signed in.",
+            "Your server's Tailscale sign-in expires soon".into(),
+            &counted(
+                days.max(0.0) as u64,
+                &Forms::new(
+                    "It expires in {count} day. Then the app addresses on your phone stop working. To keep your server signed in, open the Tailscale admin console, find your server under Machines, open its menu and choose Disable key expiry.",
+                    "It expires in {count} days. Then the app addresses on your phone stop working. To keep your server signed in, open the Tailscale admin console, find your server under Machines, open its menu and choose Disable key expiry.",
+                ),
+                &[],
+            ),
         );
     }
 }
@@ -4058,7 +4183,10 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
             out.add(
                 format!("startup:{name}:failed"),
                 if core { "critical" } else { "warning" },
-                format!("{} has stopped with an error", text(&unit["name"])),
+                filled(
+                    "{name} stopped with an error",
+                    &[("name", &text(&unit["name"]))],
+                ),
                 docker_apps.as_deref().unwrap_or(failed_advice(name)),
             );
         } else if stays_running(name)
@@ -4070,15 +4198,15 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
             out.add(
                 format!("startup:{name}:failed"),
                 "critical",
-                format!("{} is not running", text(&unit["name"])),
-                docker_apps.as_deref().unwrap_or("It is stopped. If a drive is not connected, connect it and restart your server. Otherwise the guide shows how to start it."),
+                filled("{name} is not running", &[("name", &text(&unit["name"]))]),
+                docker_apps.as_deref().unwrap_or("It is installed but not running. If a drive is not connected, connect it, then restart your server. Otherwise, the Help page shows how to start it."),
             );
         } else if docker_down {
             // Running, yet it has not answered for DOCKER_SILENT (apps_without_docker).
             out.add(
                 format!("startup:{name}:silent"),
                 "critical",
-                "Docker is not answering, so the apps' state is not known".into(),
+                "Docker is not responding".into(),
                 &docker_down_advice(&without_docker, "restart"),
             );
         }
@@ -4086,8 +4214,8 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
             out.add(
                 format!("startup:{}", text(&unit["unit"])),
                 "warning",
-                format!("{} won't start after a restart", text(&unit["name"])),
-                "It is installed, but not set to start when your server starts. Run setup again to fix it.",
+                filled("{name} won't start after a restart", &[("name", &text(&unit["name"]))]),
+                "It is installed, but not set to start when your server starts. To fix this, run setup again: sudo bash install.sh",
             );
         }
     }
@@ -4099,11 +4227,11 @@ fn drive_alerts(out: &mut Alerts, s: &Value, held: &[&str]) -> bool {
         let stopped =
             if d["status"] != "mounted" && text(&d["id"]) != "os" && !named && !held.is_empty() {
                 named = true;
-                held.join(", ")
+                held
             } else {
-                String::new()
+                &[]
             };
-        drive_state_alert(out, d, &stopped, &running_on(s, d).join(", "));
+        drive_state_alert(out, d, stopped, &running_on(s, d));
         drive_health_alert(out, d);
     }
     named
@@ -4121,85 +4249,92 @@ fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
         .collect()
 }
 /// Said of a drive that is connected but did not answer when asked how much space it has.
-const NOT_ANSWERING: &str = "The drive is connected, but it did not answer when NekoServer asked how much space it has. Files on it may be out of reach until it answers. Wait a minute. If it stays like this, check the drive's cable and power, or, for a drive on a network storage box, that the box is on.";
-const GONE_FOR_GOOD: &str = " If you no longer have this drive, first press Disconnect folder for each of its folders on the Media folders page. Then press Stop using this drive on the Drives page.";
+const NOT_ANSWERING: &str = "The drive is connected, but it didn't respond when NekoServer checked its free space. Files on it may be out of reach until it responds. Wait a minute. If this continues, check the drive's cable and power or, for a drive on a network storage box, that the box is on.";
+const GONE_FOR_GOOD: &str = "If you no longer have this drive, first press Disconnect folder for each of its folders on the Media folders page. Then press Stop using this drive on the Drives page.";
 /// A drive that is away, has errors, waits, turned read-only or is filling up.
 /// `stopped`: the apps held while it is away, when its alert names them; `running`: the
 /// ones with files there that still run, "" for none.
-fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &str, running: &str) {
+fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &[&str], running: &[&str]) {
     let id = text(&d["id"]);
     let name = text(&d["name"]);
+    let named: &crate::words::Named = &[
+        ("name", &name),
+        ("apps", &listed(running, How::And)),
+        ("choice", &check_drive_choice()),
+    ];
     if d["status"] == UNANSWERED {
         // Connected, but its space check got no answer: never said as not connected.
-        let mut detail = NOT_ANSWERING.to_string();
+        let mut detail = vec![NOT_ANSWERING.to_string()];
         if !running.is_empty() {
-            detail.push_str(&format!(
-                " These apps may not reach their files until it answers: {running}."
+            detail.push(filled(
+                "These apps may not reach their files until it responds: {apps}.",
+                named,
             ));
         }
         out.add(
             format!("mount:{id}"),
             "critical",
-            format!("{name} is not responding"),
-            &detail,
+            filled("{name} is not responding", named),
+            &detail.join(" "),
         );
     } else if d["status"] != "mounted" {
-        let mut detail = unavailable_detail(text(&d["status"]), stopped);
+        let mut detail = vec![unavailable_detail(text(&d["status"]), stopped)];
         if !running.is_empty() {
-            detail.push_str(&format!(
-                " These apps are without their files until it is connected again: {running}. They restart once it is."
-            ));
+            detail.push(filled("These apps can't reach their files until it is connected again, and restart once it is: {apps}.", named));
         }
         // An Extra drive that is gone for good can be let go: the alert says how, or it
         // would stay for ever.
         if crate::drives::extra(id) && d["status"] != "wrong_drive" {
-            detail.push_str(GONE_FOR_GOOD);
+            detail.push(GONE_FOR_GOOD.to_string());
         }
+        let title = if d["status"] == "wrong_drive" {
+            "{name}: different drive detected"
+        } else {
+            "{name} is not connected"
+        };
         out.add(
             format!("mount:{id}"),
             "critical",
-            if d["status"] == "wrong_drive" {
-                format!("{name}: different drive detected")
-            } else {
-                format!("{name} is not connected")
-            },
-            &detail,
+            filled(title, named),
+            &detail.join(" "),
         );
     } else if d["fs_errors"].as_u64().is_some_and(|n| n > 0) && id != "os" {
         out.add(
             format!("mount:{id}"),
             "critical",
-            format!("{name} has file system errors"),
-            &format!("Linux met errors while writing to it. A loose cable, a long break from the network storage box or a failing drive can cause this. Some changes may be missing, and the drive may have stopped taking new files. Check it in the recovery menu: run sudo bash install.sh --recover and choose {}. A check changes nothing. A repair is a separate choice there, and needs your yes.", check_drive_choice()),
+            filled("{name} has file system errors", named),
+            &filled("Linux found errors while writing to it. A loose cable, a long break in the connection to the network storage box or a failing drive can cause this. Some changes may be missing, and the drive may have stopped taking new files. Check it in the recovery menu: run sudo bash install.sh --recover and choose {choice}. Checking changes nothing. Repairing is a separate choice there, and asks you first.", named),
         );
     } else if d["waiting"] == true {
         out.add(
             format!("mount:{id}"),
             "warning",
-            format!("{name} is waiting for the network storage box"),
-            "The NAS does not answer, so the apps wait to read and write on this drive, for up to ten minutes. Nothing is lost while they wait. Check that the NAS is on and connected to the network.",
+            filled("{name} is waiting for the network storage box", named),
+            "The network storage box isn't responding, so the apps wait up to 10 minutes to read from and save to this drive. Check that the box is on and connected to the network.",
         );
     } else if d["read_only"] == true {
+        let detail = if d["network"] == true {
+            "Linux stopped writing to it after errors, so the apps can't save their changes. On a drive on a network storage box, this usually follows a break in the connection to the box. Don't restart the apps yet. Check the network storage box and the network. Then, in a terminal, run sudo bash install.sh --recover and choose {choice}."
+        } else {
+            "Linux stopped writing to it after errors, so the apps can't save their changes. Check its cable and health. Then, in a terminal, run sudo bash install.sh --recover and choose {choice}."
+        };
         out.add(
             format!("mount:{id}"),
             "critical",
-            format!("{name} stopped taking new files"),
-            &if d["network"] == true {
-                format!("Linux stopped writing to it after errors. Most likely the connection to the network storage box was lost for a while. So the apps' changes fail. Nothing more is written. Do not restart the apps yet. Check the NAS and the network. Then, in a terminal, run sudo bash install.sh --recover and choose {}.", check_drive_choice())
-            } else {
-                format!("Linux stopped writing to it after errors, so the apps' changes fail. Check its cable and health. Then, in a terminal, run sudo bash install.sh --recover and choose {}.", check_drive_choice())
-            },
+            filled("{name} stopped taking new files", named),
+            &filled(detail, named),
         );
     } else if d["used_percent"].as_f64().unwrap_or(0.0) >= 90.0 {
         let full = d["used_percent"].as_f64().unwrap_or(0.0) >= 97.0;
+        let title = if full {
+            "{name} is almost full"
+        } else {
+            "{name} is filling up"
+        };
         out.add(
             format!("space:{id}"),
             if full { "critical" } else { "warning" },
-            if full {
-                format!("{name} is almost full")
-            } else {
-                format!("{name} is filling up")
-            },
+            filled(title, named),
             &drive_space_advice(id, full, d["photos"] == true),
         );
     }
@@ -4214,11 +4349,14 @@ fn drive_health_alert(out: &mut Alerts, d: &Value) {
         out.add(
             format!("smart:{id}"),
             if failing { "critical" } else { "warning" },
-            if failing {
-                format!("{name} is failing")
-            } else {
-                format!("{name} may fail")
-            },
+            filled(
+                if failing {
+                    "{name} is failing"
+                } else {
+                    "{name} may fail"
+                },
+                &[("name", &name)],
+            ),
             &health_advice(id, smart_code(&d["smart"]), failing),
         );
     }
@@ -4234,11 +4372,10 @@ fn nas_target_alerts(out: &mut Alerts, s: &Value) {
             out.add(
                 format!("nas:{}", text(&t["target"])),
                 "critical",
-                "The connection to the network storage box is down".into(),
-                &format!(
-                    "Your server has no working connection to {} on the NAS ({}), so the drives on it can't be read or written. Check that the NAS is on and connected to the network. Once it answers, the connection comes back by itself. If a drive then stops taking new files, follow that drive's alert.",
-                    text(&t["target"]),
-                    text(&s["network_storage"]["portal"])
+                "The network storage box is not connected".into(),
+                &filled(
+                    "Your server has no working connection to {target} on the network storage box ({portal}), so the drives on it can't be read or written. Check that the box is on and connected to the network. The connection comes back automatically once it responds. If a drive then stops taking new files, follow that drive's alert.",
+                    &[("target", &Technical(text(&t["target"]))), ("portal", &Technical(text(&s["network_storage"]["portal"])))],
                 ),
             );
         }
@@ -4256,7 +4393,13 @@ fn array_alert(out: &mut Alerts, a: &Value) {
     let shown = if names.is_empty() {
         text(&a["name"]).to_string()
     } else {
-        format!("{} ({})", text(&a["name"]), names.join(", "))
+        filled(
+            "{array} ({holds})",
+            &[
+                ("array", &text(&a["name"])),
+                ("holds", &listed(&names, How::And)),
+            ],
+        )
     };
     let worst_errors = a["members"]
         .as_array()
@@ -4269,31 +4412,34 @@ fn array_alert(out: &mut Alerts, a: &Value) {
         "degraded" => out.add(
             format!("array-lost:{id}"),
             "critical",
-            format!("{shown} has lost a drive"),
+            filled("{array} has lost a drive", &[("array", &shown)]),
             text(&a["reason"]),
         ),
         "rebuilding" => {
             out.add(
                 format!("array-lost:{id}"),
                 "critical",
-                format!("{shown} has one copy fewer"),
+                filled("{array} has one copy fewer", &[("array", &shown)]),
                 text(&a["reason"]),
             );
-            let done = a["progress"]
-                .as_f64()
-                .map(|p| format!(" ({p} % done)"))
-                .unwrap_or_default();
+            let title = match a["progress"].as_f64() {
+                Some(done) => filled(
+                    "{array} is rebuilding ({done}% done)",
+                    &[("array", &shown), ("done", &done)],
+                ),
+                None => filled("{array} is rebuilding", &[("array", &shown)]),
+            };
             out.add(
                 format!("array-rebuild:{id}"),
                 "warning",
-                format!("{shown} is rebuilding{done}"),
-                "Keep your server on and every drive connected until it finishes. Server health → Drives shows the progress.",
+                title,
+                "Keep your server on and every drive connected until it finishes. Server health → Drive space and health shows the progress.",
             );
         }
         "failing" => out.add(
             format!("array-errors:{id}"),
             "critical",
-            format!("A drive in {shown} is failing"),
+            filled("A drive in {array} is failing", &[("array", &shown)]),
             text(&a["reason"]),
         ),
         "warning"
@@ -4303,7 +4449,7 @@ fn array_alert(out: &mut Alerts, a: &Value) {
             out.add(
                 format!("array-errors:{id}"),
                 "warning",
-                format!("{shown} needs checking"),
+                filled("{array} reports errors", &[("array", &shown)]),
                 text(&a["reason"]),
             )
         }
@@ -4318,7 +4464,7 @@ fn load_alerts(out: &mut Alerts, s: &Value) {
             "memory-pressure".into(),
             if used >= 97.0 { "critical" } else { "warning" },
             "Your server is low on memory".into(),
-            "Almost all of the memory is in use, so apps slow down or are stopped. Processes shows what uses the most. Restart that app on Your apps, or restart your server. If it keeps happening, your server needs more memory or fewer apps.",
+            "Almost all memory is in use, so apps may slow down or be stopped. The Processes page shows what uses the most. Restart that app on the Apps page, or restart your server. If this keeps happening, your server needs more memory or fewer apps.",
         );
     }
     if let Some(level) = cpu_heat(s) {
@@ -4326,23 +4472,27 @@ fn load_alerts(out: &mut Alerts, s: &Value) {
             "temperature".into(),
             level,
             "Your server's processor is too hot".into(),
-            "Check that the fans turn and the air vents are not blocked or dusty. Fans & lights shows the fans. A long video conversion also warms it up for a while.",
+            "Check that the fans are turning and the air vents aren't blocked or dusty. The Fans & lights page shows the fans. A long video conversion can also heat it up for a while.",
         );
     }
 }
 /// The apps held for a drive on the NAS; `named`: a drive's alert named them already.
 fn nas_hold_alert(out: &mut Alerts, s: &Value, held: &[&str], named: bool) {
     if nas_held(s) {
-        let stopped = if named || held.is_empty() {
-            String::new()
-        } else {
-            format!(" Paused apps: {}.", held.join(", "))
-        };
+        let mut detail =
+            vec!["They are paused so nothing is saved to a drive that can't store it.".to_string()];
+        if !named && !held.is_empty() {
+            detail.push(filled(
+                "Paused apps: {apps}.",
+                &[("apps", &listed(held, How::And))],
+            ));
+        }
+        detail.push(filled("They start again automatically once every drive on the network storage box saves files again. Until then, you can't restart them by hand. If the drive was repaired and they stay paused, this command shows why: {command}", &[("command", &Technical(format!("journalctl -u {}", common::shared("nas_watch", "service"))))]));
         out.add(
             "nas:hold".into(),
             "critical",
             "Your apps are paused: a drive on the network storage box stopped saving files".into(),
-            &format!("They are paused so nothing is saved to a failing drive.{stopped} They start again by themselves once every drive on the NAS saves files again. Until then, you cannot restart them by hand. If the drive was repaired and they stay stopped, this command shows why: journalctl -u {}", common::shared("nas_watch", "service")),
+            &detail.join(" "),
         );
     }
 }
@@ -4370,9 +4520,24 @@ fn app_alert(out: &mut Alerts, a: &Value) {
             } else {
                 "warning"
             },
-            format!("{} needs attention", text(&a["name"])),
-            "On the dashboard's Your apps page, choose Restart app on it. On a phone, tap ⋯ on the app first. If it keeps happening, the guide shows what else to try.",
+            filled(app_state_title(a), &[("name", &text(&a["name"]))]),
+            "On the Apps page, choose Restart app from its menu (on a phone, tap ⋯ on the app first). If this keeps happening, the Help page shows what else to try.",
         );
+    }
+}
+/// What an app's alert says happened to it, by what Docker and its check report.
+fn app_state_title(a: &Value) -> &'static str {
+    if a["health"] == "unhealthy" {
+        return "{name} failed its health check";
+    }
+    match text(&a["state"]) {
+        "exited" | "dead" => "{name} stopped",
+        "restarting" => "{name} keeps restarting",
+        "created" => "{name} didn't start",
+        "paused" => "{name} is paused",
+        "missing" => "{name} is not found in Docker",
+        "ambiguous" => "{name}: status unknown",
+        _ => "{name} is not responding",
     }
 }
 /// A job that failed, is overdue or did part of its work.
@@ -4393,18 +4558,28 @@ fn job_alert(out: &mut Alerts, s: &Value, j: &Value) {
             },
             if let Some(n) = full {
                 crate::cards::job::full_words(n)
-            } else if away {
-                format!("{}: the USB drive was not plugged in", text(&j["name"]))
-            } else if j["rolled_back"] == true {
-                format!(
-                    "{}: an update was undone, and everything runs as before",
-                    text(&j["name"])
-                )
             } else {
-                format!("{} needs attention", text(&j["name"]))
+                filled(job_state_title(j, away), &[("job", &text(&j["name"]))])
             },
-            j["reason"].as_str().unwrap_or("Check the backup schedule."),
+            j["reason"]
+                .as_str()
+                .unwrap_or("Open the Backups page for details."),
         );
+    }
+}
+/// What a job's alert says happened: failed, overdue, done in part, or (the USB copy) its
+/// drive not plugged in, or (an app update) undone.
+fn job_state_title(j: &Value, away: bool) -> &'static str {
+    if away {
+        return "{job}: the USB drive was not plugged in";
+    }
+    if j["rolled_back"] == true {
+        return "{job}: an update was undone, and the app runs as before";
+    }
+    match text(&j["status"]) {
+        "fail" => "{job} failed",
+        "stale" => "{job} is overdue",
+        _ => "{job} finished only in part",
     }
 }
 /// The backup cards' reminder and the backup password.
@@ -4423,7 +4598,7 @@ fn key_alerts(out: &mut Alerts, s: &Value) {
             "backup-key".into(),
             "warning",
             "Monthly backups store the app passwords unencrypted".into(),
-            "No backup password was chosen at setup. So each monthly snapshot on the media drive holds the app password files in plain text. On your server only root can read them, but anyone who takes the drive can too. To choose a password, run this in a terminal on your server, in the NekoServer folder: sudo python3 backup_secrets.py --setup. Snapshots made from then on store them encrypted.",
+            "No backup password was chosen during setup, so each monthly snapshot on the media drive holds the app password files as plain text. On your server only root can read them, but anyone who takes the drive can too. To choose a password, run this in a terminal on your server, in the NekoServer folder: sudo python3 backup_secrets.py --setup. Snapshots made after that store them encrypted.",
         );
     }
 }
@@ -4438,15 +4613,20 @@ fn integrity_alerts(out: &mut Alerts, s: &Value) {
                 out.add(
                     format!("integrity:{}", text(&c["id"])),
                     if count("both_damaged") + count("damaged") + count("missing") > 0 { "critical" } else { "warning" },
-                    format!(
-                        "{}: {} damaged or missing",
-                        text(&c["name"]),
-                        common::plural(bad, "file is", "files are")
+                    counted(
+                        bad,
+                        &Forms::new(
+                            "{copy}: {count} file failed the file check or is missing",
+                            "{copy}: {count} files failed the file check or are missing",
+                        ),
+                        &[("copy", &text(&c["name"]))],
                     ),
-                    &format!(
-                        "Fix them in the recovery menu, which lists the files. Run sudo bash install.sh --recover and choose \"{}\", then \"{}\".",
-                        common::shared("recovery_menu", "drive_section"),
-                        common::shared("recovery_menu", "fix_copies")
+                    &filled(
+                        "Fix them in the recovery menu, which lists the files. Run sudo bash install.sh --recover and choose \"{section}\", then \"{choice}\".",
+                        &[
+                            ("section", &common::shared("recovery_menu", "drive_section")),
+                            ("choice", &common::shared("recovery_menu", "fix_copies")),
+                        ],
                     ),
                 );
             }
@@ -4460,16 +4640,18 @@ fn update_alerts(out: &mut Alerts, s: &Value) {
             out.add(
                 format!("major-update:{}", text(&u["app"])),
                 "warning",
-                format!(
-                    "{} {} is available (you have {})",
-                    text(&u["name"]),
-                    text(&u["available"]),
-                    text(&u["current"])
+                filled(
+                    "{app} {available} is available (you have {current})",
+                    &[
+                        ("app", &text(&u["name"])),
+                        ("available", &Technical(text(&u["available"]))),
+                        ("current", &Technical(text(&u["current"]))),
+                    ],
                 ),
                 if u["chosen_on_updates_page"] == true {
-                    "A new major version can change how the app works, so it is installed only when you choose it. Read What changed on the Updates page, then press Install at the next update night."
+                    "A new major version can change how the app works, so it is installed only when you choose it. Read what changed on the Updates page, then choose to install it at the next update night."
                 } else {
-                    "A major version is not installed by itself, because it can need extra steps. MONTHLY-MAINTENANCE.md explains them, under \"Major version updates\"."
+                    "A major version is not installed automatically, because it can need extra steps. MONTHLY-MAINTENANCE.md explains them, under \"Major version updates\"."
                 },
             );
         }
@@ -4481,8 +4663,8 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             "media-stale".into(),
             "warning",
-            "The app checks have not run for a while".into(),
-            "So the dashboard can't say whether the apps work. Server health → Checks & monitoring says why. If it stays like this, run setup again in the NekoServer folder. It sets the checks up again: sudo bash install.sh",
+            "App checks are out of date".into(),
+            "They haven't run for a while, so the dashboard can't tell whether the apps work. Server health → Health checks shows why. If this continues, run setup again in the NekoServer folder; it sets the checks up again: sudo bash install.sh",
         );
     }
     // Failed checks only of apps that are stopped on purpose (held: a drive away, Docker
@@ -4508,7 +4690,7 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
             "media-failure".into(),
             "warning",
             "An app failed its check".into(),
-            "Server health → Checks & monitoring names the app. Open that app. If it doesn't work, restart it on Your apps. On a phone, tap ⋯ on it first.",
+            "Server health → Health checks names the app. Open that app. If it doesn't work, choose Restart app from its menu on the Apps page (on a phone, tap ⋯ on it first).",
         );
     }
 }
@@ -4571,7 +4753,7 @@ fn old_backup_alerts(out: &mut Alerts, s: &Value) {
         "backups:old-kept".into(),
         "warning",
         "Your backups from before the drive change are still stored".into(),
-        &format!("{} When you no longer need them, press Delete old backups on the Backups page. Or run this in the NekoServer folder: sudo python3 backup_origin.py --release. To restore from them first, use the recovery menu: sudo bash install.sh --recover. Its lists mark them as from before the drive change.", text(&held["words"])),
+        &filled("{kept} When you no longer need them, press Delete old backups on the Backups page, or run this in the NekoServer folder: sudo python3 backup_origin.py --release. To restore from them first, use the recovery menu: sudo bash install.sh --recover. Its lists mark them as from before the drive change.", &[("kept", &text(&held["words"]))]),
     );
 }
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
@@ -4584,7 +4766,7 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             VPN_DOWN.into(),
             "warning",
             "Downloads stopped: the download VPN is not connected".into(),
-            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. The Downloads through a VPN card on Your apps says more. The VPN provider may be down, or the VPN file or its login may be out of date. If so, add a new file from your provider on that card. If the card says qBittorrent could not be set up, the VPN never started. Fix what the card names, then switch the VPN off and on again. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
+            "qBittorrent sends nothing while its VPN is down, so nothing is downloaded from your home address. The Downloads through a VPN card on the Apps page shows more. The VPN provider may be down, or the VPN file or its login may be out of date: if so, add a new file from your provider on that card. If the card says qBittorrent couldn't be set up, the VPN never started: fix what the card names, then switch the VPN off and on again. Free VPN plans often refuse downloads like these. To download without the VPN, switch it off on that card.",
         );
     }
     // Switched one way and set up the other once the change was done (download_vpn.rs
@@ -4601,9 +4783,9 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             }
             .into(),
             if on {
-                "qBittorrent is not behind the VPN. It is stopped, or still downloads from your home address. Or it still uses the previous VPN file, or Prowlarr's searches do not use the VPN yet. The Downloads through a VPN card on Your apps says why the change did not take effect, for example a backup or setup that ran too long. Once that is fixed, press Try again there."
+                "qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address, or still uses the previous VPN file, or Prowlarr's searches don't use the VPN yet. The Downloads through a VPN card on the Apps page shows why the change didn't take effect, for example a backup or setup that ran too long. Once that is fixed, press Retry on that card."
             } else {
-                "qBittorrent still runs behind the VPN, or Prowlarr still sends its searches to it. The Downloads through a VPN card on Your apps says why the change did not take effect. Once that is fixed, press Try again there."
+                "qBittorrent still runs behind the VPN, or Prowlarr still sends its searches through it. The Downloads through a VPN card on the Apps page shows why the change didn't take effect. Once that is fixed, press Retry on that card."
             },
         );
     }
@@ -4622,7 +4804,7 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
             STREAMING_KEY_NEEDED.into(),
             "warning",
             "Streaming in Jellyfin needs a free TMDB key".into(),
-            "Films and shows that your server doesn't have keep loading in Jellyfin, and never play until it has the key. To get one, make a free account on themoviedb.org. Then open Settings, API, and copy the API Key. Paste it on Your apps, in the card \"Streaming in Jellyfin needs a TMDB key\".",
+            "Films and shows that your server doesn't have keep loading in Jellyfin and never play until it has the key. To get one, create a free account on themoviedb.org, open Settings, API, and copy the API Key. Paste it on the Apps page, in the card \"Streaming in Jellyfin needs a TMDB key\".",
         );
     }
 }
@@ -4637,7 +4819,7 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
     let r = &job["result"];
     if job["unfinished"] == true {
         out.add(STORAGE_CHANGE.into(), "warning", "A change on the Drives page stopped half way".into(),
-            "Open the Drives page and choose Try again. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, upgrades and adding apps wait for it.");
+            "Open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.");
     } else if matches!(text(&r["state"]), "failed" | "problem" | "undone")
         && recent(&r["finished_at"])
     {
@@ -4645,9 +4827,9 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
             STORAGE_CHANGE.into(),
             "warning",
             "A change on the Drives page did not go as planned".into(),
-            &format!(
-                "{} Open the Drives page to see what to do.",
-                text(&r["message"])
+            &filled(
+                "{said} Open the Drives page to see what to do.",
+                &[("said", &text(&r["message"]))],
             ),
         );
     }
@@ -4657,9 +4839,9 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
             MEDIA_CHANGE.into(),
             "warning",
             "A change on the Media folders page did not go as planned".into(),
-            &format!(
-                "{} Open the Media folders page to see what to do.",
-                text(&m["message"])
+            &filled(
+                "{said} Open the Media folders page to see what to do.",
+                &[("said", &text(&m["message"]))],
             ),
         );
     }
@@ -4674,16 +4856,21 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             ADD_CHANGE.into(),
             "warning",
-            if card["state"] == "needs_you" {
-                format!("{title} was added and needs something from you")
-            } else {
-                format!("Adding {title} did not finish")
+            filled(
+                if card["state"] == "needs_you" {
+                    "{title} was added and needs action from you"
+                } else {
+                    "Couldn't finish adding {title}"
+                },
+                &[("title", &title)],
+            ),
+            &match card["reason"].as_str().unwrap_or("") {
+                "" => "Open the Add apps page to see what to do.".to_string(),
+                said => filled(
+                    "{said} Open the Add apps page to see what to do.",
+                    &[("said", &said)],
+                ),
             },
-            format!(
-                "{} Open the Add apps page to see what to do.",
-                card["reason"].as_str().unwrap_or("")
-            )
-            .trim_start(),
         );
     }
 }
@@ -5075,7 +5262,7 @@ const SSD_CAUSES: [&str; 3] = ["mount:data_ssd", "space:data_ssd", "smart:data_s
 /// it better than the failed write does.
 fn unwritable(result: &mut Value, why: &str) {
     let alert = json!({"id":"mount:data_ssd","level":"critical","title":"Nothing can be saved on the apps drive",
-        "detail":format!("The apps can't save anything on it. It may be full or failing. Check it, then restart your server. What Linux said: {}", chars(why, 160))});
+        "detail":filled("The dashboard couldn't save its readings on it, so the apps may not be able to save anything there either. It may be full or failing. Check its free space and health, then restart your server. What Linux said: {said}", &[("said", &chars(why, 160))])});
     if let Some(list) = result["alerts"].as_array_mut() {
         let urgent_already = list
             .iter()
@@ -6040,11 +6227,11 @@ mod change_alert_tests {
         };
         assert_eq!(
             raised("media_photos", "unfinished"),
-            ["Adding Photos did not finish"]
+            ["Couldn't finish adding Photos"]
         );
         assert_eq!(
             raised("media_photos", "needs_you"),
-            ["Photos was added and needs something from you"]
+            ["Photos was added and needs action from you"]
         );
         assert!(raised("media_photos", "installed").is_empty());
         assert!(raised("", "unfinished").is_empty());
@@ -6079,9 +6266,9 @@ mod streaming_key_tests {
         for said in [
             "keep loading",
             "themoviedb.org",
-            "make a free account",
+            "create a free account",
             "Settings, API",
-            "Your apps",
+            "Apps page",
             "\"Streaming in Jellyfin needs a TMDB key\"",
         ] {
             assert!(detail.contains(said), "{said}: {detail}");
@@ -6095,7 +6282,7 @@ mod streaming_key_tests {
         // Its phone label: an alert without one is never sent.
         assert_eq!(
             crate::notify::label_of(STREAMING_KEY_NEEDED).as_deref(),
-            Some("Streaming in Jellyfin needs a free TMDB key")
+            Some("Streaming in Jellyfin needs a free TMDB key.")
         );
     }
     /// Why the key pasted last was not taken reaches the Apps page's card.
@@ -6215,7 +6402,7 @@ mod vpn_tests {
         // Its phone label: an alert without one is never sent.
         assert_eq!(
             crate::notify::label_of(VPN_DOWN).as_deref(),
-            Some("Downloads stopped: the download VPN is not connected")
+            Some("Downloads stopped: the download VPN is not connected.")
         );
     }
     /// A switch that did not take effect once the change was done needs attention, said
@@ -6243,7 +6430,7 @@ mod vpn_tests {
             detail.contains("is stopped, or still downloads"),
             "{detail}"
         );
-        assert!(detail.contains("Try again"), "{detail}");
+        assert!(detail.contains("Retry"), "{detail}");
         let off = raised(json!({"state": "up", "wanted": false, "not_applied": true}));
         assert_eq!(
             off[0]["title"],
@@ -6400,10 +6587,10 @@ mod os_tests {
         assert_eq!(found[0]["id"], "share:movies");
         assert_eq!(
             found[0]["title"],
-            "Your shared folder nas:/tank does not answer"
+            "Shared folder nas:/tank is not responding"
         );
         let detail = text(&found[0]["detail"]);
-        assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin, Radarr are stopped until it is connected again"), "{detail}");
+        assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin and Radarr are stopped until the folder is connected again"), "{detail}");
         // Held on purpose: those two; Navidrome, stopped for another reason, is not.
         assert_eq!(names_of(&held_apps(&s)), ["Jellyfin", "Radarr"]);
         // No report: nothing said, nothing held.
@@ -6435,7 +6622,7 @@ mod os_tests {
         assert!(
             quiet
                 .1
-                .starts_with("The drive is connected, but it did not answer"),
+                .starts_with("The drive is connected, but it didn't respond"),
             "{}",
             quiet.1
         );
@@ -6658,11 +6845,11 @@ mod os_tests {
         let shown = alerts(&json!({"setup": setup}));
         assert_eq!(shown[0]["id"], "setup:docker");
         assert_eq!(shown[0]["level"], "warning");
-        assert_eq!(shown[0]["title"], "Setup: Docker did not finish");
+        assert_eq!(shown[0]["title"], "Setup couldn't finish Docker");
         let detail = shown[0]["detail"].as_str().unwrap();
         assert!(detail.starts_with("Cannot connect to the Docker daemon. What usually fixes it: Docker, which runs the apps, is not running. 1. Start it:  sudo systemctl start docker Then run setup again in a terminal"), "{detail}");
         assert!(detail.contains("sudo bash install.sh"));
-        assert!(detail.contains("This page never starts setup itself"));
+        assert!(detail.contains("The dashboard can't start setup for you"));
         assert!(
             !detail.contains("Retry this step"),
             "the page has no Retry: {detail}"
@@ -6731,7 +6918,7 @@ mod os_tests {
             ] {
                 assert!(!detail.contains(jargon), "{detail}");
             }
-            for menu in ["Server health", "Your apps", "Processes", "Fans & lights"] {
+            for menu in ["Server health", "Apps", "Processes", "Fans & lights"] {
                 if detail.contains(menu) {
                     assert!(page.contains(&format!("nav-text\">{menu}<")), "{menu}");
                 }
@@ -6828,7 +7015,7 @@ mod os_tests {
             (shown[0]["level"].as_str(), shown[0]["title"].as_str()),
             (
                 Some("critical"),
-                Some("Phone access is signed out of Tailscale")
+                Some("Phone access stopped: Tailscale is signed out")
             )
         );
         let never = login_state(
@@ -6838,7 +7025,7 @@ mod os_tests {
         let shown = alerts(&json!({"tailscale": never}));
         assert_eq!(
             (shown[0]["level"].as_str(), shown[0]["title"].as_str()),
-            (Some("warning"), Some("Phone access is not set up yet"))
+            (Some("warning"), Some("Phone access is not set up"))
         );
         // The phone's words for both are true for both: never "signed out" to a server
         // that was never signed in.
@@ -7046,7 +7233,7 @@ mod os_tests {
         no_cloud["nextcloud"]["enabled"] = json!(false);
         assert_eq!(
             retired(&no_cloud, "applications"),
-            Some("Switched off, because neither the media apps nor Nextcloud is set up")
+            Some("Off, because neither the media apps nor Nextcloud is set up")
         );
         // One group off: only that group's backups are off.
         let apps = json!(["jellyfin", "navidrome"]);
@@ -7430,7 +7617,7 @@ mod os_tests {
         assert_eq!(shown[0]["level"], "critical");
         assert_eq!(
             shown[0]["title"],
-            "Shared folders (Samba) has stopped with an error"
+            "Shared folders (Samba) stopped with an error"
         );
     }
     /// The home network gateway starts by itself (drive return starts it with Docker and
@@ -7449,7 +7636,7 @@ mod os_tests {
         );
         assert_eq!(
             shown[0]["title"],
-            "Home network gateway (HTTPS) has stopped with an error"
+            "Home network gateway (HTTPS) stopped with an error"
         );
         // It stays stopped after giving up; the alert says so and how to start it.
         let said = shown[0]["detail"].as_str().unwrap_or_default().to_string()
@@ -7588,7 +7775,7 @@ mod os_tests {
         assert_eq!(
             failure_reason(&saved),
             format!(
-                "Failed while checking the USB drive: {}",
+                "It failed at this step: checking the USB drive. Reason: {}",
                 crate::backup::USB_MISSING
             )
         );
@@ -7685,21 +7872,18 @@ mod os_tests {
         assert!(text(&away["detail"]).contains("Plug it in"), "{away}");
         let other = usb("External filesystem mismatch");
         assert_eq!(other["level"], "critical");
-        assert_eq!(
-            other["title"],
-            "USB copy (photos and files) needs attention"
-        );
+        assert_eq!(other["title"], "USB copy (photos and files) failed");
         let _ = fs::remove_dir_all(&data);
     }
     #[test]
     fn failed_job_says_why_and_where() {
         assert_eq!(
             failure_reason(&json!({"stage":"copying photos and videos to the USB drive","reason":"Storage operation failed: mount exited with 32 (wrong fs type)"})),
-            "Failed while copying photos and videos to the USB drive: Storage operation failed: mount exited with 32 (wrong fs type)."
+            "It failed at this step: copying photos and videos to the USB drive. Reason: Storage operation failed: mount exited with 32 (wrong fs type)."
         );
         assert_eq!(
             failure_reason(&json!({})),
-            "The last run failed. Its log says why."
+            "The last run failed. Its log shows why."
         );
     }
     #[test]
@@ -7742,13 +7926,16 @@ mod os_tests {
         };
         let offline = said(json!("unreachable"));
         assert!(
-            offline.contains("internet connection is probably down"),
+            offline.contains("Check that your router and internet connection work"),
             "{offline}"
         );
-        assert!(offline.contains("sent by themselves"), "{offline}");
+        assert!(offline.contains("sent automatically"), "{offline}");
         for refused in [json!("refused"), Value::Null] {
             let detail = said(refused);
-            assert!(detail.contains("setup asks for them again"), "{detail}");
+            assert!(
+                detail.contains("asks for the topic's address or access token again"),
+                "{detail}"
+            );
         }
     }
     /// A new router gave the PC another address at home: the home gateway and the shared
@@ -7817,9 +8004,9 @@ mod os_tests {
         let shown = alerts(&json!({ "battery": found }));
         assert_eq!(
             shown[0]["title"],
-            "Your server is running on its battery (41% left)"
+            "Your server is running on battery power (41% left)"
         );
-        assert!(text(&shown[0]["detail"]).contains("Plug the charger in"));
+        assert!(text(&shown[0]["detail"]).contains("Plug in the charger"));
         assert_eq!(battery(&dir.join("none")), json!({"discharging": false}));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -8264,7 +8451,7 @@ mod user_panel_tests {
             .map(|a| text(&a["id"]))
             .collect();
         assert_eq!(ids, ["mount:media_hdd", "app:seerr"], "{shown}");
-        assert!(text(&shown[0]["detail"]).starts_with("Not connected, or not the drive you chose at setup. Stopped until it is connected again, so nothing is saved in its place: Jellyfin, Immich, Nextcloud. Connect it again"));
+        assert!(text(&shown[0]["detail"]).starts_with("The drive is not plugged in, or your server can't open it. Stopped until it is connected again, so nothing is saved in its place: Jellyfin, Immich and Nextcloud. Connect it again"));
         // An app that is not stopped by the drive still has its own alert, with advice
         // a household can follow.
         assert!(text(&shown[1]["detail"]).contains("Restart app"));
@@ -8303,7 +8490,7 @@ mod user_panel_tests {
         let apps = json!([{"id": "jellyfin", "name": "Jellyfin", "state": "exited"}]);
         let held = detail(&json!({"storage": storage("wrong_drive"), "applications": apps}));
         assert!(
-            held.contains("Stopped so nothing is saved there: Jellyfin."),
+            held.contains("Stopped so nothing is saved on the wrong drive: Jellyfin."),
             "{held}"
         );
         assert!(
@@ -8475,7 +8662,7 @@ mod user_panel_tests {
         assert_eq!(shown[0]["level"], "critical");
         let detail = text(&shown[0]["detail"]);
         assert!(
-            detail.contains("Paused apps: Jellyfin, Immich."),
+            detail.contains("Paused apps: Jellyfin and Immich."),
             "{detail}"
         );
         assert!(detail.contains("nekoserver-nas-watch.service"), "{detail}");
@@ -8500,7 +8687,7 @@ mod user_panel_tests {
         let said = text(&failing[0]["detail"]);
         for words in [
             "can no longer be read",
-            "may stop working any day",
+            "may stop working at any time",
             "Backups",
             "migrate.py list",
         ] {
@@ -8577,7 +8764,10 @@ mod user_panel_tests {
                 .collect();
             assert_eq!(ids, ["startup:docker.service:failed"], "{shown}");
             let detail = text(&shown[0]["detail"]);
-            assert!(detail.contains("(Jellyfin, Immich)"), "{detail}");
+            assert!(
+                detail.contains("can't run without it: Jellyfin and Immich."),
+                "{detail}"
+            );
             assert!(detail.contains("sudo systemctl start docker"), "{detail}");
         }
         // Docker running but not answering for a moment: the apps stay "unknown", and
@@ -8597,10 +8787,7 @@ mod user_panel_tests {
         let s = silent(700.0);
         assert_eq!(s["applications"][0]["state"], "docker_down");
         let shown = alerts(&s);
-        assert_eq!(
-            shown[0]["title"],
-            "Docker is not answering, so the apps' state is not known"
-        );
+        assert_eq!(shown[0]["title"], "Docker is not responding");
         assert_eq!(shown[0]["id"], "startup:docker.service:silent");
         assert!(text(&shown[0]["detail"]).contains("sudo systemctl restart docker"));
     }
@@ -8683,13 +8870,13 @@ mod user_panel_tests {
         ));
         assert_eq!(
             undone_reason(&saved),
-            "The update was undone. What it changed is back on its previous version and works as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
+            "The update was undone. What it changed is back on its previous version and works as before. NekoServer tries the update again next week. Reason: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
         );
         assert_eq!(job_status(&saved, undone("updates", &saved)), "partial");
         // A reason led by an app's id names the app as the page does.
         let qbit = json!({"reason": "qbittorrent 5.1.4-r0-ls400: refused; undone"});
         assert!(
-            undone_reason(&qbit).ends_with(" Why: qBittorrent 5.1.4-r0-ls400: refused; undone."),
+            undone_reason(&qbit).ends_with(" Reason: qBittorrent 5.1.4-r0-ls400: refused; undone."),
             "{}",
             undone_reason(&qbit)
         );
@@ -8700,7 +8887,7 @@ mod user_panel_tests {
         assert_eq!(shown[0]["level"], "warning");
         assert_eq!(
             shown[0]["title"],
-            "Weekly app updates: an update was undone, and everything runs as before"
+            "Weekly app updates: an update was undone, and the app runs as before"
         );
     }
     /// A reason the report cut at 300 characters ends at a whole sentence or word, and the
@@ -8713,7 +8900,7 @@ mod user_panel_tests {
         // The report keeps at most 300 characters, cut at a sentence or word.
         assert!(text(&saved["reason"]).chars().count() <= 300);
         let shown = failure_reason(&saved);
-        assert_eq!(shown, format!("Failed while checking every copy on the USB drive by checksum: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
+        assert_eq!(shown, format!("It failed at this step: checking every copy on the USB drive by checksum. Reason: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
         assert!(crate::backup::settle_advice().starts_with(crate::backup::SETTLE_START));
         // Without the advice: the last whole sentence, or the last whole word and "…".
         let words = "word ".repeat(70);
@@ -8775,23 +8962,29 @@ mod round_two_tests {
     #[test]
     fn whole_sentences_keep_their_full_stop() {
         let said = |reason: &str| failure_reason(&json!({ "reason": reason }));
-        assert_eq!(said("Free up space there"), "Failed: Free up space there.");
-        assert_eq!(said("Free up space there."), "Failed: Free up space there.");
+        assert_eq!(
+            said("Free up space there"),
+            "It failed: Free up space there."
+        );
+        assert_eq!(
+            said("Free up space there."),
+            "It failed: Free up space there."
+        );
         assert_eq!(
             said("One thing went wrong.…"),
-            "Failed: One thing went wrong."
+            "It failed: One thing went wrong."
         );
         assert_eq!(
             said("It stopped while copying…"),
-            "Failed: It stopped while copying…"
+            "It failed: It stopped while copying…"
         );
         assert_eq!(
             said("check  systemctl status nekoserver-app-backup.service"),
-            "Failed: check  systemctl status nekoserver-app-backup.service"
+            "It failed: check  systemctl status nekoserver-app-backup.service"
         );
         assert_eq!(
             said("missing /mnt/nekoserver-media/photos"),
-            "Failed: missing /mnt/nekoserver-media/photos"
+            "It failed: missing /mnt/nekoserver-media/photos"
         );
         // What the runtime's own sanitize leaves of a long reason.
         let long = format!("{}. {}", "First part".repeat(20), "more words ".repeat(30));
@@ -9067,11 +9260,11 @@ mod round_two_tests {
         let row = |bad: u64| json!({"integrity": [{"id": "usb_photos", "name": "USB photo copy", "damaged": bad, "files": ["a.jpg"]}]});
         assert_eq!(
             alerts(&row(1))[0]["title"],
-            "USB photo copy: 1 file is damaged or missing"
+            "USB photo copy: 1 file failed the file check or is missing"
         );
         assert_eq!(
             alerts(&row(2))[0]["title"],
-            "USB photo copy: 2 files are damaged or missing"
+            "USB photo copy: 2 files failed the file check or are missing"
         );
         assert!(!alerts(&row(2))[0].to_string().contains("a.jpg"));
         // Files the USB drive has no room for are said as that, with what to do.
@@ -9081,7 +9274,7 @@ mod round_two_tests {
         assert!(said.starts_with("2 files were not copied"), "{said}");
         assert!(
             said.contains(
-                "not copied. 2 are too big for the room left on the USB drive. Use a bigger USB drive"
+                "not copied. 2 are too big for the space left on the USB drive. Use a bigger USB drive"
             ),
             "{said}"
         );
@@ -9280,7 +9473,7 @@ mod round_two_tests {
         );
         assert_eq!(
             (pulled[0]["level"].as_str(), pulled[0]["title"].as_str()),
-            (Some("warning"), Some("Backup cards needs attention"))
+            (Some("warning"), Some("Backup cards failed"))
         );
         // The reminder: after 30 days without a card written, not before, not when off.
         let quiet = |s: Value| -> Vec<String> {
@@ -9507,7 +9700,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "0da5a0996d2a929c3e283537160d945070bb4c5b7e9eaefb9e42bca1e5f5e05d";
+    const PINNED_WORDS: &str = "75b8a5779c5bc5ac69da94e6d4cf1749362237d0c2f784b2632cf99698ad9813";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
@@ -9591,20 +9784,20 @@ mod split_helpers {
         );
         assert_eq!(
             job_reason("music", &none, ("pass", false), true, false).as_deref(),
-            Some("No successful run is known yet")
+            Some("It hasn't completed yet.")
         );
         assert_eq!(
             job_reason("music", &none, ("pass", false), true, true),
             Some(overdue_reason(
                 "music",
-                "It has not worked once since it was set up"
+                "It hasn't completed once since it was set up."
             ))
         );
         assert_eq!(
             job_reason("music", &none, ("pass", false), false, true),
             Some(overdue_reason(
                 "music",
-                "Its last successful run is too long ago"
+                "It is overdue: its last completed run was too long ago."
             ))
         );
         // The report's own word comes first: a failure, an undone update, a part done.
@@ -9696,7 +9889,7 @@ mod job_pins {
         assert_eq!(music["status"], "disabled");
         assert_eq!(
             music["reason"],
-            "Switched off, because the music backup is turned off in your settings"
+            "Off, because the music backup is turned off in your settings"
         );
         assert_eq!(music["restore"], json!([]));
         assert!(music.get("unit").is_none());
@@ -9893,7 +10086,7 @@ mod split_tests {
     fn filesystem_errors_are_said_from_the_first_one() {
         let said = |id: &str, errors: u64| {
             let d = json!({"id":id,"name":"Apps drive","status":"mounted","fs_errors":errors});
-            alerts(|out| drive_state_alert(out, &d, "", ""))
+            alerts(|out| drive_state_alert(out, &d, &[], &[]))
                 .into_iter()
                 .any(|(_, title)| title.ends_with("has file system errors"))
         };
@@ -9952,7 +10145,7 @@ mod split_tests {
             {"id": "navidrome", "name": "Navidrome", "state": "running"}]});
         assert_eq!(running_on(&s, &d), ["Jellyfin", "Immich"]);
         let mut out = Alerts(Vec::new());
-        drive_state_alert(&mut out, &d, "", "Jellyfin, Immich");
+        drive_state_alert(&mut out, &d, &[], &["Jellyfin", "Immich"]);
         // An Extra drive that is away says how to let it go for good; the media drive,
         // and a drive that is the wrong one, do not (there is nothing to stop using).
         assert!(text(&out.0[0]["detail"]).ends_with(GONE_FOR_GOOD));
@@ -9961,12 +10154,12 @@ mod split_tests {
             json!({"id": "d3", "name": "Extra drive d3", "status": "wrong_drive"}),
         ] {
             let mut said = Alerts(vec![]);
-            drive_state_alert(&mut said, &other, "", "");
+            drive_state_alert(&mut said, &other, &[], &[]);
             assert!(!text(&said.0[0]["detail"]).contains("no longer have this drive"));
         }
         let said = text(&out.0[0]["detail"]).to_string();
         assert!(
-            said.contains("without their files until it is connected again: Jellyfin, Immich."),
+            said.contains("can't reach their files until it is connected again, and restart once it is: Jellyfin and Immich."),
             "{said}"
         );
         assert!(!said.contains("Another drive is connected"), "{said}");
@@ -9994,7 +10187,7 @@ mod split_tests {
         // The phone says it without the name.
         assert_eq!(
             crate::notify::label_of("nest:late:ab12").unwrap(),
-            "Family Nest: a family member's backups have stopped"
+            "A family member's backups to your Family Nest have stopped."
         );
     }
 
@@ -10131,7 +10324,7 @@ mod split_tests {
             said,
             [
                 ("critical", "The nest's Tailscale machine is signed out"),
-                ("warning", "The library's Tailscale sign-in runs out soon")
+                ("warning", "The library's Tailscale sign-in expires soon")
             ]
         );
         assert!(crate::notify::label_of("nest:machine:library").is_some());
@@ -10162,10 +10355,10 @@ mod split_tests {
             titles,
             [
                 "Backups to Dana failed",
-                "No backup to the family nest for 5 days",
+                "No backup to your Family Nest for 5 days",
                 "Nothing is being backed up to Ari",
                 "Some folders are left out of backups to Ana",
-                "Backups to Eve wait until setup's restore is done",
+                "Backups to Eve are waiting for setup's restore to finish",
                 "No folders are backed up to Flo"
             ]
         );
@@ -10193,7 +10386,7 @@ mod split_tests {
             .starts_with("The nest refused"));
         assert_eq!(
             crate::notify::label_of("nest:backup:first").unwrap(),
-            "Family Nest: your backups to a nest need you"
+            "Your backups to a Family Nest need attention."
         );
     }
 
@@ -10214,8 +10407,8 @@ mod split_tests {
         assert_eq!(
             titles,
             [
-                "Backups to Gran wait until setup's restore is done",
-                "Backups to Eve wait until setup's restore is done"
+                "Backups to Gran are waiting for setup's restore to finish",
+                "Backups to Eve are waiting for setup's restore to finish"
             ]
         );
     }
@@ -10268,7 +10461,7 @@ mod split_tests {
         assert_eq!(out.0.len(), 1);
         assert_eq!(
             out.0[0]["title"],
-            "Backups to Grandma wait, because it has backups from before"
+            "Backups to Grandma are waiting: it has older backups of your home"
         );
         let detail = text(&out.0[0]["detail"]);
         assert!(
@@ -10309,7 +10502,9 @@ mod split_tests {
         for alert in &out.0 {
             let detail = text(&alert["detail"]);
             assert!(
-                detail.starts_with("2 backups are dated after today. The newest says 2027-09-01."),
+                detail.starts_with(
+                    "2 backups are dated after today. The newest is dated 2027-09-01."
+                ),
                 "{detail}"
             );
             assert!(

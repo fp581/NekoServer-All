@@ -28,6 +28,7 @@
 //!   maintenance keys. Never in a log, a status file or the dashboard's readings;
 //! - `<media drive>/nekoserver-nest/<slot>.img`: a host's slot images.
 use crate::common::{self, Error, Result};
+use crate::words::{counted, filled, listed, Forms, How, Technical};
 use crate::Args;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -264,9 +265,9 @@ fn tick(place: &Place) -> Result<()> {
     }
     match failed.is_empty() {
         true => Ok(()),
-        false => Err(Error::new(&format!(
-            "Could not start {}",
-            failed.join(" and ")
+        false => Err(Error::new(&filled(
+            "Couldn't start {units}",
+            &[("units", &listed(failed.iter().map(Technical), How::And))],
         ))),
     }
 }
@@ -318,7 +319,7 @@ pub fn size_words(bytes: u64) -> String {
         unit += 1;
     }
     match unit {
-        0 => common::plural(bytes, "byte", "bytes"),
+        0 => counted(bytes, &Forms::new("{count} byte", "{count} bytes"), &[]),
         _ => format!("{value:.1} {}", UNITS[unit]),
     }
 }
