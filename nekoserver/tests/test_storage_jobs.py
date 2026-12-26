@@ -31,7 +31,23 @@ GB = 10**9
 # promise itself is its code (Jobs.promise_checked), and these words are held to it.
 PROMISES = re.compile(r'Nothing was changed|Everything is as it was before', re.IGNORECASE)
 # The words of today's results that name a power cut (Jobs.promise_checked holds power_cut_said to them).
-POWER_CUT_WORDS = 'The power went off'
+POWER_CUT_WORDS = 'perhaps because your server restarted'
+# The narrower promises, each by its code: their words come with their code and never without it.
+NARROW_PROMISES = {
+    'nothing_deleted': re.compile(r'Nothing was deleted|deleted nothing', re.IGNORECASE),
+    'nothing_erased': re.compile(r'Nothing was erased|erased nothing', re.IGNORECASE),
+}
+# The programs that write to a disk when it is erased (storage_jobs.erase).
+ERASE_WRITES = ('wipefs', 'sfdisk', 'mkfs.ext4')
+
+
+def held_files(listing):
+    """What a tree listing (foreign_files.tree_listing) holds, whatever the names: how many entries of
+    each mode and contents (a file's bytes, a link's target); folders left out."""
+    import collections
+    import stat
+
+    return collections.Counter((mode, content) for _path, mode, content in listing if not stat.S_ISDIR(mode))
 
 
 def promises_nothing_changed(result):
@@ -203,7 +219,21 @@ class Jobs(unittest.TestCase):
             # again and Cancel this change go on with the change that stopped (often its id here).
             if request.get('job') not in ('retry', 'give_up') or request['id'] not in began:
                 began[request['id']] = tree_listing(*drives)
-            return real_run(request, *given, **named)
+                erased[request['id']] = []
+            at_work.append(request['id'])
+            try:
+                return real_run(request, *given, **named)
+            finally:
+                at_work.pop()
+
+        # What wrote to a disk during each request (an erase's programs, run through storage_jobs.run).
+        erased, at_work = {}, []
+        real_command = storage_jobs.run
+
+        def command(argv, *given, **named):
+            if at_work and argv and argv[0] in ERASE_WRITES:
+                erased.setdefault(at_work[-1], []).append(argv[0])
+            return real_command(argv, *given, **named)
 
         def result(job, state, message, *given, **named):
             real_result(job, state, message, *given, **named)
@@ -214,6 +244,19 @@ class Jobs(unittest.TestCase):
                 flagged.append((words, f'power_cut_said {written["power_cut_said"]}'))
             if promises_nothing_changed(written) != bool(PROMISES.search(words)):
                 flagged.append((words, f'promise {written["promise"]}'))
+            for code, said in NARROW_PROMISES.items():
+                if (written['promise'] == code) != bool(said.search(words)):
+                    flagged.append((words, f'promise {written["promise"]}'))
+            if state != 'working' and written['promise'] == 'nothing_deleted' and job.id in began:
+                # Nothing deleted: every file there when the request was sent is still there, with the same
+                # contents, under its own name or another (a delete renames before it deletes).
+                gone = held_files(item for item in began[job.id] if not unplugged(item[0])) - held_files(
+                    tree_listing(*drives)
+                )
+                if gone:
+                    broken.append((message, sorted(gone.elements())[:5], []))
+            if state != 'working' and written['promise'] == 'nothing_erased' and erased.get(job.id):
+                broken.append((message, [f'the disk, written by {erased[job.id]}'], []))
             if state != 'working' and promises_nothing_changed(written) and job.id in began:
                 before, now = began[job.id], tree_listing(*drives)
                 before = {item for item in before if not unplugged(item[0])}
@@ -238,6 +281,7 @@ class Jobs(unittest.TestCase):
             (storage_jobs, 'waiting_work', waiting_work),
             (storage_jobs.Job, 'result', result),
             (storage_jobs, 'run_request', run_request),
+            (storage_jobs, 'run', command),
         ):
             patch = mock.patch.object(owner, name, replacement)
             patch.start()
@@ -478,7 +522,7 @@ class PowerCutTests(Jobs):
         self.assertIsNone(saved_journal(self.root))
 
     def test_the_result_says_whether_its_own_words_name_the_power_cut(self):
-        """The page adds "The power went off while it ran." only where the job's words do not say
+        """The page adds "It stopped half way, perhaps because your server restarted." only where the job's words do not say
         so: the result tells it (power_cut_said), in whatever words the job said it."""
         reworded = {'move': 'Le courant a été coupé pendant le changement. Tout est comme avant.'}
         # (The promise's words are another matter: PromiseByItsCode in test_storage_after_commit.)
@@ -749,7 +793,9 @@ class DriveTests(Jobs):
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'
         self.assertEqual(self.run_job('release', drive='d3'), 1)
-        self.assertIn('Your music is on it. Move it to another drive first', last_result(self.root)['message'])
+        self.assertIn(
+            'Everything in Music is on this drive. First move it to another drive', last_result(self.root)['message']
+        )
 
     def test_a_drive_with_a_media_folder_of_the_person_on_it_is_never_given_up(self):
         self.config['placement'] = {'movies': {'extra': [{'path': str(self.root / 'drives/d3/My films')}]}}

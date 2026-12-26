@@ -47,8 +47,8 @@ class StopReasonTests(unittest.TestCase):
         ):
             code, said = said_on_stderr(lambda: acceptance.main(['--config', str(self.settings), '--save']))
         self.assertEqual(code, 2)
-        self.assertIn('Acceptance check could not finish: ' + REFUSED, said)
-        self.assertIn('No application state was changed.', said)
+        self.assertIn('The acceptance check could not finish: ' + REFUSED, said)
+        self.assertIn('No app was changed.', said)
 
     def test_source_import_says_why_it_is_unavailable(self):
         with (

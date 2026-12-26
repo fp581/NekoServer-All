@@ -147,7 +147,7 @@ class CatalogueTests(unittest.TestCase):
                 host, 'current', return_value=arch(everything - {'steam'}, unoffered={'steam', 'lib32-vulkan-intel'})
             ):
                 reason = add_apps.tv_not_here({})
-                self.assertIn('To get steam, enable the multilib repository', reason)
+                self.assertIn('To get steam: Switch on the multilib repository', reason)
                 self.assertIn('sudo bash install.sh', reason)
             # Steam from Flathub is Steam: the TV step uses it.
             with (
@@ -801,7 +801,7 @@ class AddRunTests(unittest.TestCase):
         row = add_apps.add('tv', False, self.settings, out=lambda _: None, setup=setup)
         self.assertEqual(row['status'], 'fail')
         self.assertIn('more than six hours', row['said'][0])
-        self.assertIn('Steam on your TV: it did not finish', row['said'])
+        self.assertIn('Steam on your TV: It did not finish.', row['said'])
         self.assertFalse(any('did not get to the steps' in line for line in row['said']))
 
     def test_setup_that_never_reaches_its_steps_is_a_failure_with_its_words(self):

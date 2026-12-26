@@ -1,5 +1,6 @@
 """Docker foundation with guarded, non-migrating data-root configuration."""
 
+from translatable import filled, listed, technical
 import native_runtime
 import json
 import os
@@ -132,9 +133,13 @@ def validate_daemon(content, run=subprocess.run):
     conflicts = flag_conflicts(content, service_flags(run))
     if conflicts:
         raise RuntimeError(
-            'Docker\'s service already sets ' + ', '.join(conflicts) + ' on its command line (a drop-in '
-            'in /etc/systemd/system/docker.service.d, say), and NekoServer sets it in /etc/docker/daemon.json: '
-            'Docker refuses to start with both. Take the flag out of the service, then run setup again'
+            filled(
+                "Docker's service already sets {flags} on its command line (a drop-in in "
+                '/etc/systemd/system/docker.service.d, for example), and NekoServer sets it in /etc/docker/daemon.json. '
+                'Docker refuses to start with both, so setup stops here. Take the flag out of the service, then run '
+                'setup again.',
+                flags=listed([technical(flag) for flag in conflicts]),
+            )
         )
     dockerd = shutil.which('dockerd')
     if not dockerd:

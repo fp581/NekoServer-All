@@ -242,7 +242,7 @@ class NoOnAServerWithTheAppsTests(unittest.TestCase):
         self.assertIs(ctx.config['media_apps']['wanted'], False)
         said = '\n'.join(ctx.logs)
         self.assertIn(
-            'you switched off a group this server already has (Jellyfin, Immich). They are stopped in this run', said
+            'you switched off a group this server already has (Jellyfin and Immich). They are stopped in this run', said
         )
         self.assertIn('Nothing is deleted', said)
         self.assertEqual(self.kept(folder), before)
@@ -348,7 +348,10 @@ class StepTests(unittest.TestCase):
                 onboarding,
                 'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
             ),
-            (hardware_video, 'Hardware video: neither Jellyfin nor Immich runs on this server; nothing to switch over'),
+            (
+                hardware_video,
+                'Hardware video: neither Jellyfin nor Immich runs on this server, so there is nothing to switch on.',
+            ),
         ):
             with self.subTest(step=step.__name__):
                 ctx = context(config)
@@ -480,7 +483,7 @@ class StepTests(unittest.TestCase):
                 self.assertIn('   hosts deny = ALL\n', now)
                 self.assertEqual(ran, [['systemctl', 'try-restart', 'smb.service']])
                 self.assertIn(
-                    'Shared folders: Media, Mine are no longer shared (nothing is left to share in the settings). '
+                    'Shared folders: Media and Mine are no longer shared (nothing is left to share in the settings). '
                     'Other computers can no longer open them; the folders and every file in them stay on the drive.',
                     ctx.logs,
                 )

@@ -71,14 +71,14 @@ class GroupStatusTests(unittest.TestCase):
         self.assertEqual(setup_stages.group_status(steps), 'failed')
 
     def test_a_groups_state_is_a_key_and_its_words_are_apart(self):
-        # The window takes the group's mark and colour from `state`, never from the words,
-        # so the words can change (or be translated) and the window still marks it right.
+        # The window takes the group's mark, colour and words from `state`, never from the
+        # words; `status` carries the frozen words a window of 2.0.0-rc.14 reads its state from.
         steps = [{'id': 'a', 'status': 'success'}, {'id': 'b', 'status': 'failed'}]
-        with mock.patch.dict(setup_stages.WORDS, {'failed': 'stopped short'}):
-            groups = setup_stages.grouped((('Ready', ('a', 'b')),), steps)
+        groups = setup_stages.grouped((('Ready', ('a', 'b')),), steps)
         self.assertEqual(
-            [(g['id'], g['state'], g['status'], g['open']) for g in groups], [('a', 'failed', 'stopped short', True)]
+            [(g['id'], g['state'], g['status'], g['open']) for g in groups], [('a', 'failed', 'failed', True)]
         )
+        self.assertEqual(setup_stages.OLD_STATUS_WORDS['needs_setup'], 'needs you')
 
     def test_the_groups_in_order_and_which_is_open(self):
         table = (('Ready', ('system', 'docker')), ('Apps', ('media',)), ('Checks', ('heartbeat',)))
@@ -211,8 +211,8 @@ class FailureCardTests(unittest.TestCase):
         card = failure_card.card('phone', states['phone'], states, str, plan=['system', 'phone'])
         said = dict(card['lines'])
         self.assertEqual(said['What is left'], 'Setting up your phone is left for when you want it.')
-        self.assertIn('The one part already set up is not affected', said['What still works'])
-        self.assertIn('This part is optional', said['What still works'])
+        self.assertIn('The one step already finished is not affected', said['What still works'])
+        self.assertIn('This step is optional', said['What still works'])
         self.assertIn('Do it now, here. Or leave it for later', said[failure_card.CAN_DO])
         self.assertTrue(card['optional'])
 
@@ -225,7 +225,7 @@ class FailureCardTests(unittest.TestCase):
         )
         self.assertEqual(
             lines['What failed'],
-            'Docker did not finish: Cannot connect to the Docker daemon at unix:///var/run/docker.sock.',
+            "Couldn't finish Docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
         )
         self.assertEqual(card['fix']['id'], 'docker_down')
         self.assertIn('Docker, which runs the apps, is not running', lines[failure_card.CAN_DO])
@@ -241,7 +241,7 @@ class FailureCardTests(unittest.TestCase):
         self.assertTrue(
             lines[failure_card.SAFE_TO_RETRY].startswith('Yes. Trying again runs only this step and the 2 steps')
         )
-        self.assertIn('What is done stays done', lines[failure_card.SAFE_TO_RETRY])
+        self.assertIn('Finished steps stay finished', lines[failure_card.SAFE_TO_RETRY])
 
     def test_what_still_works_is_worked_out_from_the_run(self):
         states = {
@@ -251,8 +251,8 @@ class FailureCardTests(unittest.TestCase):
         works = self.lines(self.card('x', states))['What still works']
         self.assertEqual(
             works,
-            'The one part already set up is not affected. Setup goes on with the one step that does not need it. '
-            'Waiting for this one: Movie apps and App accounts.',
+            "The one step already finished is not affected. Setup continues with the one step that doesn't need it. "
+            'Waiting for this step: Movie apps and App accounts.',
         )
         # At the end of the run: the steps that waited are recorded as waiting for it.
         states.update(
@@ -263,7 +263,7 @@ class FailureCardTests(unittest.TestCase):
         card = failure_card.card('docker', states['docker'], states, title, plan=self.PLAN)
         works = self.lines(card)['What still works']
         self.assertEqual(
-            works, 'The 2 parts already set up are not affected. Waiting for this one: Movie apps and App accounts.'
+            works, 'The 2 steps already finished are not affected. Waiting for this step: Movie apps and App accounts.'
         )
         self.assertEqual(card['waiting'], ['Movie apps', 'App accounts'])
         # Nothing waits, nothing done.
@@ -273,12 +273,12 @@ class FailureCardTests(unittest.TestCase):
         )
         self.assertEqual(
             self.lines(alone)[failure_card.SAFE_TO_RETRY],
-            'Yes. Trying again runs only this step. What is done stays done.',
+            'Yes. Trying again runs only this step. Finished steps stay finished.',
         )
 
     def test_a_step_tried_three_times_says_so(self):
         lines = self.lines(self.card('x', tried_out=3))
-        self.assertIn('Setup tried it 3 times and it still does not finish', lines[failure_card.CAN_DO])
+        self.assertIn("Setup tried it 3 times and it still doesn't finish", lines[failure_card.CAN_DO])
         self.assertIn('Run  sudo bash install.sh  again later', lines[failure_card.CAN_DO])
 
     def test_a_retry_that_cannot_work_yet_is_not_promised(self):
@@ -288,15 +288,15 @@ class FailureCardTests(unittest.TestCase):
         )
         lines = self.lines(self.card(reason))
         self.assertNotIn('Yes.', lines[failure_card.SAFE_TO_RETRY])
-        self.assertIn('cannot work before the time named', lines[failure_card.SAFE_TO_RETRY])
+        self.assertIn("can't work before the time named", lines[failure_card.SAFE_TO_RETRY])
 
     def test_an_optional_part_says_so(self):
         works = self.lines(self.card('x', optional=True))['What still works']
-        self.assertTrue(works.startswith('This part is optional'))
+        self.assertTrue(works.startswith('This step is optional'))
 
     def test_the_terminal_shows_each_on_its_own_line(self):
         shown = failure_card.lines(self.card('Docker is not running'))
-        self.assertTrue(shown[0].startswith('    What failed: Docker did not finish'))
+        self.assertTrue(shown[0].startswith("    What failed: Couldn't finish Docker"))
         self.assertTrue(shown[1].startswith('    What still works: '))
         self.assertTrue(shown[2].startswith('    What you can do: '))
         self.assertTrue(shown[3].startswith('      1. '))  # the known fix's steps under it
@@ -324,13 +324,13 @@ class FailureCardTests(unittest.TestCase):
         answer = guided_setup.retry_question([row], 'no', lambda prompt: 'no', said.append)
         self.assertEqual(answer, 'no')
         self.assertEqual(said[:4], failure_card.lines(card)[:4])
-        self.assertTrue(said[0].startswith('    What failed: Docker did not finish'))
+        self.assertTrue(said[0].startswith("    What failed: Couldn't finish Docker"))
         # In the list at the end, the first line has the step's number.
         said.clear()
         rows = [{**row, 'answer': '1'}, {**row, 'answer': '2'}]
         guided_setup.retry_question(rows, '', lambda prompt: '', said.append)
-        self.assertTrue(said[0].startswith('  1) What failed: Docker did not finish'))
-        self.assertIn('  2) What failed: Docker did not finish: Docker is not running.', said)
+        self.assertTrue(said[0].startswith("  1) What failed: Couldn't finish Docker"))
+        self.assertIn("  2) What failed: Couldn't finish Docker: Docker is not running.", said)
 
     def test_the_installer_gives_the_card_and_says_when_a_step_is_tried_out(self):
         setup_progress.enable()
@@ -418,8 +418,8 @@ class WindowStateTests(unittest.TestCase):
         )
         steps = {s['id']: s for s in state['steps']}
         card = dict(steps['docker']['card']['lines'])
-        self.assertIn('The one part already set up is not affected', card['What still works'])
-        self.assertIn('Waiting for this one: Movie, TV and music apps and AI assistant', card['What still works'])
+        self.assertIn('The one step already finished is not affected', card['What still works'])
+        self.assertIn('Waiting for this step: Movie, TV and music apps and AI assistant', card['What still works'])
         self.assertEqual(steps['docker']['card']['log'], '/srv/neko/installer/state/install.log')
         self.assertEqual(state['log'], '/srv/neko/installer/state/install.log')
         self.assertTrue(steps['assistant']['optional'])
@@ -474,7 +474,7 @@ class WindowPageTests(unittest.TestCase):
             ['What failed', 'Docker did not finish: Docker is not running.'],
             ['What still works', 'The one part already set up is not affected.'],
             ['What you can do', 'What usually fixes it: Docker is not running. Do the steps below, then try again.'],
-            ['Is it safe to try again', 'Yes. Trying again runs only this step. What is done stays done.'],
+            ['Is it safe to try again', 'Yes. Trying again runs only this step. Finished steps stay finished.'],
         ],
         'fix': {'id': 'docker_down', 'title': 'Docker is not running', 'steps': ['Start it.', 'Then retry.']},
         'reason': 'Docker is not running',
@@ -534,16 +534,16 @@ class WindowPageTests(unittest.TestCase):
                 [
                     'group group-failed',
                     'Getting this PC ready',
-                    'failed',
+                    'Failed',
                     True,
-                    ['System check: completed', 'Docker: failed'],
+                    ['System check: Completed', 'Docker: Failed'],
                 ],
                 [
                     'group group-running',
                     'Your apps',
-                    'running',
+                    'Running',
                     True,
-                    ['Movie apps: running', 'AI assistant (optional): waiting'],
+                    ['Movie apps: Running', 'AI assistant (optional): Waiting'],
                 ],
             ],
         )
@@ -554,7 +554,8 @@ class WindowPageTests(unittest.TestCase):
         self.assertEqual(card['details'], ['Show details', 'Docker is not running', 'The full log: /x/install.log'])
 
     def test_a_groups_mark_comes_from_its_state_and_not_its_words(self):
-        # The words are for people and may change; the mark and colour follow the state key.
+        # The words are for people and may change; the mark, the colour and the words shown
+        # follow the state key (the old words a window of 2.0.0-rc.14 read are not shown).
         state = self.running()
         state['groups'] = [
             {
@@ -577,7 +578,7 @@ class WindowPageTests(unittest.TestCase):
         seen = self.page([state])
         self.assertEqual(
             [group[:3] for group in seen['groups']],
-            [['group group-failed', 'PC', 'stopped short'], ['group group-success', 'Apps', 'all done']],
+            [['group group-failed', 'PC', 'Failed'], ['group group-success', 'Apps', 'Completed']],
         )
 
     def test_a_group_from_an_earlier_setup_is_marked_by_its_words(self):
@@ -613,7 +614,7 @@ class WindowPageTests(unittest.TestCase):
         ]
         renamed = {**state, 'groups': [{**state['groups'][0], 'title': 'This PC'}]}
         seen = self.page([{**state, 'toggleGroup': 1}, renamed])
-        self.assertEqual([group[1:4] for group in seen['groups']], [['This PC', 'completed', True]])
+        self.assertEqual([group[1:4] for group in seen['groups']], [['This PC', 'Completed', True]])
 
     def test_the_raw_lines_are_folded_under_show_details(self):
         seen = self.page([self.running()])

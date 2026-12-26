@@ -206,7 +206,9 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     print(f'\nNekoServer {tag} is out; this folder holds {VERSION}.')
     failed = put_back(root, tag)
     if failed:
-        print(f'{tag} was tried on this server and put back: {failed}')
+        print(
+            f'{tag} was tried on this server and did not pass, so the server went back to its release. What it said: {failed}'
+        )
     choices = '[y/N]' if failed else '[Y/n]'
     if not (root.parent / '.git').exists():  # a clone keeps .git beside the nekoserver folder
         print(
@@ -249,7 +251,7 @@ def server_newer(root=ROOT, units=SYSTEMD_UNITS):
     print(
         f'This PC already runs NekoServer {newer}, and this folder holds the older {VERSION}: setup from here '
         f'would put {VERSION} back. Get {newer} (git fetch --tags && git checkout v{newer} in this folder, or '
-        f'download it from {PAGE}) or use the copy kept on the app SSD (installer/releases/v{newer}), then run  '
+        f'download it from {PAGE}) or use the copy kept on the apps drive (installer/releases/v{newer}), then run  '
         'sudo bash install.sh  there.',
         file=sys.stderr,
     )

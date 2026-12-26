@@ -19,6 +19,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 import neko_common
+from translatable import filled, technical
+from translatable import listed as listing  # restart_owed has a list of its own named listed
 from neko_common import (
     OWN_FILE_MARK,
     VERSION,
@@ -382,7 +384,7 @@ def verify_bundle(bundle, config):
     differ = differing(saved, config, ('data_mount', 'media_mount', 'storage'))
     if differ:
         raise RuntimeError(
-            f'the settings you named do not name the same drives as the settings kept with NekoServer on the SSD '
+            f'the settings you named do not name the same drives as the settings kept with NekoServer on the apps drive '
             f'({bundle / CONFIG_NAME}): {differ} differ. They may be another server\'s settings, or older ones. '
             f'Nothing was changed. Run the same command with  --config {bundle / CONFIG_NAME}'
         )
@@ -395,7 +397,7 @@ def differing(saved, config, keys):
     settings with what the SSD keeps, so the person learns what differs (the drives of
     another server, say), not only that something does."""
     words = {'storage': 'the drives (storage)', 'data_mount': 'data_mount', 'media_mount': 'media_mount'}
-    return ', '.join(words.get(key, key) for key in keys if saved.get(key) != config.get(key))
+    return listing([words.get(key, key) for key in keys if saved.get(key) != config.get(key)])
 
 
 def docker_release(text):
@@ -427,13 +429,12 @@ def runtime_problem(bundle, runs=None):
     binary = Path(bundle) / 'runtime/bin' / native_runtime.NAME
     if (runs or native_runtime.runs_here)(binary):
         return None
-    return (
-        'The NekoServer program kept on the SSD ('
-        + str(binary)
-        + ') was built on the earlier Linux and does not start '
-        'on this one, so Docker could not be started with it. Run  sudo bash install.sh  with your settings first: it '
-        'builds the program for this Linux and puts it in place of the kept copy (it stops at the Docker step, '
-        'which is expected). Then run reattach again. Nothing was changed.'
+    return filled(
+        'The NekoServer program kept on the apps drive ({binary}) was built on the earlier Linux and does not start '
+        'on this one, so Docker could not be started with it. Nothing was changed. Run  sudo bash install.sh  with '
+        'your settings first: it builds the program for this Linux and puts it in place of the kept copy (it stops '
+        'at the Docker step, which is expected). Then run reattach again.',
+        binary=technical(str(binary)),
     )
 
 
@@ -467,15 +468,19 @@ def install_docker(config, apply=False, family=None):
     ]
     if still:
         raise RuntimeError(
-            'Docker is running ('
-            + ', '.join(still)
-            + '). Stop it before reattaching:  sudo systemctl stop '
-            + ' '.join(DOCKER_UNITS)
+            filled(
+                'Docker is running ({units}). Stop it before reattaching:  {command}',
+                units=listing([technical(unit) for unit in still]),
+                command=technical('sudo systemctl stop ' + ' '.join(DOCKER_UNITS)),
+            )
         )
     return {
         'status': 'needs_setup',
         'installed': installed,
-        'reason': 'Docker is installed and stopped. Next:  sudo python3 ' + tool_path(config) + ' reattach',
+        'reason': filled(
+            'Docker is installed and stopped. Next, run:  {command}',
+            command=technical(f'sudo python3 {tool_path(config)} reattach'),
+        ),
     }
 
 
@@ -483,9 +488,11 @@ def docker_installed(config):
     """The Docker client and daemon programs are there."""
     if not (shutil.which('docker') and shutil.which('dockerd')):
         raise RuntimeError(
-            'Docker is not installed on this Linux yet. Install it (kept stopped) with  sudo python3 '
-            + tool_path(config)
-            + ' install-docker --apply  and run this again'
+            filled(
+                'Docker is not installed on this Linux yet. Install it (it is kept stopped) with  {command}  and '
+                'run this again',
+                command=technical(f'sudo python3 {tool_path(config)} install-docker --apply'),
+            )
         )
 
 
@@ -557,6 +564,11 @@ def saved_checkpoint(config, bundle):
     return saved
 
 
+def reattach_command(config):
+    """The command that reattaches for real, with the apps drive's UUID as its confirmation."""
+    return f"sudo python3 {tool_path(config)} reattach --apply --confirm {config['storage']['data_ssd']['uuid']}"
+
+
 def reattach(config, bundle, apply=False, confirm=''):
     mounts(config)
     verify_bundle(bundle, config)
@@ -571,9 +583,11 @@ def reattach(config, bundle, apply=False, confirm=''):
         import host
 
         raise RuntimeError(
-            'Automatic reattachment supports x86_64 '
-            + ', '.join(f.label for f in host.FAMILIES)
-            + ' (this PC runs something else, so the steps in RECOVERY.md cannot be done automatically here)'
+            filled(
+                'Automatic reattachment supports x86_64 {families}. This PC runs something else, so follow the '
+                'steps in RECOVERY.md by hand',
+                families=listing([f.label for f in host.FAMILIES], 'or'),
+            )
         )
     docker_ready(config, saved['docker_version'])
     daemon = safe_path(Path('/etc/docker/daemon.json'))
@@ -588,20 +602,20 @@ def reattach(config, bundle, apply=False, confirm=''):
     if not apply:
         return {
             'status': 'needs_setup',
-            'reason': 'Preview passed; nothing was changed. To reattach for real, run:  sudo python3 '
-            + tool_path(config)
-            + ' reattach --apply --confirm '
-            + config['storage']['data_ssd']['uuid'],
+            'reason': filled(
+                'Preview passed; nothing was changed. To reattach for real, run:  {command}',
+                command=technical(reattach_command(config)),
+            ),
             'docker_version': saved['docker_version'],
         }
     require_root()
     if confirm != config['storage']['data_ssd']['uuid']:
         raise RuntimeError(
-            'Nothing was changed: reattaching needs your SSD\'s UUID after --confirm, '
-            'as a check that it is the right drive. Run:  sudo python3 '
-            + tool_path(config)
-            + ' reattach --apply --confirm '
-            + config['storage']['data_ssd']['uuid']
+            filled(
+                'Nothing was changed: reattaching needs the UUID of your apps drive after --confirm, as a check '
+                'that it is the right drive. Run:  {command}',
+                command=technical(reattach_command(config)),
+            )
         )
     with lock(config, changes_apps=False):
         start_reattached(config, daemon, desired, saved)
@@ -710,7 +724,9 @@ def new_folder(config, path, kind):
     path = mount_path(path)
     parents = [Path(config['data_mount']) / kind, Path(config['media_mount']) / kind]
     if not any(path.parent == p for p in parents):
-        raise RuntimeError('Use a new named directory directly inside ' + kind + ' on the SSD or HDD')
+        raise RuntimeError(
+            filled('Use a new folder directly inside {kind} on the apps drive or the media drive', kind=technical(kind))
+        )
     if path.exists():
         raise RuntimeError('Recovery destination exists; use a new empty name')
     return path
@@ -849,11 +865,15 @@ def restart_owed(config, base=None, sleep=time.sleep):
     running = running_now()
     if not set(services) <= running:
         raise RuntimeError(
-            'Immich did not start again ('
-            + ', '.join(sorted(set(services) - running))
-            + '); it is retried at the next boot, or run  sudo python3 '
-            + str(Path(config['data_mount']) / 'installer/releases' / ('v' + VERSION) / RECOVER_TOOL)
-            + ' resume'
+            filled(
+                'Immich did not start again ({services}). NekoServer tries again at the next start of the server; '
+                'to try now, run:  {command}',
+                services=listing([technical(name) for name in sorted(set(services) - running)]),
+                command=technical(
+                    f"sudo python3 {Path(config['data_mount']) / 'installer/releases' / ('v' + VERSION) / RECOVER_TOOL} "
+                    'resume'
+                ),
+            )
         )
     if SNAPSHOT_HOOK.exists():
         command(['systemctl', 'disable', '--quiet', SNAPSHOT_HOOK.name])

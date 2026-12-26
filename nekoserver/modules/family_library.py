@@ -12,6 +12,7 @@ the library is on) and has Jellyfin or Navidrome; otherwise it stops the machine
 removes the list (the machine's Tailscale state is kept, so it comes back as the same
 machine). It runs after the apps: the machine joins their Docker network."""
 
+from translatable import filled, listed
 import subprocess
 from pathlib import Path
 
@@ -100,11 +101,15 @@ def run(ctx):
     found = wanted(ctx.config)
     if not ctx.apply:
         ctx.log(
-            f'{TITLE}: '
-            + (
-                'a Tailscale machine of its own that offers only ' + ', '.join(p['app'] for p in found)
-                if found
-                else 'not here (it needs Family Nest keeping family backups, and Jellyfin or Navidrome)'
+            filled(
+                '{title}: a Tailscale machine of its own that offers only {apps}.',
+                title=TITLE,
+                apps=listed([p['app'] for p in found]),
+            )
+            if found
+            else filled(
+                '{title}: not here (it needs Family Nest keeping family backups, and Jellyfin or Navidrome).',
+                title=TITLE,
             )
         )
         return

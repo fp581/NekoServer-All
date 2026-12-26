@@ -256,7 +256,7 @@ class SearchAndRequestTests(unittest.TestCase):
     def test_a_plugin_jellyfin_will_not_run_is_said_as_jellyfin_says_it(self):
         (only,) = self.rows(Jellyfin(plugin='NotSupported'))
         self.assertEqual(only['status'], 'needs_setup')
-        self.assertTrue(only['reason'].startswith('Jellyfin Enhanced is NotSupported in Jellyfin'))
+        self.assertTrue(only['reason'].startswith('Jellyfin Enhanced is "NotSupported" in Jellyfin'))
 
     def test_jellyfin_that_does_not_start_again_is_waited_for_three_minutes_then_said(self):
         jellyfin = Jellyfin()
@@ -368,9 +368,9 @@ class SeerrLinkedToAnotherJellyfinTests(unittest.TestCase):
         found = media_readiness.seerr_row(self.Seerr({'serverId': 'new-server'}), self.root, 'old-server', ['1', '2'])
         self.assertEqual(found['status'], 'needs_setup')
         self.said(found['reason'])
-        # Without a Jellyfin ID to compare, it is still "not verified".
+        # Without a Jellyfin ID to compare, NekoServer says it could not verify the link.
         self.assertIn(
-            'not verified',
+            'could not verify',
             str(media_readiness.seerr_row(self.Seerr({'serverId': 'new-server'}), self.root, '', ['1', '2'])),
         )
 
@@ -385,7 +385,7 @@ class SeerrLinkedToAnotherJellyfinTests(unittest.TestCase):
                 self.assertIn('not linked to a Jellyfin server yet', str(raised.exception))
                 self.assertNotIn('another Jellyfin', str(raised.exception))
                 row = media_readiness.seerr_row(self.Seerr(linked), self.root, 'this-server', ['1', '2'])
-                self.assertEqual(row['reason'], 'Seerr/Jellyfin server identity is not verified')
+                self.assertEqual(row['reason'], media_libraries.SEERR_NOT_LINKED)
 
     def test_the_page_says_which_apps_go_back_together(self):
         page = (ROOT / 'APP-BACKUPS.md').read_text()

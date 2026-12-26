@@ -67,7 +67,7 @@ class RefreshTests(unittest.TestCase):
         text = self.unit.read_text()
         self.assertIn('--cloud ' + str(Path(self.config['media_mount']) / 'cloud/files'), text)
         self.assertIn('ExecStart=' + BIN + ' weekly ', text)  # the installed program stays
-        self.assertIn('Nextcloud files', self.logged[-1])
+        self.assertIn("Nextcloud's files", self.logged[-1])
         self.assertFalse(self.refresh())  # nothing changes a second time
 
     def test_immich_switched_off_leaves_only_nextcloud(self):

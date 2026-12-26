@@ -2,6 +2,8 @@
 
 import json
 import account_store
+from translatable import as_given, counted, filled, technical
+from translatable import listed as listing  # a local "listed" (occ's answer) is in listed_accounts
 import neko_common
 import os
 from pathlib import Path
@@ -227,10 +229,32 @@ def valid_account(name):
 
 # Said when Nextcloud can't be asked for its accounts: nothing is guessed, and the note
 # (RECOVERY_NOTE) stays, so the next setup run makes their folders.
+# Accounts whose folders on the new media drive are not ready yet, by their number.
+FOLDERS_NOT_READY = {
+    'one': (
+        "Nextcloud: this account's folder on the new media drive is not ready, so its uploads may still be refused: "
+        '{accounts}. Run  sudo bash install.sh  again: it tries again.'
+    ),
+    'other': (
+        "Nextcloud: these accounts' folders on the new media drive are not ready, so their uploads may still be "
+        'refused: {accounts}. Run  sudo bash install.sh  again: it tries them again.'
+    ),
+}
+# Nextcloud's first-start install ran out of time, by its minutes.
+INSTALL_TOO_LONG = {
+    'one': (
+        'Nextcloud did not finish installing within {count} minute, so setup stops here. Its log:  sudo docker '
+        'logs neko-nextcloud-nextcloud-1'
+    ),
+    'other': (
+        'Nextcloud did not finish installing within {count} minutes, so setup stops here. Its log:  sudo docker '
+        'logs neko-nextcloud-nextcloud-1'
+    ),
+}
 UNLISTED = (
-    'Nextcloud did not say which accounts it has ({why}), so their folders on the new HDD were not made yet '
-    'and uploads are still refused. Check that Nextcloud is running (sudo docker ps), then run  '
-    'sudo bash install.sh  again: it finishes this'
+    'Nextcloud did not say which accounts it has ({why}), so their folders on the new media drive were not made '
+    'yet and uploads are still refused. Check that Nextcloud is running (sudo docker ps), then run  '
+    'sudo bash install.sh  again: it finishes this.'
 )
 
 
@@ -274,8 +298,12 @@ def listed_accounts(base, run=subprocess.run, signed_in=False):
     odd = [name for name in names if not valid_account(name)]
     if odd:
         raise RuntimeError(
-            UNLISTED.format(
-                why='it lists accounts whose names are not valid account names: ' + ', '.join(map(repr, odd))
+            filled(
+                UNLISTED,
+                why=filled(
+                    'it lists accounts whose names are not valid account names: {names}',
+                    names=listing([technical(repr(name)) for name in odd]),
+                ),
             )
         )
     if signed_in:
@@ -360,13 +388,9 @@ def folders_made(base, files, names, run=subprocess.run):
             continue
         why = scanned(base, name, run)
         if why:
-            left.append(f'{name} ({why})')
+            left.append(filled('{name} ({why})', name=as_given(name), why=why))
     if left:
-        raise RuntimeError(
-            'Nextcloud: these accounts\' folders on the new media drive are not ready, so their uploads may still be refused: '
-            + '; '.join(left)
-            + '. Run  sudo bash install.sh  again: it tries them again'
-        )
+        raise RuntimeError(counted(len(left), FOLDERS_NOT_READY, accounts=listing(left)))
 
 
 def account_folders(base, config, folder, fresh, given_back, log):
@@ -397,10 +421,18 @@ def scanned(base, name, run=subprocess.run):
 def settings_changed(recorded, wanted):
     """What differs between the settings Nextcloud was installed with and the ones in
     my-config.json now, named for the refusal; '' when nothing does."""
-    return ', '.join(
-        f'{key}: {recorded.get(key)!r} is now {wanted.get(key)!r}'
-        for key in wanted
-        if recorded.get(key) != wanted.get(key)
+    return listing(
+        [
+            filled(
+                '{key}: {before} is now {now}',
+                key=technical(key),
+                before=technical(repr(recorded.get(key))),
+                now=technical(repr(wanted.get(key))),
+            )
+            for key in wanted
+            if recorded.get(key) != wanted.get(key)
+        ],
+        'plain',
     )
 
 
@@ -592,10 +624,7 @@ def finish_install(base, log, run=subprocess.run, wait=900, sleep=time.sleep, no
         if found is not None and ('resuming normal operations' in logs or 'Installing of nextcloud failed' in logs):
             break
         if now() > deadline:
-            raise RuntimeError(
-                'Nextcloud did not finish installing within ' + str(wait // 60) + ' minutes. Its log:  '
-                'sudo docker logs neko-nextcloud-nextcloud-1'
-            )
+            raise RuntimeError(counted(wait // 60, INSTALL_TOO_LONG))
         sleep(10)
     log('Nextcloud: its first-start install did not finish (its database was out of reach then); finishing it now')
     checked_run(

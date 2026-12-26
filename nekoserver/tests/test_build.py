@@ -891,7 +891,8 @@ class ToolchainTests(unittest.TestCase):
             removes=['rustc', 'cargo', 'rust-clippy'],
         )
         with self.assertRaisesRegex(
-            RuntimeError, r'older than 1.89.*also remove rust-clippy\..*sudo apt install rustc-web cargo-web'
+            RuntimeError,
+            r'older than 1.89.*also remove rust-clippy, so setup stops here.*sudo apt install rustc-web cargo-web',
         ):
             host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=lambda: (1, 85))
         self.assertEqual(family.installed, [])  # nothing replaced behind your back
@@ -900,7 +901,9 @@ class ToolchainTests(unittest.TestCase):
         import host
 
         family = self.Family(ubuntu=False, offers={'rustc': (1, 85), 'rustc-web': (1, 96)})
-        with self.assertRaisesRegex(RuntimeError, r'Rust \(1.80, not one of Debian.s packages\).*rustup update'):
+        with self.assertRaisesRegex(
+            RuntimeError, r'Rust \(1.80, not installed from Debian.s packages\).*rustup update'
+        ):
             host.toolchain(family, log=lambda line: None, oldest=(1, 89), version=lambda: (1, 80))
         self.assertEqual(family.installed, [])
 
@@ -908,7 +911,7 @@ class ToolchainTests(unittest.TestCase):
         import host
 
         family = self.Family(ubuntu=False, offers={'rustc': (1, 63)})
-        with self.assertRaisesRegex(RuntimeError, 'rustc-web is not available.*security repositories.*Debian 13'):
+        with self.assertRaisesRegex(RuntimeError, 'does not offer rustc-web.*security repositories.*Debian 13'):
             host.toolchain(family, log=lambda line: None, oldest=(1, 85), version=lambda: None)
 
     def test_debian_13_gets_rustc_web_since_its_own_rust_is_too_old(self):
@@ -933,7 +936,7 @@ class ToolchainTests(unittest.TestCase):
 
         family = self.Family()
         family.name = 'fedora'
-        with self.assertRaisesRegex(RuntimeError, 'Rust 1.85 or newer is needed .* this system has 1.70'):
+        with self.assertRaisesRegex(RuntimeError, 'needs Rust 1.85 or newer, and this system has Rust 1.70'):
             host.toolchain(family, log=lambda line: None, oldest=(1, 85), version=lambda: (1, 70))
 
     def test_apts_candidate_version_is_read(self):

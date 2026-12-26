@@ -495,7 +495,7 @@ class DrivesInBrowserTests(unittest.TestCase):
     browse = DashboardInBrowserTests.browse
 
     def test_a_move_beside_the_backups_is_ticked_first_in_both_looks_at_phone_width(self):
-        # The tick before "Move here", the card's "same drive as its backup", and the tick
+        # The tick before "Move Music to Media and backups drive", the card's "same drive as its backup", and the tick
         # reaching the job through serve.rs.
         for look in ('neko', 'professional'):
             for width in (390, 320):
@@ -518,7 +518,7 @@ class DrivesInBrowserTests(unittest.TestCase):
                     self.assertEqual(
                         answer['before']['tick'], 'I understand that the backup will be on the same drive.'
                     )
-                    self.assertIs(answer['before']['off'], True, '"Move here" waits for the tick')
+                    self.assertIs(answer['before']['off'], True, 'the move waits for the tick')
                     self.assertIs(answer['on'], True)
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_move']
                     self.assertEqual(len(sent), 1, self.control.asked)
@@ -577,17 +577,24 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 (answer,) = self.browse(('drivesButtons', {'width': width, 'look': look}))
                 self.assertEqual(answer['errors'], [])
                 for name in ('Use this drive', 'Erase and prepare', 'Use for films, shows or music',
-                             'Stop using this drive', 'Move music back to Media and backups drive', 'Delete the old copy'):  # fmt: skip
+                             'Stop using this drive', 'Switch Music back to Media and backups drive', 'Delete old copy'):  # fmt: skip
                     self.assertIn(name, answer['buttons'])
                 self.assertEqual(answer['use'], {'title': 'Use WDC WD5000?', 'typed': False, 'wide': False})
-                self.assertEqual(answer['erase'], {'title': 'Erase Windows disk?', 'typed': True, 'wide': False})
+                self.assertEqual(
+                    answer['erase'], {'title': 'Permanently erase Windows disk?', 'typed': True, 'wide': False}
+                )
                 self.assertIn('S-0002', answer['eraseFacts'])
                 # The button waits for the server's own words; case and runs of spaces do not matter.
                 self.assertEqual((answer['eraseOffWrong'], answer['eraseOffRight']), (True, False))
                 self.assertEqual(answer['release']['title'], 'Stop using Extra drive d4?')
-                self.assertEqual(answer['back']['title'], 'Move your music back to the Media and backups drive?')
+                self.assertEqual(answer['back']['title'], 'Switch Music back to Media and backups drive?')
                 self.assertEqual(
-                    answer['remove'], {'title': 'Delete the old copy of your music?', 'typed': True, 'wide': False}
+                    answer['remove'],
+                    {
+                        'title': 'Permanently delete the old copy of Music on Media and backups drive?',
+                        'typed': True,
+                        'wide': False,
+                    },
                 )
                 sent = {r['op']: r for r in self.control.asked if r.get('op', '').startswith(('app_drive', 'app_data'))}
                 self.assertEqual(
@@ -629,7 +636,7 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
                     self.assertEqual(
                         shown['needs'], ['Media and backups drive: connected', 'Extra drive d3: not connected']
                     )
-                    self.assertEqual(shown['buttons'], [['Try again', True], ['Finish without that drive', False]])
+                    self.assertEqual(shown['buttons'], [['Retry', True], ['Finish without that drive', False]])
                     self.assertEqual(shown['keys'], [['data-retry', True], ['data-give-up', False]])
                     self.assertFalse(shown['wide'], shown['out'])
                     self.assertEqual(answer['dialog'], {'typed': False, 'focused': 'drive-pin', 'wide': False})
@@ -642,7 +649,7 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
         dialog gives way to Unlock changes instead of repeating E43."""
         (answer,) = self.browse(('drivesStuck', {'width': 390, 'look': 'neko', 'runOut': True}))
         self.assertEqual(answer['errors'], [])
-        self.assertEqual(answer['after'], 'Unlock changes')
+        self.assertEqual(answer['after'], 'Enter your dashboard PIN')
 
 
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
@@ -744,4 +751,4 @@ class PinInBrowserTests(unittest.TestCase):
         self.control.run_out = True
         clicks = [['button', 'Actions for Sonarr'], ['menuitem', 'Restart app'], ['button', 'Restart Sonarr']]
         (answer,) = self.browse(('pinAsked', {'route': 'apps', 'clicks': clicks}))
-        self.assertEqual(answer['dialog'], ['APP CONTROLS', 'Unlock changes'])
+        self.assertEqual(answer['dialog'], ['APP CONTROLS', 'Enter your dashboard PIN'])

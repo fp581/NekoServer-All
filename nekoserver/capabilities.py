@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 import host
+from translatable import filled
 
 MIN_PYTHON = (3, 11)
 MIN_SYSTEMD = 247  # first release with every unit option NekoServer writes
@@ -31,17 +32,22 @@ FIREWALLS = ('firewalld', 'nftables')
 SELINUX_ENFORCING = (
     'SELinux is enforcing, and NekoServer adds its SELinux rules only on Fedora, RHEL (Rocky, AlmaLinux, '
     'CentOS Stream) and openSUSE. On this Linux, switch SELinux to permissive: sudo setenforce 0, and '
-    'SELINUX=permissive in /etc/selinux/config so it stays after a restart, then run setup again'
+    'SELINUX=permissive in /etc/selinux/config so it stays after a restart, then run setup again.'
 )
 
-# Said after "This computer cannot run NekoServer setup yet: " when Linux asks for a restart
-# (/run/reboot-required or the like): what happened, why, and what to do. Setup's own
-# package step can be what asked for it, so no earlier update is blamed.
+# Said first when setup must stop before it changes anything (preflight, require), then
+# each thing it lacks as a sentence of its own.
+CANNOT_RUN = 'NekoServer setup cannot run on this computer yet.'
+# Said when Linux asks for a restart (/run/reboot-required or the like): what happened, why,
+# and what to do. Setup's own package step can be what asked for it, so no earlier update is
+# blamed. install.sh says the same words (test_host checks they match).
 RESTART_FIRST = (
-    'a restart is needed first. A system update, which can be one setup itself has just installed, changed '
+    'A restart is needed first. A system update, which can be one setup itself has just installed, changed '
     'parts of Linux that only take effect after a restart, and setup cannot continue safely before then. '
     'Restart this computer (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.'
 )
+# A required thing this computer lacks, with what was found instead.
+REQUIRED = '{label} is required (found: {found}).'
 
 
 def selinux_found(state, family):
@@ -291,7 +297,7 @@ def value(rows, name):
 def missing(rows):
     """The required things this computer lacks, as plain sentences."""
     return [
-        row.get('problem') or row['label'] + ' is required (found: ' + row['found'] + ')'
+        row.get('problem') or filled(REQUIRED, label=row['label'], found=row['found'])
         for row in rows
         if row['required'] and not row['ok']
     ]
@@ -312,7 +318,7 @@ def report(rows, log=print):
 def require(rows):
     problems = missing(rows)
     if problems:
-        raise RuntimeError('This computer cannot run NekoServer setup: ' + '; '.join(problems))
+        raise RuntimeError('\n'.join([CANNOT_RUN, *problems]))
 
 
 def upgrade_runs_setup_from(root, journal=None):
@@ -375,8 +381,10 @@ def preflight(rows=None, out=sys.stderr, root=None, units=None, journal=None):
     from neko_common import VERSION
 
     problems = missing(detect() if rows is None else rows)
+    if problems:
+        print(CANNOT_RUN, file=out)
     for problem in problems:
-        print('This computer cannot run NekoServer setup yet: ' + problem, file=out)
+        print(problem, file=out)
     newer = newer_installed(root, units=units, journal=journal)
     if newer:
         print(

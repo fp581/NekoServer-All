@@ -1,5 +1,6 @@
 """Immich upstream Compose deployment and additive photo archive configuration."""
 
+from translatable import counted, filled, listed, technical
 from neko_common import SHARED, checked_run, compose_image_override, compose_up, fetch, findmnt
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
 from pathlib import Path
@@ -148,8 +149,12 @@ def immich_folders_back(upload, db, log):
                 made.append(f'{name}/{MARKER}')
     if made:
         log(
-            f'Immich: made again in {upload}: ' + ', '.join(made) + '. Immich needs them to start; '
-            'it makes the thumbnails and converted videos again by itself'
+            filled(
+                'Immich: made these folders again in {upload}: {folders}. Immich needs them to start; it makes the '
+                'thumbnails and converted videos again by itself.',
+                upload=technical(str(upload)),
+                folders=listed([technical(folder) for folder in made]),
+            )
         )
     return made
 
@@ -297,6 +302,19 @@ def checked_model(model, upload, db, config, ask=None):
         raise RuntimeError(refused.format(exc)) from None
 
 
+# Immich switched off while some of its containers still run, by their number.
+IMMICH_STILL_RUNNING = {
+    'one': (
+        'Immich is switched off in the settings, but {count} of its containers is still running, so setup stops '
+        'here. To see it, run  docker ps , then run setup again.'
+    ),
+    'other': (
+        'Immich is switched off in the settings, but {count} of its containers are still running, so setup stops '
+        'here. To see them, run  docker ps , then run setup again.'
+    ),
+}
+
+
 def switch_off(ctx, folder, run=subprocess.run, journal=None):
     """Immich switched off after it was set up: its containers are removed (under the
     shared lock, see run()), so it doesn't keep running unwatched, without monitoring,
@@ -334,11 +352,7 @@ def switch_off(ctx, folder, run=subprocess.run, journal=None):
         timeout=60,
     ).stdout.split()
     if left:
-        raise RuntimeError(
-            'Immich is switched off in the settings, but '
-            + str(len(left))
-            + ' of its containers are still running. To see them:  docker ps'
-        )
+        raise RuntimeError(counted(len(left), IMMICH_STILL_RUNNING))
     if not neko_common.media_group(ctx.config, 'photos') and ctx.config.get('photos', {}).get('deploy_immich') is True:
         # As every other app says it (media.LEFT_OUT): the Photos switch alone brings it back.
         ctx.log(IMMICH_LEFT_OUT)

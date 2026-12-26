@@ -252,7 +252,7 @@ class DesktopStepTests(unittest.TestCase):
         saved = (self.data / desktop.SIGNIN_REPORT).read_text()
         self.assertEqual(json.loads(saved), report)
         self.assertNotIn('pass', saved)
-        self.assertIn('Browser sign-in: signed in on this PC to Jellyfin', self.log)
+        self.assertIn('Browser sign-in: signed in on this server to Jellyfin.', self.log)
 
     def test_the_listener_is_used_where_it_is_the_persons_navidrome_login(self):
         self.config['music'] = {}

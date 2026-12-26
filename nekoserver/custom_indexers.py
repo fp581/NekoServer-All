@@ -79,7 +79,9 @@ def to_write(found, target, name, wanted, log):
     if found is None:
         return True
     if not found.startswith(MARK):
-        log(f"Prowlarr: {target} was put there by someone else; NekoServer's {name} is not installed")
+        log(
+            f"Prowlarr: {target} is not NekoServer's, so NekoServer leaves it as it is and does not install its {name}."
+        )
         return False
     return found != wanted
 
@@ -106,7 +108,7 @@ def install(data_root, uid, gid, log=print):
                 continue
             atomic_write_at(folder, name, wanted, 0o644, owner=(uid, gid))
             written.append(name)
-            log(f"Prowlarr: the download source {DEFINITIONS[name][0]} added to its catalogue ({target})")
+            log(f'Prowlarr: the download source {DEFINITIONS[name][0]} was added to its list ({target}).')
     finally:
         os.close(folder)
     return written

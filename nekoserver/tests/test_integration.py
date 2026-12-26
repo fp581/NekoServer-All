@@ -609,7 +609,7 @@ class InstallScriptTests(unittest.TestCase):
         (self.root / 'reboot-required').write_text('')
         result, log = self.run_script(self.root)
         self.assertEqual(result.returncode, 3)
-        self.assertIn('needs a restart before setup can continue', result.stderr)
+        self.assertIn('A restart is needed first.', result.stderr)
         self.assertIn('sudo reboot', result.stderr)
         self.assertIn('carries on where it stopped', result.stderr)
         self.assertEqual(log, '')
@@ -1547,7 +1547,7 @@ class ConfigArgumentTests(unittest.TestCase):
             path = Path(folder) / 'settings.json'
             path.write_text(json.dumps({'media_mount': '/mnt/custom-hdd'}))
             self.assertEqual(recovery_wizard.settings(str(path))['media_mount'], '/mnt/custom-hdd')
-            with self.assertRaisesRegex(RuntimeError, 'not found'):
+            with self.assertRaisesRegex(RuntimeError, 'No settings file was found'):
                 recovery_wizard.settings(str(Path(folder) / 'missing.json'))
 
 

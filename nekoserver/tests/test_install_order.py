@@ -706,7 +706,7 @@ class HardwareVideoTests(unittest.TestCase):
             'immich', chip, entry, fake, {'codecs': ['h264', 'hevc'], 'encode': True}, before=None, several=True
         )
         self.assertEqual(result, hv.State(hv.Code.ASK_DEVICE, 'qsv', '/dev/dri/renderD129'))
-        self.assertIn('choose /dev/dri/renderD129', hv.words('immich', result))
+        self.assertIn('Choose /dev/dri/renderD129', hv.words('immich', result))
         self.assertEqual(saved, {})
         # One chip only: their setting can't pick a wrong one.
         self.assertEqual(
@@ -1369,7 +1369,7 @@ class DashboardPortTests(unittest.TestCase):
             dashboard.options(clash)
         import config_checks
 
-        with self.assertRaisesRegex(RuntimeError, 'is the dashboard port'):
+        with self.assertRaisesRegex(RuntimeError, "which is the dashboard's port"):
             config_checks.validate(clash, ['media'])
         self.assertEqual(dashboard.options({'dashboard': {'port': 9999}, 'media': {'torrent_port': 50000}})[0], 9999)
         # One list for both checks: everything the apps use is also kept away from imports.

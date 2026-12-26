@@ -3,6 +3,7 @@
 import subprocess
 
 import native_runtime
+from translatable import filled
 from neko_common import (
     verify_storage,
     host_timezone,
@@ -42,11 +43,20 @@ def music_drive(config):
         return ''
 
 
+# What the step says when the nightly music backup does not run, and what it would do.
+MUSIC_BACKUP_OFF = (
+    'Music backup: off. Your music is not backed up. To switch the nightly music backup on, set "backup_enabled": '
+    'true under "music" in my-config.json, then run  sudo bash install.sh  again.'
+)
+NO_MUSIC = 'Music backup: not set up, because Music is not part of this server.'
+PLANNED = 'Music: a nightly backup at {time} to the media drive; older versions are kept, and none is deleted by itself'
+
+
 def run(ctx):
     enabled = ctx.config.get('music', {}).get('backup_enabled', True)
     if type(enabled) is not bool:
         raise RuntimeError('Schedule enable switch must be boolean')
-    from neko_common import music_backed_up
+    from neko_common import media_group, music_backed_up
 
     if not music_backed_up(ctx.config):
         if ctx.apply:
@@ -56,15 +66,11 @@ def run(ctx):
                 [SYSTEMD_UNITS / ('nekoserver-music-backup.' + suffix) for suffix in ('timer', 'service')],
                 subprocess.run,
             )
-        ctx.log('nekoserver-music-backup: disabled; any old managed schedule is retired when applied')
+        ctx.log(MUSIC_BACKUP_OFF if media_group(ctx.config, 'music') else NO_MUSIC)
         return
     definitions(ctx.config, '/placeholder/runtime', '/placeholder/config')
     if not ctx.apply:
-        ctx.log(
-            'Music: nightly '
-            + ctx.config.get('music', {}).get('backup_time', '03:45')
-            + ' backup to HDD; older versions retained, no automatic deletions'
-        )
+        ctx.log(filled(PLANNED, time=ctx.config.get('music', {}).get('backup_time', '03:45')))
         return
     verify_storage(ctx.config)
     binary = native_runtime.deploy_on_ssd(ctx.config)

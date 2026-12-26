@@ -1,5 +1,6 @@
 """Independent home-network HTTPS access to selected applications."""
 
+from translatable import filled, technical
 import subprocess
 from pathlib import Path
 
@@ -94,9 +95,11 @@ def run(ctx):
     # restart moves them (NekoServer follows by itself within about ten minutes, but
     # every bookmark and phone app then has the old address; the Tailscale ones are not affected).
     ctx.log(
-        'Tip: in your router, reserve '
-        + ctx.config['gateway']['lan_ip']
-        + ' for this server ("DHCP reservation" or "static lease") so the home addresses stay the same after a '
-        'restart. If the address does change, NekoServer moves the home addresses to the new one by itself.'
+        filled(
+            'Tip: in your router, reserve {address} for this server ("DHCP reservation" or "static lease") so the home '
+            'addresses stay the same after a restart. If the address does change, NekoServer moves the home addresses '
+            'to the new one by itself.',
+            address=technical(ctx.config['gateway']['lan_ip']),
+        )
     )
     return result

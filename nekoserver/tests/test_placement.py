@@ -212,7 +212,7 @@ class DataOnAnyDriveTests(unittest.TestCase):
             with self.subTest(drive=wrong), self.assertRaisesRegex(RuntimeError, 'a drive under "storage"'):
                 neko_common.files_root(config, 'photos')
         placed = self.placed(photos='d4')
-        with self.assertRaisesRegex(RuntimeError, 'each "ssd", "media" or a drive under "storage"'):
+        with self.assertRaisesRegex(RuntimeError, 'each set to "ssd", "media" or a drive under "storage"'):
             config_checks.validate(placed, [])
         config_checks.validate(self.placed(photos='d3', movies='media'), [])
         # A name that could leave the drives' folder is never one, even when listed.
@@ -232,7 +232,7 @@ class DataOnAnyDriveTests(unittest.TestCase):
         for check in (lambda: neko_common.files_root(config, 'music'), lambda: config_checks.validate(config, [])):
             with self.assertRaisesRegex(RuntimeError, 'not a name a drive can have') as said:
                 check()
-            self.assertIn('locations.music', str(said.exception))
+            self.assertIn('"music" under "locations"', str(said.exception))
             self.assertNotIn('is not a drive under', str(said.exception))
 
     def test_setup_mounts_only_the_drives_something_is_placed_on(self):

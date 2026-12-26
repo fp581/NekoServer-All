@@ -151,7 +151,7 @@ class RetryQuestionTests(unittest.TestCase):
     def test_the_step_that_just_failed_says_why_the_fix_and_asks(self):
         answer, said, pages = self.asked([self.row()], ['maybe', 'YES'], leave='no')
         self.assertEqual(answer, 'yes')
-        self.assertEqual(said[0], 'Docker did not finish: Docker is not running')
+        self.assertEqual(said[0], "Couldn't finish Docker: Docker is not running")
         self.assertEqual(said[1], '  What usually fixes it: Docker, which runs the apps, is not running.')
         self.assertIn('Retry this step now? [yes/no]: ', said)
         self.assertIn('Type yes or no.', said)
@@ -166,10 +166,10 @@ class RetryQuestionTests(unittest.TestCase):
         rows = [self.row('1'), self.row('2', 'something NekoServer has no fix for')]
         answer, said, _ = self.asked(rows, ['7', '2'])
         self.assertEqual(answer, '2')
-        self.assertEqual(said[0], '  1) Docker did not finish: Docker is not running')
-        self.assertIn('  2) Docker did not finish: something NekoServer has no fix for', said)
-        self.assertIn('Retry one now? Type its number (Enter alone: finish): ', said)
-        self.assertIn('Type one of the numbers above, or press Enter alone to finish.', said)
+        self.assertEqual(said[0], "  1) Couldn't finish Docker: Docker is not running")
+        self.assertIn("  2) Couldn't finish Docker: something NekoServer has no fix for", said)
+        self.assertIn('Retry one now? Type its number (Enter alone: finish setup): ', said)
+        self.assertIn('Type one of the numbers above, or press Enter alone to finish setup.', said)
         self.assertEqual(self.asked(rows, [''])[0], '')  # Enter alone: finish
 
     def test_ctrl_d_or_three_wrong_answers_leave_it(self):

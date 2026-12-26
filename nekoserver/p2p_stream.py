@@ -27,6 +27,7 @@ read whole, NekoServer's values put in, and written back. Switched off
 (onboarding.streaming: false), the plugin is neither installed nor changed.
 """
 
+from translatable import listed
 import json
 import os
 import time
@@ -523,7 +524,7 @@ def given_once(config, root, key, log, factory):
         if client is not None:
             client.close()
     left = [str(r.get('reason')) for r in rows if r.get('status') != 'pass']
-    return checked, '; '.join(left) or None
+    return checked, listed(left, 'plain') or None
 
 
 if __name__ == '__main__':

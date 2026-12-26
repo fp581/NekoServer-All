@@ -153,7 +153,10 @@ class CheckTests(unittest.TestCase):
         (data / 'reports/jobs/upgrade.json').write_text(json.dumps(report))
         result, said = self.check([release(tag)])  # Enter
         self.assertEqual((result, self.ran), (0, []))
-        self.assertIn(f'{tag} was tried on this server and put back: Nothing was lost', said)
+        self.assertIn(
+            f'{tag} was tried on this server and did not pass, so the server went back to its release. What it said: Nothing was lost',
+            said,
+        )
         self.assertIn('[y/N]', self.asked[-1])
         result, _ = self.check([release(tag)], answer='y', pulled_to=tag[1:])
         self.assertEqual(result, release_folder.UPDATED)

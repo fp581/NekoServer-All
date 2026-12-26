@@ -20,9 +20,10 @@ import subprocess
 import setup_progress
 from neko_common import extra_drives, printable, typed
 import translatable
+from translatable import filled
 
-# The roles a drive can have, by what setup calls them; what goes on each is
-# neko_common.drive_holds, for the apps this server has.
+# The roles a drive can have, by what setup calls them; what goes on each is holds(), for
+# the apps this server has and where its files are placed.
 ROLES = {
     'data_ssd': ('the apps drive',),
     'media_hdd': ('the media and backups drive',),
@@ -56,7 +57,7 @@ BEFORE_BACK = {}
 LOOK_AGAIN = 'r'  # typed instead of a drive's number, where the page offers it
 LOOK_AGAIN_SAID = (
     'Tip: if a drive is missing from the list below, or you format or plug one in now, type r instead of a '
-    'number (in the setup window: Look again) and setup looks at the drives again.'
+    'number (in the setup window: Scan for drives) and setup scans for drives again.'
 )
 # The drives of a group's own given up as lost on the storage page, for the
 # finishing page: {name: {'what': the groups in words, 'apps': [...]}}.
@@ -75,8 +76,46 @@ def role(key):
     return ROLES[key][0]
 
 
+# What each place of files is called where a drive's line says what it holds, and whether
+# this server keeps such files (neko_common.location says on which drive).
+PLACE_WORDS = (
+    ('photos', 'your photos'),
+    ('music', 'your music'),
+    ('movies', 'your movies and shows'),
+    ('cloud', 'your Nextcloud files'),
+)
+
+
+def places_on(config, drive):
+    """The kinds of files this server keeps on `drive` ('ssd' or 'media'), as the settings
+    place them now (neko_common.location; its default where nothing was chosen yet)."""
+    from neko_common import LOCATIONS, location, media_group, nextcloud_enabled
+
+    kept = {
+        'photos': media_group(config, 'photos'),
+        'music': media_group(config, 'music'),
+        'movies': media_group(config, 'movies'),
+        'cloud': nextcloud_enabled(config),
+    }
+    found = []
+    for what, words in PLACE_WORDS:
+        try:
+            where = location(config, what)
+        except RuntimeError:
+            where = LOCATIONS[what][0]
+        if kept[what] and where == drive:
+            found.append(words)
+    return found
+
+
 def holds(config, key):
-    """What goes on the drive of this role, on this server."""
+    """What goes on the drive of this role, on this server: the apps, and the files the
+    settings really put there (photos and music go to the media drive on a server whose
+    apps drive is small), never files this server does not keep."""
+    if key == 'data_ssd':
+        return translatable.listed(['your apps', *places_on(config, 'ssd')])
+    if key == 'media_hdd':
+        return translatable.listed([*places_on(config, 'media'), 'the backups'])
     from neko_common import drive_holds
 
     return drive_holds(config, key)
@@ -1056,15 +1095,20 @@ def own_page(table, key, config, skippable):
         needs=needs(key),
         rows=for_window(table, key, config),
         skippable=skippable,
+        skip_label=filled('Leave out {role} for now', role=role(key)),
         names=NAMES_CHANGE,
     )
     return page, 'choice'
 
 
+# A drive chosen for a role, said back; one that cannot have it, with why.
+TAKEN = 'Drive {number} ({drive}) is {role}. Choosing it changes nothing on it.'
+REFUSED = 'Drive {number} ({drive}) cannot be {role}: {why}. Choose another one from the list.'
+
+
 def say_taken(row, key, config, out_fn):
     """Say the choice back in words, with what the disk Linux runs from means."""
-    chosen = said({'said': brief(row)}, first=True)
-    out_fn(f'{chosen} is {role(key)}. Nothing on it is changed by choosing it.')
+    out_fn(filled(TAKEN, number=row['number'], drive=words(row), role=role(key)))
     if row['system']:
         out_fn(system_caution())
         if key == 'media_hdd' and 'data_ssd' in system_roles(config):
@@ -1083,8 +1127,7 @@ def answered(table, key, config, answer, out_fn):
         return None
     why = verdict(row, key, config)
     if why:
-        refused = said({'said': brief(row)}, first=True)
-        out_fn(f'{refused} cannot be {role(key)}: {why}. Choose another one from the list.')
+        out_fn(filled(REFUSED, number=row['number'], drive=words(row), role=role(key), why=why))
         return None
     return say_taken(row, key, config, out_fn)
 
@@ -1153,7 +1196,7 @@ def what_enter_does(best, skippable, before=False):
     if skippable and before and best is not None:
         return best, f"Enter for {best['number']}, the one you chose before; none leaves it out for now"
     if skippable:
-        return None, 'Enter to skip for now'
+        return None, 'Enter alone leaves it out for now'
     if best is None:
         return None, 'Enter alone stops setup here'
     return best, f"Enter for {best['number']}, " + ('the one you chose before' if before else 'the recommended one')

@@ -182,7 +182,9 @@ class ReattachDefaultStoreTests(unittest.TestCase):
     def test_without_the_ssds_uuid_nothing_is_reattached(self):
         """`reattach --apply` without --confirm: refused, with the command to run."""
         with mock.patch.object(recovery_tools, 'require_root'):
-            with self.assertRaisesRegex(RuntimeError, "Nothing was changed: reattaching needs your SSD's UUID"):
+            with self.assertRaisesRegex(
+                RuntimeError, 'Nothing was changed: reattaching needs the UUID of your apps drive'
+            ):
                 recovery_tools.reattach(self.config, Path('/bundle'), True)
 
 

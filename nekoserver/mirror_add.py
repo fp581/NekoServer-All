@@ -66,7 +66,7 @@ OVER = ('never', 'finished', 'canceled')
 BALANCE_LATER = 'Then run the balance RECOVERY.md names ("A drive of a Btrfs pool failed"), so what was written meanwhile is on both drives too.'
 # What a replace that is over, paused or unreadable left behind when the pool still misses a drive.
 NOT_WHOLE = {
-    'never': 'Btrfs did not start copying onto the new drive, so nothing was changed in the pool. The new drive was erased; see RECOVERY.md, "A drive of a Btrfs pool failed".',
+    'never': 'Btrfs did not start copying onto the new drive, so the pool itself was not changed. The new drive was erased; see RECOVERY.md, "A drive of a Btrfs pool failed".',
     'canceled': 'The copy onto the new drive was cancelled, so the pool still misses a drive. Add the new drive again from the Drives page.',
     'suspended': f'Btrfs paused the copy onto the new drive. Restart the server: Btrfs goes on with it when the pool opens, and the Drives page shows the pool rebuilding until it is done. {BALANCE_LATER}',
     'unknown': f'The copy onto the new drive could not be followed. Btrfs goes on with it by itself, and the Drives page shows the pool rebuilding until it is done. {BALANCE_LATER}',
@@ -273,7 +273,7 @@ def offers(disks, arrays, refusal):
 def why_not(array):
     """Why this mirror takes no replacement now, or None."""
     if array is None:
-        return 'That mirror is not on this server (any more). Press Look again.'
+        return 'That mirror is not on this server any more. Press Scan for drives.'
     if array['rebuilding']:
         return 'This mirror is already being rebuilt. Wait until the dashboard shows it healthy.'
     if not array['degraded']:
@@ -286,14 +286,15 @@ def why_not(array):
 
 
 def run_job(request, ctx):
-    """The job from request.json. Returns result.json's fields (state, message, advice)."""
+    """The job from request.json. Returns result.json's fields (state, message, advice, and `promise`:
+    the code of what the message promises, said after it by storage_jobs, or none)."""
     array = find(request.get('array'), ctx.run, ctx.sys_block)
     refused = why_not(array)
     if refused:
         return {'state': 'failed', 'message': refused, 'advice': None}
     gone = drive_gone(array, ctx)
     if gone:
-        return {'state': 'failed', 'message': gone + ' Nothing was erased.', 'advice': None}
+        return {'state': 'failed', 'message': gone, 'promise': 'nothing_erased', 'advice': None}
     disk = request['disk']
     ctx.journal('erase', committed=False, undo={'disk': disk})
     ctx.progress('erase')
@@ -308,7 +309,14 @@ def run_job(request, ctx):
         )
     except ctx.refused as e:
         ctx.clear()
-        return {'state': 'failed', 'message': str(e), 'advice': None}
+        # storage_jobs' refusal: its words, and the code of what they promise (its result says it).
+        promise = getattr(e, 'promise', None)
+        return {
+            'state': 'failed',
+            'message': getattr(e, 'words', str(e)),
+            **({'promise': promise} if promise else {}),
+            'advice': None,
+        }
     # The new member by its stable name: kernel names change across a restart.
     member = member_name(disk['by_id'], target, ctx.dev)
     if member is None:
@@ -316,7 +324,7 @@ def run_job(request, ctx):
         ctx.clear()
         return {
             'state': 'failed',
-            'message': 'The new drive was erased, but the server could not find it again by its name, so nothing was changed in it. Restart the server, then try again.',
+            'message': 'The new drive was erased, but your server could not find it again by its name, so the mirror itself was not changed. Restart your server, then try again.',
             'advice': None,
         }
     gone = drive_gone(array, ctx)
@@ -324,7 +332,7 @@ def run_job(request, ctx):
         ctx.clear()
         return {
             'state': 'failed',
-            'message': 'The new drive was erased, but nothing was changed in the mirror. ' + gone,
+            'message': 'The new drive was erased, but the mirror itself was not changed. ' + gone,
             'advice': None,
         }
     ctx.journal('add', committed=False, undo={'disk': disk, 'member': member})
@@ -352,8 +360,13 @@ def drive_gone(array, ctx):
     found = folder and ctx.away(folder)
     if not found:
         return None
-    what = 'is not connected' if found == 'missing' else 'is another drive than the one set up'
-    return f'The drive of this mirror ({folder}) {what}. Plug it in (the same drive), then try again.'
+    said = (
+        'The drive of this mirror ({folder}) is not connected. Plug it in (the same drive), then try again.'
+        if found == 'missing'
+        else 'A different drive is connected where the drive of this mirror ({folder}) should be. Plug in the drive '
+        'that was set up, then try again.'
+    )
+    return said.format(folder=folder)
 
 
 def resolve(dev, name):
@@ -387,7 +400,7 @@ def add(array, target, member, ctx):
             ctx.clear()
             return {
                 'state': 'failed',
-                'message': 'The mirror did not take the new drive, so nothing was changed in it. The new drive was erased.',
+                'message': 'The mirror did not take the new drive, so the mirror itself was not changed. The new drive was erased.',
                 'advice': (said.strip().splitlines() or [''])[-1][:300] or None,
             }
         ctx.clear()
@@ -401,7 +414,7 @@ def add(array, target, member, ctx):
         ctx.clear()
         return {
             'state': 'failed',
-            'message': 'The pool did not take the new drive, so nothing was changed in it. The new drive was erased.',
+            'message': 'The pool did not take the new drive, so the pool itself was not changed. The new drive was erased.',
             'advice': (said.strip().splitlines() or [''])[-1][:300] or None,
         }
     ctx.journal('rebuild', committed=True, undo={'array': array['id'], 'member': member})
@@ -543,7 +556,7 @@ def resume(journal, ctx):
     erased = phase == 'add'
     return {
         'state': 'undone',
-        'message': 'The server stopped before the new drive was added, so nothing was changed in the mirror.'
+        'message': 'Your server stopped before the new drive was added, so the mirror itself was not changed.'
         + (
             ' The new drive was erased; add it again from the Drives page.'
             if erased
@@ -588,7 +601,7 @@ def finish(journal, ctx):
     if array is None or array['kind'] != 'btrfs' or not array['mount']:
         return {
             'state': 'failed',
-            'message': 'The pool is not open, so the copy onto the new drive cannot be finished now. Press "Try again" on the Drives page; if the pool still does not open, see RECOVERY.md, "A drive of a Btrfs pool failed".',
+            'message': 'The pool is not open, so the copy onto the new drive cannot be finished now. Press Retry on the Drives page; if the pool still does not open, see RECOVERY.md, "A drive of a Btrfs pool failed".',
             'advice': None,
         }
     ctx.let_go()

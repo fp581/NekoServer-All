@@ -611,7 +611,7 @@ class DriveStepTests(unittest.TestCase):
 
     def test_the_apps_ssd_is_never_a_nas_disk(self):
         nas_disk = {'name': 'sdc', 'network': True}
-        with self.assertRaisesRegex(RuntimeError, 'apps drive must be connected to this PC'):
+        with self.assertRaisesRegex(RuntimeError, 'apps drive must be connected to this server'):
             storage.local_ssd('data_ssd', nas_disk)
         self.assertIs(storage.local_ssd('media_hdd', nas_disk), nas_disk)
 
@@ -978,7 +978,9 @@ class ReadOnlyCheckTests(unittest.TestCase):
                 self.calls.clear()
                 with self.assertRaisesRegex(RuntimeError, 'sudo ' + command):
                     self.check([typed], action=action)
-                self.assertIn('only drives formatted as ext4 itself. This one is xfs.', '\n'.join(self.said))
+                self.assertIn(
+                    'only drives formatted as ext4 itself. This one is formatted as xfs.', '\n'.join(self.said)
+                )
                 self.assertEqual(self.order(), ['findmnt', 'systemctl stop', 'umount', 'findmnt'])
 
     def test_a_repair_cut_off_or_on_another_drive_is_never_called_a_success(self):
@@ -1027,10 +1029,10 @@ class ReadOnlyCheckTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertIn('a drive move or an upgrade)', self.said[-1])
         self.lock = contextlib.nullcontext()
-        self.busy = 'nekoserver-photo-backup.service is at work'
+        self.busy = 'A NekoServer task is running (nekoserver-photo-backup.service)'
         self.check(['y'])
         self.assertEqual(self.order(), ['findmnt'])
-        self.assertIn('photo-backup.service is at work: choose this again once it has finished', self.said[-1])
+        self.assertIn('photo-backup.service). Choose this again once it has finished', self.said[-1])
 
     def test_a_job_at_work_or_an_unfinished_update_blocks_the_repair(self):
         listed = 'nekoserver-photo-backup.service loaded activating start\nnekoserver-nas-watch.service loaded activating x\n'
@@ -1038,7 +1040,10 @@ class ReadOnlyCheckTests(unittest.TestCase):
         # An SSD that is not there, never the real /srv/nekoserver of the PC the tests run on.
         self.config = {**self.config, 'data_mount': '/nonexistent/srv'}
         with mock.patch('upgrade.nothing_at_work', return_value=None):
-            self.assertEqual(self.wizard.repair_blocked(self.config, run), 'nekoserver-photo-backup.service is at work')
+            self.assertEqual(
+                self.wizard.repair_blocked(self.config, run),
+                'A NekoServer task is running (nekoserver-photo-backup.service)',
+            )
             quiet = lambda argv, **k: mock.Mock(
                 returncode=0, stdout='nekoserver-nas-watch.service loaded activating x\n'
             )  # noqa: E731
@@ -1267,7 +1272,9 @@ class LocationTests(unittest.TestCase):
         """With photos on both drives, setup stops instead of choosing one without a word."""
         for drive in ('srv', 'mnt'):
             (self.root / drive / 'photos/immich-library/upload').mkdir(parents=True)
-        with self.assertRaisesRegex(RuntimeError, 'files on both the apps drive and the media and backups drive'):
+        with self.assertRaisesRegex(
+            RuntimeError, 'on both the apps drive and the media and backups drive, and setup can.t tell'
+        ):
             self.ask(['', ''])
         self.assertNotIn('photos', self.config.get('locations', {}))
         # Once the settings say which one, it is used, and the other is named as left alone.

@@ -139,11 +139,11 @@ class InstallerRunPartsTests(unittest.TestCase):
             with mock.patch.object(installer, 'retry_now', return_value=False):
                 installer._execute(self.args(module=None, profile='both'), self.root)
         log = (self.state / installer.INSTALL_LOG).read_text()
-        self.assertRegex(log, r'(?m)\] BLOCKED after_breaker: Waits for \S.* to finish first$')
+        self.assertRegex(log, r'(?m)\] BLOCKED after_breaker: Waiting for \S.* to finish first$')
         self.assertNotIn('the waiting step ran', log)
         said = {call.args[0]: call.args[1:] for call in window.call_args_list if call.args[1] != 'running'}
         self.assertEqual(said['after_breaker'][0], 'blocked')
-        self.assertTrue(said['after_breaker'][1].startswith('Waits for '), said)
+        self.assertTrue(said['after_breaker'][1].startswith('Waiting for '), said)
         self.assertEqual(said['breaker'][0], 'failed')
         self.assertIn('the image could not be pulled', said['breaker'][1])
 

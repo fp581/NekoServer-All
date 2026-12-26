@@ -225,7 +225,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('The files already there stay where they are', questions.Q['existing_new_files']['hint'])
         self.assertEqual((asked['yes'], asked['no']), ('Yes, I have some', 'No, start empty'))
         self.assertIn('not its network address', questions.Q['existing_folder']['hint'])
-        self.assertEqual(questions.Q['existing_folder']['skip_label'], 'I have none')
+        self.assertEqual(questions.Q['existing_folder']['skip_label'], 'I have no {what}')
 
 
 def writable(found, ok=True, **more):
@@ -322,7 +322,7 @@ class MoreFoldersTests(unittest.TestCase):
         words = questions.words('existing_more_folder', what='films', cap=existing_media.FOLDERS_PER_KIND)
         self.assertEqual(words['title'], 'Do you have films in another folder?')
         self.assertIn(f'up to {existing_media.FOLDERS_PER_KIND} folders', words['hint'])
-        self.assertEqual(questions.Q['existing_more_folder']['skip_label'], 'That is all')
+        self.assertEqual(questions.Q['existing_more_folder']['skip_label'], 'Done adding folders')
 
     def test_a_folder_given_twice_is_said_and_a_full_kind_takes_no_more(self):
         _, said, _ = self.ask([self.found('/mnt/tank/films')] * 2, '/mnt/tank/films', '1', '/mnt/tank/films')
@@ -396,8 +396,8 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(
             ctx.logs[0],
             'Copying /mnt/tank/films to /mnt/media/library/movies: 12 files, 12.3 GB; 80.0 GB free. Your folder is '
-            'not changed. 1 files are already in the library with other content and are left as they are: '
-            'Old Film (1999).mkv',
+            'not changed. 1 file is already in the library with other content and is left as it is: '
+            'Old Film (1999).mkv.',
         )
         self.assertEqual(ctx.logs[1], 'Copied into the library: 11 files from /mnt/tank/films')
         self.assertNotIn(existing_page.COPIES, ctx.config)

@@ -132,6 +132,7 @@ class DeletingNameTaken(Review4):
         self.assertEqual(code, 1)
         self.assertIn('already has the name NekoServer gives a folder it deletes', last_result(self.root)['message'])
         self.assertIn('Nothing was deleted', last_result(self.root)['message'])
+        self.assertEqual(last_result(self.root)['promise'], 'nothing_deleted', 'by its code too')
         self.assertIsNone(saved_journal(self.root))
         self.resume()
         self.assertEqual((foreign / 'family/only-copy.jpg').read_text(), 'a photo kept nowhere else')
@@ -329,6 +330,7 @@ class OnlyCopyFlagged(Review4):
         self.assertNotEqual(now['id'], copy['id'], 'the id changes with what it holds')
         self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS), 1)
         self.assertIn('Nothing was deleted', last_result(self.root)['message'])
+        self.assertEqual(last_result(self.root)['promise'], 'nothing_deleted', 'by its code too')
         self.assertEqual(self.job('delete_old', ID3, kind='movies', copy=now['id'], confirm=FILMS_WORDS), 1)
         self.assertTrue(old.is_dir())
         self.assertEqual(
@@ -377,6 +379,7 @@ class ReadOnlyDelete(Review4):
             self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS), 1)
         result = last_result(self.root)
         self.assertIn('Nothing was deleted', result['message'])
+        self.assertEqual(result['promise'], 'nothing_deleted', 'by its code too')
         self.assertIn('read-only', result['message'] + ' ' + (result['advice'] or ''))
         self.assertIsNone(saved_journal(self.root))
         self.assertTrue(Path(copy['path']).is_dir())
@@ -454,7 +457,7 @@ class NeverStops(Review4):
         self.files(self.root / 'media', **UP)
         self.cut_in_setup()
         self.assertEqual(self.job('give_up', ID3), 1)
-        self.assertIn('Try again', last_result(self.root)['message'])
+        self.assertIn('press Retry', last_result(self.root)['message'])
         self.assertTrue(saved_journal(self.root))
 
 

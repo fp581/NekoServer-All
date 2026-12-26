@@ -23,6 +23,7 @@ import placement
 import questions
 import source_import
 from neko_common import FINDING, Fact, media_group, typed_folder
+from translatable import as_given, counted, listed
 
 # The kinds asked about, each with the group whose apps play it and its words.
 KINDS = (
@@ -354,11 +355,16 @@ def copy_said(shown):
         'Your folder is not changed.'
     )
     if shown['conflicts']:
-        said += (
-            f" {len(shown['conflicts'])} files are already in the library with other content and are left as "
-            'they are: ' + ', '.join(str(name) for name in shown['conflicts'][:5])
-        )
+        names = listed([as_given(str(name)) for name in shown['conflicts'][:5]], 'plain')
+        said += ' ' + counted(len(shown['conflicts']), CONFLICTS, names=names)
     return said
+
+
+# Files a copy leaves alone because the library has other files of the same name.
+CONFLICTS = {
+    'one': '{count} file is already in the library with other content and is left as it is: {names}.',
+    'other': '{count} files are already in the library with other content and are left as they are: {names}.',
+}
 
 
 # An import row that means the folder is in the library (source_import.import_one).

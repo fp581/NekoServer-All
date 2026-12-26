@@ -321,8 +321,12 @@ await settle();
 const shown = ['choose', 'running', 'finished', 'gone', 'moved', 'finish-closed'].filter(
   id => elements[id] && !elements[id].hidden
 );
-const marks = list =>
-  (list?.children ?? []).map(li => [li.className, li.children[0].textContent, li.children[1].children[0]]);
+// A step's row as "its title: its status" (the status alone is left out when it has none).
+const stepLine = li => {
+  const [title, status] = li.children[1].children;
+  return status.textContent ? title.textContent + ': ' + status.textContent : title.textContent;
+};
+const marks = list => (list?.children ?? []).map(li => [li.className, li.children[0].textContent, stepLine(li)]);
 const cards = firstPageCards()
   .filter(card => card.className.startsWith('extra'))
   .map(card => [
@@ -434,8 +438,8 @@ const groupsOf = list =>
         summary.children[1].textContent,
         summary.children[2].textContent,
         group.open,
-        steps.map(li => li.children[1].children[0]),
-        steps.map(li => cardOf(li.children[1].children.slice(1))).filter(Boolean)
+        steps.map(stepLine),
+        steps.map(li => cardOf(li.children[1].children.slice(2))).filter(Boolean)
       ];
     });
 console.log(
@@ -449,7 +453,7 @@ console.log(
     groupsFinal: groupsOf(elements['steps-final']),
     flatCards: (elements.steps?.children ?? [])
       .filter(li => li.className !== 'group-row')
-      .map(li => cardOf(li.children[1].children.slice(1)))
+      .map(li => cardOf(li.children[1].children.slice(2)))
       .filter(Boolean),
     nowDetails: [
       elements['now-details']?.hidden ?? null,
@@ -494,7 +498,11 @@ console.log(
       .map(row => [
         row.children[0]?.textContent ?? '',
         (row.children[1]?.children ?? []).map(input => input.value),
-        row.children[2]?.textContent ?? ''
+        // The lines under the inputs, each a sentence of its own: read as one.
+        (row.children ?? [])
+          .slice(2)
+          .map(part => part.textContent)
+          .join(' ')
       ]),
     fieldTypes: (elements['ask-page']?.children ?? []).map(row =>
       (row.children[1]?.children ?? []).map(input => input.type)

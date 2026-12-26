@@ -40,7 +40,7 @@ class ChangesTests(unittest.TestCase):
             "['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form)",
             page,
         )
-        self.assertIn("page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION'", page)
+        self.assertIn("page?.form === 'storage' ? 'Your drives' : 'Question'", page)
         self.assertIn('rows.push(...unusableDrives(page), ', page)
         self.assertIn("text: 'Cannot be used yet:'", page)
 

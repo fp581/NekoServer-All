@@ -184,7 +184,9 @@ class SettingTests(unittest.TestCase):
 
     def test_a_setting_that_is_not_true_or_false_is_refused(self):
         config_checks.check_switches({'media': {'download_vpn': True}}, ['media'])
-        with self.assertRaisesRegex(RuntimeError, 'media.download_vpn must be a boolean'):
+        with self.assertRaisesRegex(
+            RuntimeError, '"download_vpn" under "media" in my-config.json must be true or false'
+        ):
             config_checks.check_switches({'media': {'download_vpn': 'on'}}, ['media'])
 
     def test_the_vpn_file_never_goes_into_the_settings(self):

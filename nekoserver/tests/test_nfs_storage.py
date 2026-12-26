@@ -479,7 +479,9 @@ class StepTests(unittest.TestCase):
         self.assertEqual(config['network_storage']['nfs']['media'], '/volume1/media')
         said = '\n'.join(ctx.lines)
         self.assertIn('  1) /volume1/media  (for: *)', said)
-        self.assertIn('Not offered: /volume1/My Films, /volume1/Música. NekoServer can use only a shared folder', said)
+        self.assertIn(
+            'Not offered: /volume1/My Films and /volume1/Música. NekoServer can use only a shared folder', said
+        )
         self.assertIn('rename it on the NAS (or share another folder)', said)
         self.assertIn('"/volume1/Música" is not one. Rename the folder on the NAS', said)
         self.assertNotIn('without spaces', said)
@@ -776,7 +778,7 @@ class WeeklyCopyTests(unittest.TestCase):
                 lambda f: 0,
             )
         text = '\n'.join(said)
-        self.assertIn(f'is a folder the NAS shares ({MEDIA}), and it does not take new files', text)
+        self.assertIn(f'is shared by the NAS ({MEDIA}), and it does not take new files', text)
         self.assertIn('NekoServer never checks or repairs a shared folder from this PC', text)
 
 

@@ -13,7 +13,9 @@ import sys
 from pathlib import Path
 from stat import S_ISREG
 import neko_common
+from translatable import as_given, counted, filled, listed, number, technical
 from neko_common import (
+    without_stop,
     UnreadableEntries,
     findmnt,
     partial_name,
@@ -227,7 +229,7 @@ class IncompleteSource(RuntimeError):
 
     def __init__(self, paths):
         self.paths = paths
-        super().__init__('Could not read: ' + ', '.join(paths[:5]))
+        super().__init__(filled('Could not read: {paths}', paths=listed([technical(p) for p in paths[:5]], 'plain')))
 
 
 # Folders are opened one name at a time, each inside the one before, never following a
@@ -693,15 +695,26 @@ def configured_folder(source):
     return Path(value) if value and Path(value).is_absolute() else None
 
 
+# Folders of an earlier import that could not be moved up, by their number.
+LEGACY_LEFT = {
+    'one': (
+        'An earlier import of this source is in {folder} in the library; this folder could not be moved up because '
+        'the library already has a folder of that name: {names}. Compare and merge them by hand, then run setup again.'
+    ),
+    'other': (
+        'An earlier import of this source is in {folder} in the library; these folders could not be moved up because '
+        'the library already has a folder of that name: {names}. Compare and merge them by hand, then run setup again.'
+    ),
+}
+
+
 def legacy_left(left, folder, media, category):
     return {
         'status': 'needs_setup',
         'copied': 0,
-        'reason': 'An earlier import of this source is in '
-        + legacy_target(folder, media, category).name
-        + ' in the library; these folders could not be moved up because the library already has a folder of that name: '
-        + ', '.join(left[:10])
-        + '. Compare and merge them by hand, then run setup again',
+        'reason': counted(
+            len(left), LEGACY_LEFT, folder=as_given(legacy_target(folder, media, category).name), names=first_ten(left)
+        ),
     }
 
 
@@ -839,29 +852,65 @@ def room_for_one_more(folder, size):
         )
 
 
+# The first ten names of a report row, and how many more there are.
+AND_MORE = {'one': '{shown} and {count} more', 'other': '{shown} and {count} more'}
+# Files left out, by their number: {count} the number, {names} the first ten.
+SKIPPED = {
+    'one': (
+        '{count} file was not copied because its name could not be used (rename it, then copy again with '
+        '--again): {names}'
+    ),
+    'other': (
+        '{count} files were not copied because their names could not be used (rename them, then copy again with '
+        '--again): {names}'
+    ),
+}
+STILL_DOWNLOADING = {
+    'one': (
+        '{count} file was still being downloaded (or written) and was not copied: {names}. When it has finished, '
+        'copy it with  {again}  (in the NekoServer folder)'
+    ),
+    'other': (
+        '{count} files were still being downloaded (or written) and were not copied: {names}. When they have '
+        'finished, copy them with  {again}  (in the NekoServer folder)'
+    ),
+}
+CONFLICTS = {
+    'one': (
+        '{count} file was left out because the library already has a different file at that place (kept as it '
+        'is): {names}'
+    ),
+    'other': (
+        '{count} files were left out because the library already has a different file at that place (kept as '
+        'they are): {names}'
+    ),
+}
+
+
 def first_ten(names):
     """The first ten names, and how many more there are: a report row names at most ten."""
-    more = f' and {len(names) - 10} more' if len(names) > 10 else ''
-    return ', '.join(names[:10]) + more
+    shown = listed([as_given(name) for name in names[:10]], 'plain')
+    return counted(len(names) - 10, AND_MORE, shown=shown) if len(names) > 10 else shown
 
 
-def counted(names, one, many):
-    """'1 file was ...' or '3 files were ...': the verb agrees with the count."""
-    return neko_common.file_count(len(names)) + (f' {one}' if len(names) == 1 else f' {many}')
+def files_said(forms, names, **named):
+    """A sentence about files, by their number, naming the first ten."""
+    return counted(len(names), forms, count=number(len(names)), names=first_ten(names), **named)
+
+
+def with_said(result, said):
+    """The report row with one more sentence after its reason."""
+    result['reason'] = (
+        filled('{reason}. {said}', reason=without_stop(result['reason']), said=said) if result.get('reason') else said
+    )
+    return result
 
 
 def with_skipped(result, skipped):
     """The report row, naming the files whose names could not be copied."""
     if skipped:
         result['skipped_names'] = len(skipped)
-        said = (
-            counted(skipped, 'was not copied because its name', 'were not copied because their names')
-            + ' could not be used ('
-            + ('rename it' if len(skipped) == 1 else 'rename them')
-            + ', then copy again with --again): '
-            + first_ten(skipped)
-        )
-        result['reason'] = result['reason'] + '. ' + said if result.get('reason') else said
+        with_said(result, files_said(SKIPPED, skipped))
     return result
 
 
@@ -871,18 +920,7 @@ def with_downloading(result, downloading):
     copied and nothing would say so."""
     if downloading:
         result['still_downloading'] = len(downloading)
-        said = (
-            counted(
-                downloading,
-                'was still being downloaded (or written) and was not',
-                'were still being downloaded (or written) and were not',
-            )
-            + ' copied: '
-            + first_ten(downloading)
-            + ('. When it has finished, copy it' if len(downloading) == 1 else '. When they have finished, copy them')
-            + f' with  {AGAIN}  (in the NekoServer folder)'
-        )
-        result['reason'] = result['reason'] + '. ' + said if result.get('reason') else said
+        with_said(result, files_said(STILL_DOWNLOADING, downloading, again=technical(AGAIN)))
     return result
 
 
@@ -891,11 +929,14 @@ def with_leftovers(result, leftovers):
     are no media, and there is nothing to do about them."""
     if leftovers:
         result['download_leftovers'] = len(leftovers)
-        said = (
-            "Left out, as a download program's own files and no films, shows or music (qBittorrent's .parts): "
-            + first_ten(leftovers)
+        with_said(
+            result,
+            filled(
+                "Left out, as a download program's own files and no films, shows or music (qBittorrent's .parts): "
+                '{names}',
+                names=first_ten(leftovers),
+            ),
         )
-        result['reason'] = result['reason'] + '. ' + said if result.get('reason') else said
     return result
 
 
@@ -947,12 +988,15 @@ def with_conflicts(result, conflicts):
     """The report row, naming the files left out because the library has others there."""
     if conflicts:
         result['kept_library_version'] = len(conflicts)
-        result['reason'] = (
-            counted(conflicts, 'was', 'were')
-            + ' left out because the library already has a different file at that place (kept as it is): '
-            + first_ten(conflicts)
-        )
+        result['reason'] = files_said(CONFLICTS, conflicts)
     return result
+
+
+# A source whose folders or files could not be read, by their number.
+UNREADABLE = {
+    'one': 'Nothing was copied: {count} folder or file could not be read: {paths}',
+    'other': 'Nothing was copied: {count} folders or files could not be read: {paths}',
+}
 
 
 # The record of finished imports, on the app SSD.
@@ -1034,8 +1078,11 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
     except SourceChanged as exc:
         return {
             'status': 'needs_setup',
-            'reason': 'A file changed while it was being copied (another program may still be '
-            'writing it): ' + str(exc) + '. The files before it were copied; run setup again when it is finished',
+            'reason': filled(
+                'A file changed while it was being copied (another program may still be writing it): {file}. The '
+                'files before it were copied; run setup again when it is finished.',
+                file=str(exc),
+            ),
         }
     except Said as exc:
         return {'status': 'needs_setup', 'reason': str(exc)}
@@ -1043,8 +1090,9 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
         # Only paths inside the source are reported, never the source's own location.
         return {
             'status': 'needs_setup',
-            'reason': f'Nothing was copied: {len(exc.paths)} folders or files could not be read: '
-            + ', '.join(exc.paths[:10]),
+            'reason': counted(
+                len(exc.paths), UNREADABLE, paths=listed([technical(p) for p in exc.paths[:10]], 'plain')
+            ),
         }
     except (RuntimeError, OSError, KeyError, ValueError) as exc:
         if getattr(exc, 'errno', None) == errno.ENOSPC:
@@ -1148,14 +1196,15 @@ def main(argv=None):
         return result
     except DriveGone as exc:
         print(
-            'Source import stopped: '
-            + str(exc)
-            + '. Mount the drive again (or restart the computer), then run it again.',
+            filled(
+                'Source import stopped: {why}. Connect the drive again (or restart the computer), then run it again.',
+                why=str(exc),
+            ),
             file=sys.stderr,
         )
         return 2
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
-        print('Source import stopped: ' + stop_reason(exc) + '. Nothing was copied.', file=sys.stderr)
+        print(filled('Source import stopped: {why}. Nothing was copied.', why=stop_reason(exc)), file=sys.stderr)
         return 2
 
 

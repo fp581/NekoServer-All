@@ -9,6 +9,7 @@ import installer, recovery_tools
 import gateway_checks, native_runtime
 import guided_setup
 import setup_progress
+from translatable import filled, listed, technical
 import host
 import permission_checks
 import os_checks
@@ -477,10 +478,11 @@ def media_checks(config, run=None):
         # are not this check's. A check that found failing rows
         # also ends with an error, but after its report: that one is read.
         why = (getattr(ran, 'stderr', '') or getattr(ran, 'stdout', '') or '').strip()[:300]
-        detail = 'The media check did not write a new report, so its last results are not shown as current'
         if getattr(ran, 'returncode', 0) != 0 and why:
-            detail += ': ' + why
-        return media_audit('fail', detail + '. Look at  sudo journalctl -u ' + MEDIA_CHECK + '  for why.')
+            detail = filled(NO_NEW_MEDIA_REPORT_BECAUSE, why=why, unit=technical(MEDIA_CHECK))
+        else:
+            detail = filled(NO_NEW_MEDIA_REPORT, unit=technical(MEDIA_CHECK))
+        return media_audit('fail', detail)
     out = [row for group in ('services', 'integrations', 'readiness') for row in media_rows(group, report.get(group))]
     return out or media_audit('needs_setup', 'No current media configuration checks are available.')
 
@@ -810,20 +812,38 @@ def log_rotation_finding(unbounded):
             'needs_setup',
             'Docker could not be asked about its containers (is it installed and running?), so their log limits were not checked.',
         )
-    names = ': ' + ', '.join(unbounded[:8]) if unbounded else ''
-    return 'needs_setup', (
-        'Unlimited container logs can fill the SSD' + names + '. Containers made before the limit '
-        'keep unlimited logs until they are recreated after Docker restarts (a reboot, then the '
-        'monthly update or rerunning setup).'
-    )
+    if unbounded:
+        return 'needs_setup', filled(UNLIMITED_LOGS_NAMED, containers=listed([technical(n) for n in unbounded[:8]]))
+    return 'needs_setup', UNLIMITED_LOGS
+
+
+# The media check that wrote no new report, with or without its own words.
+NO_NEW_MEDIA_REPORT = (
+    'The media check did not write a new report, so its last results are not shown as current. Look at  sudo '
+    'journalctl -u {unit}  for why.'
+)
+NO_NEW_MEDIA_REPORT_BECAUSE = (
+    'The media check did not write a new report, so its last results are not shown as current: {why}. Look at  sudo '
+    'journalctl -u {unit}  for why.'
+)
+# Containers whose logs have no size limit.
+UNLIMITED_LOGS = (
+    'Unlimited container logs can fill the apps drive. Containers made before the limit keep unlimited logs until '
+    'they are recreated after Docker restarts (a restart, then the monthly update or running setup again).'
+)
+UNLIMITED_LOGS_NAMED = (
+    'Unlimited container logs can fill the apps drive: {containers}. Containers made before the limit keep '
+    'unlimited logs until they are recreated after Docker restarts (a restart, then the monthly update or running '
+    'setup again).'
+)
 
 
 def host_finding(supported):
     """(status, detail) for the recovery host check, naming every Linux family setup supports."""
-    families = ', '.join(f.label for f in host.FAMILIES)
+    families = listed([f.label for f in host.FAMILIES], 'or')
     if supported:
-        return 'pass', f'Supported x86_64 Linux detected (one of: {families}).'
-    return 'needs_setup', f'A supported x86_64 Linux is required: {families}.'
+        return 'pass', filled('This is a supported x86_64 Linux ({families}).', families=families)
+    return 'needs_setup', filled('NekoServer needs a supported x86_64 Linux: {families}.', families=families)
 
 
 def unavailable_steps(config):
@@ -909,7 +929,11 @@ def checked_modules(config, profile, run):
             raise installer.InstallerError('The settings file holds no settings (it must be one JSON object, {...})')
         installer.validate_config(config)
         if profile not in config['profiles']:
-            why = f'The settings have no profile "{profile}" (they have: {", ".join(sorted(config["profiles"]))}).'
+            why = filled(
+                'The settings have no profile "{profile}" (they have: {names}).',
+                profile=technical(profile),
+                names=listed([technical(name) for name in sorted(config['profiles'])], 'plain'),
+            )
             raise ValueError()
         modules = accepted_modules(
             config, installer.ordered(installer.load_modules(ROOT / 'modules'), config['profiles'][profile])
@@ -1445,13 +1469,17 @@ def summarize(report):
     return report
 
 
+# A check confirmed by hand: the typed answers (PASS <id>, FAIL <id>) are formats.
+MANUAL_ASKED = 'Type {passed} if it worked or {failed} if it did not'
+
+
 def record_manual(report, prompt=input):
     for check in report['manual']:
         print('\n' + check['name'] + '\n' + check['detail'])
-        with setup_progress.asked_as('text', 'Type PASS ' + check['id'] + ', FAIL ' + check['id']):
-            value = prompt(
-                'Type PASS ' + check['id'] + ', FAIL ' + check['id'] + ', or Enter to leave pending: '
-            ).strip()
+        passed, failed = technical('PASS ' + check['id']), technical('FAIL ' + check['id'])
+        asked = filled(MANUAL_ASKED, passed=passed, failed=failed)
+        with setup_progress.asked_as('text', asked):
+            value = prompt(asked + ', or Enter to leave it not tested yet: ').strip()
         if value in ('PASS ' + check['id'], 'FAIL ' + check['id']):
             check.update(
                 status='pass' if value.startswith('PASS ') else 'fail',
@@ -1578,9 +1606,10 @@ def main(argv=None):
         return checked_and_said(a, config)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, installer.InstallerError, KeyboardInterrupt) as exc:
         print(
-            'Acceptance check could not finish: '
-            + installer.failure_reason(exc)
-            + '. No application state was changed.',
+            filled(
+                'The acceptance check could not finish: {why}. No app was changed.',
+                why=installer.failure_reason(exc),
+            ),
             file=sys.stderr,
         )
         return 2

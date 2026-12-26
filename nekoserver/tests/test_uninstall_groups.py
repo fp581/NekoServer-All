@@ -71,11 +71,11 @@ class GroupDriveTests(unittest.TestCase):
     def test_every_drive_and_folder_is_listed_with_what_is_on_it(self):
         said = self.plan.describe(ALL)
         self.assertIn(
-            D3 + ' (a drive of its own: the settings and databases of the apps installed there, Music\'s files)', said
+            D3 + ' (a drive of its own: the settings and databases of the apps installed there and the music)', said
         )
         self.assertIn(OWN_ON_D3 + ' (your music): your own folder, which stays and is never deleted', said)
         self.assertIn(
-            SHARED_FILMS + ' (your movies, on the shared folder nas:/tank): your own folder, which stays', said
+            SHARED_FILMS + ' (your films, on the shared folder nas:/tank): your own folder, which stays', said
         )
         self.assertIn('nas:/tank at /mnt/tank (your own shared folder, which stays, with its /etc/fstab line)', said)
         # What goes from it is listed under its choice, as for the SSD and the HDD.

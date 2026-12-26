@@ -41,6 +41,7 @@ import account_store
 import setup_progress
 from neko_common import mounted_here
 import translatable
+from translatable import filled
 
 # The most one request to an app may take, its answer read whole: Prowlarr's catalogue,
 # the biggest, comes in a few seconds; an app answering a byte at a time never ends.
@@ -221,9 +222,10 @@ def indexer_note(schema):
         return own
     privacy = {'public': 'public', 'semiPrivate': 'needs a free account', 'private': 'private: needs an account'}
     words = [privacy.get(schema.get('privacy')), schema.get('language'), schema.get('protocol')]
-    said = ', '.join(str(word) for word in words if word)
+    said = translatable.listed([str(word) for word in words if word], 'plain')
     described = str(schema.get('description') or '').strip()
-    return (said + ('. ' if said and described else '') + described)[:200]
+    both = filled('{facts}. {about}', facts=said, about=described) if said and described else said or described
+    return both[:200]
 
 
 def recommended_names(path=RECOMMENDED_FILE):
@@ -282,13 +284,13 @@ def chosen_indexers(schemas, names, ask=None, attempts=3, existing=()):
     together ("1 4 7", "1-5", "r"); Enter alone takes the ones ticked: the recommended and
     the ones Prowlarr has (`existing`). In the setup window the same list is one page with
     a search box, a tick box on every row with those ticked, a count of the ticked ones,
-    and one button for the recommended ones. Empty when none is chosen (Skip for now,
-    Ctrl+D)."""
+    and one button for the recommended ones. Empty when none is chosen (Continue without
+    sources, Ctrl+D)."""
     ask = ask or input
     query = questions.ask('source_filter', ask).strip().casefold()
     matches = [schema for schema in schemas if query in indexer_name(schema).casefold()]
     if not matches:
-        print('No matching definitions')
+        print('No download source matches that name.')
         return []
     recommended = recommended_among(matches, names)
     ticked = ticked_ones(matches, recommended, existing)
@@ -297,9 +299,10 @@ def chosen_indexers(schemas, names, ask=None, attempts=3, existing=()):
     page = setup_progress.page(
         'pick',
         {'choice': ''},
-        what='Download sources (indexers) to add',
+        what='Choose download sources',
         items=items,
         multiple=True,
+        skip_label='Continue without sources',
         recommended=recommended,
         ticked=ticked,
         advice=INDEXER_ADVICE,
@@ -314,28 +317,49 @@ def show_indexers(items, recommended, ticked):
     for number, item in enumerate(items, 1):
         print(f" {number:3d}. {item['label']}" + (f"  ({item['note']})" if item['note'] else ''))
     if recommended:
-        print('Recommended (r): ' + ', '.join(items[number - 1]['label'] for number in recommended))
+        print(
+            filled(
+                'Recommended (r): {sources}',
+                sources=translatable.listed([items[n - 1]['label'] for n in recommended], 'plain'),
+            )
+        )
     print(INDEXER_ADVICE)
     if ticked:
-        print('Ticked already (Enter alone takes them): ' + ', '.join(items[n - 1]['label'] for n in ticked))
+        print(
+            filled(
+                'Selected already (Enter alone takes them): {sources}',
+                sources=translatable.listed([items[n - 1]['label'] for n in ticked], 'plain'),
+            )
+        )
 
 
 def picked_indexers(matches, recommended, ticked, ask, attempts):
     """The numbers typed for chosen_indexers, as catalogue entries; empty on Ctrl+D."""
-    question = 'Numbers to add, such as 1 4 7 or 1-5' + (', or r for the recommended ones' if recommended else '')
+    question = PICK_QUESTIONS[(bool(recommended), bool(ticked))]
     for _ in range(attempts):
         try:
-            answer = ask(
-                question + (' (Enter alone takes the ticked ones): ' if ticked else ' (Enter alone skips): ')
-            ).strip()
+            answer = ask(question).strip()
         except EOFError:
             print()
             return []
         numbers = ticked if not answer else chosen_numbers(answer, len(matches), recommended)
         if numbers is not None:
             return [matches[number - 1] for number in numbers]
-        print(f'Type numbers from 1 to {len(matches)}, such as 1 4 7 or 1-5, or press Enter to skip.')
+        print(filled('Type numbers from 1 to {last}, such as 1 4 7 or 1-5, or press Enter to skip.', last=len(matches)))
     return []
+
+
+# The terminal's question for the list of sources, by (there are recommended ones, some
+# are selected already): Enter alone takes the selected ones, or skips.
+PICK_QUESTIONS = {
+    (
+        True,
+        True,
+    ): 'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the selected ones): ',
+    (True, False): 'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone skips): ',
+    (False, True): 'Numbers to add, such as 1 4 7 or 1-5 (Enter alone takes the selected ones): ',
+    (False, False): 'Numbers to add, such as 1 4 7 or 1-5 (Enter alone skips): ',
+}
 
 
 def asked_fields(entry):
@@ -365,13 +389,18 @@ def needs_login(entry):
 def fill_fields(entry):
     """Ask for the indexer's values, each kept only when something was typed. In the setup
     window they are one small form (hidden fields for the login); in the terminal they
-    are asked one after the other. EOFError when the form is left (Skip for now, Ctrl+D):
+    are asked one after the other. EOFError when the form is left (Skip {source}, Ctrl+D):
     this indexer is skipped, the others are not."""
     rows = asked_fields(entry)
     if not rows:
         return
+    name = indexer_name(entry)
     page = setup_progress.page(
-        'fields', {row['key']: '' for row in rows}, what=indexer_name(entry) + ' needs these', rows=rows
+        'fields',
+        {row['key']: '' for row in rows},
+        what=filled('{source} needs these details', source=name),
+        rows=rows,
+        skip_label=filled('Skip {source}', source=name),
     )
     with page:
         for row in rows:
@@ -690,10 +719,11 @@ def already_there(existing, selected):
 
 def sources_kept(existing):
     """The line said instead of the picker when Prowlarr has download sources already."""
-    names = ', '.join(str(row.get('name') or '(unnamed)') for row in existing)
-    return (
-        f'Your download sources are kept ({names}). To add more, open Prowlarr from the dashboard: '
-        'Indexers, then Add Indexer.'
+    names = translatable.listed([str(row.get('name') or '(unnamed)') for row in existing])
+    return filled(
+        'Your download sources are kept ({sources}). To add more, open Prowlarr from the dashboard: '
+        'Indexers, then Add Indexer.',
+        sources=names,
     )
 
 
@@ -741,9 +771,16 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
             print(indexer_name(selected) + ': not added (' + said + ')')
     remember_answer(root, 'indexers', ', '.join(added) if added else 'none chosen')
     if added:
-        print(f'Added {len(added)}: ' + ', '.join(added))
+        print(translatable.counted(len(added), SOURCES_ADDED, sources=translatable.listed(added)))
     if rejected:
-        raise RuntimeError('Prowlarr refused ' + ', '.join(rejected) + '; the others were added')
+        raise RuntimeError(filled(REFUSED, sources=translatable.listed(rejected)))
+
+
+SOURCES_ADDED = {
+    'one': 'Added {count} download source: {sources}.',
+    'other': 'Added {count} download sources: {sources}.',
+}
+REFUSED = 'Prowlarr refused {sources}. The others were added.'
 
 
 # The recommended sources setup offered to a Prowlarr that had sources already, so each
@@ -888,7 +925,9 @@ def configure_applications(root, apply, apps=('sonarr', 'radarr', 'lidarr')):
     existing = listed('prowlarr', pro_key, APPLICATIONS)
     failures = [app for app in apps if not link_application(app, root, apply, pro_key, schemas, existing)]
     if failures:
-        raise RuntimeError('Prowlarr application connections incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled("Prowlarr couldn't connect to every app: {failures}.", failures=translatable.listed(failures))
+        )
 
 
 def signs_in(app, pro_key, found, key, apply):
@@ -1052,7 +1091,12 @@ def clear_ban(root, login, refused, client_factory=None):
     except (RuntimeError, OSError) as exc:
         print(f'qBittorrent was not restarted ({exc})')
         return still_refused(refused)
-    print('qBittorrent was restarted to end the ban it put on ' + ', '.join(app for app, _, _ in refused))
+    print(
+        filled(
+            'qBittorrent was restarted to end the ban it put on {apps}.',
+            apps=translatable.listed([app for app, _, _ in refused]),
+        )
+    )
     if not answers_again(login, client_factory):
         print('qBittorrent did not answer after its restart; run  sudo bash install.sh  again once it runs')
         return [app for app, _, _ in refused]
@@ -1122,7 +1166,11 @@ def pass_on_login(root, apps, client_factory=None):
             failures.append(app)
     failures += clear_ban(root, (stored['username'], stored['password']), refused, client_factory)
     if failures:
-        raise RuntimeError('The new qBittorrent login is not in every app yet: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                'The new qBittorrent login is not in every app yet: {failures}.', failures=translatable.listed(failures)
+            )
+        )
 
 
 # The connections setup makes, recognised by name and by where they point: one a person
@@ -1173,7 +1221,7 @@ def stale_download_clients(root, selected, apply):
             problem(f'{app}: skipped ({exc})')
             failures.append(app)
     if failures:
-        raise RuntimeError('Could not check: ' + ', '.join(failures))
+        raise RuntimeError(filled("Couldn't check {failures}.", failures=translatable.listed(failures)))
 
 
 def stale_client(app, key, apply):
@@ -1217,7 +1265,11 @@ def remove_stale(root, selected, apply):
         if result['status'] != 'pass':
             failures.append('Seerr')
     if failures:
-        raise RuntimeError('Some connections to removed apps were not checked: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                "Some connections to removed apps weren't checked: {failures}.", failures=translatable.listed(failures)
+            )
+        )
 
 
 def qbittorrent_login(root):
@@ -1295,7 +1347,12 @@ def configure_download_clients(root, apply, apps=('sonarr', 'radarr', 'lidarr'),
     ]
     failures += clear_ban(root, login, refused)
     if failures:
-        raise RuntimeError('Download-client setup incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled(
+                "The download app couldn't be connected to every app: {failures}.",
+                failures=translatable.listed(failures),
+            )
+        )
 
 
 ROOT_CATEGORY = {'sonarr': 'tv', 'radarr': 'movies', 'lidarr': 'music'}
@@ -1437,7 +1494,9 @@ def configure_root_folders(root, media, apply, apps=('sonarr', 'radarr', 'lidarr
             problem(f'{app}: root folder incomplete ({exc})')
             failures.append(f'{app} ({exc})')
     if failures:
-        raise RuntimeError('Root folder setup incomplete: ' + ', '.join(failures))
+        raise RuntimeError(
+            filled("Not every app's library folder could be set: {failures}.", failures=translatable.listed(failures))
+        )
 
 
 def chosen_actions(args, root, config, apps, selected):

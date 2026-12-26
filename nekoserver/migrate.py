@@ -40,10 +40,9 @@ import sys
 import time
 from pathlib import Path
 
-from translatable import listed
+from translatable import counted, filled, listed, number, technical
 
 from neko_common import (
-    file_count,
     SETTINGS_HELP,
     read_settings,
     MAINTENANCE_JOURNAL,
@@ -265,7 +264,11 @@ def why_not(row, need):
     """Why a filesystem on a disk of its own still can't take the drive, or None."""
     if any(row.get('mountpoints') or []):
         places = [m for m in row['mountpoints'] if m]
-        return f'it is open at {", ".join(places)}, so close it first (sudo umount {" ".join(places)})'
+        return filled(
+            'it is open at {places}, so close it first ({command})',
+            places=listed(places),
+            command=technical('sudo umount ' + ' '.join(places)),
+        )
     if int(row.get('size') or 0) < need:
         return f'it is {int(row.get("size") or 0) / 1e9:.0f} GB, but {need / 1e9:.0f} GB is needed'
     return None
@@ -710,7 +713,7 @@ def jobs_at_work(out=print, sleep=time.sleep, wait=SHORT_JOBS_WAIT, own=()):
         if not busy or waited >= wait:
             return busy
         if waited == 0:
-            out('Waiting up to a few minutes for ' + ', '.join(busy) + ' to finish...')
+            out(filled('Waiting up to a few minutes for {tasks} to finish...', tasks=listed(busy)))
         sleep(5)
         waited += 5
 
@@ -738,11 +741,18 @@ def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()
     # so a stop that fails is never passed over.
     ticking = [u for u in nekoserver_units(UP_OR_AT_WORK) if u in timers]
     if ticking:
-        raise RuntimeError('These services did not stop: ' + ', '.join(ticking))
+        raise RuntimeError(filled('These services did not stop: {units}', units=listed(ticking, 'plain')))
     busy = jobs_at_work(out, sleep, own=own)
     if busy:
         raise RuntimeError(
-            ', '.join(busy) + ' is still running (a backup or another task). Try again once it has finished'
+            counted(
+                len(busy),
+                {
+                    'one': '{tasks} is still running (a backup or another task). Try again once it has finished',
+                    'other': '{tasks} are still running (backups or other tasks). Try again once they have finished',
+                },
+                tasks=listed(busy),
+            )
         )
     # What is left at work is QUIET (the check above): stopped too, and started again after.
     running = [u for u in nekoserver_units(UP_OR_AT_WORK) if not u.endswith(STARTERS) and u not in own]
@@ -753,7 +763,7 @@ def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()
         run(['systemctl', 'stop', unit], 600, check=False)
     still = active(WRITERS) + [u for u in nekoserver_units(UP_OR_AT_WORK) if not u.endswith(STARTERS) and u not in own]
     if still:
-        raise RuntimeError('These services did not stop: ' + ', '.join(still))
+        raise RuntimeError(filled('These services did not stop: {units}', units=listed(still, 'plain')))
     return stopped
 
 
@@ -1076,7 +1086,7 @@ def move_target(config, drive, new_uuid, label, out):
     target = next((t for t in found if t[0] == new_uuid), None)
     if target is None:
         why = (
-            'Drives not offered: ' + '; '.join(left_out)
+            filled('Drives not offered: {drives}', drives=listed(left_out, 'plain'))
             if left_out
             else 'NekoServer did not find it among the drives the move can use'
         )
@@ -1124,9 +1134,16 @@ def copy_to_new(journal, drive, old, new, places, out):
     if comparison_stopped(differ):
         raise RuntimeError(f'{differ[0]}, so the copy on the new drive could not be checked')
     if differ:
-        differs = 'is' if len(differ) == 1 else 'are'
         raise RuntimeError(
-            f'after the copy, {file_count(len(differ))} {differs} not the same on both drives (the first: {differ[0]})'
+            counted(
+                len(differ),
+                {
+                    'one': 'after the copy, {count} file is not the same on both drives ({first})',
+                    'other': 'after the copy, {count} files are not the same on both drives (the first: {first})',
+                },
+                count=number(len(differ)),
+                first=differ[0],
+            )
         )
     same_drives(mountpoint, old, staging, new)
     # A switch that stops (the old drive busy, or the apps run again on it first) is followed
@@ -1200,10 +1217,15 @@ def stopped_safely(exc, label, journal, staging, out=print):
     if failed:
         record(journal, phase='restart_failed', stopped=failed)
         out(
-            f'{stop}: {exc}. {unchanged}, {UNCHANGED}. But these did not start again: '
-            + ', '.join(failed)
-            + '. Start each one, then finish with these commands: sudo systemctl start <name>  then  '
-            'sudo python3 migrate.py resume'
+            filled(
+                '{stop}: {exc}. {unchanged}, {as_before}. But these did not start again: {units}. Start each one, '
+                'then finish with these commands: sudo systemctl start <name>  then  sudo python3 migrate.py resume',
+                stop=stop,
+                exc=str(exc),
+                unchanged=unchanged,
+                as_before=UNCHANGED,
+                units=listed(failed),
+            )
         )
         return 2
     journal.unlink(missing_ok=True)
@@ -1288,9 +1310,18 @@ def unmounted_and_switched(mountpoint, drive, old, new, fstab):
         stuck = [target for target in inside if os.path.ismount(target)]
         mount_inside_again(mountpoint, inside)
         raise RuntimeError(
-            f'your server could not close the drive at {mountpoint}, so nothing was switched ('
-            + (', '.join(stuck) + ' could not be closed' if stuck else 'a program still uses it')
-            + '). Try the move again once nothing else uses the drive'
+            filled(
+                'your server could not close the drive at {mountpoint}, so nothing was switched ({folders} could not '
+                'be closed). Try the move again once nothing else uses the drive',
+                mountpoint=mountpoint,
+                folders=listed(stuck),
+            )
+            if stuck
+            else filled(
+                'your server could not close the drive at {mountpoint}, so nothing was switched (a program still uses '
+                'it). Try the move again once nothing else uses the drive',
+                mountpoint=mountpoint,
+            )
         )
     if not fstab_names_new(mountpoint, new, fstab, drive):
         switch_fstab(mountpoint, drive, old, new, fstab)
@@ -1383,10 +1414,11 @@ def started_and_checked(config, drive, journal, out=print):
     if failed:
         record(journal, phase='started_partly', stopped=failed)
         out(
-            'The switch to the other drive is done, but these did not start again: '
-            + ', '.join(failed)
-            + '. Start each one, then finish with these commands: sudo systemctl start <name>  then  '
-            'sudo python3 migrate.py resume'
+            filled(
+                'The switch to the other drive is done, but these did not start again: {units}. Start each one, then '
+                'finish with these commands: sudo systemctl start <name>  then  sudo python3 migrate.py resume',
+                units=listed(failed),
+            )
         )
         return 2
     record(journal, phase='checking_server', stopped=[])

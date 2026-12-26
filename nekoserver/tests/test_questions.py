@@ -55,11 +55,13 @@ class WordsTests(unittest.TestCase):
         page = questions.window('alert_arrived', said='The alert server accepted the test message.')
         self.assertEqual(page['title'], 'Did the test message arrive on your phone?')
         self.assertEqual(
-            page['choices'], [{'answer': 'yes', 'label': 'Yes, it arrived'}, {'answer': 'no', 'label': 'Not yet'}]
+            page['choices'],
+            [{'answer': 'yes', 'label': 'Yes, it arrived'}, {'answer': 'no', 'label': 'Not yet, show the steps again'}],
         )
         page = questions.window('alerts_token')
         self.assertEqual(
-            (page['kind'], page['send'], page['skip'], page['skip_label']), ('secret', 'Save token', '', 'It has none')
+            (page['kind'], page['send'], page['skip'], page['skip_label']),
+            ('secret', 'Save token', '', 'Continue without a token'),
         )
         page = questions.window('nas_folder', words='your films')
         self.assertEqual(

@@ -88,7 +88,7 @@ class NothingToDeleteOnAFreshServer(Review5):
         [row] = self.found()
         self.assertEqual(row['path'], str(self.d3 / 'library/movies'))
         self.assertNotIn('id', row)
-        self.assertIn('does not use them', row['words'])
+        self.assertIn('does not use these files', row['words'])
         self.assertEqual(self.offered_for_delete(), [])
 
 
@@ -204,7 +204,9 @@ class NoProofInsideAChange(Review5):
         self.config = self.saved()
         [copy] = self.look_rows()[0]
         self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS), 1)
-        self.assertIn('not in your films and shows now', last_result(self.root)['message'])
+        self.assertIn(
+            'missing from Films and shows now, or differs from the version there', last_result(self.root)['message']
+        )
         self.assertTrue(self.found_in_listed('RATING=5 original'))
         [copy] = self.look_rows()[0]
         self.assertTrue(copy['newer_words'], 'flagged once the comparison found it')

@@ -15,6 +15,8 @@ platform.machine, a socket, the SSD's free space): no program of a package is ru
 checking tool can be missing. Docker comes from the docker step, which this one needs.
 """
 
+from translatable import filled
+from translatable import listed as listing  # "listed" is a local name in this file
 import questions
 import json
 import math
@@ -33,6 +35,7 @@ import setup_progress
 import importlib.util
 from finish_states import BROKEN_STEP
 from neko_common import (
+    without_stop,
     ASSISTANT,
     OLLAMA_PORT,
     atomic_json,
@@ -130,7 +133,7 @@ def run(ctx):
         ctx.log(f'{TITLE}: not set up: {exc}')
         return {'status': 'unavailable', 'reason': str(exc)}
     except Exception as exc:  # noqa: BLE001 - nothing here may fail setup
-        reason = f'{TITLE} needs a look: {exc}. Everything else works without it; run setup again once that is fixed'
+        reason = f'{TITLE} needs a look: {without_stop(exc)}. Everything else works without it; run setup again once that is fixed'
         ctx.log(reason)
         return {'status': 'needs_setup', 'reason': reason}
 
@@ -406,9 +409,16 @@ def check_space(config, model, size, usage=shutil.disk_usage):
         parts.append((size, f'the model {model}'))
     needed = math.ceil(sum(amount for amount, _ in parts) + SPARE_GB)
     if free < needed:
-        counted = ', '.join(f'{amount:g} GB for {what}' for amount, what in parts)
-        counted += (', ' if counted else '') + f'{SPARE_GB} GB left free for everything else'
-        raise NotHere(f'it needs {needed} GB free on the apps drive ({counted}), and there are {free:.0f} GB')
+        shares = [filled('{amount} GB for {what}', amount=f'{amount:g}', what=what) for amount, what in parts]
+        shares.append(filled('{amount} GB left free for everything else', amount=SPARE_GB))
+        raise NotHere(
+            filled(
+                'it needs {needed} GB free on the apps drive ({shares}), and there are {free} GB',
+                needed=needed,
+                shares=listing(shares, 'plain'),
+                free=f'{free:.0f}',
+            )
+        )
 
 
 # ---- the choice -------------------------------------------------------------------------

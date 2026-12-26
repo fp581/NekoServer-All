@@ -1,5 +1,6 @@
 """Apply saved account choices before media connectors and private gateways."""
 
+from translatable import counted, listed, technical
 import guided_setup
 import account_setup
 import account_store
@@ -10,6 +11,13 @@ from recovery_tools import lock
 # manual "finish this app" steps could not succeed either (no app is running).
 DEPENDENCIES = ['storage', 'recovery', 'docker']
 DESCRIPTION = 'Provision and authenticate app accounts from private saved choices'
+
+
+# Apps whose accounts are not set up yet, by their number.
+NOT_SET_UP = {
+    'one': "This app's account is not set up yet: {apps}. Its saved password stays saved.",
+    'other': 'These accounts are not set up yet: {apps}. Their saved passwords stay saved.',
+}
 
 
 def run(ctx):
@@ -31,7 +39,7 @@ def run(ctx):
     if pending:
         return {
             'status': 'needs_setup',
-            'reason': 'These accounts are not set up yet: ' + ', '.join(pending) + '. Their saved passwords stay saved',
+            'reason': counted(len(pending), NOT_SET_UP, apps=listed([technical(app) for app in pending])),
             'apps_waiting': sorted(pending),
         }
     ctx.log('Selected app logins verified and saved.')

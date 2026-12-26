@@ -57,33 +57,46 @@ SUMMARY = {
 class FinishPageTests(unittest.TestCase):
     def test_each_apps_states_are_said_apart(self):
         lines = wizard.states_lines(SUMMARY)
-        self.assertIn('How things stand: Not finished yet. What is left is listed below.', lines)
-        self.assertIn(
-            '  Jellyfin. Installed: done. Login verified: done. Opens: done. Tried by you: not tried yet (your library is '
-            'empty. Add a video or a song you own, or leave this test for later).',
-            lines,
+        self.assertIn("How things stand: Setup isn't finished yet. What is left is listed below.", lines)
+        jellyfin = lines.index('  Jellyfin:')
+        self.assertEqual(
+            lines[jellyfin + 1 : jellyfin + 5],
+            [
+                '    - Installed: done',
+                '    - Login details verified: done',
+                '    - Opens on the server: done',
+                '    - Tested by you: not tested yet (your library is empty. Add a video or a song you own, then test it)',
+            ],
         )
         # An app without a test has no "tried" at all; a failed and a waiting state say why.
-        self.assertIn(
-            "  Sonarr. Installed: done. Login verified: needs fixing (NekoServer couldn't sign in with the saved credentials). Opens: "
-            'waiting (it is still starting, so look again in a minute).',
-            lines,
+        sonarr = lines.index('  Sonarr:')
+        self.assertEqual(
+            lines[sonarr + 1 : sonarr + 4],
+            [
+                '    - Installed: done',
+                "    - Login details verified: failed (NekoServer couldn't sign in with the saved login)",
+                '    - Opens on the server: waiting (it is still starting; check again in a minute)',
+            ],
         )
-        self.assertIn(
-            '  Backups. Backup made: not tried yet (this backup has not run yet). Restore tried: not tried yet '
-            '(nobody has tried this yet).',
-            lines,
+        backups = lines.index('  Backups:')
+        self.assertEqual(
+            lines[backups + 1 : backups + 3],
+            [
+                "    - Backup: not tested yet (this backup hasn't run yet)",
+                '    - Restore test: not tested yet (nobody has tested this yet)',
+            ],
         )
 
     def test_open_tests_are_listed_and_hold_nothing_up(self):
         lines = wizard.states_lines(SUMMARY)
-        self.assertIn('You can try these whenever you like; nothing waits for them:', lines)
+        self.assertIn(wizard.OPEN_TESTS, lines)
         self.assertIn(
-            '  - Play a video in Jellyfin: not tried yet (your library is empty. Add a video or a song you own, or '
-            'leave this test for later)',
+            '  - Play a video in Jellyfin: not tested yet (your library is empty. Add a video or a song you own, then '
+            'test it)',
             lines,
         )
-        self.assertIn('  - Sound comes from the TV: waiting (you chose to try this later)', lines)
+        # Put off with Test later: not tested yet, and nothing says anyone is reminded of it.
+        self.assertIn('  - Sound comes from the TV: not tested yet', lines)
         self.assertFalse([line for line in lines if 'A photo taken on the phone' in line])  # done: not listed
         # Nothing to try: no such list.
         self.assertFalse(
@@ -97,9 +110,9 @@ class FinishPageTests(unittest.TestCase):
         self.assertEqual(
             (wizard.OUTCOMES['ready'], wizard.OUTCOMES['ready_unscheduled'], wizard.OUTCOMES['attention']),
             (
-                'Installation complete. Your backups and updates now run on their own.',
-                'NekoServer is ready.',
-                'Setup needs attention.',
+                'Setup complete. Backups and updates are scheduled.',
+                'Setup complete.',
+                "Setup isn't finished yet. Something failed: it is listed below.",
             ),
         )
 
@@ -109,7 +122,7 @@ class FinishPageTests(unittest.TestCase):
 
         reasons = set(re.findall(r"row\([A-Z_]+, '([a-z_]+)'", source))
         self.assertTrue(reasons)
-        self.assertEqual(reasons - set(wizard.REASONS), set())
+        self.assertEqual(reasons - set(wizard.REASONS) - set(wizard.WHOLE_STATES), set())
         self.assertEqual(set(wizard.STATE_WORDS), {'done', 'failed', 'not_tested', 'waiting'})
         self.assertEqual({test for test, *_ in finish_states.APP_TESTS} - set(wizard.TEST_TITLES), set())
         self.assertEqual(set(finish_states.TV_TESTS) - set(wizard.TEST_TITLES), set())
@@ -121,7 +134,7 @@ class FinishPageTests(unittest.TestCase):
             mock.patch.object(wizard, 'planned', return_value=(['system'], {'system': {'status': 'success'}})),
         ):
             wizard.finishing_screen({'data_mount': '/srv/nekoserver'}, {}, output=said.append, summary=SUMMARY)
-            self.assertTrue(any(line.startswith('  Jellyfin. Installed: done.') for line in said))
+            self.assertIn('    - Installed: done', said[said.index('  Jellyfin:') + 1 :])
             said.clear()
             wizard.finishing_screen({'data_mount': '/srv/nekoserver'}, {}, output=said.append)
             self.assertFalse([line for line in said if 'How things stand' in str(line)])
@@ -201,17 +214,20 @@ class OneOutcomeTests(unittest.TestCase):
                 self.assertEqual(said.startswith(wizard.ready_said(0)), ready, said)
                 ready_headings = (wizard.OUTCOMES['ready'], wizard.OUTCOMES['ready_unscheduled'])
                 self.assertEqual(heading in ready_headings or heading.startswith(wizard.ready_said(0)), ready, heading)
-                self.assertEqual((badge == 'Ready', label == 'FINISHED'), (ready, ready))
-        self.assertEqual(wizard.OUTCOME_BADGE['attention'], ('Needs fixing', 'NEEDS ATTENTION'))
+                self.assertEqual((badge == 'Complete', label == 'Setup complete'), (ready, ready))
+        self.assertEqual(wizard.OUTCOME_BADGE['attention'], ('Action required', 'Something failed'))
 
     def test_an_optional_extra_left_is_said_and_counted(self):
         judged = wizard.judge(left(optional=['assistant']), True, self.OPTIONAL)
-        self.assertEqual(wizard.headline(judged, 9, 10, 0), 'NekoServer is ready, with 1 optional thing left')
+        # Said, and named on the page's Optional list (not counted in the heading).
+        self.assertEqual(judged['optional'], 1)
+        self.assertEqual(wizard.headline(judged, 9, 10, 0), 'Setup complete. You can finish these steps later.')
         self.assertEqual(
-            wizard.finish_heading(self.OPTIONAL, judged)[0], 'NekoServer is ready, with 1 optional thing left.'
+            wizard.finish_heading(self.OPTIONAL, judged)[0], 'Setup complete. You can finish these steps later.'
         )
         two = wizard.judge(left(optional=['assistant', 'tv']), True, self.READY)
-        self.assertEqual(wizard.headline(two, 9, 10, 0), 'NekoServer is ready, with 2 optional things left')
+        self.assertEqual(two['optional'], 2)
+        self.assertEqual(wizard.headline(two, 9, 10, 0), 'Setup complete. You can finish these steps later.')
         # Without the run's outcome the page says the summary's own, as before.
         self.assertEqual(wizard.finish_heading({'outcome': 'pending'})[0], wizard.OUTCOMES['pending'])
 

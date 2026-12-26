@@ -1,10 +1,12 @@
 """Verify the native runtime built for this release (by install.sh on this PC, or the
 static release build) and deploy it without compiling as root."""
 
+from translatable import filled, listed, technical
 import hashlib, json, os, platform, re, subprocess, sys, time
 from pathlib import Path
 import selinux_policy
 from neko_common import (
+    without_stop,
     RECOVERY,
     SHARED,
     SYSTEMD_UNITS,
@@ -143,7 +145,7 @@ def take_release_build(project, get=fetch, run=subprocess.run, say=print):
             return True
         trial.unlink(missing_ok=True)
         problem = 'it does not start on this PC'
-    say(f'The release\'s ready-made runtime is not used: {problem}. It is compiled here instead.')
+    say(f'The release\'s ready-made runtime is not used: {without_stop(problem)}. It is compiled here instead.')
     return None if offline else False
 
 
@@ -425,7 +427,12 @@ def retire_old(data, log=print, lib=Path('/usr/local/lib'), units=SYSTEMD_UNITS,
     for folder in old:
         shutil.rmtree(folder, ignore_errors=True)
     if old:
-        log('Removed the files of earlier releases no longer in use: ' + ', '.join(str(p) for p in old))
+        log(
+            filled(
+                'Removed the files of earlier releases that are no longer in use: {folders}',
+                folders=listed([technical(str(p)) for p in old]),
+            )
+        )
     return old
 
 

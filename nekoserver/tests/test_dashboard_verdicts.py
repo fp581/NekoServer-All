@@ -81,7 +81,7 @@ class ChecksumVerdictTests(unittest.TestCase):
         }
         intact, label = self.verdicts(row)
         self.assertEqual(intact[0], 'unknown')
-        self.assertNotEqual(label, 'Matches')
+        self.assertNotEqual(label, 'Passed')
 
     def test_matches_rests_on_the_full_check_date(self):
         now = time.time()
@@ -95,7 +95,7 @@ class ChecksumVerdictTests(unittest.TestCase):
             'missing': 0,
             'unverified': 0,
         }
-        self.assertEqual(self.verdicts(row), [['pass', 'All checked files match'], 'Matches'])
+        self.assertEqual(self.verdicts(row), [['pass', 'All checked files match'], 'Passed'])
         # A fresh quick run does not hide that the last full check is two months old.
         row['full_at'] = now - 60 * 86400
         self.assertEqual(self.verdicts(row)[0][0], 'stale')
@@ -129,7 +129,7 @@ class ChecksumVerdictTests(unittest.TestCase):
         self.assertNotIn('night of the 1st', said)
         expected = run(pieces(functions=('localTime',)) + f'\nconsole.log(JSON.stringify(localTime({at})));')
         self.assertIn(
-            'have the drive plugged in when the monthly check runs. The next one is on ' + expected + '.', said
+            'have the drive connected when the monthly check runs. The next one is on ' + expected + '.', said
         )
         # No timer to read: the day and part of the day are said.
         self.assertIn('early on the 1st of each month.', self.words(row, None))
@@ -159,7 +159,7 @@ class ServerCheckIssueTests(unittest.TestCase):
     def test_a_failed_check_asks_to_finish_one_still_to_do_is_getting_started(self):
         # A check not done yet is Home's "Getting
         # started" note (gettingStarted), not an item to review.
-        self.assertEqual(self.issues({'status': 'failed'}), ['Finish checking your server'])
+        self.assertEqual(self.issues({'status': 'failed'}), ['Your server check failed'])
         for status in ('pending', 'unknown', 'outdated'):
             self.assertEqual(self.issues({'status': status}), [], status)
 

@@ -289,7 +289,7 @@ class ReadinessTests(unittest.TestCase):
             mock.patch.object(gateway_tools.host, 'snap_docker', return_value=True),
             mock.patch('acceptance.containers') as containers,
         ):
-            with self.assertRaisesRegex(RuntimeError, 'Docker is installed here as a snap'):
+            with self.assertRaisesRegex(RuntimeError, 'Docker is installed on this server as a snap'):
                 gateway_tools.readiness(dict(self.CONFIG))
         containers.assert_not_called()
 
@@ -309,7 +309,9 @@ class ReadinessTests(unittest.TestCase):
             mock.patch.object(gateway_tools.host, 'snap_docker', return_value=False),
             mock.patch('acceptance.containers', return_value=rows),
         ):
-            with self.assertRaisesRegex(RuntimeError, r'not verified: Music / navidrome \(sudo docker ps -a'):
+            with self.assertRaisesRegex(
+                RuntimeError, r'No app address was added: Music / navidrome does not use .*\(sudo docker ps -a'
+            ):
                 gateway_tools.readiness(dict(self.CONFIG))
 
     def test_a_container_still_starting_is_waited_for_whatever_its_words(self):
@@ -369,7 +371,7 @@ class ReadinessTests(unittest.TestCase):
         # One that never gets through its check is still named, once the wait is over.
         with (
             mock.patch('acceptance.containers', return_value=starting),
-            self.assertRaisesRegex(RuntimeError, 'not verified: Music / navidrome'),
+            self.assertRaisesRegex(RuntimeError, 'No app address was added: Music / navidrome does not use'),
         ):
             gateway_tools.readiness(dict(self.CONFIG), sleep=sleep, clock=lambda: now[0])
         self.assertGreaterEqual(now[0], gateway_tools.STARTING_WAIT)
@@ -378,7 +380,7 @@ class ReadinessTests(unittest.TestCase):
         slept.clear()
         with (
             mock.patch('acceptance.containers', return_value=wrong),
-            self.assertRaisesRegex(RuntimeError, 'not verified'),
+            self.assertRaisesRegex(RuntimeError, 'does not use the drives, networks and local ports'),
         ):
             gateway_tools.readiness(dict(self.CONFIG), sleep=sleep, clock=lambda: now[0])
         self.assertEqual(slept, [])
