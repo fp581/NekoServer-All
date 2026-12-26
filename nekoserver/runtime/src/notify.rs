@@ -1,6 +1,7 @@
 //! ntfy delivery from sanitized local monitoring, with durable deduplication.
 use crate::{
     common::{self, Error, Result},
+    words::filled,
     Args,
 };
 use regex::Regex;
@@ -15,123 +16,101 @@ pub(crate) fn label_of(id: &str) -> Option<String> {
     label(id)
 }
 fn label(id: &str) -> Option<String> {
-    match id {
-        "monitoring-stale" => return Some("Your server's health readings are out of date".into()),
-        "nas:hold" => {
-            return Some(
-                "Your apps are paused: a drive on the network storage box stopped saving files"
-                    .into(),
-            )
-        }
-        "memory-pressure" => return Some("Your server is low on memory".into()),
-        "temperature" => return Some("Your server's processor is too hot".into()),
-        "media-stale" => {
-            return Some("The checks of your media apps' connections stopped running".into())
-        }
-        "media-failure" => return Some("The check of your media apps' connections failed".into()),
-        "subtitles:unreached" => {
-            return Some(
-                "Bazarr can't reach Sonarr or Radarr, so no new subtitles are found".into(),
-            )
-        }
-        "backup-key" => return Some("Your monthly backups store app passwords unencrypted".into()),
-        // One id for a sign-in that ran out and one never made (collect.rs, alerts), so
-        // the label must not say "signed out" to a server that was never signed in.
-        "tailscale:login" => return Some("Phone access needs a Tailscale sign-in".into()),
-        "tailscale:off" => return Some("Phone access is off: Tailscale is switched off".into()),
-        "tailscale:expiry" => {
-            return Some("Phone access stops soon: your Tailscale sign-in runs out".into())
-        }
-        "heartbeat:delivery" => {
-            return Some("Outage alerts: your server cannot reach the outside monitor".into())
-        }
-        "nest:machine:nest" | "nest:machine:library" => {
-            return Some("Family Nest: a Tailscale machine needs signing in".into())
-        }
-        "battery" => return Some("Your server is running on its battery".into()),
-        crate::collect::VPN_DOWN => {
-            return Some("Downloads stopped: the download VPN is not connected".into())
-        }
-        crate::collect::VPN_NOT_APPLIED => {
-            return Some("Switching the download VPN on or off did not work".into())
-        }
-        crate::collect::STORAGE_CHANGE => {
-            return Some("A change on the Drives page needs you".into())
-        }
-        crate::collect::MEDIA_CHANGE => {
-            return Some("A change on the Media folders page did not go as planned".into())
-        }
-        crate::collect::ADD_CHANGE => {
-            return Some("An app added from the dashboard needs you".into())
-        }
-        crate::collect::STREAMING_KEY_NEEDED => {
-            return Some("Streaming in Jellyfin needs a free TMDB key".into())
-        }
-        "home-network" => return Some(
-            "Home addresses stopped working: your server's address on your home network changed"
-                .into(),
-        ),
-        "notifications:delivery" => {
-            return Some("Phone alerts could not be delivered for a while".into())
-        }
-        "cards:quiet" => {
-            let days = crate::collect::cards_reminder_days();
-            return Some(format!(
-                "Backup cards: nothing saved to a card for {days:.0} days"
-            ));
-        }
-        _ => {}
+    // A phone alert is read on a lock screen with no context: each names what needs
+    // attention, and health_message adds where to go (go_to). It is the same line for
+    // "Urgent", "Still urgent" and "Fixed", so it names the problem by its kind only: the
+    // dashboard's alert says the exact state.
+    if let Some(said) = fixed_label(id) {
+        return Some(said.to_string());
     }
     let (kind, key) = id.split_once(':')?;
-    if kind == "nest" {
-        return nest_label(key);
+    match kind {
+        "nest" => nest_label(key),
+        "nas" => nas_label(key),
+        "share" => share_label(key),
+        "startup" => startup_label(key),
+        "array-lost" | "array-rebuild" | "array-errors" => array_label(kind, key),
+        "mount" | "space" | "smart" if crate::drives::extra(key) => {
+            // An extra drive (d3 to d99): one gone, full or failing reaches the phone too.
+            Some(filled(
+                drive_words(kind),
+                &[("drive", &filled("Extra drive {key}", &[("key", &key)]))],
+            ))
+        }
+        "setup" => setup_label(key),
+        _ => named_label(kind, key),
     }
-    if kind == "nas" {
-        return nas_label(key);
-    }
-    if kind == "share" {
-        return share_label(key);
-    }
-    if kind == "startup" {
-        return startup_label(key);
-    }
-    let phrase = match kind {
-        "array-lost" => Some("has lost a drive"),
-        "array-rebuild" => Some("is rebuilding"),
-        "array-errors" => Some("reports drive errors"),
-        _ => None,
-    };
-    if let Some(phrase) = phrase {
-        let name = match key.split_once('-') {
-            Some(("btrfs", short)) => format!("The Btrfs pool ({short})"),
-            Some(("md", device)) => format!("The RAID array {device}"),
-            _ => return None,
-        };
-        return Some(format!("{name} {phrase}"));
-    }
-    if ["mount", "space", "smart"].contains(&kind) && crate::drives::extra(key) {
-        // An extra drive (d3 to d99): one gone, full or failing reaches the phone too.
-        return Some(format!("Extra drive {key}: {}", drive_words(kind)));
-    }
-    match id {
+}
+/// The phone line of an alert whose id is the whole of it.
+fn fixed_label(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "monitoring-stale" => "Your server's status is out of date.",
+        "nas:hold" => {
+            "Your apps are paused: a drive on the network storage box stopped saving files."
+        }
+        "memory-pressure" => "Your server is low on memory.",
+        "temperature" => "Your server's processor is too hot.",
+        "media-stale" => "App checks are out of date.",
+        "media-failure" => "An app failed its check.",
+        "subtitles:unreached" => {
+            "Bazarr can't reach Sonarr or Radarr, so no new subtitles are found."
+        }
+        "backup-key" => "Your monthly backups store app passwords unencrypted.",
+        // One id for a sign-in that ran out and one never made (collect.rs, alerts), so
+        // the label must not say "signed out" to a server that was never signed in.
+        "tailscale:login" => "Phone access needs a Tailscale sign-in.",
+        "tailscale:off" => "Phone access is off: Tailscale is switched off.",
+        "tailscale:expiry" => "Your server's Tailscale sign-in expires soon.",
+        "heartbeat:delivery" => "Your server can't reach the outside monitor.",
+        "nest:machine:nest" | "nest:machine:library" => {
+            "A Family Nest Tailscale machine needs signing in."
+        }
+        "battery" => "Your server is running on battery power.",
+        crate::collect::VPN_DOWN => "Downloads stopped: the download VPN is not connected.",
+        crate::collect::VPN_NOT_APPLIED => {
+            "Switching the download VPN on or off didn't take effect."
+        }
+        crate::collect::STORAGE_CHANGE => "A change on the Drives page needs attention.",
+        crate::collect::MEDIA_CHANGE => "A change to your media folders didn't go as planned.",
+        crate::collect::ADD_CHANGE => "An app added from the Add apps page needs attention.",
+        crate::collect::STREAMING_KEY_NEEDED => "Streaming in Jellyfin needs a free TMDB key.",
+        "home-network" => "Your server's address on your home network changed.",
+        "notifications:delivery" => "Phone alerts couldn't be delivered for a while.",
+        crate::collect::CARDS_QUIET => "No backup card written for a while.",
         "timezone:changed" => {
-            return Some(
-                "Your server's time zone changed: backups may now pause your apps during the day"
-                    .into(),
-            )
+            "Your server's time zone changed: backups may now pause your apps during the day."
         }
-        "backup:same-drive" => {
-            return Some("Your backups are on the same drive as your files".into())
-        }
-        _ => {}
-    }
-    if kind == "setup" {
-        // setup:<step> (collect.rs setup_alerts): a step of setup that did not finish.
-        let plain = !key.is_empty()
-            && key.len() <= 40
-            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        return plain.then(|| "Setup: a step did not finish".to_string());
-    }
+        "backup:same-drive" => "Your backups are on the same drive as your files.",
+        _ => return None,
+    })
+}
+/// The phone line of a setup:<step> alert (collect.rs setup_alerts): a step of setup that
+/// did not finish.
+fn setup_label(key: &str) -> Option<String> {
+    let plain = !key.is_empty()
+        && key.len() <= 40
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    plain.then(|| "Setup couldn't finish a step.".to_string())
+}
+/// The phone line of an array-lost, array-rebuild or array-errors alert.
+fn array_label(kind: &str, key: &str) -> Option<String> {
+    let (array, name) = match key.split_once('-')? {
+        ("btrfs", short) => ("Btrfs pool {name}", short),
+        ("md", device) => ("RAID array {name}", device),
+        _ => return None,
+    };
+    let said = match kind {
+        "array-lost" => "{array} has lost a drive.",
+        "array-rebuild" => "{array} is rebuilding.",
+        _ => "{array} reports drive errors.",
+    };
+    Some(filled(
+        said,
+        &[("array", &filled(array, &[("name", &name)]))],
+    ))
+}
+/// The phone line of a drive, backup, app, file check or major update alert.
+fn named_label(kind: &str, key: &str) -> Option<String> {
     let name = match kind {
         "mount" | "space" | "smart" => match key {
             "data_ssd" => "Apps drive",
@@ -148,10 +127,10 @@ fn label(id: &str) -> Option<String> {
             "music" => "Music library backup",
             "maintenance" => "Monthly check and snapshot",
             "updates" => "Weekly app updates",
-            "update_check" => "Daily update check",
+            "update_check" => "Daily check for app updates",
             "upgrade" => "NekoServer upgrade",
-            "system_updates" => "System updates",
-            "system_updates_monthly" => "Monthly system updates",
+            "system_updates" => "Linux updates",
+            "system_updates_monthly" => "Monthly Linux updates",
             "cards" => "Backup cards",
             _ => return None,
         },
@@ -180,16 +159,26 @@ fn label(id: &str) -> Option<String> {
         },
         _ => return None,
     };
-    Some(format!(
-        "{name}: {}",
-        match kind {
-            "mount" | "space" | "smart" => drive_words(kind),
-            "backup" => "backup needs attention",
-            "major-update" => "a new major version is available",
-            "integrity" => "some backup copies are damaged",
-            _ => "app needs attention",
+    let said = match kind {
+        "mount" | "space" | "smart" => drive_words(kind),
+        "backup"
+            if [
+                "updates",
+                "update_check",
+                "upgrade",
+                "system_updates",
+                "system_updates_monthly",
+            ]
+            .contains(&key) =>
+        {
+            "{name} needs attention."
         }
-    ))
+        "backup" => "{name} needs attention.",
+        "major-update" => "A new major version of {name} is available.",
+        "integrity" => "{name}: some files failed the file check or are missing.",
+        _ => "{name} needs attention.",
+    };
+    Some(filled(said, &[("name", &name), ("drive", &name)]))
 }
 /// The label of a nest:<what>:<id> alert.
 fn nest_label(key: &str) -> Option<String> {
@@ -200,16 +189,14 @@ fn nest_label(key: &str) -> Option<String> {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     let said = match what {
         // nest:<what>:<nest> (collect.rs nest_backup_alerts): this home's own backups.
-        "backup" if nest => "Family Nest: your backups to a nest need you",
-        "dated" if nest => "Family Nest: some of your backups are dated in the future",
-        "kit" if nest => "Family Nest: no up-to-date Recovery Kit is saved",
+        "backup" if nest => "Your backups to a Family Nest need attention.",
+        "dated" if nest => "Some of your Family Nest backups are dated in the future.",
+        "kit" if nest => "No up-to-date Recovery Kit is saved for your Family Nest.",
         // nest:<what>:<slot id> (collect.rs nest_alerts): a slot kept here, said
         // without the person's name.
-        "late" if slot => "Family Nest: a family member's backups have stopped",
-        "check" if slot => {
-            "Family Nest: the weekly check found damage in a family member's backups"
-        }
-        "future" if slot => "Family Nest: a family member's space has backups dated in the future",
+        "late" if slot => "A family member's backups to your Family Nest have stopped.",
+        "check" if slot => "The weekly check found damage in a family member's backups.",
+        "future" if slot => "A family member's space has backups dated in the future.",
         _ => return None,
     };
     Some(said.to_string())
@@ -222,7 +209,7 @@ fn nas_label(key: &str) -> Option<String> {
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".:-_".contains(&b));
-    plain.then(|| "Your network storage box is not connected".to_string())
+    plain.then(|| "Your network storage box is not connected.".to_string())
 }
 /// The label of a share:<what> alert.
 fn share_label(key: &str) -> Option<String> {
@@ -235,28 +222,30 @@ fn share_label(key: &str) -> Option<String> {
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
-    plain.then(|| "A shared folder on your network does not answer".to_string())
+    plain.then(|| "A shared folder on your network is not responding.".to_string())
 }
 /// The label of a startup:<unit> alert.
 fn startup_label(key: &str) -> Option<String> {
     // startup:<unit> (won't start after a restart), startup:<unit>:failed, or
     // startup:<unit>:silent (running, yet not answering: a Docker that hangs).
     let (unit, said) = [
-        (":failed", "stopped with an error"),
-        (":silent", "not answering"),
+        (":failed", "{name} stopped with an error."),
+        (":silent", "{name} is not responding."),
     ]
     .iter()
     .find_map(|(end, said)| Some((key.strip_suffix(end)?, *said)))
-    .unwrap_or((key, "does not start after a restart"));
+    .unwrap_or((key, "{name} won't start after a restart."));
     let name = crate::collect::STARTUP.iter().find(|u| u.0 == unit)?.1;
-    Some(format!("{name}: {said}"))
+    Some(filled(said, &[("name", &name)]))
 }
-/// What a drive alert says, by its kind.
+/// What a drive alert says, by its kind (`{drive}`: the drive's name). A drive's "mount"
+/// alert covers every way it can be out of reach (not connected, a different drive, not
+/// responding, file system errors, not taking new files), so its line names none of them.
 fn drive_words(kind: &str) -> &'static str {
     match kind {
-        "mount" => "the drive is not connected",
-        "space" => "the drive is filling up",
-        _ => "the drive may fail",
+        "mount" => "{drive} needs attention.",
+        "space" => "{drive} is filling up.",
+        _ => "{drive} may fail.",
     }
 }
 fn endpoint(s: &str) -> bool {
@@ -873,20 +862,57 @@ fn health_message(events: &[(String, bool, String)], entries: &Value) -> String 
     let mut message = String::from("NekoServer health update\n");
     for (id, recovered, level) in events {
         let still = !*recovered && reminder(&entries[id.as_str()], level);
-        let state = match (*recovered, level.as_str(), still) {
-            (true, ..) => "Fixed",
-            (_, "critical", true) => "Still urgent",
-            (_, "critical", false) => "Urgent",
-            (_, _, true) => "Still needs attention",
-            _ => "Needs attention",
+        let line = match (*recovered, level.as_str(), still) {
+            (true, ..) => "Fixed: {problem}",
+            (_, "critical", true) => "Still urgent: {problem} {go}",
+            (_, "critical", false) => "Urgent: {problem} {go}",
+            (_, _, true) => "Still needs attention: {problem} {go}",
+            _ => "Needs attention: {problem} {go}",
         };
-        message.push_str(&format!(
-            "{state}: {}\n",
-            label(id).unwrap_or_else(|| id.clone())
-        ));
+        let problem = label(id).unwrap_or_else(|| id.clone());
+        message.push_str(&filled(line, &[("problem", &problem), ("go", &go_to(id))]));
+        message.push('\n');
     }
-    message.push_str("Open the dashboard to see what to do.");
-    message
+    message.trim_end().to_string()
+}
+/// Where a phone alert sends the person: the dashboard page that shows it and what to do.
+fn go_to(id: &str) -> &'static str {
+    match id {
+        crate::collect::STORAGE_CHANGE => return "Check the drive change in Drives.",
+        crate::collect::ADD_CHANGE => return "Open Add apps to review the installation.",
+        crate::collect::MEDIA_CHANGE => return "Open Media folders.",
+        "memory-pressure" => return "Open Processes.",
+        "temperature" => return "Open Fans & lights.",
+        "media-stale" | "media-failure" => return "Open Server health.",
+        "backup:same-drive" => return "Open Backups.",
+        crate::collect::CARDS_QUIET => return "Open Backup cards.",
+        _ => {}
+    }
+    let (kind, key) = id.split_once(':').unwrap_or((id, ""));
+    match kind {
+        "mount" | "space" | "smart" | "array-lost" | "array-rebuild" | "array-errors" => {
+            "Open Drives."
+        }
+        "nest" => "Open Family Nest.",
+        "startup" => "Open Server health.",
+        "app" | "subtitles" | "download-vpn" | "jellyfin" => "Open Apps.",
+        "integrity" => "Open Backups.",
+        "major-update" => "Open Updates.",
+        "backup"
+            if [
+                "updates",
+                "update_check",
+                "upgrade",
+                "system_updates",
+                "system_updates_monthly",
+            ]
+            .contains(&key) =>
+        {
+            "Open Updates."
+        }
+        "backup" => "Open Backups.",
+        _ => "Open Alerts on the dashboard.",
+    }
 }
 pub fn run(a: &Args) -> Result<()> {
     // Run as a user of its own since 2.1: the settings come as systemd's copy.
@@ -1161,15 +1187,15 @@ mod tests {
         }
         assert_eq!(
             label("backup:maintenance").unwrap(),
-            "Monthly check and snapshot: backup needs attention"
+            "Monthly check and snapshot needs attention."
         );
         assert_eq!(
             label("array-lost:md-md0").unwrap(),
-            "The RAID array md0 has lost a drive"
+            "RAID array md0 has lost a drive."
         );
         assert_eq!(
             label("array-errors:btrfs-aabbccdd").unwrap(),
-            "The Btrfs pool (aabbccdd) reports drive errors"
+            "Btrfs pool aabbccdd reports drive errors."
         );
         assert!(label("array-lost:nonsense").is_none());
         // Every drive and setup alert the dashboard raises reaches the phone too.
@@ -1185,7 +1211,7 @@ mod tests {
         }
         assert_eq!(
             label("mount:d3").unwrap(),
-            "Extra drive d3: the drive is not connected"
+            "Extra drive d3 needs attention."
         );
         assert!(label("mount:d1").is_none() && label("setup:a b").is_none());
     }
@@ -1946,10 +1972,9 @@ mod split_tests {
         assert_eq!(
             health_message(&events, &entries),
             "NekoServer health update\n\
-             Still needs attention: Your server is low on memory\n\
-             Fixed: Your server's processor is too hot\n\
-             Urgent: The checks of your media apps' connections stopped running\n\
-             Open the dashboard to see what to do."
+             Still needs attention: Your server is low on memory. Open Processes.\n\
+             Fixed: Your server's processor is too hot.\n\
+             Urgent: App checks are out of date. Open Server health."
         );
     }
 }
