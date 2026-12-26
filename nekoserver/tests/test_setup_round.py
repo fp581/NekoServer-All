@@ -813,9 +813,7 @@ class DriveSizeTests(unittest.TestCase):
             'Choosing it changes nothing on it.',
             out,
         )
-        self.assertTrue(
-            any(line.startswith('Now choose the drive for your films') and '50 GB' in line for line in out)
-        )
+        self.assertTrue(any(line.startswith('Now choose the drive for your films') and '50 GB' in line for line in out))
         # The drive just chosen keeps its number, and may hold the media and backups too.
         row = next(
             line for line in out if line.startswith('  4) Samsung SSD 870') and 'media' not in line.split('(')[0]

@@ -122,7 +122,8 @@ class UpgradeTests(unittest.TestCase):
             self.assertNotIn(backup_plan.REVIEWED, config)  # still to be asked
             self.assertIn('Backups: the newest 14 nightly app backups are still kept, as before', lines[0])
             self.assertIn(
-                'every one of the nightly settings backups (none is removed to keep to a number) is still kept', lines[1]
+                'every one of the nightly settings backups (none is removed to keep to a number) is still kept',
+                lines[1],
             )
             self.assertIn('Setup deleted no backup', lines[0])
         # The settings both jobs run with are valid meanwhile, and say the count is the earlier one.
