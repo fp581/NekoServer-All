@@ -388,7 +388,7 @@ class StepTests(unittest.TestCase):
         drive_table.PLACES_AHEAD.update(photos='ssd')
         self.assertEqual(self.places(settings(), kept=['media'], before=True), {'photos': 'media'})
         self.assertIn(
-            "Immich's photos and videos: kept where they already are, on the media and backups drive", self.said
+            "Immich's photos and videos: kept on the media and backups drive, where the files already are", self.said
         )
 
     def test_the_step_opens_no_page_for_what_was_chosen_ahead(self):

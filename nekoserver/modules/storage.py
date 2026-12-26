@@ -2353,7 +2353,7 @@ def wished_places(context, inventory):
     room = room_ahead(config, table)
     on_nas = bool(config.get('storage', {}).get('media_hdd', {}).get('network'))
     others = data_drives(config, inventory)
-    # The window's page offers every drive as "a drive of their own" (the roles are chosen
+    # The window's page offers every drive as "a separate drive" (the roles are chosen
     # on the same page); the ones that became the app SSD or the backups' drive are those.
     taken = {
         str(row['number']): WINDOW_ROLES[role]
@@ -2510,7 +2510,7 @@ def place_line(config, what, place):
     elif isinstance(place, str):
         said = PLACE_SAID[place]
     else:
-        said = filled('on {drive}, a drive of their own', drive=drive_table.brief(place))
+        said = filled('on {drive}, a separate drive', drive=drive_table.brief(place))
     if (place == 'media' or one) and what in backed_up_beside(config):
         said = filled('{where}. {note}', where=said, note=SAME_DRIVE_AS_BACKUP)
     return filled('{files}: {where}', files=files_named(config, what).heading, where=said)
@@ -2691,7 +2691,7 @@ BACKUPS_HOLD = (
     'drive"'
 )
 SAME_DRIVE_AS_BACKUP = (
-    'Their backup is then on the same drive: it protects against a mistake, not against losing that drive. For a copy '
+    'The backup is then on the same drive: it protects against a mistake, not against losing that drive. For a copy '
     'on another drive, set up the offline backup too'
 )
 SMB_SAID = (
@@ -2752,7 +2752,7 @@ def storage_page(context, inventory, again=False):
         if key in asked
     ]
     others = [
-        [f"drive:{row['number']}", f"On a drive of their own: {row['number']} · {drive_table.words(row)}"]
+        [f"drive:{row['number']}", f"On a separate drive: {row['number']} · {drive_table.words(row)}"]
         for row in data_drives(config, inventory)
     ]
     # A group's line is a row of the table: the drive its apps are installed on, and the
@@ -3140,9 +3140,9 @@ def free_gb(folder):
 
 DRIVE_WORDS = {'ssd': 'the apps drive', 'media': 'the media and backups drive'}
 OTHER_DRIVE_TOO = {
-    'ssd': 'The apps drive holds another folder of them too. NekoServer leaves it alone and does not back it up.',
+    'ssd': 'The apps drive holds another folder of these files too. NekoServer leaves it alone and does not back it up.',
     'media': (
-        'The media and backups drive holds another folder of them too. NekoServer leaves it alone and does not back '
+        'The media and backups drive holds another folder of these files too. NekoServer leaves it alone and does not back '
         'it up.'
     ),
 }
@@ -3155,7 +3155,7 @@ def taken_place(context, what, place):
     "media", or the name of a drive of their own, which is then listed under "storage"."""
     files = files_named(context.config, what).heading
     if isinstance(place, dict):
-        context.log(filled('{files}: on {drive}, a drive of their own', files=files, drive=drive_table_said(place)))
+        context.log(filled('{files}: on {drive}, a separate drive', files=files, drive=drive_table_said(place)))
         return placed_on(context.config, place)
     context.log(filled('{files}: on {drive}', files=files, drive=DRIVE_WORDS[place]))
     return place
@@ -3359,7 +3359,9 @@ def where_kept(context, what, words, kept):
             )
         )
     files = files_named(context.config, what).heading
-    context.log(filled('{files}: kept where they already are, on {drive}', files=files, drive=DRIVE_WORDS[kept[0]]))
+    context.log(
+        filled('{files}: kept on {drive}, where the files already are', files=files, drive=DRIVE_WORDS[kept[0]])
+    )
     return kept[0]
 
 
@@ -3441,7 +3443,7 @@ def asked_location(context, what, best, room, on_nas, input_fn=None, others=(), 
         context.log(f'  {n}) {said[drive]}' + ('  (recommended)' if drive == best else ''))
     first = len(options) + 1
     for n, row in enumerate(others, first):
-        context.log(f'  {n}) a drive of their own: {drive_table.brief(row)}')
+        context.log(f'  {n}) a separate drive: {drive_table.brief(row)}')
     return place_asked(context, (options, others), input_fn, what, taken)
 
 

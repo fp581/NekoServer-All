@@ -755,7 +755,7 @@ class StoragePageTests(DriveListCase):
             )
             self.assertEqual(
                 page['places'][0]['options'][2][1],
-                'On a drive of their own: 2 · Samsung SSD 870, 466 GB SSD, named "apps"',
+                'On a separate drive: 2 · Samsung SSD 870, 466 GB SSD, named "apps"',
             )
             self.assertIn('SMB) cannot be used here yet', page['network'])
             # The window sends every line with the first question's answer.
@@ -766,7 +766,7 @@ class StoragePageTests(DriveListCase):
             # A place named by the window is taken as it is ("media"), with no number typed.
             room = {'ssd': 400, 'media': 900}
             self.assertEqual(storage.asked_location(ctx, 'photos', 'ssd', room, False, never), 'media')
-            # The page offers drives 2 and 3 as "a drive of their own" too (the roles are chosen
+            # The page offers drives 2 and 3 as "a separate drive" too (the roles are chosen
             # on the same page). Picked in the window once they are the apps drive and the
             # backups' drive, they are those two drives, never refused with the terminal's "Type
             # a number from 1 to 3".
@@ -799,13 +799,13 @@ class StoragePageTests(DriveListCase):
             # The terminal: 1 and 2 are the two roles' drives, 3 onward the others (rows 7 and 8).
             storage.choose_locations(ctx, lambda prompt='': '4', True, inventory=INVENTORY)
         self.assertIn(
-            '  3) a drive of their own: drive 7 (Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media")',
+            '  3) a separate drive: drive 7 (Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media")',
             said,
         )
         self.assertEqual(ctx.config['locations'], {'photos': 'd3'})
         self.assertEqual(ctx.config['storage']['d3'], {'uuid': 'nvme-0002', 'fstype': 'xfs'})
         self.assertIn(
-            "Immich's photos and videos: on drive 8 (KINGSTON SNV2S250G, 233 GB NVMe SSD), a drive of their own",
+            "Immich's photos and videos: on drive 8 (KINGSTON SNV2S250G, 233 GB NVMe SSD), a separate drive",
             said,
         )
         # It is mounted like the two (neko_common.drives_in_use), and is no longer free for another role.

@@ -930,7 +930,7 @@ class SetupWindowTests(unittest.TestCase):
                  'rows': []},
             ],
             'places': [{'key': 'photos', 'title': "Immich's photos and videos", 'options': places,
-                        'beside_backup': 'Their backup is then on the same drive.'}],
+                        'beside_backup': 'The backup is then on the same drive.'}],
             'names': 'The short names are Linux\'s own.', 'network': 'SMB is not supported yet.',
         }  # fmt: skip
         question = 'Number of the drive for your apps (the apps drive) (Enter alone stops setup here): '
@@ -960,7 +960,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(lists[3]['note'], '')
         beside = {**page, 'fields': {**page['fields'], 'photos': 'media'}}
         seen = self.page([self.asked(question, beside)])
-        self.assertEqual(seen['storage'][3]['note'], 'Their backup is then on the same drive.')
+        self.assertEqual(seen['storage'][3]['note'], 'The backup is then on the same drive.')
         # A group's row of the table, where there is a drive for it: the list of where its
         # apps are installed beside the list of where its files are, both sent with the page.
         install = {'key': 'install_photos', 'options': [['', 'Apps drive'],
@@ -1028,7 +1028,7 @@ class SetupWindowTests(unittest.TestCase):
              'details': 'Angaben: sda1', 'about': 'sda1 on sda'},
             self.DRIVES[2],
         ]  # fmt: skip
-        places = [['', 'Apps drive'], ['drive:2', 'On a drive of their own: 2']]
+        places = [['', 'Apps drive'], ['drive:2', 'On a separate drive: 2']]
         page = {
             'form': 'storage', 'asking': 'data_ssd', 'fields': {'data_ssd': '2', 'photos': ''},
             'title': 'Where?', 'hint': '', 'names': '', 'network': '',
@@ -1040,7 +1040,7 @@ class SetupWindowTests(unittest.TestCase):
         apps, photos = seen['storage']
         self.assertEqual(apps['options'][1][1], '1 · WD SN770, 477 GB NVMe SSD (can’t be used: the system one)')
         self.assertEqual((apps['note'], apps['details']), ('Achtung: Systemplatte.', 'sda1 on sda'))
-        self.assertEqual(photos['options'][1][1:], ['On a drive of their own: 2 (already die Apps-Platte)', True])
+        self.assertEqual(photos['options'][1][1:], ['On a separate drive: 2 (already die Apps-Platte)', True])
         # A drive card of its own page shows the same details.
         cards = {'form': 'drives', 'fields': {'choice': ''}, 'asking': 'choice', 'rows': rows, 'what': 'Which?'}
         seen = self.page([self.asked('Number: ', cards)])

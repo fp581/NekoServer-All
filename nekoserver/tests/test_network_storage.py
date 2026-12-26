@@ -1289,7 +1289,7 @@ class LocationTests(unittest.TestCase):
         self.config['locations'] = {'photos': 'media'}
         ctx = self.ask(['', '', ''])
         self.assertEqual(self.config['locations']['photos'], 'media')
-        self.assertIn('The apps drive holds another folder of them too', '\n'.join(ctx.lines))
+        self.assertIn('The apps drive holds another folder of these files too', '\n'.join(ctx.lines))
 
     def test_every_path_follows_the_choice(self):
         import neko_common
