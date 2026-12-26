@@ -263,8 +263,8 @@ def load(config):
         drop_unfinished(root)
         if any(root.iterdir()):
             raise RuntimeError(
-                'The saved app logins are incomplete: their folder has files, but not the list itself. Setup '
-                'changed nothing there. Keep those files and look at them before you run setup again.'
+                'The saved app logins are incomplete: their folder has files, but not the list itself. Keep those '
+                'files, and look at them before you run setup again.'
             )
         return {'format': 1, 'mode': 'per-app', 'apps': {}}
     private(path)
@@ -314,7 +314,7 @@ STATE_WORDS = {
     'planned': 'not created yet',
     'started': 'being set up, not verified yet',
     'verified': 'verified',
-    'needs_setup': "not working: the app didn't accept it",
+    'needs_setup': "not working: NekoServer couldn't sign in with it",
 }
 
 

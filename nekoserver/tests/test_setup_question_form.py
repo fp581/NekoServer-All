@@ -133,7 +133,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual(form['kind'], 'choice')
         self.assertEqual(form['choices'], [{'answer': '1', 'label': 'Continue'}, {'answer': '2', 'label': 'Change'}])
         self.assertEqual(form['default'], '1, Continue')
-        self.assertEqual(form['text'], 'Type its number, or no to stop')
+        self.assertEqual(form['text'], wizard.EXISTING_ASKED)
 
 
 class LineKindTests(unittest.TestCase):
@@ -322,15 +322,20 @@ class ConvertedQuestionsLookTheSameTests(unittest.TestCase):
         self.window = WindowTests()
         self.window.setUp = lambda: None
 
-    def compare(self, question, text=None):
+    def compare(self, question, text=None, own_words=False):
         """The window draws `question` the same with the form setup says and without it.
-        `text`: the question's words for the window, which setup must have said."""
+        `text`: the question's words for the window, which setup must have said.
+        `own_words`: those are not the terminal's, so the prompt is `text` and the rest is
+        the same."""
         if text is not None:
             self.assertEqual(question['window']['text'], text)
         shown = setup_gui.question_shown(question)
         earlier = {key: value for key, value in shown.items() if key not in ('window', 'lines')}
         fields = ('prompt', 'options', 'placeholder', 'context', 'said', 'yesnoHidden', 'answerHidden')
         now, before = (self.window.page([WindowTests.asked(q)]) for q in (shown, earlier))
+        if own_words:
+            self.assertEqual(now['prompt'], text)
+            fields = tuple(field for field in fields if field != 'prompt')
         self.assertEqual({k: now[k] for k in fields}, {k: before[k] for k in fields})
 
     def test_a_steps_own_yes_no(self):
@@ -357,7 +362,7 @@ class ConvertedQuestionsLookTheSameTests(unittest.TestCase):
         ):
             prompt, seen = asked_with('')
             wizard.existing_installation(found, prompt, print)
-        self.compare(seen[0])
+        self.compare(seen[0], wizard.EXISTING_ASKED, own_words=True)
 
     def test_the_login_list_of_account_setup(self):
         account_setup = program('account-setup.py')

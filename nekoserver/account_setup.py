@@ -48,9 +48,9 @@ def arr_endpoint(app, path):
 
 
 # An app's answer to the account step that is not what it asked (HTTPFailure): its error
-# code, or no reply at all. The login itself is never in the words.
+# code, or no answer that could be read (no reply, or one that is not what the app sends). The login itself is never in the words.
 APP_ERROR = 'the app answered with an error (HTTP {code}). Setup never writes a login to a log'
-NO_REPLY = "the app didn't answer in time, or refused the connection. Setup never writes a login to a log"
+NO_REPLY = 'the app gave no answer setup could read. Setup never writes a login to a log'
 
 
 class HTTPFailure(RuntimeError):
@@ -720,8 +720,7 @@ def two_factor_required_of(listed, groups):
 
 NEXTCLOUD_TWO_FACTOR = (
     'administrator found, password not tested. Two-factor sign-in is on, so Nextcloud does not accept a plain '
-    'password from NekoServer. To let NekoServer test the login, create an app password in Nextcloud '
-    '(Settings, Security) and save it instead with account-setup.py c.'
+    'password from NekoServer. The saved login stays saved, and two-factor sign-in can stay on.'
 )
 
 

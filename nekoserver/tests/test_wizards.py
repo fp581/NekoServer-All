@@ -180,7 +180,7 @@ class WizardFlowTests(unittest.TestCase):
         out = []
         with mock.patch.object(wizard.neko_common, 'server_exists', return_value=True):
             wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
-        self.assertIn('Setup stopped before changing your apps or settings. Your apps keep running as they are.', out)
+        self.assertIn('Setup stopped before installing or changing any app. Your apps keep running as they are.', out)
         self.assertFalse(any('No apps were set up' in line for line in out))
 
     def test_saying_no_after_a_cut_off_update_does_not_say_the_apps_keep_running(self):
@@ -246,7 +246,7 @@ class WizardFlowTests(unittest.TestCase):
         ):
             code = wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
         self.assertEqual(code, 0)
-        self.assertIn('Setup stopped before changing your apps or settings. Your apps keep running as they are.', out)
+        self.assertIn('Setup stopped before installing or changing any app. Your apps keep running as they are.', out)
 
     def test_a_settings_file_named_with_config_is_read_for_the_welcome(self):
         # --config FILE hands setup a path: the welcome reads the settings in it, so a PC

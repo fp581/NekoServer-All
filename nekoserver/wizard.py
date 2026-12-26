@@ -148,9 +148,9 @@ WELCOME = [
 UPDATE_WELCOME = [
     f'Welcome to NekoServer {VERSION}.',
     '',
-    'NekoServer is set up on this PC. Your apps, accounts, settings and files stay as they are. The',
-    'pages that follow show your saved answers, and nothing changes until you approve. You can stop',
-    'with Ctrl+C and run it again later: it continues where it stopped.',
+    'NekoServer is set up on this PC. Your apps, accounts, settings and files are kept: the pages',
+    'that follow show your saved answers, and no app is changed until you approve. You can stop with',
+    'Ctrl+C and run it again later: it continues where it stopped.',
 ]
 
 
@@ -1968,13 +1968,13 @@ SETTINGS_CREATED = "\nYour settings are in {path} (just created for you; you don
 GOING_ON = 'Continuing with what was left: {steps}.'
 # Setup stopped before the approval (run): what that changed and what did not.
 STOPPED_JOB_CUT_OFF = (
-    'Setup stopped before changing your apps or settings. What was cut off earlier is still not finished, so '
+    'Setup stopped before installing or changing any app. What was cut off earlier is still not finished, so '
     'your apps may be stopped. Run  sudo bash install.sh  again to finish it.'
 )
 STOPPED_APPS_DRIVE_AWAY = (
-    'Setup stopped before changing your apps or settings. {missing} Connect it, then run  sudo bash install.sh  again.'
+    'Setup stopped before installing or changing any app. {missing} Connect it, then run  sudo bash install.sh  again.'
 )
-STOPPED_SERVER_KEPT = 'Setup stopped before changing your apps or settings. Your apps keep running as they are.'
+STOPPED_SERVER_KEPT = 'Setup stopped before installing or changing any app. Your apps keep running as they are.'
 # Only Arch updates the whole system first (install.sh); the others only install packages.
 STOPPED_NOTHING_SET_UP = (
     'No apps were set up. Only the setup tools were installed (on Arch, the whole system was updated first). '

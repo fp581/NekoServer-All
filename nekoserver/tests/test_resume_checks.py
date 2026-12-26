@@ -460,7 +460,7 @@ class NoSecondAccountOnAResumedRun(unittest.TestCase):
         for app in ('jellyfin', 'immich', 'navidrome'):
             with self.subTest(app=app):
                 client = self.App('someone-else', {'StartupWizardCompleted': False, 'isInitialized': False})
-                with self.assertRaisesRegex(RuntimeError, 'none is made or reset'):
+                with self.assertRaisesRegex(RuntimeError, "setup doesn't create or reset one"):
                     getattr(account_setup, app)(client, {'username': 'neko', 'password': 'pw', 'allow_create': False})
                 self.assertFalse({path for _, path in client.calls} & self.MADE)
 

@@ -214,6 +214,12 @@ class PageTests(unittest.TestCase):
         self.assertEqual(neko_common.typed_folder('/mnt/tank/films'), '/mnt/tank/films')
         self.assertEqual(neko_common.typed_folder('~other/x', {'SUDO_USER': 'nobody'}), '~other/x')
 
+    def test_new_ones_going_to_the_library_are_said_in_each_kinds_own_sentence(self):
+        said = []
+        existing_page.another_place({}, 'music', 'music', (typed('1'), said.append))
+        self.assertEqual(said, ['New music is saved in the NekoServer library.'])
+        self.assertEqual(set(existing_page.NEW_IN_LIBRARY), {kind for kind, _, _ in existing_page.KINDS})
+
     def test_the_words(self):
         asked = questions.Q['existing_media']
         self.assertEqual(asked['title'], 'Do you already have films, shows or music that this server should use?')

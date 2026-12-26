@@ -123,6 +123,12 @@ def picked(key, asking, **values):
         output('Type 1 or 2.')
 
 
+# Where new ones go when no folder of the person's takes them, for each kind.
+NEW_IN_LIBRARY = {
+    'movies': 'New films are saved in the NekoServer library.',
+    'tv': 'New shows are saved in the NekoServer library.',
+    'music': 'New music is saved in the NekoServer library.',
+}
 NO_FOLDER = 'NekoServer uses no folder of {words} for now. To add one, run setup again.'
 NO_OTHER = 'No other folder of {words} is added for now. You can add one later on the dashboard\'s Media folders page.'
 
@@ -161,7 +167,7 @@ def another_place(config, kind, words, asking):
         return [existing_media.entry_for(kind, place, use=existing_media.NEW)]
     if place:
         output(place['new_files']['reason'])
-    output(f'New {words} are saved in the NekoServer library.')
+    output(NEW_IN_LIBRARY[kind])
     return []
 
 
@@ -239,7 +245,7 @@ def one_folder(config, kind, words, found, asking):
     if len(connected(config, kind)) + len(entries) > existing_media.FOLDERS_PER_KIND:
         # No room for a folder of its own for the new ones: this folder is used, read-only.
         entries = entries[:1]
-        output(existing_media.full_words(kind) + f' New {words} are saved in the NekoServer library.')
+        output(' '.join([existing_media.full_words(kind), NEW_IN_LIBRARY[kind]]))
     if kind == 'music' and on_network_share(found):
         # On a network share: asked once whether the music
         # backup copies it too; yes unless "No". Films and shows have no NekoServer backup
