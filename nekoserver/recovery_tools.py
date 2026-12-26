@@ -505,7 +505,7 @@ def docker_ready(config, wanted):
         if not docker_new_enough(installed, wanted):
             raise RuntimeError(
                 f'Install Docker {wanted} or newer (client and daemon) before reattachment: the apps last '
-                f'ran with Docker {wanted}, and an older one may not read their store. This PC has: {installed}. '
+                f'ran with Docker {wanted}, and an older one may not read their store. This server has: {installed}. '
                 'A Docker from the system\'s own packages (docker.io on Debian) is often older: remove it '
                 '(sudo apt remove docker.io) and install Docker\'s own with  sudo python3 '
                 + tool_path(config)
@@ -584,7 +584,7 @@ def reattach(config, bundle, apply=False, confirm=''):
 
         raise RuntimeError(
             filled(
-                'Automatic reattachment supports x86_64 {families}. This PC runs something else, so follow the '
+                'Automatic reattachment supports x86_64 {families}. This server runs something else, so follow the '
                 'steps in RECOVERY.md by hand',
                 families=listing([f.label for f in host.FAMILIES], 'or'),
             )

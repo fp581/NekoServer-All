@@ -1958,7 +1958,7 @@ def no_such_account(uid, target):
     or this PC was set up again with other accounts): they stay root's, as no account
     could open them under that number."""
     return [
-        f'This PC has no account number {uid} any more (the account the settings name for your files), so the '
+        f'This server has no account number {uid} any more (the account the settings name for your files), so the '
         'restored files stay root\'s for now. To give them to your own account, run this with the name you log '
         'in with (whoami shows it) in place of YOU:',
         f'  sudo chown -R YOU: "{target}"',

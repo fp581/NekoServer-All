@@ -157,18 +157,20 @@ def fetch(cargo, target_arguments, run=None, sleep=time.sleep, say=print):
             return
         if attempt < FETCH_TRIES:
             say(
-                f'Downloading the runtime\'s dependencies failed; trying again in {FETCH_PAUSE} seconds ({attempt + 1} of {FETCH_TRIES})...'
+                f'Downloading what the background program is built from did not work. Trying again in {FETCH_PAUSE} seconds (attempt {attempt + 1} of {FETCH_TRIES})...'
             )
             sleep(FETCH_PAUSE)
     raise RuntimeError(
-        f'Downloading the runtime\'s dependencies failed {FETCH_TRIES} times (the lines above say why). Check that this PC is connected to the internet, then run  sudo bash install.sh  again.'
+        f'Downloading what the background program is built from did not work {FETCH_TRIES} times. The lines above say why. Check that this server is connected to the internet, then run  sudo bash install.sh  again.'
     )
 
 
 def cargo_step(argv, what):
     """One cargo step; a failure is said in one line (cargo has printed why just above)."""
     if subprocess.run(argv, cwd=ROOT, check=False).returncode:
-        raise RuntimeError(f'{what} failed (the lines above say why). Fix that, then run  sudo bash install.sh  again.')
+        raise RuntimeError(
+            f'{what} did not work. The lines above say why. Fix that, then run  sudo bash install.sh  again.'
+        )
 
 
 # ---- How far the compile is: crates compiled of those Cargo.lock holds for this build ----
@@ -267,12 +269,12 @@ def compile_runtime(argv, compiled, popen=None):
             compiled.line(text)
     if process.returncode and oom_kills() != killed:
         raise RuntimeError(
-            'The computer ran out of memory while compiling the runtime (Linux stopped the compiler). '
-            'Stop some apps for a while, or give this PC more memory, then run  sudo bash install.sh  again.'
+            'This server ran out of memory while building the background program of NekoServer, so Linux stopped it. '
+            'Stop some apps for a while, or give this server more memory, then run  sudo bash install.sh  again.'
         )
     if process.returncode:
         raise RuntimeError(
-            'Compiling the runtime failed (the lines above say why). Fix that, then run  sudo bash install.sh  again.'
+            'Building the background program of NekoServer did not work. The lines above say why. Fix that, then run  sudo bash install.sh  again.'
         )
 
 

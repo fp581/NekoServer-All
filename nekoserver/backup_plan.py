@@ -121,7 +121,7 @@ def kept_words(keep, what, group=None):
     none ever goes: a kind that makes room on a full HDD (`group`) says so."""
     if keep != 0:
         return f'the newest {keep} {what}'
-    room = '; only a full HDD removes the oldest, to make room' if group in MAKES_ROOM else ''
+    room = '; only a full backup drive removes the oldest, to make room' if group in MAKES_ROOM else ''
     return f'every one of the {what} (none is removed to keep to a number{room})'
 
 
@@ -251,7 +251,7 @@ def table(config, held=None):
 
     if media_services(config):
         counted('app_backup', 'The settings and databases of the film, show and music apps', 'app')
-    counted('host_backup', "This PC's own settings: shared folders (Samba), Steam saves, system settings", 'host')
+    counted('host_backup', "This server's own settings: shared folders (Samba), Steam saves, system settings", 'host')
     if media_group(config, 'photos'):
         often = (
             weekly(times)

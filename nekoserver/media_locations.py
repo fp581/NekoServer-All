@@ -1128,7 +1128,7 @@ def jobs(config, out):
     wanted = {
         native_runtime.BACKUP_GUARD: ('Backups', lambda: native_runtime.storage_config(config)),
         server_os.DRIVE_SETTINGS: ('Drive return', lambda: native_runtime.storage_config(config)),
-        server_os.HDD_GUARD: ('HDD policy', lambda: server_os.hdd_guard(config)),
+        server_os.HDD_GUARD: ('Media drive power', lambda: server_os.hdd_guard(config)),
     }
     for target, (label, settings) in wanted.items():
         refresh_settings(target, settings(), log, label)

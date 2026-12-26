@@ -223,7 +223,7 @@ class ReviewTests(unittest.TestCase):
         # the count.
         self.assertIn(
             'This server keeps every one of the nightly app backups (none is removed to keep to a number; only a '
-            'full HDD removes the oldest, to make room).',
+            'full backup drive removes the oldest, to make room).',
             said,
         )
         self.assertIn('the 37 oldest are removed', said)

@@ -24,9 +24,9 @@ import test_backup_secrets  # noqa: E402
 
 PASSWORD = 'correct horse'
 INTRO = [
-    'One-time setup: monthly backups store the app password list encrypted.',
-    'Choose a password to encrypt your saved app logins. Enter it twice (at least 8 characters; your login password is fine too).',
-    'You are asked for this only now. Nightly and monthly backups run on their own and never ask.',
+    'Monthly backups keep a list of your app logins. It is locked with a backup password, which you choose now.',
+    'Type it twice (at least 8 characters; your login password is fine too).',
+    'You are asked for it only now. Nightly and monthly backups run on their own and never ask.',
 ]
 WRITE_IT_DOWN = 'Write it down somewhere safe: without it the password list in your backups cannot be recovered.'
 CREATED = 'Backup key created. Restoring the password list will ask for this backup password.'
@@ -64,7 +64,7 @@ class WordsTests(unittest.TestCase):
         self.log.clear()
         bs.setup(ask=self.fail, out=self.log.append, key_dir=self.keys)
         self.assertEqual(len(self.log), 1)
-        self.assertTrue(self.log[0].startswith('Backup password: the one chosen on '))
+        self.assertTrue(self.log[0].startswith('Your backup password is still the one chosen on '))
 
     def test_a_kept_key_says_which_password_is_in_force_also_on_new_drives(self):
         """Both data drives replaced and setup run again on the same Linux: the backup key in
@@ -79,9 +79,8 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(
             self.log,
             [
-                f'Backup password: the one chosen on {day}, when the backup key of this PC was made. The key stays '
-                f'on this PC ({self.keys}), also when the SSD or the HDD is new, so the backups made from now on are '
-                'sealed with that password too. Forgotten it? Then  sudo python3 backup_secrets.py --new-password  '
+                f'Your backup password is still the one chosen on {day}. It also locks the backups made from now on, '
+                f'even if a data drive is new, because its key stays on this server ({self.keys}). Forgotten it? Then  sudo python3 backup_secrets.py --new-password  '
                 'chooses a new one.'
             ],
         )
@@ -222,7 +221,9 @@ class WordsTests(unittest.TestCase):
     def test_a_snapshot_that_is_not_one_is_named_so(self):
         self.make_key()
         snap = self.seal_snapshot()
-        self.assertEqual(self.refused(self.root / 'gone'), 'Snapshot directory not found')
+        self.assertEqual(
+            self.refused(self.root / 'gone'), 'That snapshot folder does not exist. Check the path, then try again.'
+        )
         self.assertEqual(self.refused('snapshot'), 'Snapshot must be an absolute path without ".."')
         self.assertEqual(self.refused(f'{snap}/../snapshot'), 'Snapshot must be an absolute path without ".."')
         self.assertEqual(self.refused(f'{snap}\x00'), 'Snapshot must be an absolute path without ".."')
@@ -240,8 +241,8 @@ class WordsTests(unittest.TestCase):
         self.make_key()
         snap = self.seal_snapshot()
         for name, said in (
-            (bs.CERT_NAME, 'Snapshot key copy is missing'),
-            (bs.KEY_NAME, 'Snapshot key copy is missing'),
+            (bs.CERT_NAME, 'The copy of the backup key is missing from this snapshot. Use another monthly snapshot.'),
+            (bs.KEY_NAME, 'The copy of the backup key is missing from this snapshot. Use another monthly snapshot.'),
             (bs.ARCHIVE_NAME, 'This snapshot holds no encrypted password files'),
         ):
             with self.subTest(name=name):
@@ -257,7 +258,8 @@ class WordsTests(unittest.TestCase):
                 (snap / 'manifest.json').write_text(json.dumps({**manifest, 'sha256': sums}))
                 self.assertEqual(
                     self.refused(snap),
-                    'This snapshot has no checksum for its encrypted password files; refusing to restore them',
+                    'This snapshot has no checksum for its encrypted password files, so NekoServer cannot tell whether they '
+                    'are undamaged and does not restore them. Use another monthly snapshot.',
                 )
 
     def test_a_damaged_list_or_certificate_says_to_use_another_snapshot(self):
@@ -289,7 +291,7 @@ class WordsTests(unittest.TestCase):
             with self.subTest(destination=destination):
                 self.assertEqual(
                     self.refused(snap, destination),
-                    'Choose a new directory, inside an existing folder, for the restored password files',
+                    'Choose a new folder, inside an existing folder, for the restored password files',
                 )
 
     def test_a_wrong_password_says_which_password_and_what_to_do_when_it_is_forgotten(self):

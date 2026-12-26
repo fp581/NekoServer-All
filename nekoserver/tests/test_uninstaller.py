@@ -642,7 +642,7 @@ class PlanTests(unittest.TestCase):
             plan.run = lambda argv, timeout=0: ''
             for key in ('server', 'data', 'photos', 'mounts'):
                 self.assertEqual(plan.groups[key]['paths'], [])
-            self.assertIn('nothing of this is on this PC', plan.describe({'server'}))
+            self.assertIn('nothing of this is on this server', plan.describe({'server'}))
 
 
 class SettingsGateTests(unittest.TestCase):

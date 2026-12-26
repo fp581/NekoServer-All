@@ -74,7 +74,7 @@ class FailureTests(unittest.TestCase):
         self.assertEqual(slept, [build.FETCH_PAUSE] * 2)
         self.assertIn('2 of 3', said[0])
         run = mock.Mock(return_value=mock.Mock(returncode=101))
-        with self.assertRaisesRegex(RuntimeError, r'dependencies failed 3 times .*connected to the internet'):
+        with self.assertRaisesRegex(RuntimeError, r'did not work 3 times.*connected to the internet'):
             build.fetch('cargo', ['--target', build.STATIC], run=run, sleep=slept.append, say=said.append)
         self.assertEqual(run.call_args.args[0], ['cargo', 'fetch', '--locked', '--target', build.STATIC])
 
@@ -116,7 +116,9 @@ class FailureTests(unittest.TestCase):
         self.assertTrue(all('--offline' in argv for argv in cargo_calls[1:]), cargo_calls)
         self.assertIn(['cargo', 'clean', '--release', '--offline', '-p', 'nekoserver-runtime'], cargo_calls)
         printed = ''.join(c.args[0] for c in stderr.write.call_args_list)
-        self.assertIn('ERROR: building the runtime: Compiling the runtime failed', printed)
+        self.assertIn(
+            'ERROR: building the runtime: Building the background program of NekoServer did not work', printed
+        )
         self.assertNotIn('Traceback', printed)
 
     def test_a_server_short_of_memory_builds_lighter_and_is_told_when_it_ran_out(self):
@@ -140,7 +142,9 @@ class FailureTests(unittest.TestCase):
                 mock.patch.object(build.subprocess, 'run', side_effect=run),
                 mock.patch.object(build.subprocess, 'Popen', popen_with(run)),
                 mock.patch('builtins.print'),
-                self.assertRaisesRegex(RuntimeError, 'ran out of memory while compiling the runtime'),
+                self.assertRaisesRegex(
+                    RuntimeError, 'ran out of memory while building the background program of NekoServer'
+                ),
             ):
                 build.main()
             compiled = next(argv for argv in reversed(argvs) if 'build' in argv)
@@ -150,7 +154,7 @@ class FailureTests(unittest.TestCase):
         compiling = build.Compiled(1, None, say=list, tty=True)
         with (
             mock.patch.object(build, 'oom_kills', side_effect=[3, 3]),
-            self.assertRaisesRegex(RuntimeError, 'Compiling the runtime failed'),
+            self.assertRaisesRegex(RuntimeError, 'Building the background program of NekoServer did not work'),
         ):
             build.compile_runtime(['cargo', 'build'], compiling, popen=process)
         # The figures are read from Linux's own files; one that cannot be read is no figure.
@@ -412,7 +416,7 @@ class BuildNeededTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as caught:
                 native_runtime.payload(tmp, {})
         self.assertIn('not built yet', str(caught.exception))
-        self.assertIn('python3 runtime/build.py', str(caught.exception))
+        self.assertIn('sudo bash install.sh', str(caught.exception))
 
     def test_a_module_in_a_folder_of_its_own_is_one_of_the_sources(self):
         # The card engine is in src/cardset/. A change there is a change of the
@@ -553,7 +557,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 for name in ('nekoserver-runtime-x86_64-linux-musl.build.json', 'nekoserver-runtime-x86_64-linux-musl')
             ],
         )
-        self.assertIn('checked against its build record', self.said[-1])
+        self.assertIn('is downloaded and checked', self.said[-1])
         self.progress.assert_called_once_with(runtime='ready', source='downloaded')
 
     def test_anything_off_leaves_the_folder_as_it_was_and_it_is_compiled(self):
@@ -565,17 +569,20 @@ class ReleaseBuildTests(unittest.TestCase):
         cases = (
             (self.get(fails=True), 'could not be downloaded'),
             (self.get(record=changed(version='1.0.0')), 'built for 1.0.0'),
-            (self.get(record=changed(static=False, target='x86_64-unknown-linux-gnu')), 'not the static release build'),
-            (self.get(binary=b'\x7fELF\x02\x01tampered'), 'not the one its build record describes'),
+            (
+                self.get(record=changed(static=False, target='x86_64-unknown-linux-gnu')),
+                'another kind of build than a release has',
+            ),
+            (self.get(binary=b'\x7fELF\x02\x01tampered'), 'the download is damaged or is another program'),
             (self.get(record=other_source), 'another src/main.rs'),
-            (self.get(record=missing_source), 'other source files'),
+            (self.get(record=missing_source), 'built from other files'),
         )
         for get, why in cases:
             self.said.clear()
             # None only when the download failed: install.sh says the next run tries again.
             self.assertIs(self.take(get), None if why == 'could not be downloaded' else False, why)
             self.assertIn(why, self.said[-1])
-            self.assertIn('compiled here instead', self.said[-1])
+            self.assertIn('setup compiles the program here', self.said[-1])
             self.assertFalse((self.root / 'build.json').exists(), why)
             self.assertEqual(list((self.root / 'bin').iterdir()), [], why)
         self.progress.assert_not_called()
@@ -589,7 +596,7 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_a_download_that_does_not_start_here_is_not_kept(self):
         broken = lambda *args, **kwargs: mock.Mock(returncode=127, stdout='')  # noqa: E731
         self.assertFalse(self.take(self.get(), run=broken))
-        self.assertIn('does not start on this PC', self.said[-1])
+        self.assertIn('does not start on this server', self.said[-1])
         self.assertEqual(list((self.root / 'bin').iterdir()), [])
 
     def test_ci_publishes_what_setup_downloads(self):
@@ -627,21 +634,21 @@ class DeployTests(unittest.TestCase):
     def test_a_copy_someone_replaced_keeps_its_place_even_with_the_record_beside_it(self):
         self.deploy(b'one')
         self.target.write_bytes(b'their own build')
-        with self.assertRaisesRegex(RuntimeError, 'NekoServer did not put it there'):
+        with self.assertRaisesRegex(RuntimeError, 'NekoServer did not put there or which was changed since'):
             self.deploy(b'two')
         self.assertEqual(self.target.read_bytes(), b'their own build')
 
     def test_a_record_that_cannot_be_read_protects_the_copy(self):
         self.deploy(b'one')
         self.record.write_text('not json')
-        with self.assertRaisesRegex(RuntimeError, 'NekoServer did not put it there'):
+        with self.assertRaisesRegex(RuntimeError, 'NekoServer did not put there or which was changed since'):
             self.deploy(b'two')
         self.assertEqual(self.target.read_bytes(), b'one')
 
     def test_a_stale_record_protects_the_copy(self):
         self.deploy(b'one')
         self.record.write_text('{"version": "x", "binary_sha256": "another build"}')
-        with self.assertRaisesRegex(RuntimeError, 'NekoServer did not put it there'):
+        with self.assertRaisesRegex(RuntimeError, 'NekoServer did not put there or which was changed since'):
             self.deploy(b'two')
         self.assertEqual(self.target.read_bytes(), b'one')
         # Deploying the same bytes again only refreshes the record.
@@ -664,7 +671,7 @@ class DeployTests(unittest.TestCase):
     def test_a_copy_without_a_record_is_never_overwritten(self):
         self.target.write_bytes(b'theirs')
         self.target.chmod(0o750)
-        with self.assertRaisesRegex(RuntimeError, 'NekoServer did not put it there'):
+        with self.assertRaisesRegex(RuntimeError, 'NekoServer did not put there or which was changed since'):
             self.deploy(b'ours')
         self.assertEqual(self.target.read_bytes(), b'theirs')
         self.assertFalse(self.record.exists())

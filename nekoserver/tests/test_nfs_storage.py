@@ -792,7 +792,7 @@ class WeeklyCopyTests(unittest.TestCase):
             )
         text = '\n'.join(said)
         self.assertIn(f'is shared by the NAS ({MEDIA}), and it does not take new files', text)
-        self.assertIn('NekoServer never checks or repairs a shared folder from this PC', text)
+        self.assertIn('NekoServer never checks or repairs a shared folder from this server', text)
 
 
 if __name__ == '__main__':

@@ -39,7 +39,7 @@ MIRROR_START_TIMER = 'nekoserver-mirror-start.timer'
 
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Disable OS sleep, bound system logs and configure verified media HDD standby'
+DESCRIPTION = 'Keep the server awake, limit the size of its logs, and set how the media drive saves power'
 # Sandboxing for these root services (systemd.exec(5)) that needs no mount namespace of
 # their own: drive return releases a dead mount itself (umount), which in a namespace of
 # its own would be released for that namespace only, and the drive never mounted again.

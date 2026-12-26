@@ -16,7 +16,7 @@ import host
 from translatable import as_given, filled, listed, technical
 
 DEPENDENCIES = ['system', 'recovery']
-DESCRIPTION = 'Install Steam, graphics/controller support and TV shortcuts'
+DESCRIPTION = 'Set up Steam on your TV: Steam, controller support and the TV shortcuts'
 SCHEMA = 'org.gnome.settings-daemon.plugins.power'
 POWER_KEY = 'sleep-inactive-ac-type'
 REPORT = 'reports/tv-setup.json'

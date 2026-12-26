@@ -411,7 +411,7 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(self.kind(answer)['folders'], [])
         # A folder that is not there at all, and a request field that is not plain.
         missing = self.add(self.pc.top / 'nowhere')
-        self.assertIn('is not a folder on this PC', missing['message'])
+        self.assertIn('is not a folder on this server', missing['message'])
         odd = self.pc.ask(change='add', kind='movies', path='/mnt/../etc', how='in_place', downloads=False)
         self.assertEqual(odd['state'], 'refused')
         self.assertIn('full path', odd['message'])
@@ -812,8 +812,8 @@ class MediaFoldersTests(unittest.TestCase):
         (other,) = self.big_drive('other-films')
         mounted = self.add(other, downloads=False)
         self.assertEqual(mounted['state'], 'partial', mounted)
-        self.assertIn('Your folders were not connected to the library: mount: /x', mounted['next'][0])
-        self.assertIn('Run setup again to connect them', mounted['next'][0])
+        self.assertIn('The error: mount: /x', mounted['next'][0])
+        self.assertIn('Run setup again, or restart the server: both connect them', mounted['next'][0])
         self.assertEqual(len(self.pc.settings()['placement']['movies']['extra']), 2)
 
     def test_a_folder_change_leaves_jellyfins_plugins_alone(self):
@@ -874,8 +874,8 @@ class MediaFoldersTests(unittest.TestCase):
 
         media_locations.root_folders({}, '/x/my-config.json', out, run=done)
         self.assertIn(
-            f'The folder for new downloads in Sonarr, Radarr or Lidarr was not updated: {REWORDED_PROBLEM}. '
-            'Check that they run',
+            f'The folder for new downloads in Sonarr, Radarr or Lidarr was not updated. Check that they run '
+            f'on the Apps page, then run setup again. The error: {REWORDED_PROBLEM}',
             out['next'][-1],
         )
         self.assertEqual(out['failed'], ['jellyfin', 'root folders'])
