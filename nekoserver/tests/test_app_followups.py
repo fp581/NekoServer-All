@@ -376,7 +376,7 @@ class RemovedAppConnectionTests(unittest.TestCase):
         self.assertIn(mock.call('/settings/sonarr/0', 'DELETE'), seerr.call.call_args_list)
         self.assertNotIn(mock.call('/settings/sonarr/1', 'DELETE'), seerr.call.call_args_list)
         self.assertEqual(rows[0]['status'], 'pass')
-        self.assertIn('1 other Sonarr provider', rows[0]['reason'])
+        self.assertIn('1 connection to Sonarr that NekoServer did not make', rows[0]['reason'])
         self.assertEqual(sp.remove_stale('/srv', ('seerr', 'sonarr', 'radarr'), True, factory=lambda app: seerr), [])
 
     def test_setup_takes_them_away_only_for_an_app_it_had_set_up(self):

@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defuse
 from pathlib import Path
 from media_libraries import NOT_NEEDED, REQUEST_PROVIDERS, Client, SetupRequired, open_seerr, row
 from neko_common import SHARED, app_port, safe_path
+from translatable import as_given, counted, filled, technical
 
 SPECS = {'sonarr': (app_port('sonarr'), '/data/tv'), 'radarr': (app_port('radarr'), '/data/movies')}
 
@@ -20,6 +21,88 @@ APP_NAMES = {'sonarr': 'Sonarr', 'radarr': 'Radarr'}
 # A person's own folder, as existing_media.container_path names it (/data/existing/movies,
 # /data/existing/movies-new, /data/existing/movies-2 ...: the slots of shared.json).
 OWN_FOLDER = re.compile(r'/data/existing/[a-z]+' + SHARED['media_folders']['slot_suffix'])
+
+
+# ---- what the checks and changes below say: what happened, what it means for requests, and
+# what to do. {app}: Sonarr or Radarr; {folder}: the library folder, as the apps see it.
+IN_SEERR = 'Seerr (Settings, Services, {app})'
+NO_KEY = (
+    "{app}'s API key could not be read, so Seerr cannot send requests to it. Open {app}, finish its first sign-in, then "
+    'run setup again.'
+)
+NO_PROFILE = (
+    'There is no quality profile to use in {app}, so Seerr cannot send requests to it. Add one in {app} (Settings, '
+    'Profiles), then run setup again.'
+)
+OTHER_RELEASE = (
+    'NekoServer does not know this version of {app}, so setup did not connect Seerr to it, and requests do not reach it. '
+    f'Connect it yourself in {IN_SEERR}.'
+)
+OTHER_BASE = (
+    'NekoServer cannot use the URL base set in {app}, so setup did not connect Seerr to it, and requests do not reach it. '
+    f'Connect it yourself in {IN_SEERR}, or clear the URL base in {{app}} (Settings, General) and run setup again.'
+)
+FOLDER_NOT_SEEN = (
+    'Seerr reaches {app} but does not see its library folder {folder}, so requests cannot be saved there. Check that '
+    '{app} lists it (Settings, Media Management, Root Folders), then run setup again.'
+)
+PROFILES_DIFFER = (
+    'Seerr and {app} list different quality profiles, so setup did not connect them, and requests do not reach {app}. '
+    'Wait a minute, then run setup again.'
+)
+FOLDER_OUT_OF_REACH = (
+    '{app} cannot reach its library folder {folder}, so requests cannot be saved there. Check that the drive with your '
+    'library is connected, then run setup again.'
+)
+NOT_CONNECTED = 'Seerr is not connected to {app}, so requests do not reach it. Run setup again to connect them.'
+OTHERS_THERE = (
+    "Seerr's connection to {app} is not the one setup makes, or there is more than one, so setup left it as it is. "
+    'Requests may not reach {app}. In Seerr (Settings, Services), check that the default server for it is the {app} on '
+    'this server.'
+)
+OLD_CHOICE = (
+    "Seerr's connection to {app} names a folder or a quality profile that {app} does not have, so requests may not "
+    f'arrive. Setup did not change it. Choose the root folder {{folder}} and a quality profile in {IN_SEERR}.'
+)
+OLD_LANGUAGE = (
+    "Seerr's connection to {app} names a language profile that {app} does not have, so requests may not arrive. Setup "
+    f'did not change it. Choose the language profile again in {IN_SEERR}.'
+)
+NO_SEARCH = (
+    'Seerr does not tell {app} to search when something is requested, or NekoServer cannot tell, so a request may never '
+    f'download. Setup did not change it. Switch on automatic search in {IN_SEERR}.'
+)
+CONNECTED_BEFORE = 'Seerr is connected to {app}, and the connection works. Setup did not change it.'
+CONNECTED_NOW = 'Seerr is connected to {app} now, and the connection was tested.'
+WOULD_CONNECT = 'Seerr can reach {app}. This run only looked, so they are not connected yet. Run setup to connect them.'
+CHANGED_MEANWHILE = (
+    "Seerr's settings for {app} changed while setup was working on them, so setup saved nothing there. Run setup again."
+)
+NOT_KEPT = (
+    'Seerr did not keep its connection to {app} as setup saved it, so requests may not arrive. Check it in '
+    f'{IN_SEERR}, then run setup again.'
+)
+NOT_WORKING_AFTER = (
+    'Seerr saved its connection to {app}, but it did not pass the test afterwards, so requests may not arrive. Check that '
+    '{app} is running, then run setup again.'
+)
+FOLDER_NOT_KEPT = (
+    'Seerr did not keep the new folder for requests to {app}, so new ones may be saved in the old place. Choose the root '
+    f'folder {{folder}} in {IN_SEERR}.'
+)
+NOT_CHECKED = (
+    "NekoServer could not check Seerr's connection to {app}, so it cannot tell whether requests arrive. Check that Seerr "
+    'and {app} are running, then run setup again.'
+)
+SEERR_NOT_CHECKED = (
+    'Seerr did not answer as expected, so NekoServer could not check that requests reach Sonarr and Radarr. Check that '
+    'Seerr is running, then run setup again.'
+)
+
+
+class ProviderProblem(RuntimeError):
+    """A connection that did not come out right, in words for the person (the others are
+    said as NOT_CHECKED)."""
 
 
 def request_folders(config):
@@ -47,9 +130,9 @@ def app_key(root, app):
     try:
         key = ET.parse(path).findtext('ApiKey')  # nosec B314  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse - the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
     except (OSError, ET.ParseError):
-        raise SetupRequired('Start the media manager and complete its initial authentication setup') from None
+        raise SetupRequired(filled(NO_KEY, app=APP_NAMES[app])) from None
     if not key:
-        raise SetupRequired('Media manager API key is unavailable')
+        raise SetupRequired(filled(NO_KEY, app=APP_NAMES[app]))
     return key
 
 
@@ -59,13 +142,14 @@ def records(value):
     return value
 
 
-def profiles(value):
+def profiles(value, app):
+    """The profiles `app` ('sonarr', 'radarr') or Seerr lists for it, each with its ID and name."""
     values = records(value)
     if not values or any(
         type(x.get('id')) is not int or x['id'] <= 0 or not isinstance(x.get('name'), str) or not x['name'].strip()
         for x in values
     ):
-        raise SetupRequired('No usable live profile is available')
+        raise SetupRequired(filled(NO_PROFILE, app=APP_NAMES[app]))
     if len({x['id'] for x in values}) != len(values):
         raise RuntimeError('Duplicate profile IDs')
     return values
@@ -77,11 +161,15 @@ def profiles(value):
 STANDARD_PROFILES = ('HD-1080p', 'HD - 720p/1080p', 'Any', 'English')
 
 
-def standard_profile(values, label):
-    """The profile setup picks for Seerr's requests, said in the log."""
+PROFILE_PICKED = 'Requests to {app} use the quality profile {profile}. You can choose another one in Seerr.'
+LANGUAGE_PICKED = 'Requests to {app} use the language profile {profile}. You can choose another one in Seerr.'
+
+
+def standard_profile(values, app, said=PROFILE_PICKED):
+    """The profile setup picks for Seerr's requests, said in the log (`said`)."""
     names = {str(item['name']).casefold(): item for item in values}
     picked = next((names[n.casefold()] for n in STANDARD_PROFILES if n.casefold() in names), values[0])
-    print(f"{label}: {picked['name']} (change it in Seerr when you want another)")
+    print(filled(said, app=APP_NAMES[app], profile=as_given(str(picked['name']))))
     return picked
 
 
@@ -105,7 +193,7 @@ def connection_matches(value, connection):
 PROVIDER = 'seerr:provider:'
 
 
-def manager_release(manager):
+def manager_release(manager, app):
     """(the major release, the base URL) of Sonarr or Radarr, as it reports them. Any
     release from 3 on (Sonarr 5 too): only Sonarr 3 has the separate language profiles;
     later releases keep the same provider settings."""
@@ -114,7 +202,7 @@ def manager_release(manager):
         raise RuntimeError('Media manager version missing')
     major = status['version'].split('.')[0]
     if not major.isdecimal() or int(major) < 3:
-        raise SetupRequired('Unsupported media manager version; configure its provider manually')
+        raise SetupRequired(filled(OTHER_RELEASE, app=APP_NAMES[app]))
     base = status.get('urlBase', '')
     plain = isinstance(base, str) and (
         not base
@@ -126,7 +214,7 @@ def manager_release(manager):
         )
     )
     if not plain:
-        raise SetupRequired('Unsupported media manager base URL; custom configuration preserved')
+        raise SetupRequired(filled(OTHER_BASE, app=APP_NAMES[app]))
     return int(major), base
 
 
@@ -164,25 +252,25 @@ def seen_through_seerr(seerr, app, standard, connection, verify_only, local_prof
     for tries in range(1, SEERR_TRIES + 1):
         tested = tested_through_seerr(seerr, app, standard, connection, verify_only)
         try:
-            return tested, agreed_profiles(local_profiles, tested, base, directory)
+            return tested, agreed_profiles(app, local_profiles, tested, base, directory)
         except SetupRequired:
             if tries == SEERR_TRIES:
                 raise
         time.sleep(SEERR_WAIT)
 
 
-def agreed_profiles(local_profiles, tested, base, directory):
+def agreed_profiles(app, local_profiles, tested, base, directory):
     """The quality profiles the app and Seerr both report, once Seerr sees the app's
     folder for requests and its base URL."""
-    remote_profiles = profiles(tested.get('profiles'))
+    remote_profiles = profiles(tested.get('profiles'), app)
     remote_roots = records(tested.get('rootFolders'))
     if tested.get('urlBase', base) != base or not any(same_folder(x.get('path', ''), directory) for x in remote_roots):
-        raise SetupRequired('Seerr cannot see the expected Arr root folder/base URL')
+        raise SetupRequired(filled(FOLDER_NOT_SEEN, app=APP_NAMES[app], folder=technical(directory)))
     available = [
         x for x in local_profiles if any(p['id'] == x['id'] and p['name'] == x['name'] for p in remote_profiles)
     ]
     if len(available) != len(local_profiles) or len(remote_profiles) != len(local_profiles):
-        raise SetupRequired('Seerr and the local manager report different profiles')
+        raise SetupRequired(filled(PROFILES_DIFFER, app=APP_NAMES[app]))
     return available
 
 
@@ -195,7 +283,7 @@ def existing_verified(app, existing, folders, available, languages):
         # Chosen after the provider was made: its folder is the person's to change.
         raise SetupRequired(
             f'Requests are still saved in {library}. To save them in your own folder, open Seerr, Settings, '
-            f'Services, {APP_NAMES[app]}, and choose the root folder {directory}'
+            f'Services, {APP_NAMES[app]}, and choose the root folder {directory}.'
         )
     if has != directory and OWN_FOLDER.fullmatch(has):
         # The other way round: new files were to go to a folder of the person's, and the
@@ -205,15 +293,15 @@ def existing_verified(app, existing, folders, available, languages):
         raise SetupRequired(
             f'Requests are still saved in {has}, the folder of yours that took new files before. The settings no '
             f'longer name it for them, so the apps can no longer save there and a request would not arrive. Open '
-            f'Seerr, Settings, Services, {APP_NAMES[app]}, and choose the root folder {directory}'
+            f'Seerr, Settings, Services, {APP_NAMES[app]}, and choose the root folder {directory}.'
         )
     if has != directory or not any(p['id'] == existing.get('activeProfileId') for p in available):
-        raise SetupRequired('Existing provider root/quality profile is not valid; settings preserved')
+        raise SetupRequired(filled(OLD_CHOICE, app=APP_NAMES[app], folder=technical(directory)))
     if languages and not any(p['id'] == existing.get('activeLanguageProfileId') for p in languages):
-        raise SetupRequired('Existing Sonarr language profile is invalid; settings preserved')
+        raise SetupRequired(filled(OLD_LANGUAGE, app=APP_NAMES[app]))
     if existing.get('preventSearch') is not False:
-        raise SetupRequired('Existing provider prevents searches or has an unknown search policy; review it in Seerr')
-    return row(PROVIDER + app, 'pass', 'Existing default provider verified through Seerr; settings preserved')
+        raise SetupRequired(filled(NO_SEARCH, app=APP_NAMES[app]))
+    return row(PROVIDER + app, 'pass', filled(CONNECTED_BEFORE, app=APP_NAMES[app]))
 
 
 def followed(seerr, app, existing, folders):
@@ -236,7 +324,7 @@ def followed(seerr, app, existing, folders):
     seerr.call(f"{endpoint}/{existing['id']}", 'PUT', {**body, 'activeDirectory': directory})
     kept = [x for x in records(seerr.call(endpoint)) if x.get('id') == existing['id']]
     if len(kept) != 1 or str(kept[0].get('activeDirectory', '')).rstrip('/') != directory:
-        raise RuntimeError('Seerr did not keep the folder requests are saved in')
+        raise ProviderProblem(filled(FOLDER_NOT_KEPT, app=APP_NAMES[app], folder=technical(directory)))
     return kept[0]
 
 
@@ -258,7 +346,7 @@ def new_provider(app, connection, selected, directory, languages):
         return payload
     payload['enableSeasonFolders'] = True
     if languages:
-        payload['activeLanguageProfileId'] = standard_profile(languages, 'Sonarr request language profile')['id']
+        payload['activeLanguageProfileId'] = standard_profile(languages, app, LANGUAGE_PICKED)['id']
     return payload
 
 
@@ -267,11 +355,11 @@ def saved_provider(seerr, app, initial, payload, connection):
     connection it kept (Docker's names and the API reached from Seerr's container)."""
     endpoint = settings_of(app)
     if records(seerr.call(endpoint)) != initial:
-        raise SetupRequired('Provider settings changed during setup; rerun before saving')
+        raise SetupRequired(filled(CHANGED_MEANWHILE, app=APP_NAMES[app]))
     seerr.call(endpoint, 'POST', payload)
     saved = current_standard(seerr.call(endpoint))
     if len(saved) != 1 or any(saved[0].get(k) != v for k, v in payload.items()):
-        raise RuntimeError('Provider settings were not retained as expected')
+        raise ProviderProblem(filled(NOT_KEPT, app=APP_NAMES[app]))
     retained = seerr.call(endpoint + '/test', 'POST', {k: saved[0][k] for k in connection})
     if (
         not isinstance(retained, dict)
@@ -280,14 +368,14 @@ def saved_provider(seerr, app, initial, payload, connection):
             same_folder(p.get('path', ''), payload['activeDirectory']) for p in records(retained.get('rootFolders'))
         )
     ):
-        raise RuntimeError('Retained provider connection could not be verified')
-    return row(PROVIDER + app, 'pass', 'Default provider created, read back and tested through Seerr')
+        raise ProviderProblem(filled(NOT_WORKING_AFTER, app=APP_NAMES[app]))
+    return row(PROVIDER + app, 'pass', filled(CONNECTED_NOW, app=APP_NAMES[app]))
 
 
 KEY_MADE_AGAIN = (
     "{app}'s API key was made again after Seerr was connected to it, so Seerr still has the old one. "
     "Copy {app}'s API key (in {app}: Settings, General), paste it in Seerr (Settings, Services, {app}) "
-    'and press Save, then run setup again'
+    'and press Save, then run setup again.'
 )
 
 
@@ -302,7 +390,7 @@ def check_standard(standard, app, connection, routing, key):
         or standard[0].get('isDefault') is not True
         or not connection_matches(standard[0], connection)
     ):
-        raise SetupRequired('Existing standard providers/default routing differ; review them in Seerr')
+        raise SetupRequired(filled(OTHERS_THERE, app=APP_NAMES[app]))
 
 
 def kept_provider(seerr, app, existing, folders, available, languages, follow):
@@ -312,7 +400,7 @@ def kept_provider(seerr, app, existing, folders, available, languages, follow):
     kept = followed(seerr, app, existing, folders) if follow else existing
     verified = existing_verified(app, kept, folders, available, languages)
     if kept is not existing:
-        return row(PROVIDER + app, 'pass', f'Requests are saved in {directory} from now on; nothing else changed')
+        return row(PROVIDER + app, 'pass', f'Requests are saved in {directory} from now on. Nothing else was changed.')
     return verified
 
 
@@ -325,28 +413,28 @@ def provider(seerr, manager, root, app, apply, verify_only=False, folder=None):
     standard = current_standard(initial)
     directory = wanted_folder(app, folder, standard, verify_only)
     if verify_only and not standard:
-        raise SetupRequired('No standard request provider is configured; rerun --request-providers')
+        raise SetupRequired(filled(NOT_CONNECTED, app=APP_NAMES[app]))
     key = app_key(root, app)
     manager.headers['X-Api-Key'] = key
-    major, base = manager_release(manager)
+    major, base = manager_release(manager, app)
     connection = {'hostname': app, 'port': port, 'apiKey': key, 'useSsl': False, 'baseUrl': base}
     routing = {k: v for k, v in connection.items() if k != 'apiKey'}
     check_standard(standard, app, connection, routing, key)
     expected = [x for x in records(manager.call('/rootfolder')) if same_folder(x.get('path', ''), directory)]
     if len(expected) != 1 or expected[0].get('accessible') is not True:
-        raise SetupRequired('Expected Arr root folder is missing or inaccessible; run --configure first')
-    local_profiles = profiles(manager.call('/qualityprofile'))
+        raise SetupRequired(filled(FOLDER_OUT_OF_REACH, app=APP_NAMES[app], folder=technical(directory)))
+    local_profiles = profiles(manager.call('/qualityprofile'), app)
     tested, available = seen_through_seerr(
         seerr, app, standard, connection, verify_only, local_profiles, base, directory
     )
-    languages = profiles(tested.get('languageProfiles')) if app == 'sonarr' and major == 3 else None
+    languages = profiles(tested.get('languageProfiles'), app) if app == 'sonarr' and major == 3 else None
     if standard:
         follow = apply and not verify_only
         return kept_provider(seerr, app, standard[0], (library, directory), available, languages, follow)
-    selected = standard_profile(available, APP_NAMES[app] + ' request quality profile')
+    selected = standard_profile(available, app)
     payload = new_provider(app, connection, selected, directory, languages)
     if not apply:
-        return row(PROVIDER + app, 'needs_setup', 'Preview: connection tested; default provider would be created')
+        return row(PROVIDER + app, 'needs_setup', filled(WOULD_CONNECT, app=APP_NAMES[app]))
     return saved_provider(seerr, app, initial, payload, connection)
 
 
@@ -356,18 +444,20 @@ def configure(root, apply=False, apps=('seerr', 'sonarr', 'radarr'), factory=Cli
         raise ValueError('Read-only verification cannot apply changes')
     selected = [app for app in SPECS if app in apps]
     if 'seerr' not in apps:
-        return [row(REQUEST_PROVIDERS, 'needs_setup', 'Select Seerr and at least one of Sonarr/Radarr')]
+        return [
+            row(REQUEST_PROVIDERS, 'needs_setup', 'Seerr is not one of your apps, so there are no requests to connect.')
+        ]
     if not selected:
         # Seerr kept without Sonarr and Radarr (both removed, say): nothing to connect.
         return [row(REQUEST_PROVIDERS, 'pass', NOT_NEEDED)]
     client = factory('seerr')
     try:
         try:
-            open_seerr(client, root, "Seerr's first-run setup is not finished yet; run setup again to finish it")
+            open_seerr(client, root, "Seerr's first-run setup is not finished yet. Run setup again to finish it.")
         except SetupRequired as exc:
             return [row(REQUEST_PROVIDERS, 'needs_setup', str(exc))]
         except (RuntimeError, ValueError, TypeError, KeyError):
-            return [row(REQUEST_PROVIDERS, 'fail', 'Seerr settings/authentication check failed')]
+            return [row(REQUEST_PROVIDERS, 'fail', SEERR_NOT_CHECKED)]
         results = []
         for app in selected:
             manager = factory(app)
@@ -377,14 +467,10 @@ def configure(root, apply=False, apps=('seerr', 'sonarr', 'radarr'), factory=Cli
                     results.append(provider(client, manager, root, app, apply, verify_only, folder))
                 except SetupRequired as exc:
                     results.append(row(PROVIDER + app, 'needs_setup', str(exc)))
+                except ProviderProblem as exc:
+                    results.append(row(PROVIDER + app, 'fail', str(exc)))
                 except (RuntimeError, ValueError, TypeError, KeyError, EOFError):
-                    results.append(
-                        row(
-                            PROVIDER + app,
-                            'fail',
-                            'Provider API verification failed; review the service and rerun',
-                        )
-                    )
+                    results.append(row(PROVIDER + app, 'fail', filled(NOT_CHECKED, app=APP_NAMES[app])))
             finally:
                 manager.close()
         return results
@@ -416,7 +502,7 @@ def remove_stale(root, apps, apply=False, factory=Client):
     client = factory('seerr')
     try:
         try:
-            open_seerr(client, root, 'Seerr is not set up yet')
+            open_seerr(client, root, 'Seerr is not set up yet.')
         except SetupRequired:
             return []  # never set up, so it has no providers of ours
         return [stale_provider(client, app, apply) for app in gone]
@@ -425,7 +511,8 @@ def remove_stale(root, apps, apply=False, factory=Client):
             row(
                 'seerr:removed_apps',
                 'fail',
-                'Could not read Seerr\'s request providers; check them in Seerr (Settings, Services)',
+                "NekoServer could not read Seerr's connections, so one to an app you removed may still be there. Check them "
+                'in Seerr (Settings, Services).',
             )
         ]
     finally:
@@ -440,21 +527,28 @@ def stale_provider(client, app, apply):
     for value in ours:
         if apply:
             client.call(settings_of(app) + '/' + str(value['id']), 'DELETE')
-    kept = (
-        (
-            f'; {others} other {name} provider(s) not made by NekoServer kept, remove them in Seerr '
-            '(Settings, Services) if you no longer use them'
-        )
-        if others
-        else ''
-    )
     if not ours:
-        return row(
-            'seerr:removed:' + app,
-            'pass',
-            f'{name} is not set up; Seerr has no request provider of NekoServer\'s for it' + kept,
-        )
-    done = 'taken away' if apply else 'would be taken away (preview)'
-    return row(
-        'seerr:removed:' + app, 'pass', f'{name} is not set up; NekoServer\'s request provider for it was {done}' + kept
-    )
+        said = NONE_OF_OURS
+    else:
+        said = REMOVED if apply else WOULD_REMOVE
+    kept = ' ' + counted(others, OTHERS_KEPT, app=name) if others else ''
+    return row('seerr:removed:' + app, 'pass', filled(said, app=name) + kept)
+
+
+NONE_OF_OURS = '{app} is not one of your apps, and Seerr has no connection to it that NekoServer made.'
+REMOVED = '{app} is not one of your apps any more, so NekoServer removed its connection from Seerr.'
+WOULD_REMOVE = (
+    '{app} is not one of your apps any more. This run only looked, so the connection NekoServer made to it is still in '
+    'Seerr.'
+)
+# Connections to a removed app that NekoServer did not make: the person's to remove.
+OTHERS_KEPT = {
+    'one': (
+        'Seerr still has {count} connection to {app} that NekoServer did not make. Remove it in Seerr (Settings, '
+        'Services) if you no longer use it.'
+    ),
+    'other': (
+        'Seerr still has {count} connections to {app} that NekoServer did not make. Remove them in Seerr (Settings, '
+        'Services) if you no longer use them.'
+    ),
+}

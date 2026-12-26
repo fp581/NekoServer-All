@@ -442,7 +442,7 @@ class SeerrSonarrVersionTests(unittest.TestCase):
         }[endpoint]
         with (
             mock.patch.object(sp, 'app_key', return_value='key'),
-            self.assertRaisesRegex(sp.SetupRequired, 'root folder'),
+            self.assertRaisesRegex(sp.SetupRequired, 'library folder'),
         ):
             sp.provider(seerr, manager, '/srv', 'sonarr', False)
 

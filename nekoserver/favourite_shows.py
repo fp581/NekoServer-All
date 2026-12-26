@@ -128,7 +128,7 @@ def choices(config, sonarr, seerr):
     roots = {str(r.get('path') or '').rstrip('/') for r in sonarr.call('/rootfolder') or [] if isinstance(r, dict)}
     profile = seerr_profile(seerr) if seerr is not None else None
     if profile is None:
-        profile = standard_profile(seerr_providers.profiles(sonarr.call('/qualityprofile')))
+        profile = standard_profile(seerr_providers.profiles(sonarr.call('/qualityprofile'), 'sonarr'))
     return {'folder': folder, 'roots': roots, 'profile': profile}
 
 
