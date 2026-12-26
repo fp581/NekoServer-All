@@ -53,7 +53,7 @@ class WordsTests(unittest.TestCase):
         )
         here_one = {**here, 'waiting': ['tv']}
         self.assertEqual(wizard.found_said(here_one)[1], 'Action required for 1 step: Steam on your TV.')
-        self.assertEqual(wizard.choice_said(here, 'update')[0], 'Review this NekoServer update')
+        self.assertEqual(wizard.choice_said(here, 'update')[0], 'Review this NekoServer upgrade')
         self.assertIn('From 0.49.0 to 0.50.0.', wizard.choice_said(here, 'update')[1])
         self.assertEqual(wizard.choice_said(here, 'change')[0], 'Change apps or settings')
         self.assertIn('Nothing is restored before you approve it.', wizard.choice_said(here, 'restore')[1])
@@ -72,7 +72,7 @@ class WordsTests(unittest.TestCase):
         self.assertIn('(it stopped at "Docker")', line)
         self.assertNotIn('Goes on at', line)
         update = found('unfinished', ['continue'], job={'kind': 'upgrade', 'step': None, 'left': []})
-        self.assertIn('An update of NekoServer was cut off part-way.', wizard.found_said(update)[0])
+        self.assertIn('A NekoServer upgrade stopped half way.', wizard.found_said(update)[0])
         self.assertEqual(wizard.choice_said(update, 'continue')[0], 'Finish what was cut off')
 
     def test_saved_answers_alone_are_offered_to_be_used_never_to_start_fresh(self):
@@ -95,7 +95,7 @@ class ChoosingTests(unittest.TestCase):
         choice, said = self.choose('')
         self.assertEqual(choice, 'update')
         self.assertIn('=== NekoServer was found on this PC. What would you like to do? ===', said)
-        self.assertIn('  1) Review this NekoServer update', said)
+        self.assertIn('  1) Review this NekoServer upgrade', said)
         self.assertIn('  3) Restore from a backup', said)
         self.assertEqual(self.choose('2')[0], 'change')
         self.assertEqual(self.choose('3')[0], 'restore')
@@ -106,7 +106,7 @@ class ChoosingTests(unittest.TestCase):
         with mock.patch.multiple(setup_progress, FINISH_WAIT=1, unanswered=False):
             self.assertIsNone(wizard.chosen_here({**self.HERE, 'show': True}, lambda _: time.sleep(5), said.append))
         self.assertLess(time.monotonic() - started, 2.5)
-        self.assertIn('Nothing was changed. Run  sudo bash install.sh  when you are ready.', said)
+        self.assertIn('Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.', said)
 
     def test_no_or_ctrl_d_stops_and_a_wrong_number_is_asked_again(self):
         self.assertIsNone(self.choose('no')[0])
@@ -151,7 +151,7 @@ class RunTests(unittest.TestCase):
         code, said, settings = self.run_with(found('installed', ['change']), 'no')
         self.assertEqual(code, 0)
         settings.assert_not_called()
-        self.assertIn('Nothing was changed. Run  sudo bash install.sh  when you are ready.', said)
+        self.assertIn('Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.', said)
 
 
 class ContinueTests(unittest.TestCase):
@@ -181,7 +181,7 @@ class ContinueTests(unittest.TestCase):
         self.assertIs(execute.call_args.args[0].retry_failed, True)
         # Only the steps left: a profile would run every step again.
         self.assertIsNone(execute.call_args.args[0].profile)
-        self.assertTrue(any(line.startswith('Going on with what was left: ') for line in said))
+        self.assertTrue(any(line.startswith('Continuing with what was left: ') for line in said))
 
     def test_a_run_that_was_cut_off_goes_the_usual_way(self):
         here = found('unfinished', ['continue', 'change'], location='/srv/nekoserver')

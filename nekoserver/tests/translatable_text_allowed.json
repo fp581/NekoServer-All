@@ -990,28 +990,5 @@
   "works_on": {
    "English list": 2
   }
- },
- "wizard.py": {
-  "earlier_settings": {
-   "spliced value": 1
-  },
-  "prepare_settings": {
-   "spliced value": 1
-  },
-  "run": {
-   "English list": 1
-  },
-  "setup_window": {
-   "spliced value": 1
-  },
-  "show_end": {
-   "spliced value": 2
-  },
-  "switched": {
-   "English list": 1
-  },
-  "test_title": {
-   "case change": 1
-  }
  }
 }

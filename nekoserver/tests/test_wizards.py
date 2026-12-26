@@ -172,7 +172,7 @@ class WizardFlowTests(unittest.TestCase):
         said = next(line for line in out if 'No apps were set up' in line)
         # Only Arch updates the whole system before setup, so other systems never say it was.
         self.assertNotIn('The system update and', said)
-        self.assertIn('on Arch the whole system was updated first', said)
+        self.assertIn('on Arch, the whole system was updated first', said)
 
     def test_saying_no_on_a_server_that_has_its_apps_says_nothing_was_changed(self):
         # "no" on a server that already runs its apps changes nothing, and setup says so
@@ -180,7 +180,7 @@ class WizardFlowTests(unittest.TestCase):
         out = []
         with mock.patch.object(wizard.neko_common, 'server_exists', return_value=True):
             wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
-        self.assertIn('Nothing was changed. Your apps keep running as they are.', out)
+        self.assertIn('Setup stopped before changing your apps or settings. Your apps keep running as they are.', out)
         self.assertFalse(any('No apps were set up' in line for line in out))
 
     def test_saying_no_after_a_cut_off_update_does_not_say_the_apps_keep_running(self):
@@ -246,7 +246,7 @@ class WizardFlowTests(unittest.TestCase):
         ):
             code = wizard.run(mock.Mock(), self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
         self.assertEqual(code, 0)
-        self.assertIn('Nothing was changed. Your apps keep running as they are.', out)
+        self.assertIn('Setup stopped before changing your apps or settings. Your apps keep running as they are.', out)
 
     def test_a_settings_file_named_with_config_is_read_for_the_welcome(self):
         # --config FILE hands setup a path: the welcome reads the settings in it, so a PC
@@ -378,7 +378,7 @@ class WizardFlowTests(unittest.TestCase):
             wizard.earlier_settings(root, shown.append), self.root.parent / 'nekoserver-v0.37.2/my-config.json'
         )
         self.assertEqual(len(shown), 1)
-        self.assertIn(str(damaged) + ' cannot be read', shown[0])
+        self.assertIn(str(damaged) + " can't be read", shown[0])
         # The person's own files come before setup's copies on the SSD, whatever the versions.
         (root / 'config.json').write_text(
             json.dumps({**json.loads((ROOT / 'config.json').read_text()), 'data_mount': str(self.root / 'ssd')})
@@ -441,7 +441,7 @@ class WizardFlowTests(unittest.TestCase):
         code = wizard.run(execute, self.root / 'state', prompt=answers('no'), output=out.append, root=self.root)
         self.assertEqual(code, 0)
         execute.assert_not_called()
-        self.assertIn('Nothing was changed. Run  sudo bash install.sh  when you are ready.', out)
+        self.assertIn('Setup stopped. Your apps and settings were not changed. Run  sudo bash install.sh  when you are ready.', out)
         self.assertFalse((self.root / 'my-config.json').exists())  # no new settings file was made
         self.assertFalse([line for line in out if 'Start fresh' in line or 'drives and passwords again' in line])
 
