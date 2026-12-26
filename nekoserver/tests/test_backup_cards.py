@@ -515,7 +515,8 @@ class PageInBrowserTests(unittest.TestCase):
         shown = json.loads(done.stdout)[0]
         self.assertIn('Backup cards', shown)
         self.assertIn('Card 2 is plugged in.', shown)
-        self.assertIn('1234 files on the cards, 1 file waiting for a card.', shown)
+        self.assertIn('1234 files are on the cards.', shown)
+        self.assertIn('1 file is waiting for a card.', shown)
         self.assertIn('Write to the card now', shown)
         done = subprocess.run(
             [NODE, str(BROWSER), self.address, json.dumps([('pageKeys', {'route': 'backups', 'id': 'backups'})])],

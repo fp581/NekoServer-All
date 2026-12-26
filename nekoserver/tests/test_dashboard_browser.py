@@ -344,7 +344,11 @@ class DashboardInBrowserTests(unittest.TestCase):
                 if route in ('home', 'apps'):  # their own work goes on without it
                     self.assertNotIn('E21', said)
                 else:
-                    self.assertIn('E21 · Server controls are unavailable', said)
+                    # Its title first; the code after it, for searching and for Help.
+                    away = 'Fan and lighting controls' if route == 'cooling' else 'Server controls'
+                    self.assertTrue(said.startswith(away + ' are unavailable. '), said)
+                    self.assertIn('Can’t reach the control service.', said)
+                    self.assertTrue(said.endswith('Help with E21'), said)
         (media,) = self.browse(('pageText', {'route': 'media', 'id': 'media-folders'}))
         self.assertIn('E21', media)
         self.assertNotIn('Unlock', media)

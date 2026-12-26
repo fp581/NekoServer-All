@@ -113,10 +113,22 @@ window.fetch = async (route, options) => {
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   }
   return { ok: true, status: 200, json: async () => window.nextState };
+};
+// The window has no width at first in some runs, now and then for a whole run: nothing can
+// be measured in it (every box is empty, or moves when the width comes).
+window.sized = async () => {
+  for (let tries = 0; !innerWidth; tries++) {
+    if (tries === 100) throw new Error('the window never got its width');
+    await new Promise(r => setTimeout(r, 50));
+  }
 };"""
+
+# A run whose window never got its width measured nothing: it is run again.
+TRIES = 3
 
 # After setup.js: measures, changes something, measures again; the result goes in a <pre>.
 MEASURE = """(async () => {
+  await sized();
   const pause = ms => new Promise(r => setTimeout(r, ms));
   const box = n => { const r = n.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); };
   const cards = () => [...document.querySelectorAll('.extra, .part-step')].map(card =>
@@ -147,12 +159,14 @@ MEASURE = """(async () => {
     let kept = null;
     try { kept = Object.keys(sessionStorage).filter(k => k.startsWith('neko-part:')).map(k => [k, sessionStorage.getItem(k)]); } catch { kept = 'no storage'; }
     result.kept = kept;
+    result.partOn = [...document.querySelectorAll('.part-step input')].map(i => i.checked);
     result.partCaptions = [...document.querySelectorAll('.part-step .caption')].map(c => c.textContent);
   }
   for (const state of %s) {
     window.nextState = state;
     await pause(1500);
-    result.states.push([JSON.stringify(page()), document.getElementById('phase-badge').textContent]);
+    const badge = document.getElementById('phase-badge');
+    result.states.push({ boxes: page(), state: badge.dataset.state, words: badge.textContent });
   }
   const pre = document.createElement('pre');
   pre.id = 'measured';
@@ -163,6 +177,7 @@ MEASURE = """(async () => {
 
 # After setup.js: every element of the finishing page wider than the box it is in.
 TOO_WIDE = """(async () => {
+  await sized();
   await new Promise(r => setTimeout(r, 2500));
   const page = document.querySelector('.finish-page');
   const tooWide = [...document.querySelectorAll('#finished *')]
@@ -178,6 +193,7 @@ TOO_WIDE = """(async () => {
 
 # After setup.js: the words beside Continue, and the review's title and the line under it.
 SAID = """(async () => {
+  await sized();
   await new Promise(r => setTimeout(r, 2500));
   const pre = document.createElement('pre');
   pre.id = 'measured';
@@ -208,26 +224,29 @@ class NothingMovesTests(unittest.TestCase):
                 '<script src="static/stub.js"></script><script src="static/theme.js"></script>',
             ).replace('</head>', '<script src="static/measure.js" defer></script></head>')
             (folder / 'index.html').write_text(html, encoding='utf-8')
-            shown = subprocess.run(
-                [
-                    browser(),
-                    '--headless',
-                    '--disable-gpu',
-                    '--no-sandbox',
-                    '--no-first-run',
-                    f'--user-data-dir={folder / "profile"}',
-                    f'--window-size={size}',
-                    '--virtual-time-budget=30000',
-                    '--dump-dom',
-                    (folder / 'index.html').as_uri(),
-                ],
-                capture_output=True,
-                text=True,
-                encoding='utf-8',
-                timeout=120,
-                check=False,
-            )
-        found = re.search(r'<pre id="measured">(.*?)</pre>', shown.stdout, re.S)
+            for _ in range(TRIES):
+                shown = subprocess.run(
+                    [
+                        browser(),
+                        '--headless',
+                        '--disable-gpu',
+                        '--no-sandbox',
+                        '--no-first-run',
+                        f'--user-data-dir={folder / "profile"}',
+                        f'--window-size={size}',
+                        '--virtual-time-budget=30000',
+                        '--dump-dom',
+                        (folder / 'index.html').as_uri(),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding='utf-8',
+                    timeout=120,
+                    check=False,
+                )
+                found = re.search(r'<pre id="measured">(.*?)</pre>', shown.stdout, re.S)
+                if found:
+                    break
         self.assertIsNotNone(found, shown.stderr[-2000:])
         return json.loads(found.group(1).replace('&quot;', '"').replace('&amp;', '&'))
 
@@ -245,7 +264,7 @@ class NothingMovesTests(unittest.TestCase):
                 self.assertEqual(measured['captions'], ['yes', 'yes', 'yes', 'yes', 'no'])
 
     def test_sliding_a_steps_yes_moves_nothing_and_works_from_the_keyboard(self):
-        """The phone part's steps each have a sliding yes."""
+        """The phone part's steps each have a switch: done, or not yet."""
         part = {
             'form': 'part', 'fields': {'answer': '', 'done': ''}, 'asking': 'answer', 'title': 'Set up your phone',
             'id': 'phone_ready', 'question': 'Is your phone set up, and did an app open on mobile data?',
@@ -273,7 +292,8 @@ class NothingMovesTests(unittest.TestCase):
                         ['checkbox', 'switch', 'Done: Immich: photos', False],  # done last time: not to be changed
                     ],
                 )
-                self.assertEqual(measured['partCaptions'], ['yes', 'not yet', 'yes'])
+                self.assertEqual(measured['partOn'], [True, False, True])
+                self.assertEqual(measured['partCaptions'], ['done', 'not yet', 'done'])  # as a person reads it
                 # What was slid is kept for a reload of the window, where the browser allows it.
                 if measured['kept'] != 'no storage':
                     self.assertIn(['neko-part:phone_ready:tailscale', 'yes'], measured['kept'])
@@ -311,13 +331,13 @@ class NothingMovesTests(unittest.TestCase):
 
     def test_a_question_coming_and_going_moves_nothing(self):
         # The "needs an answer" strip must not push the page down when a question comes, nor
-        # the badge's words ("Working…", "Waiting for you") slide the progress bar sideways.
+        # the badge's words ("Working…", "Action required") slide the progress bar sideways.
         for size in ('1180,480', '700,620'):
             with self.subTest(size=size):
                 states = self.measure(RUNNING, [RUNNING, QUESTION, RUNNING], size)['states']
-                badges = [badge for _, badge in states]
-                self.assertEqual(badges, ['Working…', 'Waiting for you', 'Working…'])
-                boxes = [json.loads(measured) for measured, _ in states]
+                self.assertEqual([s['state'] for s in states], ['working', 'waiting', 'working'])
+                self.assertEqual([s['words'] for s in states], ['Working…', 'Action required', 'Working…'])
+                boxes = [s['boxes'] for s in states]
                 if size == '700,620':
                     # One column: the step list comes under the question and follows its
                     # height; the page, the bar, the badge and the strip stay put.
