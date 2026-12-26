@@ -421,7 +421,7 @@ class RemovedAppConnectionTests(unittest.TestCase):
             with mock.patch.object(onboarding.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
                 onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
             self.assertIn('--remove-stale', run.call_args.args[0])
-            ctx.log.assert_any_call('Taking away the connections setup made to apps no longer set up: lidarr')
+            ctx.log.assert_any_call('Removing the connections setup made to apps that are no longer set up: lidarr')
         # media-connect itself (what that command runs) leaves Lidarr out of the apps set up.
         with (
             tempfile.NamedTemporaryFile('w', suffix='.json') as settings,
@@ -564,6 +564,21 @@ class CopyModeTests(unittest.TestCase):
         for original, copied in ((0o644, 0o664), (0o640, 0o660), (0o600, 0o660), (0o777, 0o664), (0o606, 0o664)):
             with self.subTest(oct(original)):
                 self.assertEqual(source_import.copy_mode(SimpleNamespace(st_mode=0o100000 | original)), copied)
+
+
+class QuotedReasonTests(unittest.TestCase):
+    def test_a_reason_quoted_inside_a_sentence_gives_one_full_stop(self):
+        from neko_common import without_stop
+
+        for reason, quoted in (
+            ('Run setup again.', 'Run setup again'),
+            ('no answer', 'no answer'),
+            ('waiting...', 'waiting...'),
+            (RuntimeError('It failed.'), 'It failed'),
+            ('', ''),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(without_stop(reason), quoted)
 
 
 if __name__ == '__main__':

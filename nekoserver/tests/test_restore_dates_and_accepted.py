@@ -113,8 +113,8 @@ class AcceptedCheckTests(unittest.TestCase):
             self.said,
             [
                 (
-                    'Not restored, as you accepted them as lost when fixing damaged backup copies: 1 file '
-                    '(for example b/x.txt: missing; it was already missing).'
+                    'Not restored, as you accepted it as lost when fixing damaged backup copies: 1 file '
+                    '(b/x.txt: missing; it was already missing).'
                 )
             ],
         )

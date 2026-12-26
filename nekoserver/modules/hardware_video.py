@@ -18,6 +18,7 @@ import subprocess
 
 import gpu
 import host
+from translatable import counted, filled, listed, technical
 from neko_common import atomic_json, atomic_write, compose_image_override, immich_wanted, json_object, media_services
 
 DEPENDENCIES = ['media', 'photos', 'accounts']
@@ -76,9 +77,44 @@ DECISIVE = (*USING, Code.SWITCHED_OFF, Code.CHIP_AWAY)
 ANSWERS = (Code.SOFTWARE, Code.SWITCHED_OFF, Code.LOW_POWER_ONLY, Code.NO_ENCODER, Code.CHIP_AWAY)
 
 
-def video_line(app, what):
-    """A line of the log about one app's hardware video."""
-    return app.capitalize() + ' hardware video: ' + what
+# The apps and the chip makers by their names as people write them.
+APP_NAMES = {'jellyfin': 'Jellyfin', 'immich': 'Immich'}
+VENDOR_NAMES = {'intel': 'Intel', 'amd': 'AMD', 'nvidia': 'NVIDIA'}
+# What install_drivers says, by the number of drivers in each sentence.
+DRIVERS_INSTALLED = {
+    'one': 'The video driver for the {vendor} graphics chip is installed: {packages}.',
+    'other': 'The video drivers for the {vendor} graphics chip are installed: {packages}.',
+}
+DRIVERS_NOT_OFFERED = {
+    'one': "This system's package sources do not have {packages}, a video driver for the {vendor} graphics chip.",
+    'other': (
+        "This system's package sources do not have these video drivers for the {vendor} graphics chip: {packages}."
+    ),
+}
+RPM_FUSION = (
+    'intel-media-driver comes from RPM Fusion\'s "nonfree" repository: switch that on as '
+    'https://rpmfusion.org/Configuration says, then run setup again.'
+)
+APPS_BRING_DRIVERS = 'Jellyfin and Immich bring video drivers of their own; they are tried next.'
+
+
+def drivers_words(vendor, wanted, missing, family):
+    """What install_drivers says: the drivers installed, those this system does not have
+    (named, never "built into the system"), and what is tried next."""
+    named = {'vendor': VENDOR_NAMES.get(vendor, vendor)}
+    if not wanted and not missing:
+        return filled('No video drivers for the {vendor} graphics chip were installed.', **named)
+    sentences = [counted(len(wanted), DRIVERS_INSTALLED, packages=_packages(wanted), **named)] if wanted else []
+    if missing:
+        sentences.append(counted(len(missing), DRIVERS_NOT_OFFERED, packages=_packages(missing), **named))
+        if 'intel-media-driver' in missing and family.name in ('fedora', 'rhel'):
+            sentences.append(RPM_FUSION)
+        sentences.append(APPS_BRING_DRIVERS)
+    return ' '.join(sentences)
+
+
+def _packages(names):
+    return listed([technical(name) for name in names])
 
 
 def install_drivers(vendor, log, run=subprocess.run):
@@ -94,23 +130,17 @@ def install_drivers(vendor, log, run=subprocess.run):
         # An add or an upgrade from the dashboard can't install new packages on Arch. The
         # drivers are optional: the apps' own are tried, and setup in a terminal adds these.
         log(
-            f'Video drivers for the {vendor.upper()} graphics chip: not installed now. {exc} '
-            'Until then Jellyfin and Immich try the video drivers they bring'
+            filled(
+                'The video drivers for the {vendor} graphics chip were not installed now. {problem} Until then, '
+                'Jellyfin and Immich use the video drivers they bring.',
+                vendor=VENDOR_NAMES.get(vendor, vendor),
+                problem=str(exc),
+            )
         )
         return
-    said = 'Video drivers for the ' + vendor.upper() + ' graphics chip: ' + (', '.join(wanted) or 'none installed')
     # What was not found is named, never "built into the system": a system's repositories
     # may simply not offer a driver (Fedora without RPM Fusion has no Intel driver).
-    missing = [p for p in packages if p not in wanted]
-    if missing:
-        said += '; not in this system\'s package sources: ' + ', '.join(missing)
-        if 'intel-media-driver' in missing and family.name in ('fedora', 'rhel'):
-            said += (
-                ' (it comes from RPM Fusion\'s "nonfree" repository: turn that on as https://rpmfusion.org/'
-                'Configuration says, then run setup again)'
-            )
-        said += '. Jellyfin and Immich bring video drivers of their own; they are tried next'
-    log(said)
+    log(drivers_words(vendor, wanted, [p for p in packages if p not in wanted], family))
 
 
 def container(project, service, run=subprocess.run):
@@ -290,7 +320,7 @@ def login_jellyfin(client, entry):
     result = client.call('/Users/AuthenticateByName', 'POST', {'Username': entry['username'], 'Pw': entry['password']})
     token = result.get('AccessToken')
     if not token or result.get('User', {}).get('Policy', {}).get('IsAdministrator') is not True:
-        raise RuntimeError('Saved Jellyfin login is not an administrator')
+        raise RuntimeError('The saved Jellyfin login is not an administrator, so it cannot change this setting.')
     client.headers['X-Emby-Token'] = token
     client.headers['Authorization'] = client.headers['Authorization'].split(', Token=')[0] + ', Token="' + token + '"'
 
@@ -305,13 +335,6 @@ def unset_device(current, method, device, ours, several):
     if ours:
         return 'set'
     return 'ask' if several else 'keep'
-
-
-def ask_for(app, method, node):
-    return (
-        f'set to {method} outside NekoServer and left to pick its graphics device by itself, on a server with '
-        f'more than one: choose {node} in {app}\'s settings (see HARDWARE-VIDEO.md)'
-    )
 
 
 # Jellyfin keeps the device for each method in its own setting.
@@ -359,7 +382,7 @@ def configure_jellyfin(entry, method, node, client, video, ours=False, several=F
 def login_immich(client, entry):
     session = client.call('/api/auth/login', 'POST', {'email': entry['username'], 'password': entry['password']})
     if session.get('isAdmin') is not True or not session.get('accessToken'):
-        raise RuntimeError('Saved Immich login is not an administrator')
+        raise RuntimeError('The saved Immich login is not an administrator, so it cannot change this setting.')
     client.headers['Authorization'] = 'Bearer ' + session['accessToken']
 
 
@@ -426,7 +449,7 @@ def give_immich_the_chip(config, log, run=subprocess.run):
     ]
     run([*base, 'config', '-q'], check=True, capture_output=True, timeout=60)
     run([*base, 'up', '-d'], check=True, capture_output=True, timeout=1200)
-    log('Immich: graphics device added')
+    log('Immich: the graphics device was added, so Immich can use the graphics chip.')
     return True
 
 
@@ -443,8 +466,8 @@ def drop_immich_chip(config, log):
     if target.is_file() and not target.is_symlink():
         target.unlink()
         log(
-            'Immich: the graphics device is not on this PC any more, so it was taken out of Immich '
-            '(it converts video in software until the chip is back)'
+            'Immich: the graphics device is no longer on this server, so setup took it out of Immich. Immich '
+            'converts video in software until the chip is back.'
         )
         return True
     return False
@@ -468,46 +491,76 @@ def configure_app(app, chip, entry, client, video, before=None, several=False):
     return configure(entry, method, node, client, video, ours, several, was_on, replace)
 
 
-# The words for each state, made only for the log and the report (words()).
-ON_WORDS = 'on ({method})'
-DECODING_ONLY = ', decoding only: the chip has no working video encoder'
-NEEDS_LOGIN = 'needs your login: turn it on in the app (see HARDWARE-VIDEO.md)'
-SOFTWARE = 'converts video in software: the chip did not pass the video check inside it'
-SWITCHED_OFF = 'off: you switched hardware video off in the app, so it is left off'
-NO_ENCODER = 'converts video in software: the chip decodes video but has no working encoder, which Immich needs'
-LOW_POWER_ONLY = (
-    'converts video in software: the chip encodes only in its low-power mode, which Immich does not use with VA-API'
-)
-# The chip NekoServer set the app to is gone (or no longer passes the app's check), so
-# NekoServer took its own setting back. Not "switched off by you": the next run with a
-# working chip switches it on again.
-CHIP_AWAY = (
-    'off for now: the graphics chip it was set to is not usable here any more, so hardware video was switched '
-    'off in the app (it converts video in software); setup switches it on again once the chip works'
-)
+# What older releases read back from the report (reports/hardware-video.json, `apps` and
+# `memory`) on an upgrade's way back: they know a state only by these words (their
+# state_from_old_words, OLD_FIXED below). A file format: never reworded or translated.
+REPORT_ON = 'on ({method})'
+REPORT_DECODING_ONLY = 'on ({method}), decoding only: the chip has no working video encoder'
+REPORT_KEPT = 'kept your setting ({method})'
+REPORT_FIXED = {}  # {code: its frozen words}, from OLD_FIXED below
+
+
+def report_words(app, state):
+    """The words the report keeps beside the codes, for older releases: the frozen ones for
+    a state they know (see REPORT_*), and the words people read for any other."""
+    if state.code in REPORT_FIXED:
+        return REPORT_FIXED[state.code]
+    if state.code == Code.ON:
+        return filled(REPORT_ON, method=state.method)
+    if state.code == Code.DECODING_ONLY:
+        return filled(REPORT_DECODING_ONLY, method=state.method)
+    if state.code == Code.KEPT:
+        return filled(REPORT_KEPT, method=state.method)
+    return words(app, state)
+
+
+# What people read of each state, in the log and the setup window (words()): {app} the
+# app's name, {method} the hardware video method or setting, {detail} the reason or device.
+STATE_WORDS = {
+    Code.ON: '{app} uses the graphics chip for video ({method}).',
+    Code.DECODING_ONLY: (
+        '{app} uses the graphics chip for video ({method}), for decoding only: the chip has no working video encoder.'
+    ),
+    Code.KEPT: '{app} keeps your own hardware video setting ({method}).',
+    Code.SWITCHED_OFF: 'Hardware video is off in {app}: you switched it off in the app, so it stays off.',
+    # The chip NekoServer set the app to is gone (or no longer passes the app's check), so
+    # NekoServer took its own setting back. Not "switched off by you": the next run with a
+    # working chip switches it on again.
+    Code.CHIP_AWAY: (
+        'Hardware video is off in {app} for now: the graphics chip it was set to cannot be used here any more, so '
+        '{app} converts video in software. Setup switches it on again once the chip works.'
+    ),
+    Code.SOFTWARE: '{app} converts video in software: the graphics chip did not pass the video check inside {app}.',
+    Code.NO_ENCODER: (
+        '{app} converts video in software: the graphics chip decodes video but has no working encoder, which '
+        'Immich needs.'
+    ),
+    Code.LOW_POWER_ONLY: (
+        '{app} converts video in software: the graphics chip encodes only in its low-power mode, which Immich does '
+        'not use with VA-API.'
+    ),
+    Code.NEEDS_LOGIN: (
+        'Hardware video is not switched on in {app}: NekoServer has no saved login for {app} to do it with. Switch '
+        'it on in {app} yourself (HARDWARE-VIDEO.md says how).'
+    ),
+    Code.NOT_CHANGED: 'Hardware video in {app} was not changed. Why: {detail}',
+    Code.ASK_DEVICE: (
+        "{app} is set to {method} outside NekoServer and picks its graphics device by itself, on a server with more "
+        "than one. Choose {detail} in {app}'s settings (HARDWARE-VIDEO.md says how)."
+    ),
+}
 
 
 def words(app, state):
     """What is said of one app's hardware video, made from its State."""
-    fixed = {
-        Code.SWITCHED_OFF: SWITCHED_OFF,
-        Code.CHIP_AWAY: CHIP_AWAY,
-        Code.SOFTWARE: SOFTWARE,
-        Code.NO_ENCODER: NO_ENCODER,
-        Code.LOW_POWER_ONLY: LOW_POWER_ONLY,
-        Code.NEEDS_LOGIN: NEEDS_LOGIN,
-    }
-    if state.code in fixed:
-        return fixed[state.code]
-    if state.code in (Code.ON, Code.DECODING_ONLY):
-        return ON_WORDS.format(method=state.method) + (DECODING_ONLY if state.code == Code.DECODING_ONLY else '')
-    if state.code == Code.KEPT:
-        return 'kept your setting (' + state.method + ')'
-    if state.code == Code.NOT_CHANGED:
-        return 'not changed (' + state.detail + ')'
-    if state.code == Code.ASK_DEVICE:
-        return ask_for(app.capitalize(), state.method, state.detail)
-    return state.detail
+    if state.code not in STATE_WORDS:
+        return state.detail
+    return filled(
+        STATE_WORDS[state.code],
+        app=APP_NAMES.get(app, app),
+        method=technical(state.method),
+        detail=technical(state.detail) if state.code == Code.ASK_DEVICE else state.detail,
+    )
 
 
 # The words 2.0.0-rc.14 and earlier saved in reports/hardware-video.json for each state,
@@ -528,6 +581,9 @@ OLD_FIXED = {
         'converts video in software: the chip encodes only in its low-power mode, which Immich does not use with VA-API'
     ): Code.LOW_POWER_ONLY,
 }
+
+
+REPORT_FIXED.update({code: said for said, code in OLD_FIXED.items()})
 
 
 def state_from_old_words(said):
@@ -596,10 +652,10 @@ def immich_back_to_software(entry, client, method):
 
 # Said when the app could not be reached to take the setting back.
 STILL_SET = (
-    '{app} is still set to convert video on the graphics chip ({method}), which is not usable here now, and '
-    'could not be reached to switch that off ({why}). Until then a video that has to be converted may not play. '
-    'Run  sudo bash install.sh  again once {app} runs, or switch hardware acceleration off in {app} yourself '
-    '(see HARDWARE-VIDEO.md).'
+    '{app} is still set to convert video on the graphics chip ({method}), which cannot be used here now, and setup '
+    'could not reach {app} to switch that off. Until then, a video that has to be converted may not play. Run  sudo '
+    'bash install.sh  again once {app} runs, or switch hardware acceleration off in {app} yourself '
+    '(HARDWARE-VIDEO.md says how). Why: {why}'
 )
 
 
@@ -625,15 +681,15 @@ def back_to_software(app, config, before, log, client_factory=None, running=None
     client = (client_factory or account_setup.Client)(app)
     try:
         if not entry:
-            raise RuntimeError('NekoServer keeps no login for it')
+            raise RuntimeError('NekoServer has no saved login for it')
         account_setup.wait(app, client, 60)
         state = (jellyfin_back_to_software if app == 'jellyfin' else immich_back_to_software)(entry, client, method)
     except (RuntimeError, OSError, KeyError, ValueError) as exc:
-        log(STILL_SET.format(app=app.capitalize(), method=method, why=exc))
+        log(filled(STILL_SET, app=APP_NAMES.get(app, app), method=technical(method), why=str(exc)))
         return None
     finally:
         client.close()
-    log(video_line(app, words(app, state)))
+    log(words(app, state))
     return state
 
 
@@ -652,7 +708,7 @@ def apps_on(config, choices, log, client_factory=None, apps=None, check=probe, b
             taken_back = back_to_software(app, config, earlier, log, client_factory, running)
             done[app] = taken_back or State(Code.SOFTWARE)
             if not taken_back:
-                log(video_line(app, SOFTWARE))
+                log(words(app, done[app]))
             continue
         done[app] = switched_over(app, config, found, (earlier, len(choices) > 1), client_factory, log)
     return done
@@ -677,7 +733,7 @@ def switched_over(app, config, found, how, client_factory, log):
         done = State(Code.NOT_CHANGED, detail=str(exc))
     finally:
         client.close()
-    log(video_line(app, words(app, done)))
+    log(words(app, done))
     return done
 
 
@@ -698,13 +754,30 @@ def switch_apps(ctx, choices, hold=None, check_storage=None, apps=None, before=N
         return apps_on(ctx.config, choices, ctx.log, apps=apps, before=before)
 
 
+# No chip to use: the report's reason (as older releases wrote it) and the log's sentence.
+NO_CHIP_WHY = {
+    'nvidia': 'NVIDIA graphics need their own driver and container toolkit, which NekoServer does not install',
+    'none': 'no Intel or AMD graphics chip with a video device was found',
+}
+NO_CHIP_SAID = {
+    'nvidia': (
+        'Hardware video: NVIDIA graphics need their own driver and container toolkit, which NekoServer does not '
+        'install, so Jellyfin and Immich convert video in software (it works, just more slowly).'
+    ),
+    'none': (
+        'Hardware video: no Intel or AMD graphics chip with a video device was found, so Jellyfin and Immich '
+        'convert video in software (it works, just more slowly).'
+    ),
+}
+
+
 def run(ctx):
     if not ctx.apply:
-        ctx.log('Hardware video: finds the graphics chip and turns on hardware transcoding in Jellyfin and Immich')
+        ctx.log('Hardware video: finds the graphics chip and switches on hardware video in Jellyfin and Immich')
         return
     apps = selected_apps(ctx.config)
     if not apps:
-        ctx.log('Hardware video: neither Jellyfin nor Immich runs on this server; nothing to switch over')
+        ctx.log('Hardware video: neither Jellyfin nor Immich runs on this server, so there is nothing to switch on.')
         return
     vendors = gpu.graphics()
     choices = gpu.video_choices(gpu.render_nodes())
@@ -713,12 +786,10 @@ def run(ctx):
     if not GPU_DEVICE.is_dir():
         drop_immich_chip(ctx.config, ctx.log)
     if not choices:
-        why = (
-            'NVIDIA graphics need their own driver and container toolkit, which NekoServer does not install'
-            if 'nvidia' in vendors
-            else 'no Intel or AMD graphics chip with a video device was found'
-        )
-        ctx.log('Hardware video: ' + why + '; Jellyfin and Immich convert video in software (works, just slower)')
+        nvidia = 'nvidia' in vendors
+        # The report's reason (kept as it was), and the log's whole sentence.
+        why = NO_CHIP_WHY['nvidia' if nvidia else 'none']
+        ctx.log(NO_CHIP_SAID['nvidia' if nvidia else 'none'])
         # What you chose in the apps is remembered for when the chip is back.
         memory = {k: v for k, v in previous(report).items() if decisive(v)}
         # An app NekoServer had switched to a chip that is gone now is switched back, or
@@ -743,7 +814,7 @@ CODES_KEY = {'apps': 'states', 'memory': 'memory_states'}
 def saved(key, states):
     """One part of the report: {app: words} under `key` and {app: code} beside it."""
     return {
-        key: {app: words(app, state) for app, state in states.items()},
+        key: {app: report_words(app, state) for app, state in states.items()},
         CODES_KEY[key]: {
             app: {'state': state.code.value, 'method': state.method, 'detail': state.detail}
             for app, state in states.items()
@@ -798,6 +869,13 @@ def remembered(done, before):
     return memory
 
 
+# The step's last line, by the number of apps that now use the chip.
+NOW_USING = {
+    'one': 'Hardware video: {apps} now uses the graphics chip.',
+    'other': 'Hardware video: {apps} now use the graphics chip.',
+}
+
+
 def outcome(ctx, report, choices, done, before=None):
     """Record what each app now uses (and the last state known for sure, see previous());
     the step waits only for an app the chip works with but that couldn't be switched over."""
@@ -818,9 +896,11 @@ def outcome(ctx, report, choices, done, before=None):
     if waiting:
         return {
             'status': 'needs_setup',
-            'reason': 'The graphics chip works. Turn on hardware transcoding in '
-            + ', '.join(waiting)
-            + ' (see HARDWARE-VIDEO.md)',
+            'reason': filled(
+                'The graphics chip works, but setup could not switch hardware video on in {apps}. Switch it on in '
+                'the app yourself (HARDWARE-VIDEO.md says how).',
+                apps=listed([APP_NAMES.get(app, app) for app in waiting]),
+            ),
         }
     if using:
-        ctx.log('Hardware video: ' + ' and '.join(a.capitalize() for a in using) + ' now use the graphics chip')
+        ctx.log(counted(len(using), NOW_USING, apps=listed([APP_NAMES.get(app, app) for app in using])))

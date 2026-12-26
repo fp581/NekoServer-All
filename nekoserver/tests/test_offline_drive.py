@@ -64,7 +64,7 @@ class OfflineDriveTests(unittest.TestCase):
             mock.patch('modules.storage.inventory_now', return_value={'blockdevices': []}),
             mock.patch.object(photo_backup, 'eligible', return_value=[]),
             mock.patch.object(
-                photo_backup, 'no_backup_drive', return_value='No eligible backup drive: connect it first'
+                photo_backup, 'no_backup_drive', return_value='No eligible backup drive: connect it first.'
             ),
             mock.patch.object(photo_backup, 'select_external', side_effect=AssertionError('nothing to choose from')),
         ):

@@ -64,10 +64,13 @@ class JobTimeTests(unittest.TestCase):
         import config_checks
 
         for good in ('00:00', '07:30', '23:59'):
-            config_checks._time(good)
+            config_checks._time({'backup_time': good}, 'backup_time', '03:00')
         for bad in ('24:00', '7:30', '07:60', '07:30:00', '٠٧:٣٠', 730, None):
-            with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, 'Invalid job time; use HH:MM'):
-                config_checks._time(bad)
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(RuntimeError, '"backup_time" under "photos" .* a time of day as HH:MM'),
+            ):
+                config_checks._time({'backup_time': bad}, 'backup_time', '03:00')
 
 
 if __name__ == '__main__':

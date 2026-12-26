@@ -34,6 +34,7 @@ import time
 from pathlib import Path
 
 import explanations
+from translatable import filled, listed, technical
 from neko_common import (
     APP_GROUPS,
     FINDING,
@@ -140,7 +141,7 @@ def needs_said(extra):
     """What has to be on before this part is offered, in the first page's words."""
     if extra.get('needs_said'):
         return extra['needs_said']
-    return ' or '.join(explanations.EXTRA_BY_ID[other]['title'] for other in extra.get('needs', ()))
+    return listed([explanations.EXTRA_BY_ID[other]['title'] for other in extra.get('needs', ())], 'or')
 
 
 def catalogue(config, not_here=None):
@@ -239,15 +240,21 @@ def tv_not_here(config):
     if flatpak and 'steam-devices' in unoffered:
         missing.remove('steam-devices')
         unoffered.remove('steam-devices')
-    enable = f'To get {", ".join(unoffered)}, {tv.steam_source(family)}. ' if unoffered else ''
     # The TV step installs whatever of its packages is missing, and an add can't on Arch.
-    if missing:
-        return (
-            f'Steam on your TV needs packages that are not installed yet: {", ".join(missing)}. '
-            f'{enable}{host.ARCH_NEW_PACKAGES} '
-            'On its first page, switch Steam on your TV on.'
-        )
-    return None
+    if not missing:
+        return None
+    sentences = [
+        filled('Steam on your TV needs packages that are not installed yet: {packages}.', packages=_names(missing))
+    ]
+    if unoffered:
+        sentences.append(filled('To get {packages}: {how}', packages=_names(unoffered), how=tv.steam_source(family)))
+    sentences += [host.ARCH_NEW_PACKAGES, 'On its first page, switch Steam on your TV on.']
+    return ' '.join(sentences)
+
+
+def _names(packages):
+    """Package names as a list in a sentence."""
+    return listed([technical(name) for name in packages])
 
 
 # ---- what an add does -----------------------------------------------------------------
@@ -258,9 +265,9 @@ def parse(instance):
     An item that is not one the page can add, or a choice it does not have, is refused."""
     item, _, choice = str(instance).partition(':')
     if item not in ITEMS:
-        raise ValueError(f'{item} is not something the Add apps page adds')
+        raise ValueError(filled('{item} is not something the Add apps page adds.', item=technical(item)))
     if choice and choice != CHOICES.get(item):
-        raise ValueError(f'{item} has no choice "{choice}"')
+        raise ValueError(filled('{item} has no choice "{choice}".', item=technical(item), choice=technical(choice)))
     return item, (choice == CHOICES[item]) if item in CHOICES else None
 
 
@@ -315,7 +322,7 @@ def save_switch(paths, item, choice, out=print):
         atomic_json(path, switch_on(config, item, choice))
         if os.geteuid() == 0:
             os.chown(path, *owner, follow_symlinks=False)
-        out(f'Switched on in {path}')
+        out(filled('Switched on in {file}', file=technical(str(path))))
 
 
 def profile_for(config, item, modules=None):
@@ -472,7 +479,8 @@ def outcome(item, plan, states, config, ran, before=None):
 
     name = explanations.EXTRA_BY_ID[item]['title']
     if ran is not True:
-        return 'fail', [f'Setup did not get to the steps: {ran or "it stopped before them"}.'], []
+        said = filled('Setup did not get to the steps. {why}', why=ran) if ran else STOPPED_BEFORE_STEPS
+        return 'fail', [said], []
     before = before or {}
     lines, links = [], []
     failed = waiting = False
@@ -489,7 +497,7 @@ def outcome(item, plan, states, config, ran, before=None):
         same_logins = step == 'accounts' and same_apps_waiting(record, earlier)
         if (step in joining or same_logins) and status == earlier.get('status'):
             continue
-        reason = str(record.get('reason') or 'it did not finish')[:600]
+        reason = str(record.get('reason') or 'It did not finish.')[:600]
         lines.append(f'{title(step)}: {reason}')
         # One left for later (Photos without a backup drive, the TV's tests) is said, and
         # waits for nothing: no Try again does it.
@@ -513,13 +521,19 @@ def outcome(item, plan, states, config, ran, before=None):
         command = guided_setup.login_command(config, '').rstrip()
         lines.append(f'Its login is saved with your other app logins. To see it, run this on the server:  {command}')
     if item in ('media_movies', 'movies_downloads') and streaming_key_needed(config):
-        lines.append("To stream films you don't have, paste your TMDB key on the card on Your apps that asks for it.")
+        lines.append(
+            "To stream films you don't have, paste your TMDB key on the card on the Apps page that asks for it."
+        )
     missing = not_set_up(item, config)
     if missing and not failed:
         # Every step ended well, but the item's own apps are not there: it was not added.
         lines.insert(
             0,
-            f'{name} was not set up, because {", ".join(missing)} got no settings file (compose.yaml). Run setup again.',
+            filled(
+                '{name} was not set up, because {apps} got no settings file (compose.yaml). Run setup again.',
+                name=name,
+                apps=listed([technical(app) for app in missing]),
+            ),
         )
         failed = True
     if failed:
@@ -556,13 +570,18 @@ def streaming_key_needed(config):
 
 def setup_reached_steps(log_file, written):
     """True when setup got to its steps (its Finished line is in the log since `written`),
-    otherwise the last thing it said."""
+    otherwise a sentence with the last thing it said ('' when it said nothing)."""
     import upgrade
 
     said = upgrade.log_since(log_file, written)
     if upgrade.FINISHED_LINE.search(said):
         return True
-    return next((line.strip() for line in reversed(said.splitlines()) if line.strip()), '')
+    last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), '')
+    return filled('What setup said last: {said}', said=last) if last else ''
+
+
+# Setup ended before its steps and said nothing about why.
+STOPPED_BEFORE_STEPS = 'Setup stopped before it got to the steps.'
 
 
 def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.time):
@@ -609,7 +628,16 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
             added(item, choice, (settings, also), config, row, out, setup)
         except Exception as exc:
             # Said on the page rather than left "running": the report is the add's only word.
-            row.update(status='fail', finished_at=now(), said=[f'Adding it stopped because of a problem: {exc}'])
+            row.update(
+                status='fail',
+                finished_at=now(),
+                said=[
+                    filled(
+                        'Adding it stopped because of a problem. You can try again. The error: {problem}',
+                        problem=str(exc),
+                    )
+                ],
+            )
             write_report(config, row)
             raise
         row['finished_at'] = now()
@@ -665,10 +693,10 @@ def added(item, choice, files, config, row, out, setup):
         # Stopped in the middle of its steps: their records say how far it got.
         ran = True
         stopped = [
-            'Setup ran for more than six hours, so NekoServer stopped it. Try again goes on from where it stopped.'
+            'Setup ran for more than six hours, so NekoServer stopped it. Adding it again goes on from where it stopped.'
         ]
     except (OSError, subprocess.SubprocessError) as exc:
-        ran = f'it could not start ({exc})'
+        ran = filled('Setup could not start. The error: {problem}', problem=str(exc))
     after = upgrade.step_records(config)
     status, said, links = outcome(item, plan, after, read_settings(settings), ran, row['before'])
     row.update(status=status, said=stopped + said, links=links)

@@ -2,7 +2,7 @@
 
 from neko_common import compose_image_override
 import bazarr_setup
-from translatable import filled, technical
+from translatable import filled, listed, technical
 import custom_indexers
 import hashlib
 import os
@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 from neko_common import (
+    without_stop,
     Fact,
     APP_PORTS,
     SUBTITLES,
@@ -684,7 +685,7 @@ def deployed(context, name, manifest, migration, new_definitions):
             run_cmd([*base, 'restart'], timeout=120)
         context.log(f'Deployed {name} (localhost only); project neko-{name}')
     except Exception as exc:
-        context.log(f'{name} failed: {exc}. Manifest preserved: {dest}; others will continue.')
+        context.log(f'{name} failed: {without_stop(exc)}. Manifest preserved: {dest}; others will continue.')
         return str(exc) if str(exc).startswith(name) else f'{name}: {exc}'
     return None
 
@@ -725,8 +726,11 @@ def restart_for_own_folders(manifests, failed, log, run=None):
         restarted.append(name)
     if restarted:
         log(
-            'Your own folders changed, so these apps were restarted to see them as they are now (read-only '
-            'unless new files are saved there): ' + ', '.join(restarted)
+            filled(
+                'Your own folders changed, so these apps were restarted to see them as they are now (read-only unless '
+                'new files are saved there): {apps}',
+                apps=listed([technical(app) for app in restarted]),
+            )
         )
     return restarted
 

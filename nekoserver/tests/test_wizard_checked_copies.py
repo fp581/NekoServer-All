@@ -228,17 +228,17 @@ class AcceptedAndPresentTests(TempCase):
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "4 files (for example p/a.jpg, p/b.jpg, p/c.jpg) are not on this USB drive, because its filesystem "
-                "(exFAT) can't store their names. They are safe on the media drive. Restore them from the media "
-                "drive's weekly copy."
+                "4 files (for example p/a.jpg, p/b.jpg and p/c.jpg) are not on this USB drive, because its "
+                "filesystem (exFAT) can't store their names. The media drive's weekly copy holds them: restore them "
+                "from there."
             ),
         )
         checked.kept_off = ['p/a.jpg']
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "1 file (for example p/a.jpg) is not on this USB drive, because its filesystem (exFAT) can't store "
-                "their names. They are safe on the media drive. Restore them from the media drive's weekly copy."
+                "1 file (p/a.jpg) is not on this USB drive, because its filesystem (exFAT) can't store its name. "
+                "The media drive's weekly copy holds it: restore it from there."
             ),
         )
 
@@ -263,12 +263,12 @@ class SummaryTests(TempCase):
         self.assertEqual(
             checked.summary(destination),
             (
-                'Checksums matched for 0 files. Not restored (1 file): you accepted them as lost when fixing '
-                'damaged backup copies. NOT restored (2 files), because this backup has them damaged (1) or no '
-                'longer has them (1). Get them from the HDD, if it has them. '
-                f'{wizard.FIX_COPIES} fixes damaged or missing ones from a copy that still matches. NekoServer '
-                f'saved the damaged copies as they are in {destination}/damaged-as-is. They may still partly open, '
-                f'but nothing checked them. Their names are in {destination}/NOT-RESTORED.txt.'
+                'Checksums matched for 0 files. Not restored (1 file): you accepted it as lost when fixing '
+                'damaged backup copies. NOT restored (2 files): 1 damaged on this backup, 1 no longer on it. Get '
+                f'them from the HDD, if it has them. {wizard.FIX_COPIES} replaces damaged or missing copies with a '
+                f'copy that still matches. NekoServer saved the damaged copies as they are in '
+                f'{destination}/damaged-as-is. Some may still partly open; none of them was checked. Their names '
+                f'are in {destination}/NOT-RESTORED.txt.'
             ),
         )
         self.assertEqual(
@@ -285,9 +285,9 @@ class SummaryTests(TempCase):
         self.assertEqual(
             checked.summary(destination),
             (
-                'Checksums matched for 1 file. NOT restored (1 file), because this backup has them damaged (0) or '
-                f'no longer has them (1). They are now listed for {wizard.FIX_COPIES}, which fixes them from a copy '
-                'that still matches.'
+                'Checksums matched for 1 file. NOT restored (1 file): 0 damaged on this backup, 1 no longer on it. '
+                f'They are now listed for {wizard.FIX_COPIES}, which replaces them with a copy that still '
+                'matches.'
             ),
         )
         self.assertFalse(destination.exists())
@@ -475,21 +475,21 @@ class FilesReviewTests(unittest.TestCase):
         self.assertEqual(
             self.files(['p/a.jpg', 'p/b.jpg'], 'the HDD').missing(),
             (
-                '2 files backed up and checked before are not on this backup any more (for example p/a.jpg, '
-                'p/b.jpg), and cannot come back from it. The HDD may still have them.'
+                '2 files that were backed up and checked before are not on this backup any more (for example '
+                'p/a.jpg and p/b.jpg), so they cannot come back from it. They may still be on the HDD.'
             ),
         )
         self.assertEqual(
             self.files(['p/a.jpg'], 'the HDD').missing(),
             (
-                '1 file backed up and checked before is not on this backup any more (for example p/a.jpg), and '
-                'cannot come back from it. The HDD may still have it.'
+                '1 file that was backed up and checked before is not on this backup any more (p/a.jpg), so it '
+                'cannot come back from it. It may still be on the HDD.'
             ),
         )
         self.assertEqual(
             self.files(['p/a.jpg'], None).missing(),
             (
-                '1 file backed up and checked before is not on this backup any more (for example p/a.jpg), and '
+                '1 file that was backed up and checked before is not on this backup any more (p/a.jpg), so it '
                 'cannot come back from it.'
             ),
         )
@@ -497,7 +497,7 @@ class FilesReviewTests(unittest.TestCase):
     def test_an_unapproved_restore_says_where_the_missing_files_are(self):
         self.assertEqual(
             self.files(['p/a.jpg'], 'the HDD').not_restored(),
-            f'Nothing was restored. For the missing files: use the HDD instead, or choose {wizard.FIX_COPIES}.',
+            f'Nothing was restored. For the missing files, use the HDD instead, or choose {wizard.FIX_COPIES}.',
         )
 
 

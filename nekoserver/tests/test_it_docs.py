@@ -139,7 +139,7 @@ class RecoveryMessageTests(unittest.TestCase):
     def test_checkpoint_says_whether_it_was_saved_and_what_next(self):
         with mock.patch.object(recover.recovery, 'checkpoint', return_value={'docker_version': '29.0.0'}):
             self.assertIn('--apply', recover.checkpoint({}, False)['reason'])
-            self.assertIn('Saved on the SSD', recover.checkpoint({}, True)['reason'])
+            self.assertIn('Saved on the apps drive', recover.checkpoint({}, True)['reason'])
 
     def test_sudo_is_asked_for_in_words(self):
         with (

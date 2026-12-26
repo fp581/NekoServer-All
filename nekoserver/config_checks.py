@@ -70,15 +70,28 @@ def check_locations(config):
     storage = config.get('storage') if isinstance(config.get('storage'), dict) else {}
     for key, value in places.items() if isinstance(places, dict) else ():
         if key in LOCATIONS and value not in drives and isinstance(storage.get(value), dict):
-            raise RuntimeError(f'locations.{key}: ' + not_a_drive(config, value))
+            raise RuntimeError(
+                filled(
+                    '"{key}" under "locations" in my-config.json: {why}',
+                    key=technical(key),
+                    why=not_a_drive(config, value),
+                )
+            )
     # "backups": moved to the media drive or an extra drive from the dashboard.
     if not isinstance(places, dict) or any(
         k not in (*LOCATIONS, 'backups') or v not in drives or (k, v) == ('backups', 'ssd') for k, v in places.items()
     ):
         raise RuntimeError(
-            'locations must name photos, music, cloud, movies or backups, each "ssd", "media" or a drive under '
-            '"storage" (the backups never "ssd")'
+            '"locations" in my-config.json may name only photos, music, cloud, movies or backups, each set to "ssd", '
+            '"media" or a drive under "storage" (the backups never on "ssd"). Setup stops until it is fixed.'
         )
+
+
+# A settings group or switch of the wrong kind.
+MUST_BE_GROUP = (
+    '"{group}" in my-config.json must be a group of settings in braces ({ ... }). Setup stops until it is fixed.'
+)
+MUST_BE_BOOLEAN = '"{key}" under "{group}" in my-config.json must be true or false. Setup stops until it is fixed.'
 
 
 def check_groups(config):
@@ -86,9 +99,9 @@ def check_groups(config):
     for group in ('tv', 'onboarding', 'docker', 'photos', 'networking', 'guided_setup'):
         values = config.get(group, {})
         if not isinstance(values, dict):
-            raise RuntimeError(group + ' must be an object')
+            raise RuntimeError(filled(MUST_BE_GROUP, group=technical(group)))
     if type(config.get('guided_setup', {}).get('enabled', True)) is not bool:
-        raise RuntimeError('guided_setup.enabled must be a boolean')
+        raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical('enabled'), group=technical('guided_setup')))
 
 
 def check_switches(config, plan):
@@ -116,7 +129,7 @@ def check_switches(config, plan):
         for key in switches.get(group, ()):
             values = config.get(group, {})
             if key in values and type(values[key]) is not bool:
-                raise RuntimeError(group + '.' + key + ' must be a boolean')
+                raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical(key), group=technical(group)))
 
 
 def check_media(config):
@@ -125,14 +138,29 @@ def check_media(config):
     for key in ('uid', 'gid'):
         value = values.get(key, 1000)
         if type(value) is not int or not 1 <= value <= 2**32 - 2:
-            raise RuntimeError('Media uid/gid must be positive numeric account IDs')
+            raise RuntimeError(
+                filled(
+                    '"{key}" under "media" in my-config.json must be an account number from 1 to 4294967294. Setup '
+                    'stops until it is fixed.',
+                    key=technical(key),
+                )
+            )
     from modules import media as media_module
 
     peer = media_module.torrent_port(values)
     if peer is not None and peer == config.get('dashboard', {}).get('port', DASHBOARD_DEFAULT_PORT):
-        raise RuntimeError(f'media.torrent_port {peer} is the dashboard port; choose another port for one of them')
+        raise RuntimeError(
+            filled(
+                '"torrent_port" under "media" in my-config.json is {port}, which is the dashboard\'s port. Choose '
+                'another port for one of them. Setup stops until it is fixed.',
+                port=peer,
+            )
+        )
     if values.get('bind_ip', '127.0.0.1') != '127.0.0.1':
-        raise RuntimeError('Media web interfaces must bind to localhost')
+        raise RuntimeError(
+            '"bind_ip" under "media" in my-config.json must be 127.0.0.1: the media apps\' own pages open only on this '
+            'server. Setup stops until it is fixed.'
+        )
     check_subtitles(config)
 
 
@@ -182,23 +210,32 @@ def check_photos(config, plan):
     if 'photos' in plan:
         value = opts.get('immich_version', 'auto')
         if value != 'auto' and (not isinstance(value, str) or not re.fullmatch(r'v\d+\.\d+\.\d+', value)):
-            raise RuntimeError('Invalid Immich release version')
+            raise RuntimeError(
+                '"immich_version" under "photos" in my-config.json must be "auto" or an Immich release such as '
+                'v1.135.3. Setup stops until it is fixed.'
+            )
     if 'photo_preservation' in plan:
         for key, default, minimum in (('archive_interval_minutes', 60, 15), ('archive_min_age_seconds', 600, 60)):
             maximum = 10080 if key == 'archive_interval_minutes' else 31536000
             whole_number(opts, 'photos', key, default, minimum, maximum)
-        _time(opts.get('database_backup_time', '02:15'))
+        _time(opts, 'database_backup_time', '02:15')
     if 'photo_backup' in plan:
         check_weekly_copy(opts)
 
 
 def check_weekly_copy(opts):
     """The weekly copy of the photos: its time, its day and the backup drive's filesystem."""
-    _time(opts.get('backup_time', '03:00'))
+    _time(opts, 'backup_time', '03:00')
     if opts.get('backup_weekday', 'Sun') not in ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'):
-        raise RuntimeError('Invalid external backup weekday')
+        raise RuntimeError(
+            '"backup_weekday" under "photos" in my-config.json must be Mon, Tue, Wed, Thu, Fri, Sat or Sun. Setup '
+            'stops until it is fixed.'
+        )
     if opts.get('external_backup_fstype', 'ext4') not in ('ext4', 'xfs', 'btrfs', 'exfat'):
-        raise RuntimeError('Invalid external backup filesystem')
+        raise RuntimeError(
+            '"external_backup_fstype" under "photos" in my-config.json must be ext4, xfs, btrfs or exfat. Setup stops '
+            'until it is fixed.'
+        )
 
 
 # Settings a release reads or writes that the template (config.json) does not show: with
@@ -265,10 +302,16 @@ def unknown_settings(config, template, where='the settings file'):
 
 def unknown_warning(name, close, where):
     """The warning for one key no release knows, with the known one it is closest to."""
-    hint = f' Did you mean "{close[0]}"?' if close else ''
-    return (
-        f'Warning: "{name}" in {where} is not a setting NekoServer knows, so it does nothing.{hint} Check its spelling.'
-    )
+    if close:
+        return filled(UNKNOWN_CLOSE, name=technical(name), where=where, close=technical(close[0]))
+    return filled(UNKNOWN, name=technical(name), where=where)
+
+
+UNKNOWN = 'Warning: "{name}" in {where} is not a setting NekoServer knows, so it does nothing. Check its spelling.'
+UNKNOWN_CLOSE = (
+    'Warning: "{name}" in {where} is not a setting NekoServer knows, so it does nothing. Did you mean "{close}"? '
+    'Check its spelling.'
+)
 
 
 def unknown_inside(key, value, known, where):
@@ -285,9 +328,18 @@ def unknown_inside(key, value, known, where):
     return said
 
 
-def _time(value):
+def _time(opts, key, default):
+    """The time `key` under "photos" is a time of day as HH:MM."""
+    value = opts.get(key, default)
     if not valid_time(value):
-        raise RuntimeError('Invalid job time; use HH:MM')
+        raise RuntimeError(
+            filled(
+                '"{key}" under "photos" in my-config.json must be a time of day as HH:MM, not {value}. Setup stops '
+                'until it is fixed.',
+                key=technical(key),
+                value=technical(repr(value)),
+            )
+        )
 
 
 # ----- Steps added to the template's profiles after a settings file was made
@@ -318,7 +370,11 @@ def merge_profile(name, own, steps, known):
         if step not in own and new_step(step, known):
             insert_after_neighbour(own, steps, step)
             lines.append(
-                f'Settings: the step "{step}" (new since your settings were made) is added to the {name} profile'
+                filled(
+                    'Settings: the step "{step}" (new since your settings were made) is added to the {profile} profile.',
+                    step=technical(step),
+                    profile=technical(name),
+                )
             )
     return lines
 

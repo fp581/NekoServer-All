@@ -393,7 +393,7 @@ class ImmichFoldersAfterANewDriveTests(unittest.TestCase):
                 for item in (folder, marker):
                     self.assertEqual((item.stat().st_uid, item.stat().st_gid), (upload.st_uid, upload.st_gid))
         self.assertEqual(len(self.said), 1)
-        self.assertIn('thumbs, encoded-video, profile, backups', self.said[0])
+        self.assertIn('thumbs, encoded-video, profile and backups', self.said[0])
 
     def test_folders_and_markers_that_are_there_are_left_as_they_are(self):
         self.restored('upload', 'library', 'thumbs', 'encoded-video', 'backups')

@@ -822,11 +822,16 @@ def backed_up(config):
 # only once qBittorrent stops sharing it (qbit_setup.SHARE_LIMITS: up to 7 days), so a
 # hard link is never promised here; the room is needed twice until then.
 
-COPIED_TWICE = (
-    'New {what} {are} downloaded to {downloads} first and then copied into {path}. The download is removed from '
-    'there once qBittorrent has finished sharing it (after up to 7 days), so each one needs room in both places '
-    'until then, and the copy takes as long as the file is big.'
+# Said per kind, whole (music "is", films "are").
+COPIED_TWICE_TAIL = (
+    ' The download is removed from there once qBittorrent has finished sharing it (after up to 7 days), so each one '
+    'needs room in both places until then, and the copy takes as long as the file is big.'
 )
+COPIED_TWICE = {
+    'movies': 'New films are downloaded to {downloads} first and then copied into {path}.' + COPIED_TWICE_TAIL,
+    'tv': 'New shows are downloaded to {downloads} first and then copied into {path}.' + COPIED_TWICE_TAIL,
+    'music': 'New music is downloaded to {downloads} first and then copied into {path}.' + COPIED_TWICE_TAIL,
+}
 
 
 def downloads_folder(config, category):
@@ -838,9 +843,8 @@ def downloads_folder(config, category):
 
 def new_files_note(config, category, path):
     """What to say when new files are to be saved in a folder of the person's."""
-    # ("New music is ...", "New films are ...".)
-    are = 'is' if category_of(category)[0] == 'music' else 'are'
-    return COPIED_TWICE.format(what=WHAT[category], are=are, downloads=downloads_folder(config, category), path=path)
+    category_of(category)  # a kind it knows, or said plainly
+    return COPIED_TWICE[category].format(downloads=downloads_folder(config, category), path=path)
 
 
 def new_files_ready(config, category, **how):

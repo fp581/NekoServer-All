@@ -150,7 +150,7 @@ class RestoreTests(unittest.TestCase):
         for number in (errno.EINVAL, errno.ENOENT):  # Linux's exFAT driver; FUSE
             with self.subTest(errno=number), self.refusing_colons(number):
                 shutil.rmtree(out, ignore_errors=True)
-                with self.assertRaisesRegex(RuntimeError, r'1 of 4 music files were not restored.*Album/a:b\.mp3'):
+                with self.assertRaisesRegex(RuntimeError, r'1 of 4 music files was not restored.*Album/a:b\.mp3'):
                     music.restore(self.backup, self.snapshot, out)
                 for name, body in self.files.items():
                     self.assertEqual((out / name).read_bytes(), body)

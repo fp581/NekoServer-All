@@ -4,6 +4,7 @@ Switched on on setup's first page (explanations.EXTRAS "backup_cards"); off, thi
 writes nothing, and retires a schedule it wrote before. The cards themselves are chosen
 on the dashboard's Backup cards page."""
 
+from translatable import filled
 import subprocess
 
 import native_runtime
@@ -54,9 +55,11 @@ def run(ctx):
     definitions(ctx.config, '/placeholder/runtime', '/placeholder/config')
     if not ctx.apply:
         ctx.log(
-            'Backup cards: every night at '
-            + job_times(ctx.config)['cards']
-            + ', a copy of what is new onto the card plugged in; choose the cards on the dashboard'
+            filled(
+                'Backup cards: every night at {time}, a copy of what is new onto the card plugged in; choose the '
+                'cards on the dashboard.',
+                time=job_times(ctx.config)['cards'],
+            )
         )
         return
     verify_storage(ctx.config)
@@ -68,7 +71,9 @@ def run(ctx):
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', '--now', TIMER], check=True, capture_output=True, timeout=30)
     ctx.log(
-        'Backup cards: every night at '
-        + job_times(ctx.config)['cards']
-        + '. Choose the cards on the dashboard\'s Backup cards page (it asks for your PIN).'
+        filled(
+            "Backup cards: every night at {time}. Choose the cards on the dashboard's Backup cards page (it asks for "
+            'your PIN).',
+            time=job_times(ctx.config)['cards'],
+        )
     )

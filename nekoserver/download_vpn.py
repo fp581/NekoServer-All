@@ -34,7 +34,10 @@ import time
 import urllib.request
 from pathlib import Path
 
+from translatable import filled, technical
+
 from neko_common import (
+    without_stop,
     SETUP_LOCK,
     SHARED,
     app_port,
@@ -146,7 +149,7 @@ def keep_file(config, path, login=None, ask_runtime=None):
             args += ['--login', str(both)]
         code, said = (ask_runtime or native_runtime.ask_runtime)(project, config, args)
     if code != 0:
-        return None, native_runtime.reason_of(said, 'the file could not be kept')
+        return None, native_runtime.reason_of(said, 'the file could not be saved')
     return said.strip().splitlines()[-1], None
 
 
@@ -166,13 +169,20 @@ def ask_login(path, ask):
     return ((ask('vpn_user') or '').strip(), ask('vpn_password', secret=True) or '')
 
 
+# Said once a VPN file is saved, by its kind.
+FILE_SAVED = {
+    'wireguard': 'Downloads through a VPN: your WireGuard file is saved.',
+    'openvpn': 'Downloads through a VPN: your OpenVPN file is saved.',
+}
+
+
 def offer_file(config, log, keep, path, login):
     """Keeps the file at path when it is a usable VPN file, and returns its kind, or None when it is not taken."""
     kind, why = keep(config, path, login)
     if kind:
-        log(f'Downloads through a VPN: your {"WireGuard" if kind == "wireguard" else "OpenVPN"} file is kept')
+        log(FILE_SAVED[kind] if kind in FILE_SAVED else FILE_SAVED['openvpn'])
         return kind
-    log(f'Downloads through a VPN: that file was not taken. {why}')
+    log(filled('Downloads through a VPN: that file was not used. {why}', why=why))
     return None
 
 
@@ -193,7 +203,12 @@ def ask_for_file(config, log, ask=None, keep=None):
                 return None
             path = Path(answer).expanduser()
             if not path.is_file():
-                log(f'Downloads through a VPN: there is no file at {path}. Give the place of the file you downloaded.')
+                log(
+                    filled(
+                        'Downloads through a VPN: there is no file at {path}. Type where the file you downloaded is.',
+                        path=technical(str(path)),
+                    )
+                )
                 continue
             login = ask_login(path, ask)
         except EOFError:
@@ -345,9 +360,14 @@ def prowlarr_host_settings(key, opener=None):
             time.sleep(5)
 
 
+# Prowlarr's proxy that could not be changed, by what was wanted.
+PROXY_NOT_SET = 'Prowlarr: its proxy could not be set ({why}).'
+PROXY_NOT_REMOVED = 'Prowlarr: its proxy could not be removed ({why}).'
+
+
 def proxy_not_changed(config, on, exc, log):
     """Prowlarr's proxy could not be changed (`exc`): logged, and what to say about it."""
-    log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
+    log(filled(PROXY_NOT_SET if on else PROXY_NOT_REMOVED, why=str(exc)))
     # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
     if not on and kept(config['data_mount']) is None:
         return ''
@@ -543,11 +563,11 @@ def not_set_up(config, vpn, exc, asked_at, log):
     report(
         config,
         deployed(config['data_mount']),
-        f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''),
+        f'qBittorrent could not be set up: {without_stop(exc)}' + (f'. {said}' if said else ''),
         asked_at,
         prowlarr_pending=prowlarr_waits(said),
     )
-    log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
+    log(filled('Downloads through a VPN: qBittorrent could not be set up ({why}).', why=str(exc)))
 
 
 def forget_unbound_files(data, vpn):
@@ -565,7 +585,7 @@ def forget_unbound_files(data, vpn):
 
 def lock_not_taken(exc):
     """What the card says when the shared lock was not taken (`exc`): nothing was changed."""
-    from recovery_tools import BUSY, Busy
+    from recovery_tools import Busy
 
     # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
     holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])

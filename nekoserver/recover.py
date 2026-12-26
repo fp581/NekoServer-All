@@ -148,6 +148,13 @@ def failure_text(exc):
     return 'a program it ran did not finish.'
 
 
+# What the check found when the drives and the kept installer are the right ones.
+CHECKED = (
+    'The drives and the installer kept on the apps drive are the right ones. This only checks them; it does not '
+    'test a restore'
+)
+
+
 def check(config, bundle):
     """The drives and the kept installer, and whether its program runs on this Linux
     (Docker's start guard is that program: reattach needs it to run)."""
@@ -158,7 +165,7 @@ def check(config, bundle):
         return {'status': 'needs_setup', 'reason': problem, 'bundle_version': version}
     return {
         'status': 'pass',
-        'reason': 'Storage identities and preserved installer verified; this is not restore acceptance',
+        'reason': CHECKED,
         'bundle_version': version,
     }
 
@@ -169,7 +176,7 @@ def checkpoint(config, apply):
     if apply:
         return {
             **result,
-            'reason': 'Saved on the SSD as installer/host-checkpoint.json. Keep a copy off this PC too '
+            'reason': 'Saved on the apps drive as installer/host-checkpoint.json. Keep a copy off this PC too '
             '(RECOVERY.md, "Prepare while the current server works").',
         }
     return {

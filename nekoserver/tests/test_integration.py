@@ -1547,7 +1547,7 @@ class ConfigArgumentTests(unittest.TestCase):
             path = Path(folder) / 'settings.json'
             path.write_text(json.dumps({'media_mount': '/mnt/custom-hdd'}))
             self.assertEqual(recovery_wizard.settings(str(path))['media_mount'], '/mnt/custom-hdd')
-            with self.assertRaisesRegex(RuntimeError, 'not found'):
+            with self.assertRaisesRegex(RuntimeError, 'No settings file was found'):
                 recovery_wizard.settings(str(Path(folder) / 'missing.json'))
 
 

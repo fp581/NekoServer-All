@@ -118,7 +118,7 @@ class NulByteTests(unittest.TestCase):
                 {
                     'check': 'jellyfin:movies',
                     'status': 'needs_setup',
-                    'reason': 'Expected HDD library folder is missing',
+                    'reason': 'The library folder on the media drive is missing. Check that the media drive is connected, then run setup again.',
                 },
                 None,
                 False,

@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 from neko_common import safe_path, atomic_write, atomic_json, ensure_directory, find_program
 import host
+from translatable import as_given, filled, listed, technical
 
 DEPENDENCIES = ['system', 'recovery']
 DESCRIPTION = 'Install Steam, graphics/controller support and TV shortcuts'
@@ -181,7 +182,7 @@ def remove_autostart(home, user, recorded, log):
         return
     if path.is_file() and own_launcher(path, home, user, recorded):
         path.unlink()
-        log('Steam: no longer starts in Big Picture when ' + user.pw_name + ' logs in')
+        log(filled('Steam: no longer starts in Big Picture when {user} logs in.', user=as_given(user.pw_name)))
 
 
 def browser():
@@ -369,8 +370,17 @@ def keep_awake(user, home, log):
     return result
 
 
-NO_STEAM_PACKAGE = 'no Steam package; Flatpak Steam is the way there, which NekoServer does not set up yet'
-NO_DESKTOP = 'No desktop on this PC (a server install); the apps work on your other devices'
+# Why Steam on your TV is not available on this Linux.
+NO_STEAM_PACKAGE = {
+    'rhel': (
+        'RHEL, Rocky Linux, AlmaLinux and CentOS Stream have no Steam package. Flatpak Steam is the way there, which '
+        'NekoServer does not set up yet.'
+    ),
+    'leap': (
+        'openSUSE Leap has no Steam package. Flatpak Steam is the way there, which NekoServer does not set up yet.'
+    ),
+}
+NO_DESKTOP = 'This server has no desktop (it is a server install), so there is no TV to set up. Your apps work on your other devices.'
 # A display server or a desktop session: without one of these nobody sees a desktop here.
 DESKTOP_PROGRAMS = (
     'Xorg',
@@ -387,12 +397,30 @@ DESKTOP_PROGRAMS = (
 # 32-bit libraries Steam needs). NekoServer never changes these itself: they are the
 # owner's choice, and setup says exactly what to run.
 STEAM_SOURCES = {
-    'arch': 'enable the multilib repository: in /etc/pacman.conf remove the # before [multilib] and its Include line, then run  sudo pacman -Syu',
-    'debian': "allow 32-bit packages and Debian's contrib and non-free sections:  sudo dpkg --add-architecture i386, add  contrib non-free  to every Components: line in /etc/apt/sources.list.d/*.sources (or to each deb line of /etc/apt/sources.list), then  sudo apt update",
-    'ubuntu': "allow 32-bit packages (and Ubuntu's multiverse section):  sudo dpkg --add-architecture i386 && sudo add-apt-repository multiverse && sudo apt update",
-    'fedora': "enable RPM Fusion's Steam repository, Fedora's third-party source for it:  sudo dnf install fedora-workstation-repositories && sudo dnf config-manager setopt rpmfusion-nonfree-steam.enabled=1",
-    'suse': "add openSUSE's non-OSS repository:  sudo zypper addrepo -f https://download.opensuse.org/tumbleweed/repo/non-oss/ repo-non-oss  (Slowroll: https://download.opensuse.org/slowroll/repo/non-oss/), then  sudo zypper refresh",
+    'arch': (
+        'Switch on the multilib repository: in /etc/pacman.conf remove the # before [multilib] and its Include line, '
+        'then run  sudo pacman -Syu .'
+    ),
+    'debian': (
+        "Allow 32-bit packages and Debian's contrib and non-free sections: run  sudo dpkg --add-architecture i386 , "
+        'add  contrib non-free  to every Components: line in /etc/apt/sources.list.d/*.sources (or to each deb line '
+        'of /etc/apt/sources.list), then run  sudo apt update .'
+    ),
+    'ubuntu': (
+        "Allow 32-bit packages and Ubuntu's multiverse section: run  sudo dpkg --add-architecture i386 && sudo "
+        'add-apt-repository multiverse && sudo apt update .'
+    ),
+    'fedora': (
+        "Switch on RPM Fusion's Steam repository, Fedora's third-party source for it: run  sudo dnf install "
+        'fedora-workstation-repositories && sudo dnf config-manager setopt rpmfusion-nonfree-steam.enabled=1 .'
+    ),
+    'suse': (
+        "Add openSUSE's non-OSS repository: run  sudo zypper addrepo -f https://download.opensuse.org/tumbleweed/"
+        'repo/non-oss/ repo-non-oss  (Slowroll: https://download.opensuse.org/slowroll/repo/non-oss/), then  sudo '
+        'zypper refresh .'
+    ),
 }
+OTHER_STEAM_SOURCE = 'Switch on the repository your Linux keeps Steam in.'
 
 
 def has_desktop(which=shutil.which):
@@ -404,17 +432,17 @@ def unavailable_reason(family):
     and its rebuilds don't package it, and openSUSE Leap 16 dropped it with the 32-bit
     libraries it needs (Tumbleweed and Slowroll have it, in non-OSS)."""
     if family.name == 'rhel':
-        return 'RHEL, Rocky Linux, AlmaLinux and CentOS Stream have ' + NO_STEAM_PACKAGE
+        return NO_STEAM_PACKAGE['rhel']
     if family.name == 'suse' and family.release.get('ID') == 'opensuse-leap':
-        return 'openSUSE Leap has ' + NO_STEAM_PACKAGE
+        return NO_STEAM_PACKAGE['leap']
     return None
 
 
 def steam_source(family):
-    """What to switch on before this family's repositories offer Steam."""
+    """What to switch on before this family's repositories offer Steam (whole sentences)."""
     if family.name == 'debian' and family.ubuntu():
         return STEAM_SOURCES['ubuntu']
-    return STEAM_SOURCES.get(family.name, 'enable the repository your Linux keeps Steam in')
+    return STEAM_SOURCES.get(family.name, OTHER_STEAM_SOURCE)
 
 
 def steam_ready(family):
@@ -440,18 +468,22 @@ def available():
 def not_possible(ctx):
     """Why TV setup can't run on this PC (an unavailable result), or None when it can."""
     if os.geteuid() != 0:
-        raise RuntimeError('TV package installation requires sudo')
+        raise RuntimeError('Setting up Steam on your TV needs administrator rights: run setup with sudo.')
     if platform.machine() != 'x86_64' or not host.supported():
-        raise RuntimeError('TV installation is not supported on this system yet')
+        raise RuntimeError('Steam on your TV cannot be set up on this system yet.')
     reason = unavailable_reason(host.current())
     if reason:
         return {'status': 'unavailable', 'reason': reason}
     if not shutil.which('runuser'):
-        raise RuntimeError('runuser is required to configure the desktop user safely')
+        raise RuntimeError(
+            'Setting up Steam on your TV needs the runuser program, to change the desktop account\'s settings as '
+            'that account. Install it (it comes with util-linux), then run setup again.'
+        )
     if not has_desktop():
         # No desktop on this PC (a server install): there is nothing to show on a TV.
         ctx.log(
-            'Steam on your TV: this PC has no desktop (no graphical session installed), so there is nothing to put on a TV; skipped'
+            'Steam on your TV: skipped, because this server has no desktop (no graphical session is installed), so '
+            'there is nothing to show on a TV.'
         )
         return {'status': 'unavailable', 'reason': NO_DESKTOP}
     return None
@@ -492,14 +524,14 @@ def run(ctx):
     # Switched off is skipped before anything else: an option the person turned off is
     # never reported as "not available on this system".
     if switched_off(ctx.config):
-        ctx.log('Steam on your TV: switched off in setup; skipped')
+        ctx.log('Steam on your TV: skipped, because it is switched off in setup.')
         return
     impossible = not_possible(ctx)
     if impossible:
         return impossible
     family = host.current()
     if left_out_by_choice(ctx):
-        ctx.log('Steam on your TV: skipped by choice')
+        ctx.log('Steam on your TV: skipped, as you chose.')
         return
     cfg = ctx.config
     opts = cfg.get('tv', {})
@@ -508,9 +540,11 @@ def run(ctx):
     flatpak = flatpak_steam(home)
     if flatpak:
         ctx.log(
-            'TV: Steam from Flatpak ('
-            + FLATPAK_STEAM
-            + ') is already on this PC; the TV uses it, no second Steam is installed'
+            filled(
+                'TV: Steam from Flatpak ({flatpak}) is already on this server, so the TV uses it and no second Steam '
+                'is installed.',
+                flatpak=technical(FLATPAK_STEAM),
+            )
         )
     steam_program, browser_program = expected_programs(family, flatpak)
     starts = big_picture(ctx)
@@ -547,22 +581,24 @@ def run(ctx):
     results += confirmed_rows(ctx, root, handoffs(opts))
     write_report(root, user, home, results, destinations)
     ctx.log(
-        'TV launchers installed for '
-        + user.pw_name
-        + '; complete Steam login, Remote Play and controller/HDMI tests. Report: '
-        + str(root / REPORT)
+        filled(
+            'TV shortcuts installed for {user}. Next, test the Steam sign-in, Remote Play, the controller and the '
+            'TV picture. The report: {report}',
+            user=as_given(user.pw_name),
+            report=technical(str(root / REPORT)),
+        )
     )
     if any(row['status'] == 'needs_setup' for row in results):
         return {
             'status': 'needs_setup',
             # The server's side is done: the tests are for the person, when they like (installer.outcome).
             'later': True,
-            'reason': 'Steam on your TV is installed. Its tests (Steam sign-in, the controller, picture and sound) '
-            'are confirmed by running  sudo bash install.sh  in a terminal on the server',
+            'reason': 'Steam on your TV is installed but not tested yet. To test the Steam sign-in, the controller, '
+            'picture and sound, run  sudo bash install.sh  in a terminal on the server.',
         }
     return {
         'status': 'configured',
-        'reason': 'Steam on your TV is set up, and you confirmed its tests (tv-setup.json)',
+        'reason': 'Steam on your TV is set up, and you confirmed its tests (tv-setup.json).',
     }
 
 
@@ -571,10 +607,16 @@ def checked_places(cfg, opts):
     switches are true or false and the SSD is mounted."""
     user, home = desktop_user(cfg)
     if any(key in opts and type(opts[key]) is not bool for key in ('desktop_shortcuts', 'bluetooth', 'keep_awake')):
-        raise RuntimeError('TV switches must be JSON booleans')
+        raise RuntimeError(
+            'The TV settings "desktop_shortcuts", "bluetooth" and "keep_awake" under "tv" in my-config.json must each '
+            'be true or false. Setup stops until they are fixed.'
+        )
     root = safe_path(cfg['data_mount'])
     if not mounted_here(root):
-        raise RuntimeError('Mounted application SSD required for the TV report')
+        raise RuntimeError(
+            'The apps drive is not open, and the TV step keeps its report there. Check that the apps drive is '
+            'connected, then run setup again.'
+        )
     return user, home, root
 
 
@@ -593,7 +635,13 @@ def programs_are_there(steam_program, browser_program):
     command has more)."""
     for binary in (steam_program.split()[0], browser_program):
         if not Path(binary).is_file():
-            raise RuntimeError('Required TV launcher executable missing: ' + binary)
+            raise RuntimeError(
+                filled(
+                    'A program a TV shortcut starts is not installed, so the shortcut would not work: {program}. '
+                    'Install it, then run setup again.',
+                    program=technical(binary),
+                )
+            )
 
 
 def launcher_places(files, home, desktop, autostart=None):
@@ -609,11 +657,13 @@ def launcher_places(files, home, desktop, autostart=None):
 
 def say_no_vulkan(ctx, vendors):
     """Said when this PC has no graphics chip a Vulkan driver package is for."""
-    ctx.log(
-        'TV: no Intel or AMD graphics found'
-        + (" (NVIDIA needs its maker's driver, installed your Linux's own way)" if 'nvidia' in vendors else '')
-        + '; installing Steam without a Vulkan driver package'
-    )
+    if 'nvidia' in vendors:
+        ctx.log(
+            "TV: no Intel or AMD graphics chip was found (NVIDIA needs its maker's driver, installed your Linux's own "
+            'way), so Steam is installed without a Vulkan driver package.'
+        )
+    else:
+        ctx.log('TV: no Intel or AMD graphics chip was found, so Steam is installed without a Vulkan driver package.')
 
 
 def switched_off(config):
@@ -630,9 +680,9 @@ def left_out_by_choice(ctx):
             'tv',
             'Set up Steam on your TV',
             [
-                'If a TV is plugged into this PC, NekoServer installs Steam with controller and graphics',
+                'If a TV is plugged into this server, NekoServer installs Steam with controller and graphics',
                 'support, Bluetooth for a controller and a YouTube shortcut, and helps you test them on the TV.',
-                'Skip it if this PC has no TV; your apps work on your other devices either way.',
+                'Skip it if this server has no TV; your apps work on your other devices either way.',
             ],
         )
         is False
@@ -643,7 +693,14 @@ def power_folder_is_theirs(home, user):
     """The desktop's power settings folder is the user's own (or not there yet)."""
     power_dir = safe_path(home / USER_CONFIG)
     if power_dir.exists() and (not power_dir.is_dir() or power_dir.stat().st_uid != user.pw_uid):
-        raise RuntimeError('Desktop power configuration directory must be owned by the selected user')
+        raise RuntimeError(
+            filled(
+                "The desktop's power settings folder belongs to another account, so setup does not change it: "
+                '{folder}. Give it back to {user}, then run setup again.',
+                folder=technical(str(power_dir)),
+                user=as_given(user.pw_name),
+            )
+        )
 
 
 def packages_installed(ctx, family, packages, flatpak):
@@ -655,32 +712,47 @@ def packages_installed(ctx, family, packages, flatpak):
     if flatpak and 'steam-devices' in unavailable:
         # Flatpak Steam runs without it; only some controllers need its rules.
         ctx.log(
-            'TV: steam-devices (controller rules) is not offered here; most controllers work in Flatpak Steam '
-            'without it. If yours is not seen, ' + steam_source(family) + ', then run setup again.'
+            filled(
+                'TV: steam-devices (controller rules) is not offered here; most controllers work in Flatpak Steam '
+                'without it. If yours is not seen: {how} Then run setup again.',
+                how=steam_source(family),
+            )
         )
         packages = [p for p in packages if p != 'steam-devices']
         missing = [p for p in missing if p != 'steam-devices']
         unavailable = [p for p in unavailable if p != 'steam-devices']
     if unavailable:
         ctx.log(
-            'TV packages not offered by the repositories switched on here: '
-            + ', '.join(family.names(p)[0] for p in unavailable)
-            + '. NekoServer changes no repository itself.'
+            filled(
+                'TV packages that the repositories switched on here do not offer: {packages}. NekoServer changes no '
+                'repository itself.',
+                packages=listed([technical(family.names(p)[0]) for p in unavailable]),
+            )
         )
         return {
             'status': 'needs_setup',
-            'reason': f'Steam and its packages are not in the repositories switched on here. To get them, {steam_source(family)}, then try again (nothing was changed)',
+            'reason': filled(
+                'Steam and its packages are not in the repositories switched on here. To get them: {how} Then try '
+                'again (nothing was changed)',
+                how=steam_source(family),
+            ),
         }
     if missing:
-        ctx.log('Installing TV packages: ' + ', '.join(missing))
+        ctx.log(filled('Installing the TV packages: {packages}', packages=listed([technical(p) for p in missing])))
         try:
             family.install(missing, timeout=1800)
         except RuntimeError as exc:
             raise RuntimeError(
-                'Installing the TV packages did not work. Update the system as usual, then try again (' + str(exc) + ')'
+                filled(
+                    'The TV packages could not be installed. Update the system as usual, then try again. {problem}',
+                    problem=str(exc),
+                )
             ) from None
     if not all(family.installed(p) for p in packages):
-        raise RuntimeError('TV package installation was not retained')
+        raise RuntimeError(
+            'Setup installed the TV packages, but some of them are still missing afterwards. Run setup again; if '
+            'this comes back, update the system as usual first.'
+        )
     return None
 
 

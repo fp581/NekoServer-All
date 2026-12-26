@@ -14,6 +14,7 @@ neither installed nor changed; one installed before stays as it is, for the pers
 remove in Jellyfin (Dashboard, Plugins).
 """
 
+from translatable import counted, filled, technical
 from http import HTTPStatus
 import time
 import urllib.parse
@@ -47,8 +48,9 @@ def installed(client, guid=GUID):
     return next((p for p in plugins if isinstance(p, dict) and same_id(p.get('Id'), guid)), None)
 
 
-def wait_for(what, check, clock, sleep):
-    """check() until it gives something, for up to WAIT seconds."""
+def wait_for(late, check, clock, sleep):
+    """check() until it gives something, for up to WAIT seconds; `late`: what is said when
+    it never does (a whole sentence)."""
     deadline = clock() + WAIT
     while True:
         try:
@@ -58,7 +60,7 @@ def wait_for(what, check, clock, sleep):
         if found:
             return found
         if clock() >= deadline:
-            raise SetupRequired(f'Jellyfin did not {what} within {WAIT // 60} minutes; run setup again')
+            raise SetupRequired(late)
         sleep(5)
 
 
@@ -68,6 +70,19 @@ NO_BUILD = (
 )
 WAITS = 'searching and asking for films in Jellyfin waits; Seerr itself works as before'
 NOT_DOWNLOADED = 'Jellyfin could not download {name} from GitHub just now: {waits}. Setup tries again when it runs next'
+# What install says while it waits, by the seconds or minutes.
+DOWNLOAD_AGAIN = {
+    'one': 'jellyfin: {name} could not be downloaded yet; trying again in {count} second.',
+    'other': 'jellyfin: {name} could not be downloaded yet; trying again in {count} seconds.',
+}
+NOT_INSTALLED_IN_TIME = {
+    'one': 'Jellyfin did not install {name} within {count} minute; run setup again.',
+    'other': 'Jellyfin did not install {name} within {count} minutes; run setup again.',
+}
+NOT_STARTED_IN_TIME = {
+    'one': 'Jellyfin did not start again with {name} within {count} minute; run setup again.',
+    'other': 'Jellyfin did not start again with {name} within {count} minutes; run setup again.',
+}
 DOWNLOAD_TRIES = 3
 DOWNLOAD_PAUSE = 30  # seconds between the tries
 
@@ -98,10 +113,10 @@ def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITO
             # and plugin as runs that passed. Tried again after a pause, then left for later.
             if attempt == DOWNLOAD_TRIES:
                 raise SetupRequired(NOT_DOWNLOADED.format(name=name, waits=waits)) from None
-            log(f'jellyfin: {name} could not be downloaded yet; trying again in {DOWNLOAD_PAUSE} seconds')
+            log(counted(DOWNLOAD_PAUSE, DOWNLOAD_AGAIN, name=name))
             sleep(DOWNLOAD_PAUSE)
-    wait_for(f'install {name}', lambda: installed(client, guid), clock, sleep)
-    log(f'jellyfin: {name} installed; Jellyfin starts again for it (a minute)')
+    wait_for(counted(WAIT // 60, NOT_INSTALLED_IN_TIME, name=name), lambda: installed(client, guid), clock, sleep)
+    log(filled('jellyfin: {name} installed; Jellyfin starts again for it (about a minute).', name=name))
     client.call('/System/Restart', 'POST')
     sleep(10)  # it stops answering first
 
@@ -110,7 +125,7 @@ def install(client, log, clock, sleep, name=NAME, guid=GUID, repository=REPOSITO
         plugin = installed(client, guid)
         return plugin if plugin and plugin.get('Status') != 'Restart' else None
 
-    return wait_for(f'start again with {name}', loaded, clock, sleep)
+    return wait_for(counted(WAIT // 60, NOT_STARTED_IN_TIME, name=name), loaded, clock, sleep)
 
 
 def wanted_settings(root):
@@ -169,6 +184,17 @@ def save_settings(client, endpoint, settings, changes, wanted_values):
         raise RuntimeError('Jellyfin Enhanced did not keep its Seerr settings')
 
 
+# Jellyfin Enhanced installed but not active (NotSupported, Malfunctioned, Disabled: said as they are).
+PLUGIN_STATUS = (
+    'Jellyfin Enhanced is "{status}" in Jellyfin (Dashboard, Plugins), so searching and asking for films there '
+    'waits until it is active; Seerr itself works as before.'
+)
+PLUGIN_NOT_ACTIVE = (
+    'Jellyfin Enhanced is not active in Jellyfin (Dashboard, Plugins), so searching and asking for films there '
+    'waits until it is active; Seerr itself works as before.'
+)
+
+
 def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None):
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
     `clock`, `sleep`: time.monotonic and time.sleep unless a test gives its own."""
@@ -181,10 +207,10 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
     plugin = plugin or install(client, log, clock, sleep)
     if plugin.get('Status') != 'Active':
         # NotSupported: no build for this Jellyfin yet; Malfunctioned, Disabled: said as they are.
-        raise SetupRequired(
-            f'Jellyfin Enhanced is {plugin.get("Status") or "not active"} in Jellyfin (Dashboard, Plugins): '
-            'searching and asking for films there waits until it is active; Seerr itself works as before'
-        )
+        status = plugin.get('Status')
+        if status:
+            raise SetupRequired(filled(PLUGIN_STATUS, status=technical(status)))
+        raise SetupRequired(PLUGIN_NOT_ACTIVE)
     endpoint = f'/Plugins/{plugin["Id"]}/Configuration'
     settings = client.call(endpoint)
     if not isinstance(settings, dict):

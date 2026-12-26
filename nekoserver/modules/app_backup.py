@@ -1,5 +1,6 @@
 """Install Rust snapshots of media application state on the separate HDD."""
 
+from translatable import counted
 from pathlib import Path
 import subprocess
 
@@ -138,6 +139,21 @@ def definitions(config, binary, guard):
     }
 
 
+# The nightly app backups kept from before the apps drive was replaced, a whole sentence per count.
+KEPT_FROM_BEFORE = {
+    'one': (
+        'Nightly app backup: {count} backup of the app settings from before the apps drive was replaced is kept on '
+        'the backup drive, beside the new ones, until you restore from it or say it may go. To bring your settings '
+        'back: sudo bash install.sh --recover, then "App settings, from a nightly backup".'
+    ),
+    'other': (
+        'Nightly app backup: {count} backups of the app settings from before the apps drive was replaced are kept '
+        'on the backup drive, beside the new ones, until you restore from them or say they may go. To bring your '
+        'settings back: sudo bash install.sh --recover, then "App settings, from a nightly backup".'
+    ),
+}
+
+
 def run(context):
     if not context.apply:
         context.log('Application snapshots available with --apply; scheduled worker requires Rust')
@@ -185,9 +201,4 @@ def run(context):
 
     before = backup_origin.nights_from_before(config, Path(config['media_mount']) / 'backups/media-applications')
     if before:
-        context.log(
-            f'Nightly app backup: {before} backup{"s" if before != 1 else ""} of the app settings from before the apps '
-            'drive was replaced are kept on the backup drive, beside the new ones, until you restore from them or say '
-            'they may go. To bring your settings back: sudo bash install.sh --recover, then "App settings, from a '
-            'nightly backup".'
-        )
+        context.log(counted(before, KEPT_FROM_BEFORE))

@@ -80,7 +80,8 @@ def jellyfin_key(root, settings, server_id):
     ):
         return saved['apiKey']
     raise SetupRequired(
-        'No Jellyfin key for NekoServer yet: run setup again (it signs in to Jellyfin once to create it)'
+        'NekoServer has no key for Jellyfin yet, so it cannot check Jellyfin\'s libraries. Run setup again: it '
+        'signs in to Jellyfin once to create the key.'
     )
 
 
@@ -119,7 +120,8 @@ def jellyfin_folders(client):
     except RuntimeError as exc:
         if http_status(exc) in REJECTED:
             raise SetupRequired(
-                'Jellyfin no longer accepts NekoServer\'s key (it was revoked or replaced): run  sudo bash install.sh  again to renew it'
+                "Jellyfin no longer accepts NekoServer's key (it was revoked or replaced), so NekoServer cannot "
+                "check Jellyfin's libraries. Run  sudo bash install.sh  again to renew it."
             ) from None
         raise
 
@@ -133,29 +135,44 @@ def jellyfin_row(client, root, settings, found):
             raise RuntimeError('Invalid public system response')
         found['server_id'] = info['Id']
         if info.get('StartupWizardCompleted') is not True:
-            raise SetupRequired('Jellyfin first administrator wizard is incomplete')
+            raise SetupRequired(
+                "Jellyfin's first-start setup (its administrator account) is not finished. Run setup again."
+            )
         client.headers['X-Emby-Token'] = jellyfin_key(root, settings, found['server_id'])
         values = jellyfin_folders(client)
         for category, name, kind in LIBRARIES:
             value = matching(values, category, name, kind)
             if not value:
-                raise SetupRequired('Expected movie/TV libraries are missing')
+                raise SetupRequired(
+                    'Jellyfin does not have the films and shows libraries NekoServer adds. Run setup again to add them.'
+                )
             found['ids'].append(str(value['ItemId']))
         return row(JELLYFIN_LIBRARIES, 'pass')
     except SetupRequired as exc:
         return row(JELLYFIN_LIBRARIES, 'needs_setup', str(exc))
     except (OSError, RuntimeError, ValueError, TypeError, KeyError):
-        return row(JELLYFIN_LIBRARIES, 'fail', 'Jellyfin authenticated library check failed')
+        return row(
+            JELLYFIN_LIBRARIES,
+            'fail',
+            "NekoServer could not check Jellyfin's libraries. Check that Jellyfin is running, then run setup again.",
+        )
 
 
 def seerr_row(client, root, server_id, ids):
     """The row of Seerr's link to this Jellyfin and its libraries switched on there."""
     try:
-        open_seerr(client, root, 'Seerr first-run setup is incomplete')
+        open_seerr(client, root, "Seerr's first-start setup is not finished. Run setup again.")
         selected = client.call('/settings/jellyfin')
         linked = seerr_server_id(selected)
-        if not server_id or not linked:
-            raise SetupRequired('Seerr/Jellyfin server identity is not verified')
+        if not linked:
+            from media_libraries import SEERR_NOT_LINKED
+
+            raise SetupRequired(SEERR_NOT_LINKED)
+        if not server_id:
+            raise SetupRequired(
+                "NekoServer could not verify that Seerr is linked to this server's Jellyfin (Jellyfin's own check did "
+                'not get that far). Run setup again.'
+            )
         if linked != server_id:
             raise SetupRequired(SEERR_OTHER_JELLYFIN)
         values = client.call('/settings/jellyfin/library')
@@ -167,12 +184,31 @@ def seerr_row(client, root, server_id, ids):
                 for i in ids
             )
         ):
-            raise SetupRequired('Expected Jellyfin libraries are not currently enabled in Seerr')
+            raise SetupRequired(
+                "Seerr does not have Jellyfin's films and shows libraries switched on. Run setup again to switch them on."
+            )
         return row(SEERR_LIBRARIES, 'pass')
     except SetupRequired as exc:
         return row(SEERR_LIBRARIES, 'needs_setup', str(exc))
     except (OSError, RuntimeError, ValueError, TypeError, KeyError):
-        return row(SEERR_LIBRARIES, 'fail', 'Seerr library/link API check failed')
+        return row(
+            SEERR_LIBRARIES,
+            'fail',
+            "NekoServer could not check Seerr's link to Jellyfin. Check that Seerr is running, then run setup again.",
+        )
+
+
+# What only a test on the server shows, by app; the regular checks ask for no passwords.
+NOT_TESTED_YET = {
+    'qbittorrent': (
+        'Not tested yet: that qBittorrent really downloads needs the acceptance test on the server; the regular '
+        'checks never ask for passwords.'
+    ),
+    'navidrome': (
+        'Not tested yet: that Navidrome really plays music needs the acceptance test on the server; the regular '
+        'checks never ask for passwords.'
+    ),
+}
 
 
 def check(config, factory=ReadClient):
@@ -209,7 +245,8 @@ def check(config, factory=ReadClient):
             row(
                 'navidrome:catalogue',
                 music['status'],
-                'Authenticated non-admin listener/library check; real audio playback remains witnessed',
+                "Navidrome's music library was checked with a listener account. That music really plays still "
+                'needs you to listen.',
             )
         )
     for app in ('qbittorrent', 'navidrome'):
@@ -218,7 +255,7 @@ def check(config, factory=ReadClient):
                 row(
                     app + ':authenticated_playback_or_transfer',
                     'needs_setup',
-                    'Current authenticated transfer/playback needs a server acceptance test; no passwords are requested by monitoring',
+                    NOT_TESTED_YET[app],
                 )
             )
     if apps:
@@ -226,7 +263,7 @@ def check(config, factory=ReadClient):
             row(
                 'end_to_end_media',
                 'needs_setup',
-                'Complete a real request, acquisition, import and playback test on the deployed server',
+                'Not tested yet: ask for a film on this server, let it download and be imported, then play it.',
             )
         )
     return results

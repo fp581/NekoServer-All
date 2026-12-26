@@ -11,6 +11,8 @@ import recovery_tools
 from network_access import lan, verify_lan, choose_lan, save_settings
 import host
 import known_fixes
+from translatable import counted, filled, technical
+from translatable import listed as listing  # this file's own listed() reads a settings list
 from neko_common import (
     nextcloud_enabled,
     SHARED,
@@ -155,6 +157,17 @@ class CommandFailed(RuntimeError):
         self.code, self.stdout, self.stderr = code, stdout or '', stderr or ''
 
 
+# A Tailscale address that did not finish setting up in time. What is known is only that
+# the command did not finish; the most likely reason (HTTPS Certificates off in the Tailscale
+# account: tailscale serve then waits for them) is named as the thing to check, not as the cause.
+SERVE_TIMED_OUT = (
+    'Tailscale did not finish setting up an app address within {seconds} seconds, so the apps\' private '
+    'addresses may not open. Check first that HTTPS Certificates are on in your Tailscale account: open {page} , '
+    'turn on MagicDNS, scroll to "HTTPS Certificates" and choose "Enable HTTPS". Then run  sudo bash install.sh  '
+    'again. (The command that did not finish: tailscale serve)'
+)
+
+
 def command(args, timeout=30, env=None):
     what = ' '.join(args[:3])
     try:
@@ -162,6 +175,8 @@ def command(args, timeout=30, env=None):
     except OSError:
         raise RuntimeError(f'Gateway command could not run ({what})') from None
     except subprocess.TimeoutExpired:
+        if args[0] == 'tailscale' and 'serve' in args[1:2]:  # (not a list: test_spec_t25 reads those as commands)
+            raise RuntimeError(SERVE_TIMED_OUT.format(seconds=timeout, page=DNS_PAGE)) from None
         raise RuntimeError(f'Gateway command took over {timeout} seconds ({what})') from None
     if p.returncode:
         # The command's own last error line says what to fix (no values are in it), not
@@ -261,7 +276,7 @@ def unverified_said(config, apps):
     """Why no app address is added, and what to do about it."""
     import account_store
 
-    names = ', '.join(APPS[app][0] for app in unverified(config, apps) if app in APPS) or ', '.join(apps)
+    names = listing([APPS[app][0] for app in unverified(config, apps) if app in APPS] or list(apps))
     if not account_store.enabled(config):
         return (
             f'{KEPT}: NekoServer does not keep the logins on this server ("accounts" is switched off in the '
@@ -292,7 +307,12 @@ def configure(ctx, kind):
             # The accounts step signed into every one of these apps with its saved login
             # a moment ago (their first-run setup done, no public sign-up): nothing is
             # left to check by hand.
-            ctx.log('App logins: verified by the accounts step for ' + ', '.join(apps) + '; no manual check needed')
+            ctx.log(
+                filled(
+                    'App logins: verified by the accounts step for {apps}; no manual check needed',
+                    apps=listing([APPS[app][0] if app in APPS else app for app in apps]),
+                )
+            )
         else:
             # Not verified is not safe: nobody's word stands in for the check. No address
             # is added, and the reason says which apps and what to do.
@@ -376,6 +396,19 @@ def unverified_containers(config, apps):
 STARTING_WAIT = 120
 
 
+# Apps whose containers do not use the drives, networks and ports setup made (readiness).
+NOT_VERIFIED = {
+    'one': (
+        'No app address was added: {apps} does not use the drives, networks and local ports setup made for it, '
+        'so it cannot be checked as safe to reach (sudo docker ps -a shows its state)'
+    ),
+    'other': (
+        'No app address was added: {apps} do not use the drives, networks and local ports setup made for them, '
+        'so they cannot be checked as safe to reach (sudo docker ps -a shows their state)'
+    ),
+}
+
+
 def readiness(config, sleep=time.sleep, clock=time.monotonic):
     from acceptance import still_starting
 
@@ -402,10 +435,11 @@ def readiness(config, sleep=time.sleep, clock=time.monotonic):
         sleep(10)
     if failed:
         raise RuntimeError(
-            'Selected containers must use the verified persistent mounts, networks and localhost ports; '
-            'not verified: '
-            + ', '.join(r.get('name') or r.get('id', '?') for r in failed)
-            + ' (sudo docker ps -a shows their state)'
+            counted(
+                len(failed),
+                NOT_VERIFIED,
+                apps=listing([technical(r.get('name') or r.get('id', '?')) for r in failed]),
+            )
         )
     states = health.applications(config)
     if any(
@@ -414,7 +448,10 @@ def readiness(config, sleep=time.sleep, clock=time.monotonic):
         )
         for app in apps
     ):
-        raise RuntimeError('Selected application containers must be running and healthy before exposure')
+        raise RuntimeError(
+            'No app address was added: every chosen app must be running and pass its health check first. '
+            'sudo docker ps -a shows their state; run  sudo bash install.sh  again once they run'
+        )
 
 
 PORTAL_STYLE = (
@@ -433,23 +470,21 @@ PORTAL_STYLE = (
 def portal(config, host):
     apps = selected(config)
     ports = lan_ports(config)
-    cards = ''.join(
-        '<a href="https://' + host + ':' + str(ports[a]) + '/">' + html.escape(APPS[a][0]) + ' <span>↗</span></a>'
-        for a in apps
-    )
+    cards = ''.join(f'<a href="https://{host}:{ports[a]}/">{html.escape(APPS[a][0])} <span>↗</span></a>' for a in apps)
     logo = (ROOT / 'dashboard/logo.svg').read_text()
     # The dashboard's own colours (dashboard/theme.css, written once), following the
     # device's light or dark setting, so this page matches the dashboard.
     theme = (ROOT / 'dashboard/theme.css').read_text()
     return (
-        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NekoServer · Your apps</title><style>'
+        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NekoServer · Apps</title><style>'
         + theme
         + PORTAL_STYLE
         + '</style><main>'
         + logo
-        + '<h1>Your world, under one roof.</h1><p>Welcome home. Pick an app and sign in with its account.</p><nav aria-label="Your applications">'
+        + '<h1>Apps</h1><p>Welcome home. Choose an app and sign in with its own account.</p><nav aria-label="Apps">'
         + cards
-        + '</nav><small>NekoServer · selected apps only · management panels stay local</small></main></html>'
+        + '</nav><small>Only the apps you chose are shown here; management pages are not offered through this '
+        'page.</small></main></html>'
     )
 
 
@@ -887,7 +922,7 @@ def https_answers(name, port, address=None, timeout=CERT_TRY):
     """True when https://name:port/ answers HTTP over TLS with a certificate this PC trusts
     (the system's trust store, the name checked), whatever the HTTP status. It connects to
     this PC's Tailscale address when one is given, so its own DNS settings do not matter."""
-    request = 'HEAD / HTTP/1.1\r\nHost: ' + name + ':' + str(port) + '\r\nConnection: close\r\n\r\n'
+    request = f'HEAD / HTTP/1.1\r\nHost: {name}:{port}\r\nConnection: close\r\n\r\n'
     try:
         context = ssl.create_default_context()
         with (
@@ -1093,6 +1128,19 @@ def set_tailnet_routes(state, mine, target, host):
         )
 
 
+# Tailscale ports NekoServer needs that already carry a route of the person's own.
+PORT_TAKEN = {
+    'one': (
+        'Tailscale port {ports} already has a route of your own, and NekoServer needs it. Move your route to another '
+        'port ({command}), then run  sudo bash install.sh  again'
+    ),
+    'other': (
+        'Tailscale ports {ports} already have routes of your own, and NekoServer needs them. Move your routes to '
+        'other ports (for the first: {command}), then run  sudo bash install.sh  again'
+    ),
+}
+
+
 def _apply_tailnet(config):
     recovery_tools.require_root()
     recovery_tools.mounts(config)
@@ -1121,8 +1169,12 @@ def _apply_tailnet(config):
     needed = sorted(theirs & set(target['TCP']))
     if needed:
         raise RuntimeError(
-            'Tailscale port ' + ', '.join(needed) + ' already has a route of your own, and NekoServer needs it. '
-            'Move your route to another port (sudo tailscale serve --https=' + needed[0] + ' off), then run setup again'
+            counted(
+                len(needed),
+                PORT_TAKEN,
+                ports=listing(needed),
+                command=technical(f'sudo tailscale serve --https={needed[0]} off'),
+            )
         )
     configure_cloud_origin(config, host, 8447)
     # Journal ownership before requests; interrupted/partly completed configuration remains identifiable.

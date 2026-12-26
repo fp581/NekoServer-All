@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from translatable import counted, listed
+from translatable import as_given, counted, filled, listed, technical
 
 VERSION = '2.0.0-rc.14'
 
@@ -599,6 +599,14 @@ def printable(text):
     return UNSHOWN.sub(lambda m: m.group(0).encode('unicode_escape').decode('ascii'), str(text))
 
 
+def without_stop(reason):
+    """A reason as text without its last full stop, for a sentence that quotes it and goes
+    on after it ("{why}. Run setup again."): reasons are whole sentences, and a second full
+    stop would follow the first. An ellipsis stays."""
+    text = str(reason)
+    return text[:-1] if text.endswith('.') and not text.endswith('..') else text
+
+
 def whole_number(opts, group, key, default, low, high):
     """The whole number `key` under `group` in the settings (`opts` is that group), from
     `low` to `high`; anything else refused with the setting, the file and the range named,
@@ -606,8 +614,16 @@ def whole_number(opts, group, key, default, low, high):
     value = opts.get(key, default)
     if type(value) is not int or not low <= value <= high:
         raise RuntimeError(
-            f'"{key}" under "{group}" in my-config.json is {value!r}: write a whole number from {low} to '
-            f'{high} there (or take the line out to use {default}), then run setup again'
+            filled(
+                '"{key}" under "{group}" in my-config.json is {value}, so setup stops here. Write a whole number from '
+                '{low} to {high} there (or take the line out to use {default}), then run setup again.',
+                key=technical(key),
+                group=technical(group),
+                value=technical(repr(value)),
+                low=low,
+                high=high,
+                default=default,
+            )
         )
     return value
 
@@ -1072,16 +1088,25 @@ def sha256_file(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+# Entries a restore could not read: the first five, then how many more, then the whole sentence.
+AND_MORE = {'one': '{shown} and {count} more', 'other': '{shown} and {count} more'}
+ENTRIES_UNREAD = {
+    'one': '{count} entry could not be read: {entries}',
+    'other': '{count} entries could not be read: {entries}',
+}
+
+
 class UnreadableEntries(RuntimeError):
     """Some entries of a folder tree could not be listed or read; `problems` holds
     (path, why) for each. Raised after the whole tree was walked, so all are named."""
 
     def __init__(self, problems):
         self.problems = problems
-        shown = '; '.join(f'{p}: {why}' for p, why in problems[:5])
-        more = f' and {len(problems) - 5} more' if len(problems) > 5 else ''
-        self.listed = shown + more  # the entries, as the restore names them
-        super().__init__(f'{len(problems)} entries could not be read: {self.listed}')
+        shown = listed([filled('{entry}: {why}', entry=technical(str(p)), why=why) for p, why in problems[:5]], 'plain')
+        more = len(problems) - 5
+        # the entries, as the restore names them
+        self.listed = counted(more, AND_MORE, shown=shown) if more > 0 else shown
+        super().__init__(counted(len(problems), ENTRIES_UNREAD, entries=self.listed))
 
 
 def file_entry(path, problems):
@@ -1514,16 +1539,32 @@ def current_places(config, record=None):
     else:
         new.pop('locations', None)
     said = [
-        f'{KIND_NAMES.get(kind, kind)} on {PLACE_NAMES.get(place) or "Extra drive " + str(place)}'
+        filled('{kind} on {place}', kind=KIND_NAMES.get(kind, kind), place=place_name(place))
         for kind, place in sorted(saved['locations'].items())
     ]
-    line = (
-        "This server's data was moved from the dashboard; using its current places"
-        + (': ' + ', '.join(said) if said else ': everything on the apps and media drives')
-        + drives_said(config, saved)
-        + f' (from {record}).'
-    )
-    return new, line
+    if said:
+        line = filled(MOVED_PLACES, places=listed(said), record=technical(str(record)))
+    else:
+        line = filled(MOVED_EVERYTHING, record=technical(str(record)))
+    drives = drives_said(config, saved)
+    return new, filled('{line} {drives}', line=line, drives=drives) if drives else line
+
+
+# Setup takes the places the dashboard moved this server's data to ({record}: the dashboard's note of them).
+MOVED_PLACES = "This server's data was moved from the dashboard; using its current places: {places} (from {record})."
+MOVED_EVERYTHING = (
+    "This server's data was moved from the dashboard; using its current places: everything on the apps and media "
+    'drives (from {record}).'
+)
+EXTRA_DRIVES_NAMED = {
+    'one': 'The note names Extra drive {names}.',
+    'other': 'The note names the Extra drives {names}.',
+}
+
+
+def place_name(place):
+    """A place as the line about moved data names it: the apps or media drive, or an Extra drive."""
+    return PLACE_NAMES.get(place) or filled('Extra drive {name}', name=as_given(str(place)))
 
 
 def drives_said(config, saved):
@@ -1533,10 +1574,8 @@ def drives_said(config, saved):
     if set(names) == set(extra_drives(config)):
         return ''
     if not names:
-        return '; no Extra drives'
-    if len(names) == 1:
-        return f'; Extra drive {names[0]}'
-    return '; Extra drives ' + listed(names)
+        return 'The note names no Extra drives.'
+    return counted(len(names), EXTRA_DRIVES_NAMED, names=listed([as_given(name) for name in names]))
 
 
 def take_places(config, paths=(), out=print, record=None):
@@ -1562,10 +1601,16 @@ def take_places(config, paths=(), out=print, record=None):
                     os.chown(path, owner.st_uid, owner.st_gid, follow_symlinks=False)
                 written.append(str(path))
         except (OSError, ValueError, RuntimeError) as error:
-            failed.append(f'{path} could not be ({error}): the places above are used anyway')
+            failed.append(
+                filled(
+                    '{file} could not be brought up to date ({error}); the places above are used anyway.',
+                    file=technical(str(path)),
+                    error=error,
+                )
+            )
     # One line: what is used, and only what was really written (a --dry-run writes none).
-    done = [f'{", ".join(written)} brought up to date'] if written else []
-    out(line + ''.join(f' {part[0].upper()}{part[1:]}.' for part in done + failed))
+    done = [filled('{files} brought up to date.', files=listed([technical(f) for f in written]))] if written else []
+    out(' '.join([line, *done, *failed]))
     return True
 
 
@@ -1681,8 +1726,20 @@ def location(config, what):
     chosen = (config.get('locations') or {}).get(what, default)
     if chosen not in DRIVE_KEYS and chosen not in extra_drives(config):
         if isinstance(chosen, str) and isinstance((config.get('storage') or {}).get(chosen), dict):
-            raise RuntimeError(f'locations.{what}: ' + not_a_drive(config, chosen))
-        raise RuntimeError(f'locations.{what} must be "ssd", "media" or a drive under "storage"')
+            raise RuntimeError(
+                filled(
+                    '"{key}" under "locations" in my-config.json: {why}',
+                    key=technical(what),
+                    why=not_a_drive(config, chosen),
+                )
+            )
+        raise RuntimeError(
+            filled(
+                '"{key}" under "locations" in my-config.json must be "ssd", "media" or a drive under "storage". Setup '
+                'stops until it is fixed.',
+                key=technical(what),
+            )
+        )
     return chosen
 
 
@@ -1915,6 +1972,46 @@ def _not_downloaded(exc, url, what):
 PULL_SECONDS = 4 * 3600
 
 
+# What compose_up says, by the number of ports or containers. {app}: the app's name.
+PORTS_TAKEN = {
+    'one': (
+        '{app} cannot start: {ports}. {app} needs it: stop that program and keep it from starting with the server (for '
+        'a service, sudo systemctl disable --now its name), then run setup again.'
+    ),
+    'other': (
+        '{app} cannot start: {ports}. {app} needs them: stop those programs and keep them from starting with the '
+        'server (for a service, sudo systemctl disable --now its name), then run setup again.'
+    ),
+}
+NO_NETWORK = {
+    'one': '{app}: {containers} was running without its network (left so by an earlier start that failed); recreating it.',
+    'other': (
+        '{app}: {containers} were running without their network (left so by an earlier start that failed); recreating '
+        'them.'
+    ),
+}
+IMAGE_DAMAGED = {
+    'one': (
+        '{app}: {containers} cannot start because its downloaded image is damaged (most likely a download cut off by '
+        'a power loss): downloading it again.'
+    ),
+    'other': (
+        '{app}: {containers} cannot start because their downloaded images are damaged (most likely a download cut off '
+        'by a power loss): downloading them again.'
+    ),
+}
+IMAGE_STILL_DAMAGED = {
+    'one': (
+        '{app}: {containers} still cannot start after its image was downloaded again, so setup stops here. Check the '
+        'drive the images are on (sudo dmesg | tail), then run setup again.'
+    ),
+    'other': (
+        '{app}: {containers} still cannot start after their images were downloaded again, so setup stops here. Check '
+        'the drive the images are on (sudo dmesg | tail), then run setup again.'
+    ),
+}
+
+
 def compose_up(base, what, log=None, timeout=900):
     """Download the images (any amount of time a slow connection needs; a download cut off
     by Ctrl+C goes on where it stopped next time) and then start the app."""
@@ -1923,10 +2020,17 @@ def compose_up(base, what, log=None, timeout=900):
     if taken:
         # Docker would say only "failed to bind host port ...: address already in use".
         raise RuntimeError(
-            f'{what} cannot start: '
-            + '; '.join(f'port {port} ({ip}) is in use by {holder}' for port, ip, holder in taken)
-            + f'. {what} needs it: stop that program and keep it from starting with the PC (for a '
-            'service, sudo systemctl disable --now its name), then run setup again'
+            counted(
+                len(taken),
+                PORTS_TAKEN,
+                app=what,
+                ports=listed(
+                    [
+                        filled('port {port} ({ip}) is in use by {holder}', port=port, ip=technical(ip), holder=holder)
+                        for port, ip, holder in taken
+                    ]
+                ),
+            )
         )
     named = services_to_pull(base, what, services)
     if named:
@@ -1937,10 +2041,7 @@ def compose_up(base, what, log=None, timeout=900):
     lost = without_network(base, what)
     if lost:
         if log:
-            log(
-                f'{what}: {", ".join(lost)} was running without its network (left so by an earlier start that '
-                'failed); recreating it'
-            )
+            log(counted(len(lost), NO_NETWORK, app=what, containers=listed([technical(name) for name in lost])))
         result = checked_run(
             [*base, 'up', '-d', '--force-recreate', '--no-deps', *lost], timeout, f'{what} (docker compose up)'
         )
@@ -1948,8 +2049,12 @@ def compose_up(base, what, log=None, timeout=900):
     if broken:
         if log:
             log(
-                f'{what}: {", ".join(name for name, _ in broken)} cannot start because its downloaded image is '
-                'damaged (a download cut off by a power loss, most likely): downloading it again'
+                counted(
+                    len(broken),
+                    IMAGE_DAMAGED,
+                    app=what,
+                    containers=listed([technical(name) for name, _ in broken]),
+                )
             )
         names = [name for name, _ in broken]
         download_again(base, what, services, names)
@@ -1959,8 +2064,12 @@ def compose_up(base, what, log=None, timeout=900):
         still = damaged_images(base, what)
         if still:
             raise RuntimeError(
-                f'{what}: {", ".join(f"{name} ({why})" for name, why in still)} still cannot start after its image '
-                'was downloaded again. Check the drive the images are on (sudo dmesg | tail), then run setup again'
+                counted(
+                    len(still),
+                    IMAGE_STILL_DAMAGED,
+                    app=what,
+                    containers=listed([filled('{name} ({why})', name=technical(name), why=why) for name, why in still]),
+                )
             )
     return result
 
@@ -2083,8 +2192,14 @@ def port_holder(port, protocol='tcp', docker=('docker',)):
             ).stdout.split()
         except (OSError, subprocess.SubprocessError):
             names = []
-        return 'the Docker container ' + ', '.join(names) if names else 'another Docker container'
+        if not names:
+            return 'another Docker container'
+        return counted(len(names), DOCKER_CONTAINERS, names=listed([technical(name) for name in names]))
     return f'{found.group(1)} (process {found.group(2)})'
+
+
+# The Docker containers that hold a port, by their number.
+DOCKER_CONTAINERS = {'one': 'the Docker container {names}', 'other': 'the Docker containers {names}'}
 
 
 def compose_rows(base, what):
@@ -2908,9 +3023,22 @@ def backup_times(config):
     }
     for key in ('daily', 'weekly', 'monthly'):
         if not valid_time(times[key]):
-            raise RuntimeError(f'"{key}" under "backup_times" must be a time of day as HH:MM, not {times[key]!r}')
+            raise RuntimeError(
+                filled(
+                    '"{key}" under "backup_times" in my-config.json must be a time of day as HH:MM, not {value}. Setup '
+                    'stops until it is fixed.',
+                    key=technical(key),
+                    value=technical(repr(times[key])),
+                )
+            )
     if times['weekly_day'] not in WEEKDAYS:
-        raise RuntimeError('"weekly_day" under "backup_times" must be one of ' + ', '.join(WEEKDAYS))
+        raise RuntimeError(
+            filled(
+                '"weekly_day" under "backup_times" in my-config.json must be one of {days}. Setup stops until it is '
+                'fixed.',
+                days=listed(WEEKDAYS, 'or'),
+            )
+        )
     return times
 
 
@@ -2936,7 +3064,13 @@ def job_times(config):
         photos = config.get('photos', {})
         day = photos.get('backup_weekday', WEEKLY_DAY_DEFAULT) if isinstance(photos, dict) else WEEKLY_DAY_DEFAULT
         if day not in WEEKDAYS:
-            raise RuntimeError('photos.backup_weekday must be one of ' + ', '.join(WEEKDAYS))
+            raise RuntimeError(
+                filled(
+                    '"backup_weekday" under "photos" in my-config.json must be one of {days}. Setup stops until it is '
+                    'fixed.',
+                    days=listed(WEEKDAYS, 'or'),
+                )
+            )
         database = _own_time(config, 'photos', 'database_backup_time', DATABASE_TIME_BEFORE_0_48)
         weekly, weekly_day = database, day
         if database == DATABASE_TIME_BEFORE_0_48:
@@ -3135,7 +3269,14 @@ def compose_image_override(manifest):
         if not path.exists():
             continue
         if path.stat().st_uid != 0 or path.stat().st_mode & 0o077:
-            raise RuntimeError('Compose additions next to ' + str(manifest) + ' must be private and root-owned')
+            raise RuntimeError(
+                filled(
+                    "The extra Compose file {file} must belong to root and be readable by root only, so setup does not "
+                    'use it and stops here. Fix it with  sudo chown root: {file}  and  sudo chmod 600 {file} , then run '
+                    'setup again.',
+                    file=technical(str(path)),
+                )
+            )
         out += ['-f', str(path)]
     return out
 

@@ -141,6 +141,16 @@ def write_managed_unit(name, target, content):
     atomic_write(target, content, 0o644)
 
 
+# What the step says once the photo backup to the media drive is on, by its schedule.
+PRESERVATION_ON = {
+    'weekly': 'Photo backup to the media drive is on: every week, a copy of the photo originals and of their database.',
+    'periodic': (
+        'Photo backup to the media drive is on: a regular archive of the photo originals, and a copy of their '
+        'database every night.'
+    ),
+}
+
+
 def run(ctx):
     if not ctx.apply:
         ctx.log('Photo preservation: apply installs the configured weekly originals/database timer')
@@ -157,7 +167,10 @@ def run(ctx):
     binary = native_runtime.deploy_on_ssd(cfg)
     keep = opts.get('database_keep', 4)
     if type(keep) is not int or not 0 <= keep <= 520:
-        raise RuntimeError('photos.database_keep must be a whole number from 0 to 520')
+        raise RuntimeError(
+            '"database_keep" under "photos" in my-config.json must be a whole number from 0 to 520. Setup stops until '
+            'it is fixed.'
+        )
     guard = native_runtime.backup_guard(cfg)
     base = command_line(binary, guard, data, media, age, archive, keep)
     schedule = opts.get('backup_schedule', PHOTO_SCHEDULE_DEFAULT)
@@ -190,12 +203,4 @@ def run(ctx):
         subprocess.run(
             ['systemctl', 'enable', '--now', name + TIMER], check=True, capture_output=True, text=True, timeout=120
         )
-    ctx.log(
-        'Enabled '
-        + (
-            'weekly combined photo originals/database backup'
-            if schedule == 'weekly'
-            else 'periodic archive and nightly SQL'
-        )
-        + '; no deletions'
-    )
+    ctx.log(PRESERVATION_ON['weekly' if schedule == 'weekly' else 'periodic'])

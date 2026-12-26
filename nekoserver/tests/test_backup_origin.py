@@ -115,7 +115,7 @@ class OriginTests(unittest.TestCase):
             self.assertEqual(backup_origin.kept(self.config)[1], 4)
             self.assertEqual(backup_origin.main(['--release'], ask=lambda _: 'yes', out=said.append), 0)
         self.assertEqual(backup_origin.kept(self.config)[1], 0)
-        self.assertTrue(said[0].startswith('4 backups from before the drive change (4.0 GB) are saved'), said)
+        self.assertTrue(said[0].startswith('4 backups from before the drive change (4.0 GB) are kept'), said)
         self.assertIn('Nothing was changed.', said)
 
 

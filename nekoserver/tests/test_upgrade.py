@@ -451,7 +451,10 @@ class UpgradeTests(unittest.TestCase):
 
         self.assertEqual(self.upgrade(refused, finish_run=run), 2)
         self.assertEqual(upgrade.services_behind(VERSION, self.units), [])
-        self.assertIn(f'The monthly update was finished by {NEWER}; nothing else was changed', self.said[-1])
+        self.assertIn(f'{NEWER} finished the monthly update, and nothing else was changed', self.said[-1])
+        # Only setup run in a terminal can clear this refusal: it says so, with the command.
+        self.assertIn('needs setup run in a terminal first', self.said[-1])
+        self.assertIn('run  sudo bash install.sh  in a terminal', self.said[-1])
 
     def test_a_lock_taken_after_the_first_look_never_skips_the_finish(self):
         # The second look asked nothing_at_work again: a lock taken in between came first
@@ -531,9 +534,9 @@ class UpgradeTests(unittest.TestCase):
         # The last line is the one the dashboard shows: what happened, why, and how the server is now.
         self.assertEqual(
             self.said[-1],
-            f'Nothing was lost: this server runs {VERSION} again and passed its check. '
+            f'The upgrade to {NEWER} was not installed: this server went back to {VERSION} and passed its check. '
             "Try the upgrade again when you're ready; this note goes away once one succeeds. "
-            f'The upgrade to {NEWER} did not pass: the dashboard does not answer',
+            'The upgrade did not pass: the dashboard does not answer',
         )
         # Putting it back failing too: it says what to run, and keeps the record.
         self.ran.clear()
@@ -794,8 +797,8 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(self.upgrade(self.setup(0)), 2)
         self.assertFalse(self.journal.exists())
         said = self.said[-1]
-        self.assertIn('The SSD is full, so the download of', said)
-        self.assertIn('Make room on the SSD, then start the upgrade again', said)
+        self.assertIn('The apps drive is full, so the download of', said)
+        self.assertIn('Make room on the apps drive, then start the upgrade again', said)
         self.assertNotIn('Errno', said)
 
     def test_a_download_that_is_not_that_release_changes_nothing(self):
@@ -935,7 +938,10 @@ class UpgradeTests(unittest.TestCase):
         self.back_problem = 'these steps worked before and do not now: photos'
         self.assertEqual(self.upgrade(self.setup(2, 1)), 2)
         self.assertTrue(self.journal.exists())  # app updates and the monthly check keep waiting
-        self.assertIn('did not pass either: these steps worked before', self.said[-1])
+        self.assertIn('did not pass either', self.said[-1])
+        self.assertIn('Why: these steps worked before and do not now: photos.', self.said[-1])
+        # Both failed: it says to run setup in the previous release's folder.
+        self.assertIn('run  sudo bash install.sh  in ', self.said[-1])
         # The check is of the previous release, against the steps that worked before.
         self.assertEqual(self.verified[-1], ('v' + VERSION, ['photos', 'storage']))
         self.journal.unlink()
@@ -1006,9 +1012,9 @@ class UpgradeTests(unittest.TestCase):
         # The last line is the one the dashboard shows: it says what was put right.
         self.assertEqual(
             self.said[-1],
-            f'Nothing was lost: this server runs {VERSION} again and passed its check. '
+            f'The upgrade to {NEWER} was not installed: this server went back to {VERSION} and passed its check. '
             "Try the upgrade again when you're ready; this note goes away once one succeeds. "
-            f'The upgrade to {NEWER} was cut off before it was checked',
+            'The upgrade was cut off before it was checked',
         )
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 0)
 
@@ -1145,7 +1151,9 @@ class UpgradeTests(unittest.TestCase):
         with mock.patch.object(upgrade, 'restart_pending', return_value='This computer waits for a restart'):
             self.assertEqual(upgrade.resume(self.settings, self.said.append, refused, self.journal), 2)
         self.assertEqual(upgrade.read(self.journal)['phase'], 'back_waits')
-        self.assertIn('restart the computer, and the way back finishes by itself', self.said[-1])
+        self.assertIn('Restart the computer; going back then finishes by itself', self.said[-1])
+        # A restart is all it waits for: it never tells you to set the server up again.
+        self.assertNotIn('install.sh', self.said[-1])
 
     def test_the_way_back_needs_nothing_more_from_a_folder_the_older_setup_deleted(self):
         # An older release's setup may delete the newer release's folder as a spare: the
@@ -1214,7 +1222,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
         self.assertEqual(self.ran[-1][0], 'v0.1.0')
         self.assertFalse(any('passed its check. App updates' in line for line in self.said), self.said)
-        self.assertIn('The upgrade to v' + VERSION + ' did not pass: FAILED shows', self.said[-1])
+        self.assertIn('The upgrade to v' + VERSION + ' was not installed', self.said[-1])
+        self.assertIn('The upgrade did not pass: FAILED shows', self.said[-1])
         # Cut off part-way through a step (left "running"): the same.
         self.cut_off(to='v' + VERSION, previous=str(older), before=['storage'])
         self.state({'storage': 'success', 'new_step': 'running'})

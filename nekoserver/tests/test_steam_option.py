@@ -204,7 +204,7 @@ class SwitchedOffTests(unittest.TestCase):
         ctx = Ctx({'tv': {'wanted': False}})
         with mock.patch.object(tv, 'not_possible', side_effect=AssertionError('checked a desktop')):
             self.assertIsNone(tv.run(ctx))
-        self.assertIn('Steam on your TV: switched off in setup; skipped', ctx.logs)
+        self.assertIn('Steam on your TV: skipped, because it is switched off in setup.', ctx.logs)
 
     def test_switched_on_still_checks_the_pc(self):
         ctx = Ctx({'tv': {'wanted': True}})
