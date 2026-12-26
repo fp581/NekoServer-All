@@ -120,11 +120,11 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(changed, run == 0)  # the marks are saved once
             self.assertEqual((config['app_backup']['keep_snapshots'], config['host_backup']['keep_snapshots']), (14, 0))
             self.assertNotIn(backup_plan.REVIEWED, config)  # still to be asked
-            self.assertIn('Backups: the newest 14 nightly app backups stay kept, as before', lines[0])
+            self.assertIn('Backups: the newest 14 nightly app backups are still kept, as before', lines[0])
             self.assertIn(
-                'every one of the nightly settings backups (none is removed to keep to a number) stay kept', lines[1]
+                'every one of the nightly settings backups (none is removed to keep to a number) is still kept', lines[1]
             )
-            self.assertIn('nothing was removed', lines[0])
+            self.assertIn('Setup deleted no backup', lines[0])
         # The settings both jobs run with are valid meanwhile, and say the count is the earlier one.
         self.assertEqual(app_backup.keep_snapshots(config), 14)
         self.assertEqual(host_backup.settings(config)['keep_snapshots'], 0)
@@ -161,7 +161,7 @@ class UpgradeTests(unittest.TestCase):
             'with one exception: when the HDD is too full',
             lines[0],
         )
-        self.assertIn('the newest 30 nightly settings backups stay kept, as before', lines[1])
+        self.assertIn('the newest 30 nightly settings backups are still kept, as before', lines[1])
         # Not asked again: the 30 that was kept goes on working, and the page shows it.
         again = installer.review_backup_counts(config, lambda question: self.fail('asked again'))
         self.assertEqual(again, ([], False))

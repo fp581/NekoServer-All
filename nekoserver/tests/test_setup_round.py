@@ -37,7 +37,7 @@ SSD_FOLDER = '/srv/nekoserver'
 HDD_FOLDER = '/mnt/nekoserver-media'
 DRIVE_FOLDERS = {'data_mount': SSD_FOLDER, 'media_mount': HDD_FOLDER}
 STOPPED_ONE = 'Setup stopped: 1 step needs attention'
-WAITS_FOR_DOCKER = 'Waiting for Docker to finish first'
+WAITS_FOR_DOCKER = 'Waiting for Docker to finish first. Once it does, this step runs automatically.'
 SETTINGS_NAME = 'my-config.json'
 README = 'README.md'
 PYTHON_LIST = re.compile(r"\[\s*'")  # "['docker', 'photos']" in words meant for people
@@ -663,10 +663,10 @@ class InstallerLogTests(unittest.TestCase):
         )
         self.assertEqual(states['media'], {'status': 'blocked', 'waiting_for': ['docker'], 'reason': WAITS_FOR_DOCKER})
         self.assertEqual(states['music']['waiting_for'], ['docker'])  # not "media": the cause up its chain
-        self.assertIn('BLOCKED music: Waiting for Docker to finish first', log)
+        self.assertIn('BLOCKED music: ' + WAITS_FOR_DOCKER, log)
         self.assertIsNone(PYTHON_LIST.search(log), log)
         self.assertIn('NEEDS SETUP tv: Answer the TV question', log)
-        self.assertIn('Finished: 1 of 5 steps done; 4 failed, waiting or unfinished', log)
+        self.assertIn('Finished: 1 of 5 steps done. Failed, waiting or not finished: 4.', log)
         self.assertEqual(setup_progress.last('plan')['steps'], ['storage', 'docker', 'media', 'music', 'tv'])
 
 
@@ -814,7 +814,7 @@ class DriveSizeTests(unittest.TestCase):
             out,
         )
         self.assertTrue(
-            any(line.startswith('Now choose the drive for your movies') and '50 GB' in line for line in out)
+            any(line.startswith('Now choose the drive for your films') and '50 GB' in line for line in out)
         )
         # The drive just chosen keeps its number, and may hold the media and backups too.
         row = next(
@@ -891,7 +891,7 @@ class DriveSizeTests(unittest.TestCase):
         self.assertEqual(config['storage']['data_ssd']['uuid'], 'ssd-0001')
         self.assertIn(
             'Drive 3 (Cruzer, 16 GB drive, named "SSD"), the drive saved as the apps drive, is too small: it '
-            'needs a drive of at least 22 GB (20 GB free once formatted). Choose the apps drive (your apps, photos and music) again:',
+            'needs a drive of at least 22 GB (20 GB free once formatted). Choose the apps drive (your apps, your photos and your music) again:',
             out,
         )
 

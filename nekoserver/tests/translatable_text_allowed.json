@@ -273,17 +273,6 @@
    "English list": 1
   }
  },
- "installer.py": {
-  "record_profile": {
-   "English list": 1
-  },
-  "services_problem": {
-   "English list": 2
-  },
-  "validate_config": {
-   "English list": 1
-  }
- },
  "media-connect.py": {
   "configure_indexers": {
    "English list": 2
