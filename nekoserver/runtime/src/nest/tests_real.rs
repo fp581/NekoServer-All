@@ -439,7 +439,7 @@ fn a_full_slot_says_so_and_keeps_its_backups() {
     assert!(status["message"]
         .as_str()
         .unwrap()
-        .contains("earlier backups are safe"));
+        .contains("earlier backups are not affected"));
     assert_eq!(
         status["last_success"]["snapshot"],
         first.as_str(),

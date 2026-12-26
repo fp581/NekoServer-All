@@ -548,7 +548,7 @@ pub fn item_id(value: &Value) -> Option<&str> {
 /// looked for.
 pub const NO_READINGS: &str =
     "The dashboard's readings could not be read, so how the server is now is not known. \
-Say that you cannot see the readings; do not say that nothing needs attention.";
+Say that you cannot see the readings; do not say that there are no alerts.";
 /// Readings older than this are not "now" (the collector writes them every minute).
 const FRESH_SECONDS: f64 = 300.0;
 /// Readings stamped further ahead of the clock than this have no known age (the
@@ -561,16 +561,37 @@ say that you do not know how old they are):";
 /// Said in place of the attention list when the readings have none (a file from another
 /// writer, or half a one): nobody looked, so it is not "nothing needs attention".
 pub const NO_ATTENTION_LIST: &str =
-    "What needs attention is not in these readings: do not say that nothing needs attention.";
+    "The alerts are not in these readings: do not say that there are no alerts.";
 
 /// How long ago, in the largest unit that fits: "12 minutes", "3 hours", "2 days".
 fn ago(seconds: f64) -> String {
     let (n, unit) = match seconds {
-        s if s < 7200.0 => ((s / 60.0).round(), "minute"),
-        s if s < 172_800.0 => ((s / 3600.0).round(), "hour"),
-        s => ((s / 86_400.0).round(), "day"),
+        s if s < 7200.0 => ((s / 60.0).round(), &common::MINUTES),
+        s if s < 172_800.0 => ((s / 3600.0).round(), &common::HOURS),
+        s => ((s / 86_400.0).round(), &common::DAYS),
     };
-    format!("{n:.0} {unit}{}", if n == 1.0 { "" } else { "s" })
+    crate::words::counted(n.max(0.0) as u64, unit, &[])
+}
+/// A state as the dashboard words it, for the model to say the same (the id itself for
+/// one the dashboard has no word for).
+fn state_word(state: &str) -> &str {
+    match state {
+        "critical" => "urgent",
+        "pass" => "completed",
+        "fail" => "failed",
+        "stale" => "overdue",
+        "partial" => "finished only in part",
+        "running" => "running",
+        "disabled" => "off",
+        "mounted" => "connected",
+        "missing" => "not connected",
+        "wrong_drive" => "different drive detected",
+        "unavailable" => "not responding",
+        "exited" | "dead" => "stopped",
+        "created" => "not started",
+        "unhealthy" => "failed its health check",
+        other => other,
+    }
 }
 
 /// The readings for the model, under a line that says when they were taken: "now" only
@@ -643,7 +664,7 @@ fn readings(status: &Value, now: f64) -> String {
     if !status["alerts"].is_array() {
         lines.push(NO_ATTENTION_LIST.into());
     } else if attention.is_empty() {
-        lines.push("Nothing needs attention.".into());
+        lines.push("No active alerts.".into());
     }
     // The urgent ones first: a small model answers in the order it reads, so with many
     // things wrong it would otherwise start with whatever comes first (the phone alerts).
@@ -657,9 +678,9 @@ fn readings(status: &Value, now: f64) -> String {
             .map(|d| format!(": {}", common::shortened(d.trim(), DETAIL_CHARS)))
             .unwrap_or_default();
         lines.push(format!(
-            "Needs attention: {} ({}){detail}",
+            "Alert: {} ({}){detail}",
             text(&a["title"]),
-            text(&a["level"])
+            state_word(&text(&a["level"]))
         ));
     }
     for b in rows("backups") {
@@ -685,7 +706,7 @@ fn readings(status: &Value, now: f64) -> String {
             "{kind} {}{}: {}{}{}{blocked}",
             text(&b["name"]),
             if kind == "Job" { " (not a backup)" } else { "" },
-            text(&b["status"]),
+            state_word(&text(&b["status"])),
             b["reason"]
                 .as_str()
                 .map(|r| format!(" ({r})"))
@@ -703,7 +724,7 @@ fn readings(status: &Value, now: f64) -> String {
         lines.push(format!(
             "Drive {}: {}, {free} free",
             text(&s["name"]),
-            text(&s["status"]),
+            state_word(&text(&s["status"])),
         ));
     }
     if let Some(pc) = this_pc(&status["metrics"]) {
@@ -713,9 +734,9 @@ fn readings(status: &Value, now: f64) -> String {
         lines.push(format!(
             "App {}: {}{}{}",
             text(&a["name"]),
-            text(&a["state"]),
+            state_word(&text(&a["state"])),
             match a["health"].as_str() {
-                Some(h @ ("unhealthy" | "starting")) => format!(", {h}"),
+                Some(h @ ("unhealthy" | "starting")) => format!(", {}", state_word(h)),
                 _ => String::new(),
             },
             app_use(&a),
@@ -1048,7 +1069,7 @@ pub fn repair(
         "restart_app" => installed()
             .map(|app| {
                 made(
-                    format!("Restarts {}. Its containers stop and start again, as Restart app on the Your apps page does. Its data stays as it is.", app_name(app)),
+                    crate::words::filled("Restarts {app}. Its containers stop and start again, as restarting it on the Apps page does. Its data stays as it is.", &[("app", &app_name(app))]),
                     "",
                 )
             })
@@ -1084,13 +1105,13 @@ pub fn repair(
 /// is running (each job holds its own lock while it runs).
 /// Why a backup cannot start while setup runs (`job_blocked`); the page's refusal adds
 /// when to try again (control.rs).
-pub(crate) const SETUP_RUNNING: &str = "Setup is running";
+pub(crate) const SETUP_RUNNING: &str = "Setup is running.";
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     if common::setup_running() {
         return Some(SETUP_RUNNING.into());
     }
     if held(operation_lock) {
-        return Some("A NekoServer upgrade or a move to a new drive is running".into());
+        return Some("A NekoServer upgrade or a move to a new drive is running.".into());
     }
     if let Some(job) = apps::waits_for(apps::Change::Apps(None), &apps::journals()) {
         return Some(job);
@@ -1098,7 +1119,7 @@ pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Opti
     collect::JOBS
         .iter()
         .find(|j| active(&format!("{}.service", j.2)))
-        .map(|j| format!("{} is running now", j.1))
+        .map(|j| crate::words::filled("{job} is running now.", &[("job", &j.1)]))
 }
 
 /// Another program holds this lock file now (tried without waiting, let go at once).
@@ -1698,7 +1719,7 @@ pub(crate) mod tests {
         let known = vec!["envsecret-555".to_string()];
         let m = messages(
             "Why did my backup fail? My mail is me@example.org",
-            "Needs attention: Host and user snapshot (critical)",
+            "Alert: Host and user snapshot (urgent)",
             Some(("Host and user snapshot: failed", &log_with_secrets())),
             &[(
                 "update_check".into(),
@@ -2191,10 +2212,10 @@ pub(crate) mod tests {
             "applications": [{"name": "Jellyfin", "state": "running", "health": "unhealthy"}]});
         let s = readings(&status, 1_800_000_000.0);
         assert!(s.contains("NekoServer 0.49.0"));
-        assert!(s.contains("Needs attention: Host and user snapshot failed (critical)"));
-        assert!(s.contains("Backup Host and user snapshot: fail (No space left)"));
-        assert!(s.contains("Drive Media drive: mounted, 12.0 GB free"));
-        assert!(s.contains("App Jellyfin: running, unhealthy"));
+        assert!(s.contains("Alert: Host and user snapshot failed (urgent)"));
+        assert!(s.contains("Backup Host and user snapshot: failed (No space left)"));
+        assert!(s.contains("Drive Media drive: connected, 12.0 GB free"));
+        assert!(s.contains("App Jellyfin: running, failed its health check"));
     }
 
     /// "When were my photos last backed up?": the model is told when each backup last
@@ -2289,30 +2310,25 @@ pub(crate) mod tests {
             "the collector's own order"
         );
         let s = summary(&status, now);
-        let attention: Vec<&str> = s
-            .lines()
-            .filter(|l| l.starts_with("Needs attention:"))
-            .collect();
+        let attention: Vec<&str> = s.lines().filter(|l| l.starts_with("Alert:")).collect();
         let urgent = attention
             .iter()
-            .take_while(|l| l.contains("(critical)"))
+            .take_while(|l| l.contains("(urgent)"))
             .count();
         assert!(
-            attention[urgent..]
-                .iter()
-                .all(|l| !l.contains("(critical)")),
+            attention[urgent..].iter().all(|l| !l.contains("(urgent)")),
             "{s}"
         );
         assert!(urgent >= 5, "{s}");
         // What to do, in the alert's own words.
         assert!(
-            s.contains("Needs attention: Media drive is almost full (critical): "),
+            s.contains("Alert: Media drive is almost full (urgent): "),
             "{s}"
         );
         assert!(s.contains("sudo tailscale up"), "{s}");
         // And the rest still fits.
         assert!(
-            s.contains("Drive Media drive: mounted, 80.0 GB free"),
+            s.contains("Drive Media drive: connected, 80.0 GB free"),
             "{s}"
         );
         assert!(s.contains("App Seerr: restarting"), "{s}");
@@ -2359,14 +2375,14 @@ pub(crate) mod tests {
         for none in [json!({}), json!(null), json!({"version": "0.50.0"})] {
             let s = summary(&none, now);
             assert_eq!(s, NO_READINGS, "{none}");
-            assert!(!s.contains("Nothing needs attention.\n"));
+            assert!(!s.contains("No active alerts.\n"));
         }
         let taken =
             |age: f64| json!({"version": "0.50.0", "generated_at": now - age, "alerts": []});
         // Fresh: "now", and with nothing in the list, nothing needs attention.
         let fresh = summary(&taken(40.0), now);
         assert!(
-            fresh.starts_with("The dashboard now:\nNekoServer 0.50.0\nNothing needs attention."),
+            fresh.starts_with("The dashboard now:\nNekoServer 0.50.0\nNo active alerts."),
             "{fresh}"
         );
         // Old: how old, never "now".
@@ -2412,10 +2428,7 @@ pub(crate) mod tests {
                 "{s}"
             );
             // The readings themselves are still handed over.
-            assert!(
-                s.contains("NekoServer 0.50.0\nNothing needs attention."),
-                "{s}"
-            );
+            assert!(s.contains("NekoServer 0.50.0\nNo active alerts."), "{s}");
         }
         assert!(summary(&taken(59.0), now).starts_with("The dashboard now:"));
         // No "alerts" list at all (not the collector's own file, or half of one): what
@@ -2427,11 +2440,11 @@ pub(crate) mod tests {
         ] {
             let s = summary(&odd, now);
             assert!(s.contains(NO_ATTENTION_LIST), "{odd}: {s}");
-            assert!(!s.contains("Nothing needs attention."), "{odd}: {s}");
+            assert!(!s.contains("No active alerts."), "{odd}: {s}");
         }
         // An empty list is the collector saying that nothing does.
         let none = summary(&json!({"generated_at": now, "alerts": []}), now);
-        assert!(none.contains("Nothing needs attention.") && !none.contains(NO_ATTENTION_LIST));
+        assert!(none.contains("No active alerts.") && !none.contains(NO_ATTENTION_LIST));
     }
 
     /// The collector gives a drive's "total" and "used", never "free": the summary works
@@ -2614,7 +2627,7 @@ pub(crate) mod tests {
         let busy = job_blocked(&lock, &|unit| unit == "nekoserver-photo-backup.service");
         assert_eq!(
             busy.as_deref(),
-            Some("USB copy (photos and files) is running now")
+            Some("USB copy (photos and files) is running now.")
         );
         let held_open = std::fs::File::open(&lock).unwrap();
         use std::os::unix::io::AsRawFd;
@@ -2626,7 +2639,7 @@ pub(crate) mod tests {
         let said = job_blocked(&lock, &|_| false);
         assert_eq!(
             said.as_deref(),
-            Some("A NekoServer upgrade or a move to a new drive is running")
+            Some("A NekoServer upgrade or a move to a new drive is running.")
         );
         drop(held_open);
         assert_eq!(job_blocked(&lock, &|_| false), None);

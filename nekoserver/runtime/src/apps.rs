@@ -25,6 +25,7 @@ use crate::{
     host_snapshot,
     live::{self, PROTECTED_SERVICES},
     maintenance, media,
+    words::{filled, listed, How},
 };
 use serde_json::{json, Value};
 use std::{
@@ -154,26 +155,16 @@ pub(crate) fn app_name(app: &str) -> &'static str {
 /// A backup, snapshot or update at work, or cut off and still to be finished: until it is
 /// over, it may start or stop these same apps. Each job writes its journal as it runs, so
 /// the words never call it interrupted; they say what finishes it.
-/// An app update, as `unfinished_job` names it: its name, then when it runs.
-macro_rules! app_update {
-    (name) => {
-        "An app update"
-    };
-    (when) => {
-        " (the update night, Update now or the monthly check)"
-    };
-}
 pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
-    const APP_UPDATE: &str = concat!(app_update!(name), app_update!(when));
-    const ON_ITS_OWN: &str = "NekoServer finishes it on its own";
+    const ON_ITS_OWN: &str = "NekoServer finishes it on its own.";
     const WHAT: [(&str, &str); 7] = [
-        (APP_UPDATE, "NekoServer finishes it, or undoes it if it failed, on its own and tries again every hour until that is done. The Updates page shows how it went"),
-        ("An app backup", ON_ITS_OWN),
-        ("A host backup", ON_ITS_OWN),
-        ("An Immich snapshot", ON_ITS_OWN),
-        ("A NekoServer upgrade", "The Updates page (NekoServer tab) shows how far it is, and what to do if it could not finish"),
-        ("A move of the apps drive or the media drive to a new drive (started in a terminal)", "If it stopped half way, finish it with this command in the NekoServer folder: sudo python3 migrate.py resume"),
-        ("A change on the Drives page", "The Drives page shows how far it is. If it stopped half way, press Try again there. For a drive that is lost for good, press Finish without that drive"),
+        (APP_UPDATE, "NekoServer finishes it, or undoes it if it failed, on its own, and tries again every hour until that is done. The Updates page shows how it went."),
+        ("An app backup is still running, or stopped half way.", ON_ITS_OWN),
+        ("A host backup is still running, or stopped half way.", ON_ITS_OWN),
+        ("An Immich snapshot is still running, or stopped half way.", ON_ITS_OWN),
+        ("A NekoServer upgrade is still running, or stopped half way.", "The NekoServer upgrade section of the Updates page shows its progress, and what to do if it couldn't finish."),
+        ("A move of the apps drive or the media drive to a new drive (started in a terminal) is still running, or stopped half way.", "If it stopped half way, finish it with this command in the NekoServer folder: sudo python3 migrate.py resume"),
+        ("A change on the Drives page is still running, or stopped half way.", "The Drives page shows its progress. If it stopped half way, press Try again there. For a drive that is lost for good, press Finish without that drive."),
     ];
     // A shorter list holds the last of these journals, so each keeps its own words.
     let first = WHAT.len() - journals.len();
@@ -182,15 +173,16 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         .zip(&WHAT[first..])
         .enumerate()
         .find(|(_, (p, _))| p.exists())?;
-    let (mut job, mut how) = (job.to_string(), *how);
     // An app update (the first journal) names the apps it stopped and snapshotted
     // ("models"); the monthly check (its journal's kind "audit") changes no version, so it
     // is said as itself.
-    if first + at == 0 {
+    let job = if first + at == 0 {
         let journal = common::json(path, 2_000_000);
-        let (mut named, mut when) = (app_update!(name), app_update!(when));
         if journal["kind"] == "audit" {
-            (named, when, how) = ("The monthly check", "", ON_ITS_OWN);
+            return Some(filled(
+                "{job} {how}",
+                &[("job", &MONTHLY_CHECK), ("how", &ON_ITS_OWN)],
+            ));
         }
         let apps: Vec<&str> = journal["models"]
             .as_object()
@@ -198,15 +190,20 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
             .flat_map(|m| m.keys())
             .map(|app| app_name(app))
             .collect();
-        job = match apps.is_empty() {
-            true => format!("{named}{when}"),
-            false => format!("{named} of {}{when}", apps.join(", ")),
-        };
-    }
-    Some(format!(
-        "{job} is still running, or stopped half way. {how}"
-    ))
+        match apps.is_empty() {
+            true => APP_UPDATE.to_string(),
+            false => filled(APP_UPDATE_OF, &[("apps", &listed(&apps, How::And))]),
+        }
+    } else {
+        job.to_string()
+    };
+    Some(filled("{job} {how}", &[("job", &job), ("how", how)]))
 }
+/// An app update at work or left unfinished, as `unfinished_job` says it: with the apps it
+/// names, or without.
+const APP_UPDATE: &str = "An app update (the update night, Update now or the monthly check) is still running, or stopped half way.";
+const APP_UPDATE_OF: &str = "An app update of {apps} (the update night, Update now or the monthly check) is still running, or stopped half way.";
+const MONTHLY_CHECK: &str = "The monthly check is still running, or stopped half way.";
 /// A kind of change that may have to wait for another job (see `waits_for`).
 #[derive(Clone, Copy)]
 pub enum Change<'a> {
@@ -316,15 +313,19 @@ fn blocking_job_with(
     let named: Vec<&str> = services.iter().map(|service| app_name(service)).collect();
     let again = restarting.is_some_and(|app| services.contains(&app));
     let how = if state(resume).trim() == "failed" && !again {
-        format!("Starting them again failed too. Once the cause is fixed, press Restart app on {} to try again. To see why it failed: sudo journalctl -u nekoserver-app-resume.service", named.join(" or "))
+        filled(
+            "Starting them again failed too. Once the cause is fixed, restart {apps} from its menu on the Apps page to try again. To see why it failed: sudo journalctl -u nekoserver-app-resume.service",
+            &[("apps", &listed(&named, How::Or))],
+        )
     } else if start(resume) {
         // The resume waits for any backup or monthly check at work, for up to 3 hours.
-        "NekoServer starts them again as soon as no other backup or check is running".into()
+        "NekoServer starts them again as soon as no other backup or check is running.".into()
     } else {
-        "Restart your server to start them".into()
+        "Restart your server to start them.".into()
     };
-    Some(format!(
-        "The nightly app backup stopped some apps and could not start all of them again. {how}"
+    Some(filled(
+        "The nightly app backup stopped some apps and couldn't start all of them again. {how}",
+        &[("how", &how)],
     ))
 }
 pub fn journals() -> [&'static Path; 7] {
@@ -372,7 +373,10 @@ impl Restart<'_> {
         let name = app_name(app);
         let key = format!("app:{app}");
         if let Some(job) = waits_for(Change::Apps(Some(app)), &journals()) {
-            return refuse("E47", &format!("{job}. Try again when it is done."));
+            return refuse(
+                "E47",
+                &filled("{job} Try again when it is done.", &[("job", &job)]),
+            );
         }
         let lock = match shared_lock(self.config) {
             Ok(path) => path,
@@ -394,23 +398,12 @@ impl Restart<'_> {
         let Ok(held) = common::lock(&lock) else {
             self.actions.forget(&key);
             // Setup in a terminal holds the same lock, also while it waits at a question.
-            let (who, which) = if common::setup_running() {
-                (
-                    "Setup is running in a terminal on your server, and may be waiting for an answer",
-                    "",
-                )
+            let sentence = if common::setup_running() {
+                "Setup is running in a terminal on your server, and may be waiting for an answer. Restarting {app} could disturb it, so nothing was changed. Try again when setup is done."
             } else {
-                (
-                    "A backup or the monthly update is running right now",
-                    " The Backups page shows which one.",
-                )
+                "A backup or the monthly check is running right now. Restarting {app} could disturb it, so nothing was changed. Try again when it is done. The Backups page shows which one is running."
             };
-            return refuse(
-                "E47",
-                &format!(
-                    "{who}. Restarting {name} could disturb it. Try again when it is done.{which}"
-                ),
-            );
+            return refuse("E47", &filled(sentence, &[("app", &name)]));
         };
         let (actions, key2, app) = (self.actions.clone(), key.clone(), app.to_string());
         thread::spawn(move || {
@@ -507,7 +500,7 @@ pub fn finish_restarts_when_free(config: PathBuf, dir: PathBuf) {
             }
             thread::sleep(Duration::from_secs(30));
         }
-        println!("Apps: a restart cut off earlier could not start its app again; restart it on the dashboard's Your apps page");
+        println!("Apps: a restart cut off earlier could not start its app again; restart it on the dashboard's Apps page");
     });
 }
 pub fn start_container(id: &str) -> bool {
@@ -528,7 +521,7 @@ fn containers(app: &str) -> Result<BTreeMap<String, String>> {
     )?;
     if code != 0 {
         return Err(Error::new(
-            "Docker didn't answer. Check Server health → Starts by itself",
+            "Docker didn't answer. Check Server health → Startup services",
         ));
     }
     let mut found = BTreeMap::new();
@@ -545,7 +538,7 @@ fn containers(app: &str) -> Result<BTreeMap<String, String>> {
 }
 /// Said when the docker program could not be run at all (not installed, not executable)
 /// or hung past its time, in plain words instead of a raw operating-system error.
-const NO_DOCKER: &str = "Docker cannot run on your server, or did not answer in time. Check Server health → Starts by itself. Or run setup again, which installs Docker";
+const NO_DOCKER: &str = "Docker cannot run on your server, or did not answer in time. Check Server health → Startup services. Or run setup again, which installs Docker";
 /// The docker program with `args`: its exit code and output.
 fn docker_run(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     docker_with("docker", args, timeout)
@@ -558,7 +551,7 @@ fn docker_with(program: &str, args: &[&str], timeout: u64) -> Result<(i32, Strin
 fn docker(args: &[&str], timeout: u64) -> Result<String> {
     match docker_run(args, timeout)? {
         (0, out) => Ok(out),
-        _ => Err(Error::new("Docker refused the request. Check Server health → Starts by itself, or run setup again")),
+        _ => Err(Error::new("Docker refused the request. Check Server health → Startup services, or run setup again")),
     }
 }
 /// Stop the app's parts (never its database or cache), start them again in order, then
@@ -605,7 +598,7 @@ fn restart_app(app: &str, record: &Path, progress: impl Fn(&str)) -> Result<&'st
         let _ = fs::remove_file(record);
     }
     if started.iter().any(Result::is_err) {
-        return Err(Error::new("Docker could not start all of its containers again. Check Server health → Starts by itself. Or run setup again, which starts what should be running"));
+        return Err(Error::new("Docker could not start all of its containers again. Check Server health → Startup services. Or run setup again, which starts what should be running"));
     }
     let note = if stopped.iter().any(Result::is_err) {
         " (Docker could not stop all of its containers, so some kept running instead of restarting)"

@@ -366,10 +366,10 @@ pub fn write_now(place: &Place, cfg: &Value) -> Result<Value> {
     };
     match common::probe(&["systemctl", "start", "--no-block", super::fact("service")], 30) {
         (0, _) => Ok(json!({"ok": true, "message": format!(
-            "Writing to card {} now. It goes on if you close this page. Leave the card in until it ends. The Backups page shows when it does.",
+            "Writing to card {} now. You can close this page: writing continues. Leave the card in until it finishes. The Backups page shows when it does.",
             first.row.sequence_number
         )})),
-        _ => Ok(refuse("The copy onto the card could not start. A backup or an update may be running. The Backups page shows which one.")),
+        _ => Ok(refuse("The copy onto the card couldn't start. A backup or an update may be running. The Backups page shows which one.")),
     }
 }
 

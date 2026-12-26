@@ -250,7 +250,7 @@ fn look_alikes(
 fn copy_message(drive: &str, uuid: &str, copies: &[String]) -> String {
     format!(
         "Two drives look the same, so one is probably a copy of the other. Unplug the copy and try again. {} have the same filesystem as the {drive} (UUID {uuid}), so Linux could use either one.",
-        copies.join(" and ")
+        crate::words::listed(copies.iter(), crate::words::How::And)
     )
 }
 /// A copy of the SSD or HDD (dd, Clonezilla) left connected carries its UUID, type and

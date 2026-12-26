@@ -3,7 +3,9 @@
 use crate::{
     backup,
     common::{self, Error, Result},
-    nextcloud_nightly, origin, Args, VERSION,
+    nextcloud_nightly, origin,
+    words::{counted, Forms, Technical},
+    Args, VERSION,
 };
 use serde_json::{json, Value};
 use std::{
@@ -135,7 +137,10 @@ fn unclear(service: &str, count: usize) -> String {
     if count == 0 {
         format!("its container from before the backup is gone, and there is no {service} container now. {start}")
     } else {
-        format!("its container from before the backup is gone, and {} there now, so NekoServer cannot tell which one to start. Remove the extra ones (sudo docker ps -a lists them). {start}", common::plural(count, &format!("{service} container is"), &format!("{service} containers are")))
+        counted(count, &Forms::new(
+            "its container from before the backup is gone, and {count} {service} container is there now, so NekoServer can't tell which one to start. Remove the extra ones (sudo docker ps -a lists them). {start}",
+            "its container from before the backup is gone, and {count} {service} containers are there now, so NekoServer can't tell which one to start. Remove the extra ones (sudo docker ps -a lists them). {start}",
+        ), &[("service", &Technical(service)), ("start", &start)])
     }
 }
 /// Started again since the backup stopped it (by setup or by hand) and running.
@@ -428,7 +433,7 @@ fn too_many(data: &Path, files: &[Value]) -> Error {
         .collect();
     Error::new(&format!(
         "The apps' settings folders hold more than {MOST_FILES} files and folders. That is more than one backup can hold, so no app settings were backed up tonight. Most of them are in {}. Look there for a folder with very many files, and report it on NekoServer's issue page",
-        names.join(" and ")
+        crate::words::listed(names.iter(), crate::words::How::And)
     ))
 }
 fn unchanged_since_listing(
@@ -563,7 +568,7 @@ pub fn run(a: &Args) -> Result<()> {
             Some(job) => Ok(backup::Outcome {
                 partial: done_in_part(
                     Some(format!(
-                        "The apps were not backed up tonight, and none was stopped: {job}"
+                        "The apps were not backed up tonight, and none was stopped. {job}"
                     )),
                     None,
                 ),

@@ -1,3 +1,4 @@
+use crate::words::{counted, filled, Forms, Technical};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -319,20 +320,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// (backup::report_that_fits): the next run would read a bigger one as empty and lose
 /// its last success.
 pub const REPORT_LIMIT: usize = 64_000;
-/// "1 file", "3 files" (or with its verb: "1 file differs", "3 files differ"): every
-/// count the runtime says goes through this, so none says "1 files".
-pub fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str, many: &str) -> String {
-    let words = if n == N::from(1) { one } else { many };
-    format!("{n} {words}")
-}
-/// The first `n` of `items` joined with ", ", and " and M more" for the rest.
-pub fn first_few(items: &[String], n: usize) -> String {
-    let mut shown = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
-    if items.len() > n {
-        shown += &format!(" and {} more", items.len() - n);
-    }
-    shown
-}
+/// An amount of time, for words::counted: "1 second", "30 minutes".
+pub const SECONDS: Forms = Forms::new("{count} second", "{count} seconds");
+pub const MINUTES: Forms = Forms::new("{count} minute", "{count} minutes");
+pub const HOURS: Forms = Forms::new("{count} hour", "{count} hours");
+pub const DAYS: Forms = Forms::new("{count} day", "{count} days");
 /// `result`, with a later failure (unmounting, writing the report) added after its own
 /// error instead of replacing it: the first error is the one that explains the run.
 pub fn first_error<T>(result: Result<T>, later: Result<()>) -> Result<T> {
@@ -1420,28 +1412,24 @@ fn job_in_words(command: &[&str]) -> Option<String> {
 }
 /// What a job says once when it starts to wait for the lock at `path`.
 fn waiting_line(who: &str, max: Duration) -> String {
-    format!(
-        "Waiting for {who} to finish. Only one of these tasks runs at a time. This one starts by itself as soon as the other is done. It waits up to {}",
-        plural(max.as_secs().div_ceil(60), "minute", "minutes")
+    filled(
+        "Waiting for {who} to finish. Only one of these tasks runs at a time. This one starts automatically as soon as the other is done. It waits up to {wait}",
+        &[("who", &who), ("wait", &counted(max.as_secs().div_ceil(60), &MINUTES, &[]))],
     )
 }
 /// Whether `e` says that a job waited its whole time for another job's lock.
 pub fn waited_out(e: &Error) -> bool {
     e.is(ErrorKind::WaitedOut)
 }
-const WAITED_OUT: &str = "was still running after";
 /// What a job fails with when the other job was still at work after `max`.
 fn still_held(path: &Path, max: Duration) -> Error {
-    let who = holder(path);
-    let mut who = who.chars();
-    let who = who
-        .next()
-        .map(|first| first.to_uppercase().chain(who).collect::<String>())
-        .unwrap_or_default();
-    Error::of(ErrorKind::WaitedOut, &format!(
-        "{who} {WAITED_OUT} {}, so this task did not start. The other one holds {}. This task runs at its next time. If the other one never ends, restart your server",
-        plural(max.as_secs() / 60, "minute", "minutes"),
-        path.display()
+    Error::of(ErrorKind::WaitedOut, &filled(
+        "This task waited {wait} for another task to finish, so it didn't start: {who} was still running. The other task holds {lock}. This task runs at its next scheduled time. If the other task never ends, restart your server",
+        &[
+            ("wait", &counted(max.as_secs() / 60, &MINUTES, &[])),
+            ("who", &holder(path)),
+            ("lock", &Technical(path.display())),
+        ],
     ))
 }
 /// Shared recovery lock for scheduled jobs: wait for a job that is already running
@@ -1856,13 +1844,15 @@ pub fn command_name(args: &[&str]) -> String {
 pub fn duration_words(seconds: u64) -> String {
     let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
     match (seconds, hours, minutes) {
-        (0..120, _, _) => plural(seconds, "second", "seconds"),
-        (_, 0..2, _) => plural(seconds / 60, "minute", "minutes"),
-        (_, _, 0) => plural(hours, "hour", "hours"),
-        _ => format!(
-            "{} and {}",
-            plural(hours, "hour", "hours"),
-            plural(minutes, "minute", "minutes")
+        (0..120, _, _) => counted(seconds, &SECONDS, &[]),
+        (_, 0..2, _) => counted(seconds / 60, &MINUTES, &[]),
+        (_, _, 0) => counted(hours, &HOURS, &[]),
+        _ => filled(
+            "{hours} and {minutes}",
+            &[
+                ("hours", &counted(hours, &HOURS, &[])),
+                ("minutes", &counted(minutes, &MINUTES, &[])),
+            ],
         ),
     }
 }
@@ -2269,21 +2259,6 @@ pub fn directory(path: &Path, mode: u32) -> Result<()> {
     Ok(())
 }
 #[cfg(test)]
-mod first_few_tests {
-    use super::first_few;
-
-    /// The "a, b and 3 more" wording of backups, the host snapshot and the card checks.
-    #[test]
-    fn first_few_names_some_and_counts_the_rest() {
-        let names = |n: usize| (1..=n).map(|i| format!("f{i}")).collect::<Vec<_>>();
-        assert_eq!(first_few(&[], 3), "");
-        assert_eq!(first_few(&names(1), 3), "f1");
-        assert_eq!(first_few(&names(3), 3), "f1, f2, f3");
-        assert_eq!(first_few(&names(5), 3), "f1, f2, f3 and 2 more");
-    }
-}
-
-#[cfg(test)]
 mod room_tests {
     use super::{free_bytes, room};
     use std::path::Path;
@@ -2631,14 +2606,12 @@ mod media_answer_tests {
 #[cfg(test)]
 mod catalogue_tests {
     #[test]
-    fn plural_says_one_and_many() {
-        assert_eq!(super::plural(1usize, "file", "files"), "1 file");
-        assert_eq!(super::plural(0u64, "file", "files"), "0 files");
-        assert_eq!(
-            super::plural(2i64, "file differs", "files differ"),
-            "2 files differ"
-        );
-        assert_eq!(super::plural(1.0f64, "second", "seconds"), "1 second");
+    fn amounts_of_time_say_one_and_many() {
+        use crate::words::counted;
+        assert_eq!(counted(1usize, &super::SECONDS, &[]), "1 second");
+        assert_eq!(counted(0u64, &super::MINUTES, &[]), "0 minutes");
+        assert_eq!(super::duration_words(8160), "2 hours and 16 minutes");
+        assert_eq!(super::duration_words(3600), "1 hour");
     }
     #[test]
     fn every_app_of_the_shared_catalogue_is_read_whole() {

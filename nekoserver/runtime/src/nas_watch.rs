@@ -231,7 +231,7 @@ pub fn run(a: &crate::Args) -> Result<()> {
                 .collect();
             println!(
                 "NAS watch: {} does not take writes (it turned read-only after the network storage box was away for long, most likely). Stopping the apps so nothing carries on half-written; check the drive with  sudo bash install.sh --recover  ({})",
-                failing.join(", "),
+                crate::words::listed(failing.iter(), crate::words::How::And),
                 crate::collect::check_drive_choice()
             );
             if !stop_writers()? {
@@ -252,7 +252,7 @@ pub fn run(a: &crate::Args) -> Result<()> {
             if !running.is_empty() {
                 println!(
                     "NAS watch: {} still running while the drive does not take writes; stopping it again",
-                    running.join(", ")
+                    crate::words::listed(running.iter(), crate::words::How::And)
                 );
                 if !stop_writers()? {
                     record["stop_failed"] = json!(true);

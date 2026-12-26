@@ -450,7 +450,7 @@ fn plain(app: &str, e: Error) -> Error {
     }
     match e.to_string() {
         said if said.contains("Connection refused") => Error::new(&format!(
-            "{app} is not running right now. If a backup or an update is running, {app} starts again by itself when it ends. Otherwise, choose Restart app for it on the Your apps page"
+            "{app} is not running right now. If a backup or an update is running, {app} starts again by itself when it ends. Otherwise, restart it from its menu on the Apps page"
         )),
         said => Error::new(&format!("{app} did not make the change. What it said: {said}")),
     }

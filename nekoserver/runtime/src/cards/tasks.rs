@@ -20,6 +20,7 @@ use crate::cardset::store::Store;
 use crate::cardset::volume::{Expect, Volume};
 use crate::cardset::{rebuild, recheck};
 use crate::common::{self, Result};
+use crate::words::{counted, filled, listed, listed_first, Forms, How};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -135,21 +136,30 @@ pub fn made_at(identity: &Identity) -> Option<i64> {
 
 /// What a take-back says of the copies it found damaged.
 fn damaged_words(n: u64) -> String {
-    if n == 1 {
-        " 1 file on the cards is damaged. Your server copies it onto a card again.".to_string()
-    } else {
-        format!(" {n} files on the cards are damaged. Your server copies them onto a card again.")
-    }
+    counted(
+        n,
+        &Forms::new(
+            "{count} file on the cards is damaged. Your server copies it onto a card again.",
+            "{count} files on the cards are damaged. Your server copies them onto a card again.",
+        ),
+        &[],
+    )
 }
 
-/// "Card 2", "Cards 1 and 2", "Cards 1, 2 and 3".
-fn cards_words(numbers: &[u64]) -> String {
-    let n: Vec<String> = numbers.iter().map(u64::to_string).collect();
-    match n.as_slice() {
-        [one] => format!("Card {one}"),
-        [rest @ .., last] => format!("Cards {} and {last}", rest.join(", ")),
-        [] => "No card".to_string(),
-    }
+/// What a take-back says of the cards in use again and the files on them.
+fn in_use_again(numbers: &[u64], files: usize) -> String {
+    let forms = if numbers.len() == 1 {
+        Forms::new(
+            "Card {cards} is in use again. Your server knows the {count} file on it again. It continues writing tonight, or now if you write to the card from the Backup cards page.",
+            "Card {cards} is in use again. Your server knows the {count} files on it again. It continues writing tonight, or now if you write to the card from the Backup cards page.",
+        )
+    } else {
+        Forms::new(
+            "Cards {cards} are in use again. Your server knows the {count} file on them again. It continues writing tonight, or now if you write to a card from the Backup cards page.",
+            "Cards {cards} are in use again. Your server knows the {count} files on them again. It continues writing tonight, or now if you write to a card from the Backup cards page.",
+        )
+    };
+    counted(files, &forms, &[("cards", &listed(numbers, How::And))])
 }
 
 /// The task as the page shows it: what runs or ran last, how far it got and how it ended.
@@ -357,21 +367,14 @@ fn take_back(
         },
     );
     let files: usize = report.imported.values().sum();
-    let mut words = format!(
-        "{} {} in use again. Your server knows the {} on {} {} again. It goes on writing tonight, or now with Write to the card now.",
-        cards_words(&numbers),
-        if numbers.len() == 1 { "is" } else { "are" },
-        common::plural(files as u64, "file", "files"),
-        if numbers.len() == 1 { "it" } else { "them" },
-        if files == 1 { "is" } else { "are" }
-    );
+    let mut words = vec![in_use_again(&numbers, files)];
     if !report.damaged.is_empty() {
-        words.push_str(&damaged_words(report.damaged.len() as u64));
+        words.push(damaged_words(report.damaged.len() as u64));
     }
     if !report.unobserved_volumes.is_empty() {
-        words.push_str(" Some of your other backup cards are not plugged in. Plug each one in once, so its files count again.");
+        words.push("Some of your other backup cards are not plugged in. Plug each one in once, so its files count again.".to_string());
     }
-    Ok(words)
+    Ok(words.join(" "))
 }
 
 /// The rebuilt catalogue in place of the empty one (and its journal files). Under the lock
@@ -457,27 +460,36 @@ fn check(
 
 /// What a check of card `number` found, in words.
 fn checked_said(number: u64, checked: &recheck::Checked) -> String {
-    let fine = common::plural(checked.fine, "copy", "copies");
+    let card: &crate::words::Named = &[("card", &number)];
     if checked.damaged.is_empty() {
-        return match checked.fine {
-            1 => format!("Card {number} is checked. Its 1 copy is fine."),
-            _ => format!("Card {number} is checked. All {fine} are fine."),
-        };
+        let forms = Forms::new(
+            "Card {card} is checked. Its {count} copy is fine.",
+            "Card {card} is checked. All {count} copies are fine.",
+        );
+        return counted(checked.fine, &forms, card);
     }
-    let mut words = format!(
-        "Card {number} is checked. {fine} fine, {} damaged ({}).",
-        checked.damaged.len(),
-        common::first_few(&checked.damaged, 3)
+    let found = filled(
+        "Card {card} is checked. Fine: {fine}. Damaged: {damaged} ({files}).",
+        &[
+            ("card", &number),
+            ("fine", &checked.fine),
+            ("damaged", &checked.damaged.len()),
+            ("files", &listed_first(&checked.damaged, 3)),
+        ],
     );
-    if checked.waiting.is_empty() {
-        words.push_str(" Each of those files has a good copy on the cards already.");
+    let next = if checked.waiting.is_empty() {
+        "Each of those files has a good copy on the cards already.".to_string()
     } else {
-        words.push_str(&format!(
-            " The next run copies {} again onto the card plugged in then (tonight, or now with Write to the card now). Keep this card: its other copies are fine.",
-            if checked.waiting.len() == 1 { "that file".to_string() } else { format!("those {} files", checked.waiting.len()) }
-        ));
-    }
-    words
+        counted(
+            checked.waiting.len(),
+            &Forms::new(
+                "The next copy writes that file again onto the card plugged in then (tonight, or now if you write to the card from the Backup cards page). Keep this card: its other copies are fine.",
+                "The next copy writes those {count} files again onto the card plugged in then (tonight, or now if you write to the card from the Backup cards page). Keep this card: its other copies are fine.",
+            ),
+            &[],
+        )
+    };
+    filled("{found} {next}", &[("found", &found), ("next", &next)])
 }
 
 #[cfg(test)]
@@ -513,9 +525,12 @@ mod tests {
 
     #[test]
     fn cards_are_named_in_plain_words() {
-        assert_eq!(cards_words(&[2]), "Card 2");
-        assert_eq!(cards_words(&[1, 2]), "Cards 1 and 2");
-        assert_eq!(cards_words(&[1, 2, 3]), "Cards 1, 2 and 3");
+        assert!(in_use_again(&[2], 1)
+            .starts_with("Card 2 is in use again. Your server knows the 1 file on it again."));
+        assert!(in_use_again(&[1, 2], 5).starts_with(
+            "Cards 1 and 2 are in use again. Your server knows the 5 files on them again."
+        ));
+        assert!(in_use_again(&[1, 2, 3], 0).starts_with("Cards 1, 2 and 3 are in use again."));
     }
 
     #[test]
@@ -523,11 +538,11 @@ mod tests {
         // One copy takes the singular ("1 copy ... matches its checksum"), not the plural.
         assert_eq!(
             damaged_words(1),
-            " 1 file on the cards is damaged. Your server copies it onto a card again."
+            "1 file on the cards is damaged. Your server copies it onto a card again."
         );
         assert_eq!(
             damaged_words(3),
-            " 3 files on the cards are damaged. Your server copies them onto a card again."
+            "3 files on the cards are damaged. Your server copies them onto a card again."
         );
     }
 

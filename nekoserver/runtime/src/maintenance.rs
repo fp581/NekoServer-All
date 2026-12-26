@@ -3,7 +3,9 @@
 use crate::{
     backup,
     common::{self, Error, ErrorKind, Result},
-    media, Args, VERSION,
+    media,
+    words::{counted, filled, Forms, Technical},
+    Args, VERSION,
 };
 use serde_json::{json, Value};
 use std::{
@@ -1915,7 +1917,17 @@ fn health(
                 return Err(not_ready(name, elapsed, &e, steady));
             }
             if !said {
-                println!("Monthly update: {name} is still starting after {} and keeps working (a new release may be updating its database); waiting for it up to {} in all", common::plural(wait / 60, "minute", "minutes"), common::plural(MIGRATION_WAIT.max(wait) / 60, "minute", "minutes"));
+                println!(
+                    "{}",
+                    filled(
+                        "Monthly update: {app} is still starting after {after} and keeps working (a new release may be updating its database); waiting for it up to {most} in all",
+                        &[
+                            ("app", &name),
+                            ("after", &counted(wait / 60, &common::MINUTES, &[])),
+                            ("most", &counted(MIGRATION_WAIT.max(wait) / 60, &common::MINUTES, &[])),
+                        ],
+                    )
+                );
                 said = true;
             }
         }
@@ -1942,12 +1954,19 @@ fn app_service(name: &str) -> &str {
 /// An app that was not ready in time: with how to give it longer when its container ran
 /// all along (`steady`), else that it stopped or kept restarting.
 fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool) -> Error {
-    let after = common::plural(elapsed / 60, "minute", "minutes");
-    Error::new(&if steady {
-        format!("{name} was not ready after {after} ({e}). If it was still updating its database, give it longer. Raise \"health_wait_seconds\" under \"maintenance\" (up to 1800), then run setup again:  sudo bash install.sh  The next monthly update then waits longer")
+    let sentence = if steady {
+        "{app} was not ready after {after} ({error}). If it was still updating its database, give it longer: raise \"health_wait_seconds\" under \"maintenance\" (up to 1800), then run setup again: sudo bash install.sh. The next monthly update then waits longer"
     } else {
-        format!("{name} was not ready after {after} ({e}). Its container stopped or kept restarting, so this version does not start on your server")
-    })
+        "{app} was not ready after {after} ({error}). Its container stopped or kept restarting, so this version doesn't start on your server"
+    };
+    Error::new(&filled(
+        sentence,
+        &[
+            ("app", &name),
+            ("after", &counted(elapsed / 60, &common::MINUTES, &[])),
+            ("error", &e),
+        ],
+    ))
 }
 fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> Result<Value> {
     let mut model = original.clone();
@@ -3473,7 +3492,10 @@ pub(crate) fn media_ready(
         }
     }
     if !blocking.is_empty() {
-        return Err(not_ready(&blocking.join(", ")));
+        return Err(not_ready(&crate::words::listed(
+            blocking.iter(),
+            crate::words::How::And,
+        )));
     }
     Ok(person)
 }
@@ -3995,7 +4017,7 @@ fn prune_updates(data: &Path, media: &Path, app: &str, current: Option<&str>) ->
         let names: Vec<&str> = damaged.iter().map(|r| r.as_str()).collect();
         println!(
             "App update snapshots of {app}: older ones kept, {} failed its checksum check",
-            names.join(", ")
+            crate::words::listed(names.iter(), crate::words::How::And)
         );
         report["held_back"] = json!(names);
     }
@@ -4094,7 +4116,7 @@ fn unfinished_note(folder: &Path, runs: &[String], bytes: u64) -> String {
     format!(
         ". Monthly snapshots that stopped half way (cut off, or their restore test failed) take about {} GB there: {} in {}. NekoServer could not delete them to make room, so delete the ones you do not need",
         (bytes as f64 / 1e9).ceil() as u64,
-        runs.join(", "),
+        crate::words::listed(runs.iter(), crate::words::How::And),
         folder.display()
     )
 }
@@ -4436,15 +4458,19 @@ fn retry_transient<T>(
     loop {
         match attempt() {
             Ok(value) => return Ok(value),
-            Err(e) => {
-                match left.next() {
-                    Some(&wait) if transient(e.program_said()) => {
-                        println!("Monthly update: a download was refused for now ({e}); trying again in {}", common::plural(wait, "second", "seconds"));
-                        sleep(wait);
-                    }
-                    _ => return Err(e),
+            Err(e) => match left.next() {
+                Some(&wait) if transient(e.program_said()) => {
+                    println!(
+                            "{}",
+                            filled(
+                                "Monthly update: a download was refused for now ({error}); trying again in {wait}",
+                                &[("error", &e), ("wait", &counted(wait, &common::SECONDS, &[]))],
+                            )
+                        );
+                    sleep(wait);
                 }
-            }
+                _ => return Err(e),
+            },
         }
     }
 }
@@ -5160,7 +5186,17 @@ fn clean_images(
         println!("App update: could not note the replaced images for the next clean-up ({e})");
     }
     if !removed.is_empty() {
-        println!("App update: removed {} from two updates ago that nothing uses (each kept snapshot still has its own in images.tar)", common::plural(removed.len(), "app image", "app images"));
+        println!(
+            "{}",
+            counted(
+                removed.len(),
+                &Forms::new(
+                    "App update: removed {count} app image from two updates ago that nothing uses (each kept snapshot still has its own in images.tar)",
+                    "App update: removed {count} app images from two updates ago that nothing uses (each kept snapshot still has its own in images.tar)",
+                ),
+                &[],
+            )
+        );
     }
     Ok(removed)
 }
@@ -5506,7 +5542,7 @@ const UNFINISHED_UPDATE: &str = "An earlier update is not finished yet, so nothi
 /// check or monthly run starts until it is over, so the two never overlap.
 pub(crate) static UPGRADE_JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("upgrade"));
-const UPGRADING: &str = "NekoServer is being upgraded, or an upgrade stopped half way or could not be undone. So this waits for its next time. The NekoServer tab of the Updates page shows how far it is and what to do";
+const UPGRADING: &str = "NekoServer is being upgraded, or an upgrade stopped half way or couldn't be undone, so this waits for its next scheduled time. The NekoServer upgrade section of the Updates page shows its progress and what to do";
 /// A move of the SSD or the HDD to a new drive at work or cut off (migrate.py).
 pub(crate) const MIGRATE_JOURNAL: &str = "/etc/nekoserver-backups/migrate.json";
 /// Only the terminal's whole-drive move (migrate.py) writes this record: a change on the
@@ -5853,15 +5889,22 @@ fn note_found(
 ) -> Result<()> {
     let version = found.1;
     if crate::updates::record(data, pending, app, found, common::now(), settle)? {
-        let when = if crate::updates::major_jump(pending, app, &version.saved()) {
-            "a new major version, it is installed only".to_string()
+        let said = if crate::updates::major_jump(pending, app, &version.saved()) {
+            filled(
+                "{app}: {version} found; a new major version, it is installed only if you choose to install it at the next update night on the Updates page",
+                &[("app", &app), ("version", &Technical(&version.shown))],
+            )
         } else {
-            format!(
-                "it is installed on an update night once it has waited {}, or at the next one",
-                common::plural(settle, "day", "days")
+            counted(
+                settle,
+                &Forms::new(
+                    "{app}: {version} found; it is installed on an update night once it has waited {count} day, or sooner if you choose to install it at the next update night on the Updates page",
+                    "{app}: {version} found; it is installed on an update night once it has waited {count} days, or sooner if you choose to install it at the next update night on the Updates page",
+                ),
+                &[("app", &app), ("version", &Technical(&version.shown))],
             )
         };
-        println!("{app}: {} found; {when} if you choose \"Install at the next update night\" on the dashboard", version.shown);
+        println!("{said}");
     }
     Ok(())
 }
@@ -6322,7 +6365,17 @@ fn start_release(cfg: &Value, tag: &str) {
     let unit = format!("nekoserver-upgrade@{tag}.service");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
         (0, _) => {
-            println!("NekoServer: upgrading to {tag}, which has waited {} (the Updates page shows how far it is)", common::plural(crate::updates::settle_days(cfg), "day", "days"));
+            println!(
+                "{}",
+                counted(
+                    crate::updates::settle_days(cfg),
+                    &Forms::new(
+                        "NekoServer upgrade: upgrading to {tag}, which has waited {count} day (the Updates page shows its progress)",
+                        "NekoServer upgrade: upgrading to {tag}, which has waited {count} days (the Updates page shows its progress)",
+                    ),
+                    &[("tag", &Technical(tag))],
+                )
+            );
             let started = std::time::Instant::now();
             while !common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
                 && started.elapsed() < std::time::Duration::from_secs(60)
@@ -6351,7 +6404,10 @@ fn left_broken(
 fn way_back_failed(failure: &impl std::fmt::Display, then: &impl std::fmt::Display) -> Error {
     Error::of(
         ErrorKind::WayBackFailed,
-        &format!("{failure}; then: {then}"),
+        &crate::words::filled(
+            "{failure}. Putting the previous version back failed too: {then}",
+            &[("failure", failure), ("then", then)],
+        ),
     )
 }
 /// Whether a failed run's report says that putting things back failed too: its flag
@@ -6699,17 +6755,21 @@ fn set_aside(data: &Path, app: &str, run: &str) -> Option<String> {
         .iter()
         .find(|c| c.parent().is_some_and(|p| p.ends_with("appdata")))
         .or(copies.first())?;
-    let more = match copies.len() - 1 {
-        0 => String::new(),
-        n => format!(
-            " (and {} beside it)",
-            common::plural(n, "other folder", "other folders")
+    let named: &crate::words::Named = &[("app", &app), ("folder", &Technical(shown.display()))];
+    Some(match copies.len() - 1 {
+        0 => filled(
+            "What {app} saved after the update began is stored in {folder}. It is deleted with its update's snapshot, once at least two later updates of {app} are installed or another update of it is undone",
+            named,
         ),
-    };
-    Some(format!(
-        "What {app} saved after the update began is stored in {}{more}. It is deleted with its update's snapshot, once at least two later updates of {app} are installed or another update of it is undone",
-        shown.display()
-    ))
+        n => counted(
+            n,
+            &Forms::new(
+                "What {app} saved after the update began is stored in {folder} (and {count} other folder beside it). It is deleted with its update's snapshot, once at least two later updates of {app} are installed or another update of it is undone",
+                "What {app} saved after the update began is stored in {folder} (and {count} other folders beside it). It is deleted with its update's snapshot, once at least two later updates of {app} are installed or another update of it is undone",
+            ),
+            named,
+        ),
+    })
 }
 /// What the night's report says of an app's update that failed and stands no more
 /// (`aside`: what its way back set aside, see set_aside).

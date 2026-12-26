@@ -83,10 +83,13 @@ fn stale(nightly: &Path, guard: &Path, report: &Path, now: f64) -> Result<Option
     let modified = |path| crate::collect::modified_at(path).unwrap_or(0.0);
     let tried = modified(report) > modified(guard);
     Ok((days > crate::backup::DUMP_STALE_DAYS && tried).then(|| {
-        format!(
-            "the newest nightly app backup is from {} ({} days ago), so the app settings on the USB drive are that old too. The nightly app backup has not worked since then",
-            day(&name),
-            days as u64
+        crate::words::counted(
+            days as u64,
+            &crate::words::Forms::new(
+                "the newest nightly app backup is from {day} ({count} day ago), so the app settings on the USB drive are that old too. The nightly app backup hasn't completed since then",
+                "the newest nightly app backup is from {day} ({count} days ago), so the app settings on the USB drive are that old too. The nightly app backup hasn't completed since then",
+            ),
+            &[("day", &day(&name))],
         )
     }))
 }
@@ -245,7 +248,7 @@ fn previous(folder: &Path, name: &str, key_dir: &Path) -> Result<Vec<std::path::
         println!(
             "USB: left in {} as they are not this server's own app settings copies: {}",
             folder.display(),
-            others.join(", ")
+            crate::words::listed(others.iter(), crate::words::How::And)
         );
     }
     Ok(copies)

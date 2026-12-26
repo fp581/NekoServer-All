@@ -15,7 +15,9 @@ use crate::{
     apps, assist,
     common::{self, Error, Result},
     fans::{self, Controller, Setting},
-    media_folders, openrgb, storage, Args,
+    media_folders, openrgb, storage,
+    words::{counted, filled, Forms},
+    Args,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -210,8 +212,12 @@ impl Allowance {
 fn wait_words(wait: Duration) -> String {
     let minutes = wait.as_secs().div_ceil(60).max(1);
     match minutes {
-        m if m < 120 => common::plural(m, "minute", "minutes"),
-        m => format!("about {} hours", m.div_ceil(60)),
+        m if m < 120 => counted(m, &common::MINUTES, &[]),
+        m => counted(
+            m.div_ceil(60),
+            &Forms::new("about {count} hour", "about {count} hours"),
+            &[],
+        ),
     }
 }
 /// A refusal that asks the device to wait, with how long (also as wait_seconds) and whose
@@ -232,9 +238,9 @@ const LOCKOUT_SERVER: &str = "server";
 fn locked_out(wait: Duration) -> Value {
     refuse_waiting(
         "E45",
-        &format!(
-            "Too many wrong PINs. You can try again on this device in {}",
-            wait_words(wait)
+        &filled(
+            "Too many PIN attempts. You can try again on this device in {wait}",
+            &[("wait", &wait_words(wait))],
         ),
         wait,
         LOCKOUT_DEVICE,
@@ -245,9 +251,9 @@ fn wrong_pin(left: usize, wait: Option<Duration>) -> Value {
     match wait {
         Some(wait) => refuse_waiting(
             "E44",
-            &format!(
-                "Wrong PIN. That was one too many, so you can try again on this device in {}",
-                wait_words(wait)
+            &filled(
+                "Incorrect PIN. That was the last attempt, so you can try again on this device in {wait}",
+                &[("wait", &wait_words(wait))],
             ),
             wait,
             LOCKOUT_DEVICE,
@@ -255,9 +261,13 @@ fn wrong_pin(left: usize, wait: Option<Duration>) -> Value {
         None => {
             let mut answer = refuse(
                 "E44",
-                &format!(
-                    "Wrong PIN. You have {left} {} left on this device",
-                    if left == 1 { "try" } else { "tries" }
+                &counted(
+                    left,
+                    &Forms::new(
+                        "Incorrect PIN. You have {count} attempt left on this device",
+                        "Incorrect PIN. You have {count} attempts left on this device",
+                    ),
+                    &[],
                 ),
             );
             answer["tries_left"] = json!(left);
@@ -333,9 +343,9 @@ fn is_local(source: &str) -> bool {
 const PROGRAM: &str = "remote:program:";
 /// The refusal when the devices together typed too many wrong PINs: not this device's
 /// own lockout, so it says so.
-const SHARED_USED_UP: &str = "Other devices together typed too many wrong PINs. Phones and tablets now get one more try every 2 hours. You can still unlock on the server itself.";
+const SHARED_USED_UP: &str = "Too many incorrect PINs were entered on other devices. You can still unlock on the server itself. Phones and tablets now get one more attempt every 2 hours";
 /// The same for the server itself: phones and tablets can still unlock.
-const SERVER_USED_UP: &str = "Too many wrong PINs were typed on the server itself. It now gets one more try every 2 hours. Phones and tablets can still unlock. To start over, choose a new PIN in setup.";
+const SERVER_USED_UP: &str = "Too many incorrect PINs were entered on the server itself. Phones and tablets can still unlock. To start over, choose a new PIN by running setup again. The server itself now gets one more attempt every 2 hours";
 /// What is said when wrong PINs shared with others ran out, and whose they are.
 type UsedUp = (&'static str, &'static str);
 impl Gate {
@@ -486,10 +496,7 @@ impl Gate {
             return Some(refuse_waiting("E45", used_up, shared.wait(), lockout));
         }
         let Some(record) = &self.pin else {
-            return Some(refuse(
-                "E43",
-                "Your server has no PIN yet. To choose one, run setup again in a terminal on the server.",
-            ));
+            return Some(refuse("E43", NO_PIN));
         };
         if !valid_pin(pin) || !pin_matches(record, pin) {
             self.strikes_for(&source).failed();
@@ -502,7 +509,7 @@ impl Gate {
             if wait.is_none() && shared.left < 1.0 {
                 return Some(refuse_waiting(
                     "E44",
-                    &format!("Wrong PIN. {used_up}"),
+                    &format!("Incorrect PIN. {used_up}"),
                     shared.wait(),
                     lockout,
                 ));
@@ -1260,7 +1267,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
     // The Backup cards page: every one of its requests needs the PIN, on the
     // server too, like the app controls: it writes onto a card plugged into the server.
     if op.starts_with("cards_") {
-        if let Some(refused) = pin_page_refused(&mut gate, request, "The Backup cards page needs") {
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Cards) {
             return refused;
         }
         drop(gate);
@@ -1280,7 +1287,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
     // The Family Nest page: every request needs the PIN, on the server too, like
     // the backup cards: it shows invites and Recovery Kits, which open a home's backups.
     if op.starts_with("nest_") {
-        if let Some(refused) = pin_page_refused(&mut gate, request, "The Family Nest page needs") {
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Nest) {
             return refused;
         }
         drop(gate);
@@ -1301,7 +1308,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         return crate::nest::page::answer(&cfg, op, request);
     }
     if op.starts_with("app_") || op.starts_with("desktop_") {
-        if let Some(refused) = pin_page_refused(&mut gate, request, "App controls need") {
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Apps) {
             return refused;
         }
         // Letting old backups go is consent to delete them: the PIN is typed again.
@@ -1317,7 +1324,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         return if gate.pin_set() {
             coded("E43")
         } else {
-            refuse("E43", "Changing fans and lights from another device needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.")
+            refuse("E43", "Changing fans and lights from another device needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh")
         };
     }
     drop(gate);
@@ -1445,12 +1452,15 @@ fn nest_waits(op: &str, journals: &[&Path; 7]) -> Option<Value> {
 /// Why "Run now" of a backup is refused while another job is at work (`why`,
 /// assist::job_blocked), with when to try again.
 fn not_now(why: &str) -> String {
-    format!("Not now: {why}. Try again when it is done.")
+    filled("{why} Try again when it is done.", &[("why", &why)])
 }
 /// The refusal of a change that waits for another job (apps::waits_for), in its words.
 fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
     let job = apps::waits_for(change, journals)?;
-    Some(refuse("E47", &format!("{job}. Try again after that.")))
+    Some(refuse(
+        "E47",
+        &filled("{job} Try again when it is done.", &[("job", &job)]),
+    ))
 }
 
 /// What a refused app change says: the job holding the operation lock, named from the
@@ -1458,11 +1468,11 @@ fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
 /// another job, such as a drive move.
 fn held_words(units: &str) -> &'static str {
     if units.contains("nekoserver-add@") {
-        "Nothing was changed. An app is being added right now. Try again when it is done. The Add apps page shows how far it is."
+        "Nothing was changed. An app is being added right now. Try again when it is done. The Add apps page shows its progress."
     } else if units.contains("nekoserver-media-") {
-        "Nothing was changed. A change from the Media folders page is still running. Copying files into the library can take hours. Try again when it is done. The Media folders page shows how far it is."
+        "Nothing was changed. A change from the Media folders page is still running. Copying files into the library can take hours. Try again when it is done. The Media folders page shows its progress."
     } else if units.contains("nekoserver-upgrade") {
-        "Nothing was changed. NekoServer is upgrading right now. Try again when it is done. The Updates page shows how far it is, on its NekoServer tab."
+        "Nothing was changed. NekoServer is upgrading right now. Try again when it is done. The NekoServer upgrade section of the Updates page shows its progress."
     } else {
         "Nothing was changed. A change to your drives, or another NekoServer task, is running right now. Try again when it is done."
     }
@@ -1480,17 +1490,28 @@ fn repair_held(kind: &str, operation_lock: &Path) -> Option<Value> {
     apps_held(op, &Value::Null, operation_lock)
 }
 
-/// Why a page that always needs the PIN refuses: no PIN chosen yet (`needs` names the
-/// page, as in "App controls need"), or this browser not signed in.
-fn pin_page_refused(gate: &mut Gate, request: &Value, needs: &str) -> Option<Value> {
+/// A page whose every request needs the PIN, on the server too.
+#[derive(Clone, Copy)]
+enum PinPage {
+    Cards,
+    Nest,
+    Apps,
+}
+/// Why a page that always needs the PIN refuses: no PIN chosen yet, or this browser not
+/// signed in.
+fn pin_page_refused(gate: &mut Gate, request: &Value, page: PinPage) -> Option<Value> {
     if !gate.pin_set() {
-        let words = format!(
-            "{needs} a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server."
-        );
-        return Some(refuse("E43", &words));
+        let words = match page {
+            PinPage::Cards => "The Backup cards page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+            PinPage::Nest => "The Family Nest page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+            PinPage::Apps => "App controls need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+        };
+        return Some(refuse("E43", words));
     }
     (!gate.signed_in(request)).then(|| coded("E43"))
 }
+/// A PIN asked for before one was chosen.
+const NO_PIN: &str = "Your server has no PIN yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh";
 
 /// Restart a server app, or close a desktop app (the PIN is already checked).
 fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
@@ -1667,11 +1688,11 @@ fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -
     let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse(
             "E42",
-            "Your apps drive is not connected, so Neko cannot look right now",
+            "Your apps drive is not connected, so Ask Neko can't check your server right now. Connect the drive, then try again.",
         );
     };
     let Some(model) = assist::model(&cfg, &data) else {
-        return refuse("E42", "The AI assistant is not set up on this server");
+        return refuse("E42", "Ask Neko is not set up on this server.");
     };
     let status = common::json(Path::new(assist::STATUS), 2_000_000);
     if op == "app_ask" {
@@ -1801,7 +1822,7 @@ fn run_repair(
                 ),
             }
         }
-        _ => refuse("E42", "Neko cannot do that repair"),
+        _ => refuse("E42", "Ask Neko can't run that fix."),
     }
 }
 /// "Install at the next update night" for a version the daily check found: it skips its
@@ -1860,7 +1881,7 @@ fn start_recommended_sources(config: &Path, answer: &str) -> Value {
         (0, _) => json!({"ok": true, "message": said}),
         _ => refuse(
             "E47",
-            "That could not start. Setup or an update may be running. Try again when it is done.",
+            "NekoServer couldn't start this. Setup or an update may be running. Try again when it is done.",
         ),
     }
 }
@@ -1933,7 +1954,7 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
         }
         _ => refuse(
             "E47",
-            "That could not start. Setup or an update may be running. Try again when it is done.",
+            "NekoServer couldn't start this. Setup or an update may be running. Try again when it is done.",
         ),
     }
 }
@@ -2000,7 +2021,7 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if common::probe(&["systemctl", "start", "--no-block", unit], 30).0 != 0 {
         return refuse(
             "E47",
-            "That could not start. Setup or an update may be running. Try again when it is done.",
+            "NekoServer couldn't start this. Setup or an update may be running. Try again when it is done.",
         );
     }
     let message = match switch {
@@ -2108,7 +2129,7 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
     if !offered || crate::updates::release_version(tag).is_none() {
         return refuse(
             "E42",
-            "That release is no longer the one on offer. Press Check for updates to look again.",
+            "That release is no longer the one on offer. Press Check for updates to check again.",
         );
     }
     // An interrupted monthly update is left out: upgrade.py has the newer release finish it
@@ -2120,11 +2141,11 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
         return refused;
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &format!("Your {drive} is not plugged in, or your server cannot open it. NekoServer cannot upgrade now, because the upgrade needs every drive. Nothing was changed. Connect the drive, then press Upgrade NekoServer again."));
+        return refuse("E47", &filled("Your {drive} is not plugged in, or your server can't open it. NekoServer can't upgrade now, because the upgrade needs every drive. Nothing was changed. Connect the drive, then start the upgrade again.", &[("drive", &drive)]));
     }
     let unit = format!("nekoserver-upgrade@{tag}.service");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => json!({"ok": true, "message": format!("Upgrading NekoServer to {tag}. You can close this page: the upgrade keeps going. The Updates page shows how far it is.")}),
+        (0, _) => json!({"ok": true, "message": filled("Upgrading NekoServer to {tag}. You can close this page: the upgrade continues. The NekoServer upgrade section of the Updates page shows its progress.", &[("tag", &crate::words::Technical(tag))])}),
         _ => refuse("E47", "The upgrade could not start. An update or a backup may be running. The Backups page shows which one."),
     }
 }
@@ -2164,19 +2185,22 @@ fn start_add(config: &Path, request: &Value) -> Value {
     if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
         return refuse(
             "E42",
-            &format!("This cannot be added on this server: {why}"),
+            &filled(
+                "This can't be added on this server: {why}",
+                &[("why", &why)],
+            ),
         );
     }
     if let Some(refused) = job_waits(apps::Change::Apps(None), &apps::journals()) {
         return refused;
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &format!("Your {drive} is not plugged in, or your server cannot open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Add again."));
+        return refuse("E47", &filled("Your {drive} is not plugged in, or your server can't open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Add again.", &[("drive", &drive)]));
     }
     let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => json!({"ok": true, "message": format!("Adding {title}. You can close this page: adding keeps going. The Add apps page shows how far it is.")}),
-        _ => refuse("E47", "That could not start. Setup, an upgrade or a backup may be running. Try again when it is done."),
+        (0, _) => json!({"ok": true, "message": filled("Adding {title}. You can close this page: adding continues. The Add apps page shows its progress.", &[("title", &title)])}),
+        _ => refuse("E47", "NekoServer couldn't start this. Setup, an upgrade or a backup may be running. Try again when it is done."),
     }
 }
 /// The drive a background job needs that is not connected, as the page names it, if any.
@@ -2216,7 +2240,7 @@ fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
 /// The refusal of a button whose background job needs a drive that is not connected.
 fn job_drive_missing(cfg: &Value) -> Option<Value> {
     drive_missing(cfg, Path::new("/dev/disk/by-uuid")).map(|drive| {
-        refuse("E47", &format!("Your {drive} is not plugged in, or your server cannot open it. This needs every drive. Nothing was changed. Connect the drive, then try again."))
+        refuse("E47", &filled("Your {drive} is not plugged in, or your server can't open it. This needs every drive. Nothing was changed. Connect the drive, then try again.", &[("drive", &drive)]))
     })
 }
 /// "Update now" for one app, to the version `sig` shown on the page
@@ -2236,7 +2260,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
                 .iter()
                 .any(|p| p.name == app);
             return refuse("E42", match part {
-                true => "This part updates only on an update night. On the Updates page, choose Install at the next update night.",
+                true => "This part updates only on an update night. On the Updates page, choose to install it at the next update night.",
                 false => "That app is not installed on this server",
             });
         };
@@ -2248,7 +2272,7 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
         if !waiting {
             return refuse(
                 "E42",
-                "That version is no longer waiting to be installed. Press Check for updates to look again.",
+                "That version is no longer waiting to be installed. Press Check for updates to check again.",
             );
         }
         format!("nekoserver-update-now@{app}:{sig}.service")
@@ -2264,10 +2288,10 @@ fn start_update_job(config: &Path, op: &str, app: &str, sig: &str) -> Value {
 fn update_job_answer(op: &str, app: &str, started: bool) -> Value {
     let check = op == "app_update_check";
     match (check, started) {
-        (true, true) => json!({"ok": true, "message": "Looking for new versions now. The Updates page shows what it finds."}),
-        (false, true) => json!({"ok": true, "message": format!("Updating {} now. A snapshot is taken first, so the old version can come back. You can close this page: the update keeps going. The Updates page shows how far it is.", apps::app_name(app))}),
-        (true, false) => refuse("E47", "The check for updates could not start. An update or a backup may be running. The Backups page shows which one."),
-        (false, false) => refuse("E47", &format!("The update of {} could not start. Another update or a backup may be running. The Backups page shows which one.", apps::app_name(app))),
+        (true, true) => json!({"ok": true, "message": "Checking for app updates now. The Updates page shows what it finds."}),
+        (false, true) => json!({"ok": true, "message": filled("Updating {app} now. A snapshot is taken first, so the previous version can be put back. You can close this page: the update continues. The Updates page shows its progress.", &[("app", &apps::app_name(app))])}),
+        (true, false) => refuse("E47", "The check for app updates couldn't start. An update or a backup may be running. The Backups page shows which one."),
+        (false, false) => refuse("E47", &filled("The update of {app} couldn't start. Another update or a backup may be running. The Backups page shows which one.", &[("app", &apps::app_name(app))])),
     }
 }
 /// The temperatures detection watches: every sensor that can be read when it starts.
@@ -3822,7 +3846,7 @@ mod tests {
     fn a_backup_refused_while_setup_runs_says_when_to_try_again_once() {
         assert_eq!(
             not_now(assist::SETUP_RUNNING),
-            "Not now: Setup is running. Try again when it is done."
+            "Setup is running. Try again when it is done."
         );
     }
     /// Detection that its wait stopped says the wait's reason (too warm, Stop pressed);
@@ -4654,7 +4678,7 @@ mod tests {
         assert_eq!(refused["error"], "E45");
         assert_eq!(
             refused["message"],
-            "Too many wrong PINs. You can try again on this device in 5 minutes"
+            "Too many PIN attempts. You can try again on this device in 5 minutes"
         );
         assert_eq!(refused["lockout"], "device");
         // The devices' allowance used up: the message names that cause.
@@ -4676,17 +4700,18 @@ mod tests {
             let refused = gate.unlock("0000", &phone);
             assert_eq!(refused["error"], "E44");
             assert_eq!(refused["tries_left"], left, "{refused}");
-            let plural = if left == 1 { "try" } else { "tries" };
-            assert_eq!(
-                refused["message"],
-                format!("Wrong PIN. You have {left} {plural} left on this device")
-            );
+            let said = if left == 1 {
+                "Incorrect PIN. You have 1 attempt left on this device".to_string()
+            } else {
+                format!("Incorrect PIN. You have {left} attempts left on this device")
+            };
+            assert_eq!(refused["message"], said);
         }
         let last = gate.unlock("0000", &phone);
         assert_eq!(last["error"], "E44");
         assert_eq!(
             last["message"],
-            "Wrong PIN. That was one too many, so you can try again on this device in 5 minutes"
+            "Incorrect PIN. That was the last attempt, so you can try again on this device in 5 minutes"
         );
         let wait = last["wait_seconds"].as_u64().unwrap();
         assert!((295..=300).contains(&wait), "{last}");
@@ -4708,7 +4733,10 @@ mod tests {
         let mut gate = Gate::new(Some(quick_pin("4321")));
         gate.shared.left = 1.0;
         let refused = gate.unlock("0000", &phone);
-        assert_eq!(refused["message"], format!("Wrong PIN. {SHARED_USED_UP}"));
+        assert_eq!(
+            refused["message"],
+            format!("Incorrect PIN. {SHARED_USED_UP}")
+        );
         assert!(refused["wait_seconds"].as_u64().is_some_and(|w| w > 3600));
         assert_eq!(refused["lockout"], "shared");
     }

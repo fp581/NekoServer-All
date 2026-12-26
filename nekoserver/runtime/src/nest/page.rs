@@ -130,7 +130,7 @@ fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
     match common::probe(&["systemctl", "start", "--no-block", &unit(place, job)], 30).0 {
         0 => Ok(ok(message)),
         _ => Err(Error::new(
-            "This could not be started. If setup is still running on your server, wait for it to finish and try again.",
+            "This couldn't start. If setup is still running on your server, wait for it to finish and try again.",
         )),
     }
 }
@@ -745,7 +745,7 @@ fn backup_now(place: &Place) -> Result<Value> {
     start(
         place,
         "backup",
-        "Backing up now. You can close this page. The backup goes on.",
+        "Backing up now. You can close this page: the backup continues.",
     )
 }
 
@@ -813,7 +813,7 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
     start(
         place,
         "restore",
-        "Restoring. You can close this page. The restore goes on.",
+        "Restoring. You can close this page: the restore continues.",
     )
 }
 

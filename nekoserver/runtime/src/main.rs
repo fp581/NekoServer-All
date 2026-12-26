@@ -107,7 +107,7 @@ fn failure_lines(stage: &str, e: &Error) -> Vec<String> {
     };
     let mut lines = vec![];
     if !stage.is_empty() {
-        lines.push(format!("NekoServer runtime failed while {stage}."));
+        lines.push(format!("NekoServer runtime failed at this step: {stage}."));
     }
     // The reason's id for setup (native_runtime.py reason_id_of), never on the last line,
     // which an older setup reads as the reason.
@@ -289,14 +289,14 @@ mod failure_tests {
 
     /// The step a run was at goes on its own line: setup reads the last line's reason
     /// between "NekoServer runtime failed: " and " No success recorded." (it got the
-    /// whole frame when a step was named: "NekoServer runtime failed while …").
+    /// whole frame when a step was named: "NekoServer runtime failed at this step: …").
     #[test]
     fn the_step_a_run_failed_at_stays_out_of_setups_reason() {
         let e = Error::new("Drive check failed: the media drive is not connected");
         assert_eq!(
             failure_lines("checking the drives", &e),
             [
-                "NekoServer runtime failed while checking the drives.",
+                "NekoServer runtime failed at this step: checking the drives.",
                 "NekoServer runtime failed: Drive check failed: the media drive is not connected. No success recorded."
             ]
         );

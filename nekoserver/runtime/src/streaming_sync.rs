@@ -333,7 +333,14 @@ fn round(
             clock.wait(turn_in(state[folder]["refreshed"].as_f64(), clock.now()));
             jellyfin.refresh(&id)?;
             state[folder]["refreshed"] = json!(clock.now());
-            log(format!("Streaming in Jellyfin: {absent} new film(s), show(s) or episode(s) found in search were missing from \"{name}\" or had no poster; asked Jellyfin to scan that library"));
+            log(crate::words::counted(
+                absent,
+                &crate::words::Forms::new(
+                    "Streaming in Jellyfin: {count} new film, show or episode found in search was missing from \"{library}\" or had no poster; asked Jellyfin to scan that library",
+                    "Streaming in Jellyfin: {count} new films, shows or episodes found in search were missing from \"{library}\" or had no poster; asked Jellyfin to scan that library",
+                ),
+                &[("library", &name)],
+            ));
             scanned = true;
         }
         // A title still missing after a scan is looked at again once, after VERIFY.

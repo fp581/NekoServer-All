@@ -22,6 +22,7 @@ use super::invite::{self, Invite};
 use super::restic::{self, Restic};
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
+use crate::words::{counted, Forms};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -1101,16 +1102,20 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
             let low = !extra.is_empty();
             (true, low, if low { "Done. The space was nearly full, so only unused room was freed, such as what a backup that did not fit left behind." } else { "Done." })
         }
-        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger with Change size or delete on the Family Nest page."),
+        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger on the Family Nest page."),
     };
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
     let mut done = json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message});
     if let Some(newest) = newest_future(&shown) {
         let count = shown["future"].as_array().map_or(0, Vec::len);
         done["future"] = json!({"count": count, "newest": newest});
-        done["message"] = json!(format!(
-            "Nothing was deleted: {} in this space dated in the future (the newest says {newest}). Old backups stay until those are gone, so no real backup is deleted in their place.",
-            common::plural(count as u64, "backup is", "backups are")
+        done["message"] = json!(counted(
+            count,
+            &Forms::new(
+                "Nothing was deleted: {count} backup in this space is dated in the future (dated {newest}). Old backups stay until it is gone, so no real backup is deleted in its place.",
+                "Nothing was deleted: {count} backups in this space are dated in the future (the newest is dated {newest}). Old backups stay until those are gone, so no real backup is deleted in their place.",
+            ),
+            &[("newest", &newest)],
         ));
     }
     Ok(done)

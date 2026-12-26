@@ -92,7 +92,7 @@ pub(crate) fn approve(data: &Path, app: &str, sig: &str) -> Result<String> {
         .find(|c| c["sig"] == sig)
         .map(|c| c["version"].as_str().unwrap_or("").to_string())
     else {
-        return Err(Error::new("That version is no longer waiting to be installed. Press Check for updates to look again."));
+        return Err(Error::new("That version is no longer waiting to be installed. Press Check for updates to check again."));
     };
     let mut chosen = approved(data);
     chosen["apps"][app] = json!(sig);

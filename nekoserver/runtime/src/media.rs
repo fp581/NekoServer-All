@@ -4,7 +4,9 @@
 use crate::{
     backup,
     common::{self, Error, ErrorKind, Result, MEDIA_APPS},
-    serve, Args,
+    serve,
+    words::{counted, filled},
+    Args,
 };
 use serde_json::{json, Value};
 use std::{
@@ -1101,7 +1103,13 @@ pub(crate) fn once_started<T>(
             return judged;
         }
         if !said {
-            println!("Media check: an app was started moments ago and is not ready yet ({e}); checking again every 5 seconds for up to {}", common::plural(wait.div_ceil(60), "minute", "minutes"));
+            println!(
+                "{}",
+                filled(
+                    "Media check: an app was started moments ago and is not ready yet ({error}); checking again every 5 seconds for up to {wait}",
+                    &[("error", &e), ("wait", &counted(wait.div_ceil(60), &common::MINUTES, &[]))],
+                )
+            );
             said = true;
         }
         std::thread::sleep(Duration::from_secs(5));
