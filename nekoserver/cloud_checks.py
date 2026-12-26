@@ -52,7 +52,7 @@ def inspected_containers():
     """Docker's view of Nextcloud's four containers ([] unless there are exactly four)."""
     code, text = health.run(
         [*DOCKER, 'ps', '-aq', '--filter', 'label=com.docker.compose.project=neko-nextcloud'],
-        15,
+        health.DOCKER_ANSWERS,
     )
     ids = text.split()
     if code != 0 or len(ids) != len(SERVICES):

@@ -6,6 +6,8 @@ import subprocess
 import unittest
 from unittest import mock
 
+import acceptance
+import cloud_checks
 import finish_states
 import status_checks
 
@@ -33,6 +35,33 @@ class SlowDockerTests(unittest.TestCase):
             mock.patch.object(status_checks, 'nextcloud_enabled', return_value=False),
         ):
             self.assertEqual(finish_states.container_states({}), {'sonarr': ('running', 'not_defined')})
+
+    def test_finding_an_app_s_container_is_waited_for(self):
+        asked = self.commands_asked(lambda: acceptance.container_state({}, 'sonarr', 'sonarr', False))
+        self.assertEqual(asked, ['ps', 'inspect'])
+
+    def test_finding_nextcloud_s_containers_is_waited_for(self):
+        asked = self.commands_asked(cloud_checks.inspected_containers)
+        self.assertEqual(asked, ['ps', 'inspect'])
+
+    def commands_asked(self, check):
+        """The Docker commands `check` ran, each answered slowly: it stops at the first
+        one it does not wait for."""
+        asked = []
+        ids = [f'{number:012x}' for number in range(len(cloud_checks.SERVICES))]
+
+        def docker(args, timeout, **_):
+            command = 'ps' if 'ps' in args else 'inspect'
+            asked.append(command)
+            if timeout < SLOW:
+                raise subprocess.TimeoutExpired(args, timeout)
+            one_app = any('service=' in arg for arg in args)
+            found = '\n'.join(ids[:1] if one_app else ids)
+            return subprocess.CompletedProcess(args, 0, found if command == 'ps' else '[]', '')
+
+        with mock.patch.object(status_checks.subprocess, 'run', docker):
+            check()
+        return asked
 
 
 if __name__ == '__main__':

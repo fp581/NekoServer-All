@@ -315,7 +315,7 @@ def container_state(config, app, svc, photos):
             '--filter',
             'label=com.docker.compose.service=' + svc,
         ],
-        15,
+        health.DOCKER_ANSWERS,
     )
     ids = out.splitlines()
     if not (rc == 0 and len(ids) == 1 and re.fullmatch(r'[a-f0-9]{12,64}', ids[0])):
