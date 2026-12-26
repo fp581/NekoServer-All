@@ -2808,8 +2808,29 @@ body.tv {
   display: grid;
   gap: 8px;
 }
+.ask-form textarea {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: inherit;
+}
 .ask-form .button {
   justify-self: start;
+}
+.ask-form ~ .hint {
+  margin-top: 10px;
+}
+/* A button among cards keeps its own size: stretched, it looked like a card. */
+.card-grid > .button,
+.nest-page > .button {
+  justify-self: start;
+  align-self: start;
+}
+/* The cards of a set are listed under its box, not against its edge. */
+#cards-set .callout + .row {
+  margin-top: 12px;
+  border-top: 0;
 }
 .ask-repair .button,
 .ask-bug .button {
