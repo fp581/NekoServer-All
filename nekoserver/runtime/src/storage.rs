@@ -11,6 +11,7 @@
 use crate::common::{self, SHARED};
 use crate::control::refuse;
 use crate::media_folders::Runner;
+use crate::words::{filled, Technical};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -41,9 +42,9 @@ pub(crate) static JOURNAL: std::sync::LazyLock<PathBuf> =
     std::sync::LazyLock::new(|| Path::new(fact("state")).join(fact("journal")));
 /// A request younger than this whose service has not started yet is still on its way.
 const ON_ITS_WAY: Duration = Duration::from_secs(60);
-const NOT_STARTED: &str = "The change could not start, so nothing was changed. Try again. If it keeps failing, restart your server.";
-const STOPPED: &str = "The change stopped half way. Nothing more will change. Press Scan for drives to see your drives as they are now.";
-const UNFINISHED: &str = "A change to your drives stopped half way. Your server stopped during it, or a drive it needs is not connected. Restart your server, or press Retry on this page. If you have lost that drive for good, press Finish without that drive. Your server finishes the change, or puts it back as it was, before it does anything else.";
+const NOT_STARTED: &str = "The change couldn't start, so nothing was changed. Try again. If it keeps failing, restart your server.";
+const STOPPED: &str = "The change stopped half way, perhaps because your server restarted. Nothing more will change. Press Scan for drives to see your drives as they are now.";
+const UNFINISHED: &str = "A change to your drives stopped half way, because your server stopped during it or a drive it needs is not connected. Connect the drive, then press Retry on this page or restart your server. If you have lost that drive for good, press Finish without that drive. Your server finishes the change, or puts it back as it was, before it starts another one.";
 const NOTHING_WAITS: &str = "No change is waiting to finish.";
 const ASK_DISK: &str = "Press Scan for drives, then choose the drive again from the list.";
 
@@ -106,8 +107,7 @@ fn hex16(value: &Value) -> Option<&str> {
 /// The request as storage_jobs.py takes it: only the fields the job needs, each one
 /// checked; Err(why) in the person's words. The PIN is never written.
 pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static str> {
-    let job =
-        job_of(op).ok_or("This page cannot make that change. Reload the page and try again.")?;
+    let job = job_of(op).ok_or("This request is not supported. Reload the page and try again.")?;
     let mut asked = json!({"job": job});
     let disk = |asked: &mut Value| -> std::result::Result<(), &'static str> {
         let id = by_id(&request["disk"]).ok_or(ASK_DISK)?;
@@ -167,7 +167,7 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             let drive = request["drive"]
                 .as_str()
                 .filter(|d| crate::drives::extra(d))
-                .ok_or("Choose which extra drive this is for, then try again.")?;
+                .ok_or("Choose which Extra drive this is for, then try again.")?;
             asked["drive"] = json!(drive);
             tick(&mut asked, "old_copy_ok");
         }
@@ -281,9 +281,9 @@ impl Storage {
             _ => json!({
                 "state": "unreadable",
                 "path": path,
-                "message": format!(
-                    "Your server cannot tell how the last change to your drives ended, because its note is damaged or too big. Press Scan for drives to see where your files are now. (The note is {}.)",
-                    path.display()
+                "message": filled(
+                    "Your server can't tell how the last change to your drives ended, because its record ({file}) is damaged or too big. Press Scan for drives to see where your files are now.",
+                    &[("file", &Technical(path.display()))],
                 ),
             }),
         }
@@ -482,15 +482,17 @@ pub fn answer(storage: &Storage, op: &str, request: &Value, cfg: &Value) -> Opti
     Some(storage.start(op, request))
 }
 
-/// A kind's name on the page ("Photos", "Films and shows").
-fn kind_name(kind: &str) -> String {
-    let said = facts()["kind_words"][kind].as_str().unwrap_or(kind);
-    let said = said.strip_prefix("your ").unwrap_or(said);
-    let mut chars = said.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
-        .unwrap_or_default()
+/// A kind's name on the page (storage_jobs.py KIND_NAMES says the same).
+pub(crate) fn kind_name(kind: &str) -> String {
+    match kind {
+        "backups" => "Backups",
+        "photos" => "Photos",
+        "movies" => "Films and shows",
+        "music" => "Music",
+        "cloud" => "Nextcloud files",
+        other => other,
+    }
+    .to_string()
 }
 
 /// /api/status "data_kinds": where each kind of data is (the settings), and from the last

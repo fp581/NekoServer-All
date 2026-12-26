@@ -11,6 +11,7 @@
 //!   through `control --restore`, which systemd runs whenever the service ends). For
 //!   that, the firmware's own setting is written to a journal file *before* an output
 //!   is taken over, and removed only after it has been put back.
+use crate::words::{filled, Given};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -260,7 +261,7 @@ pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
                 hysteresis,
             }
         }
-        _ => return Err("NekoServer does not know this fan mode"),
+        _ => return Err("NekoServer doesn't know this fan mode"),
     };
     let name = value["name"]
         .as_str()
@@ -609,7 +610,7 @@ impl Controller {
                     // Can't drive it: give it back to the firmware rather than leave it stuck.
                     let state = self.released_state(
                         &out.id,
-                        Some("NekoServer could not control this output, so the motherboard controls it again"),
+                        Some("NekoServer couldn't control this output, so the motherboard controls it again"),
                     );
                     self.status.insert(out.id.clone(), state);
                 }
@@ -621,7 +622,7 @@ impl Controller {
 const STALL_RPM: f64 = 150.0;
 /// Control steps (2 s each) a linked fan must read stopped before full speed is set.
 const STALL_STEPS: u32 = 3;
-const STALLED: &str = "Full speed: a fan on this output stopped at the speed it was set to. Raise \"Never slower than\" for it, then press Save";
+const STALLED: &str = "Full speed: a fan on this output stopped at the speed it was set to. Raise \"Never slower than\" for it, then press Save setting";
 impl Controller {
     /// Full speed latched for this output after its fans stopped, until its setting is
     /// changed (a higher minimum, say) or the service starts again.
@@ -660,9 +661,9 @@ impl Controller {
     }
 }
 const NOT_BACK: &str =
-    "The motherboard did not take back this fan. It runs at full speed while NekoServer keeps trying";
+    "The motherboard didn't take back this fan. It runs at full speed while NekoServer keeps trying";
 const NOT_BACK_UNKNOWN: &str =
-    "The motherboard did not take back this fan, and NekoServer could not set its speed. NekoServer keeps trying. Check the fans";
+    "The motherboard didn't take back this fan, and NekoServer couldn't set its speed. NekoServer keeps trying. Check the fans";
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum HandBack {
     Back,
@@ -728,7 +729,12 @@ fn fan_speeds<F: FnMut(&Controller, u64) -> bool>(
 fn set_speed(c: &mut Controller, out: &Channel, pct: f64) -> Result<(), String> {
     c.take_over(out)
         .and_then(|_| write(&out.path(""), &pwm_value(pct)))
-        .map_err(|_| format!("{} did not accept a new speed", out.label))
+        .map_err(|_| {
+            filled(
+                "{output} did not accept a new speed",
+                &[("output", &Given(&out.label))],
+            )
+        })
 }
 /// The fans that slowed down by 30 % or more from at least 100 RPM.
 fn slowed_fans(

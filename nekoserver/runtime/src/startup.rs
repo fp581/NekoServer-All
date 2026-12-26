@@ -2,6 +2,7 @@
 use crate::{
     backup,
     common::{self, Error, ErrorKind, Result},
+    words::{counted, filled, listed, How, Technical},
     Args,
 };
 use serde_json::Value;
@@ -12,26 +13,27 @@ fn private(ip: u32) -> bool {
 fn mask(prefix: u32) -> u32 {
     u32::MAX << (32 - prefix)
 }
+/// Said when setup's saved home network cannot be used.
+const LAN_DAMAGED: &str =
+    "The saved address of your home network is not valid. Run setup again: sudo bash install.sh";
 pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
     let address = cfg["gateway"]["lan_ip"].as_str().unwrap_or("");
     let ip = u32::from(
         address
             .parse::<Ipv4Addr>()
-            .map_err(|_| Error::new("LAN IPv4 required"))?,
+            .map_err(|_| Error::new(LAN_DAMAGED))?,
     );
     let (network, prefix) = cfg["gateway"]["lan_cidr"]
         .as_str()
         .unwrap_or("")
         .split_once('/')
-        .ok_or_else(|| Error::new("LAN CIDR required"))?;
+        .ok_or_else(|| Error::new(LAN_DAMAGED))?;
     let net = u32::from(
         network
             .parse::<Ipv4Addr>()
-            .map_err(|_| Error::new("Invalid LAN network"))?,
+            .map_err(|_| Error::new(LAN_DAMAGED))?,
     );
-    let prefix = prefix
-        .parse::<u32>()
-        .map_err(|_| Error::new("Invalid LAN prefix"))?;
+    let prefix = prefix.parse::<u32>().map_err(|_| Error::new(LAN_DAMAGED))?;
     if !(16..=30).contains(&prefix)
         || !private(ip)
         || !private(net)
@@ -40,11 +42,11 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
         || ip == net
         || ip == net | !mask(prefix)
     {
-        return Err(Error::new("Restricted canonical LAN network required"));
+        return Err(Error::new(LAN_DAMAGED));
     }
     let rows = rows
         .as_array()
-        .ok_or_else(|| Error::new("Invalid interface inventory"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't read your server's network addresses"))?;
     for row in rows {
         if !home_interface(row["ifname"].as_str().unwrap_or("")) {
             continue;
@@ -66,7 +68,7 @@ pub(crate) fn lan(cfg: &Value, rows: &Value) -> Result<()> {
 }
 /// The saved home-network address is on none of this PC's connections (a new router, or
 /// one that gave the PC another address): the dashboard says so (collect.rs home_network).
-pub(crate) const LAN_GONE: &str = "Configured LAN interface is not active";
+pub(crate) const LAN_GONE: &str = "Your server doesn't have its home network address right now";
 /// A connection that may carry the home network: a plain name, not an internal one.
 pub(crate) fn home_interface(name: &str) -> bool {
     !name.is_empty()
@@ -248,9 +250,13 @@ fn look_alikes(
         .collect()
 }
 fn copy_message(drive: &str, uuid: &str, copies: &[String]) -> String {
-    format!(
-        "Two drives look the same, so one is probably a copy of the other. Unplug the copy and try again. {} have the same filesystem as the {drive} (UUID {uuid}), so Linux could use either one.",
-        crate::words::listed(copies.iter(), crate::words::How::And)
+    filled(
+        "Two drives look the same, so one is probably a copy of the other: {drives} have the same filesystem as the {drive} (UUID {uuid}), and Linux could use either one. Unplug the copy and try again.",
+        &[
+            ("drives", &Technical(listed(copies.iter(), How::And))),
+            ("drive", &drive),
+            ("uuid", &uuid),
+        ],
     )
 }
 /// A copy of the SSD or HDD (dd, Clonezilla) left connected carries its UUID, type and
@@ -284,9 +290,9 @@ fn held_back(cfg: &serde_json::Value, held: bool) -> Option<String> {
         .iter()
         .any(|key| cfg["storage"][*key]["network"].is_object());
     (held && on_a_nas).then(|| {
-        format!(
-            "Your apps are paused, because a drive on the network storage box stopped saving files. The NAS check starts them again by itself once every drive saves files again. (Its log: journalctl -u {})",
-            common::shared("nas_watch", "service")
+        filled(
+            "Your apps are paused, because a drive on the network storage box stopped saving files. NekoServer starts them again on its own when every drive saves files again. The log of this check: journalctl -u {service}",
+            &[("service", &Technical(common::shared("nas_watch", "service")))],
         )
     })
 }
@@ -317,11 +323,13 @@ fn wait_for_lan(
         match rows().and_then(|rows| lan(cfg, &rows)) {
             Err(e) if e.is(ErrorKind::LanGone) => {
                 if done == 0 {
-                    println!(
-                        "Waiting up to {} s for this server's home-network address {} (after a power cut the router may still be starting)",
-                        wait.as_secs(),
-                        cfg["gateway"]["lan_ip"].as_str().unwrap_or("")
-                    );
+                    println!("{}", filled(
+                        "Waiting up to {wait} for your server's home network address {address}. After a power cut, the router may still be starting.",
+                        &[
+                            ("wait", &counted(wait.as_secs(), &common::SECONDS, &[])),
+                            ("address", &Technical(cfg["gateway"]["lan_ip"].as_str().unwrap_or(""))),
+                        ],
+                    ));
                 }
                 sleep(LAN_POLL);
             }
@@ -467,9 +475,7 @@ mod tests {
         // A device ID that can't be read: nothing is refused.
         assert!(look_alikes("btrfs", &two, ids(&pool[..1])).is_empty());
         let text = copy_message("media drive", "u-1", &two);
-        assert!(text.contains(
-            "Two drives look the same, so one is probably a copy of the other. Unplug the copy"
-        ));
+        assert!(text.contains("Two drives look the same, so one is probably a copy of the other"));
         assert!(text.contains("/dev/sdb1 and /dev/sdc1"));
     }
     #[test]

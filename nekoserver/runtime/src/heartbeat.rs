@@ -23,28 +23,28 @@ fn endpoint(value: &str) -> bool {
 fn send(cfg: &Value, runtime: &Path) -> Result<()> {
     let url = cfg["endpoint"].as_str().unwrap_or("");
     if !endpoint(url) {
-        return Err(Error::new("Invalid heartbeat endpoint"));
+        return Err(Error::new("The check-in address for the outage warnings is not valid. Run setup again: sudo bash install.sh"));
     }
     let config = format!("url = {}\nrequest = \"GET\"\n", serde_json::to_string(url)?);
     common::deliver(
         runtime,
         "request.curl",
         &config,
-        "Heartbeat delivery failed",
+        "The check-in with the outside service did not work",
     )
 }
 /// Where the heartbeat keeps its status (the dashboard's collector reads it).
 pub const RUNTIME: &str = "/run/nekoserver-heartbeat";
 /// How error messages name the heartbeat's settings file when it is missing or damaged.
-const WHOSE: &str = "The heartbeat's";
+const WHAT_FOR: &str = "the outage warnings";
 pub fn run(a: &Args) -> Result<()> {
     // Run as a user of its own since 2.1: the settings come as systemd's copy.
     let private = common::private_settings(
         &a.path("config")?,
-        WHOSE,
-        "Private heartbeat configuration required",
+        WHAT_FOR,
+        "Other accounts on this server can read the settings of the outage warnings, so NekoServer does not use them. Run setup again: sudo bash install.sh",
     )?;
-    let cfg = common::settings_json(&private, WHOSE, 64000)?;
+    let cfg = common::settings_json(&private, WHAT_FOR, 64000)?;
     let runtime = &common::unit_folder(Path::new(RUNTIME));
     common::directory(runtime, 0o755)?;
     let _lock = common::lock(&runtime.join("worker.lock"))?;

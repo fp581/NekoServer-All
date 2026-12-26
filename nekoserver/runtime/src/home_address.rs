@@ -15,7 +15,9 @@
 //! the gateway comes back by itself.
 use crate::{
     common::{self, Error, Result},
-    startup, Args,
+    startup,
+    words::{filled, Technical},
+    Args,
 };
 use serde_json::{json, Map, Value};
 use std::{
@@ -186,7 +188,7 @@ fn nothing_to_move(
     if *to_do == Due::Offline {
         if !was_offline {
             write_seen(world.seen, json!({"offline": true}));
-            out("Home address: this server has no home-network address now; waiting for the network".into());
+            out("Home address: your server has no address on your home network now. NekoServer waits for the network.".into());
         }
         return;
     }
@@ -199,7 +201,7 @@ fn nothing_to_move(
     // start systemd refused is tried again at the next look.
     let Some(started) = started else {
         write_seen(world.seen, json!({"offline": true, "refused": true}));
-        out("Home address: systemd refused to start the home gateway again; tried again at the next look".into());
+        out("Home address: the home addresses couldn't be started again. NekoServer tries again at the next check.".into());
         return;
     };
     if !seen.is_empty() {
@@ -207,7 +209,7 @@ fn nothing_to_move(
     }
     if started {
         out(
-            "Home address: the home gateway had given up waiting for the network; started again"
+            "Home address: the home addresses had stopped while waiting for the network. They are started again."
                 .into(),
         );
     }
@@ -223,9 +225,12 @@ fn look(cfg: &Value, world: &World, out: &mut dyn FnMut(String)) -> i32 {
                 return 0; // tried not long ago for this address: an hour between tries
             }
             write_seen(world.seen, json!({"address": new, "at": (world.now)()}));
-            out(format!(
-                "Home address: {} is no longer this server's; it has {new} now. Looked at again in a minute",
-                cfg["gateway"]["lan_ip"].as_str().unwrap_or("")
+            out(filled(
+                "Home address: {old} is no longer your server's address. It has {new} now. NekoServer checks again in a minute.",
+                &[
+                    ("old", &Technical(cfg["gateway"]["lan_ip"].as_str().unwrap_or(""))),
+                    ("new", &Technical(&new)),
+                ],
             ));
             // The second look, a minute later, in this same run: the home addresses are
             // back some minutes sooner than with the next run of the timer.
@@ -244,9 +249,12 @@ fn look(cfg: &Value, world: &World, out: &mut dyn FnMut(String)) -> i32 {
             return 0;
         }
     };
-    out(format!(
-        "Home address: this server moved from {} to {new}; running setup again so the apps follow",
-        cfg["gateway"]["lan_ip"].as_str().unwrap_or("")
+    out(filled(
+        "Home address: your server's address changed from {old} to {new}. Setup runs again now, so that the apps use the new one.",
+        &[
+            ("old", &Technical(cfg["gateway"]["lan_ip"].as_str().unwrap_or(""))),
+            ("new", &Technical(&new)),
+        ],
     ));
     match (world.follow)(&new) {
         0 => {
@@ -313,7 +321,9 @@ fn default_route() -> Option<String> {
 pub(crate) fn interfaces() -> Result<Value> {
     let (code, text) = common::command(&["ip", "-j", "address", "show", "up"], 10)?;
     if code != 0 {
-        return Err(Error::new("LAN inspection failed"));
+        return Err(Error::new(
+            "NekoServer couldn't read your server's network addresses",
+        ));
     }
     Ok(serde_json::from_str(&text)?)
 }
@@ -334,10 +344,10 @@ fn follow(settings: &Path, new: &str) -> i32 {
     match status {
         Ok(done) => done.code().unwrap_or(1),
         Err(e) => {
-            println!(
-                "Home address: setup could not be started ({}); tried again in an hour",
-                common::not_started(e, "python3")
-            );
+            println!("{}", filled(
+                "Home address: setup couldn't be started: {error}. NekoServer tries again in an hour.",
+                &[("error", &common::not_started(e, "python3"))],
+            ));
             1
         }
     }
@@ -347,7 +357,7 @@ fn follow(settings: &Path, new: &str) -> i32 {
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let settings = a.path("config")?;
-    let cfg = common::settings_json(&settings, "NekoServer's", 2_000_000)?;
+    let cfg = common::settings_json(&settings, "NekoServer", 2_000_000)?;
     let world = World {
         rows: &interfaces,
         wireless: &|name| {
@@ -366,7 +376,7 @@ pub fn run(a: &Args) -> Result<()> {
     match look(&cfg, &world, &mut |line| println!("{line}")) {
         0 => Ok(()),
         _ => Err(Error::new(
-            "Setup did not finish for the new home address; it is tried again in an hour",
+            "Setup did not finish for the new home address. NekoServer tries again in an hour",
         )),
     }
 }
@@ -483,7 +493,10 @@ mod tests {
             ("tailscale0", "100.64.0.2/10"),
         ]);
         let (_, said) = pc.look();
-        assert!(said[0].contains("no home-network address now"), "{said:?}");
+        assert!(
+            said[0].contains("no address on your home network now"),
+            "{said:?}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -552,9 +565,9 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(*pc.slept.borrow(), [SECOND_LOOK]);
         assert_eq!(*pc.follows.borrow(), ["192.168.31.11"]);
-        assert!(said[0].contains("it has 192.168.31.11 now"), "{said:?}");
+        assert!(said[0].contains("It has 192.168.31.11 now"), "{said:?}");
         assert!(
-            said[1].contains("moved from 192.168.1.35 to 192.168.31.11"),
+            said[1].contains("changed from 192.168.1.35 to 192.168.31.11"),
             "{said:?}"
         );
         assert!(read_seen(&pc.seen).is_empty());
@@ -624,7 +637,7 @@ mod tests {
         assert_eq!(pc.look(), (0, vec![]));
         *pc.rows.borrow_mut() = json!([]);
         let (_, said) = pc.look();
-        assert!(said[0].contains("no home-network address now"));
+        assert!(said[0].contains("no address on your home network now"));
         assert_eq!(
             read_seen(&pc.seen),
             json!({"offline": true}).as_object().unwrap().clone()
@@ -658,7 +671,7 @@ mod tests {
         pc.gateway_down.set(true);
         pc.refuse.set(true);
         let (_, said) = pc.look();
-        assert!(said[0].contains("refused"), "{said:?}");
+        assert!(said[0].contains("couldn't be started again"), "{said:?}");
         assert_eq!(read_seen(&pc.seen)["refused"], true);
         pc.refuse.set(false);
         let (_, said) = pc.look();

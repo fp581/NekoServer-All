@@ -13,6 +13,7 @@ use crate::{
     assist,
     common::{self, Error, Result},
     live::Live,
+    words::sentences,
     Args,
 };
 use serde_json::{json, Value};
@@ -1310,7 +1311,7 @@ fn ask(
             json!({"ok": true, "id": id, "model": model, "excerpt": ready["excerpt"], "question": ready["question"]})
         }
         Err(why) => {
-            json!({"ok": false, "error": "E21", "message": format!("{}: {why}", assist::NOT_AVAILABLE)})
+            json!({"ok": false, "error": "E21", "message": sentences([assist::NOT_AVAILABLE, &why])})
         }
     };
     reply(
