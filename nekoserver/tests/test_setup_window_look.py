@@ -186,9 +186,23 @@ TOO_WIDE = """(async () => {
     .map(e => e.tagName + '.' + e.className);
   const pre = document.createElement('pre');
   pre.id = 'measured';
-  pre.textContent = JSON.stringify({ shown: !!page && !page.hidden, too_wide: tooWide });
+  pre.textContent = JSON.stringify({ width: innerWidth, shown: !!page && !page.hidden, too_wide: tooWide });
   document.body.append(pre);
 })();"""
+
+
+# The page in a frame of a given width, and the script that hands what was measured in it to the
+# page around it (whose text Chrome prints).
+FRAME = """<!doctype html><meta charset="utf-8"><body style="margin:0">
+<script>addEventListener('message', e => {
+  const pre = document.createElement('pre'); pre.id = 'measured'; pre.textContent = e.data; document.body.append(pre);
+});</script><iframe src="index.html" style="border:0;width:%dpx;height:900px"></iframe>"""
+FRAME_ANSWERS = """<script>{
+  const wait = setInterval(() => {
+    const found = document.getElementById('measured');
+    if (found) { clearInterval(wait); parent.postMessage(found.textContent, '*'); }
+  }, 200);
+}</script>"""
 
 
 # After setup.js: the words beside Continue, and the review's title and the line under it.
@@ -206,9 +220,10 @@ SAID = """(async () => {
 class NothingMovesTests(unittest.TestCase):
     """The page measured in a real browser at the window's usual size and narrow."""
 
-    def measure(self, first, states, size, script=None):
+    def measure(self, first, states, size, script=None, framed=None):
         """Runs `script` (MEASURE, with `states` in it, by default) on the page and returns
-        what it put in its <pre id="measured">."""
+        what it put in its <pre id="measured">. `framed`: a width in pixels the page really
+        has, inside a frame: Chrome never makes a window itself narrower than about 500."""
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'static').mkdir()
@@ -223,7 +238,13 @@ class NothingMovesTests(unittest.TestCase):
                 '<script src="static/theme.js"></script>',
                 '<script src="static/stub.js"></script><script src="static/theme.js"></script>',
             ).replace('</head>', '<script src="static/measure.js" defer></script></head>')
-            (folder / 'index.html').write_text(html, encoding='utf-8')
+            page = folder / 'index.html'
+            if framed:
+                html = html.replace('</head>', FRAME_ANSWERS + '</head>')
+            page.write_text(html, encoding='utf-8')
+            if framed:
+                page = folder / 'framed.html'
+                page.write_text(FRAME % framed, encoding='utf-8')
             for _ in range(TRIES):
                 shown = subprocess.run(
                     [
@@ -236,7 +257,7 @@ class NothingMovesTests(unittest.TestCase):
                         f'--window-size={size}',
                         '--virtual-time-budget=30000',
                         '--dump-dom',
-                        (folder / 'index.html').as_uri(),
+                        page.as_uri(),
                     ],
                     capture_output=True,
                     text=True,
@@ -299,7 +320,7 @@ class NothingMovesTests(unittest.TestCase):
                     self.assertIn(['neko-part:phone_ready:tailscale', 'yes'], measured['kept'])
 
     def test_the_finishing_page_keeps_to_a_narrow_window(self):
-        """In a window 390 pixels wide each app's card on the finishing page fits: its
+        """In a window 390 pixels wide (a phone's) each app's card on the finishing page fits: its
         states, its address and its test's buttons are not cut off at the right edge."""
         import finish_page
         import wizard
@@ -308,7 +329,8 @@ class NothingMovesTests(unittest.TestCase):
         with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
             page = finish_page.page(CONFIG, SUMMARY, pin_set=True)
         finished = {**RUNNING, 'phase': 'finished', 'finish_page': page, 'title': 'Setup finished', 'finish': ['x']}
-        measured = self.measure(finished, [], '390,900', script=TOO_WIDE)
+        measured = self.measure(finished, [], '700,900', script=TOO_WIDE, framed=390)
+        self.assertEqual(measured['width'], 390)
         self.assertTrue(measured['shown'], 'the finishing page was not shown')
         self.assertEqual(measured['too_wide'], [])
 

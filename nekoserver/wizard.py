@@ -50,10 +50,10 @@ STEPS = {
     'server_os': 'No-sleep and log limits',
     'docker': 'Docker',
     'recovery_checkpoint': 'Recovery checkpoint',
-    'media': 'Movie, TV and music apps',
+    'media': 'Media apps',
     'photos': 'Immich (photos)',
     'photo_preservation': 'Weekly photo backup to the media and backups drive',
-    'photo_backup': 'Weekly backup to the offline backup drive',
+    'photo_backup': 'Weekly USB copy',
     'nextcloud': 'Nextcloud (files)',
     'accounts': 'App accounts',
     'hardware_video': 'Video using the graphics chip',
@@ -82,7 +82,7 @@ STEPS = {
 # this order. Every step belongs to exactly one (tests/test_setup_stages.py checks it):
 # a step added to STEPS or to a profile needs its line here too.
 STEP_GROUPS = (
-    ('Getting this PC ready', ('system', 'server_os', 'docker', 'recovery', 'recovery_checkpoint')),
+    ('Getting this server ready', ('system', 'server_os', 'docker', 'recovery', 'recovery_checkpoint')),
     ('Drives and storage', ('network_storage', 'storage', 'capacity')),
     (
         'Your apps',
@@ -137,7 +137,7 @@ WELCOME = [
     'Have ready:',
     '  - the drives you want to use, plugged in and already formatted. One drive is enough, or about',
     '    70 GB free on the system drive (the drive Linux runs from);',
-    '  - a USB drive of 16 GB or more for an offline copy (optional);',
+    '  - a USB drive of 16 GB or more for the weekly USB copy, which you can unplug and keep elsewhere (optional);',
     '  - your phone, and about an hour.',
     'Setup pauses whenever it needs you and explains what to do. It never formats a drive or deletes',
     'your files. You can stop with Ctrl+C and run it again later: it continues where it stopped.',
@@ -148,7 +148,7 @@ WELCOME = [
 UPDATE_WELCOME = [
     f'Welcome to NekoServer {VERSION}.',
     '',
-    'NekoServer is set up on this PC. Your apps, accounts, settings and files are kept: the pages',
+    'NekoServer is set up on this server. Your apps, accounts, settings and files are kept: the pages',
     'that follow show your saved answers, and no app is changed until you approve. You can stop with',
     'Ctrl+C and run it again later: it continues where it stopped.',
 ]
@@ -174,7 +174,7 @@ def sudo_account():
 # Setup started as root, with no account of the template's user ID (prepare_settings).
 WHOSE_ACCOUNT = (
     "Setup doesn't know whose account this server is for: it was started as root, not with sudo from your own "
-    'account, and this PC has no account with user ID {uid}. Run it from your own account with  sudo bash '
+    'account, and this server has no account with user ID {uid}. Run it from your own account with  sudo bash '
     'install.sh , or as root name your account:  SUDO_USER=<your account name> bash install.sh'
 )
 
@@ -254,7 +254,7 @@ def take_earlier_settings(root=ROOT, account=None, output=print):
     source = earlier_settings(root, output)
     if source is None:
         return False
-    output(filled('The settings of the server on this PC are in {path}.', path=technical(str(source))))
+    output(filled('The settings of this server are in {path}.', path=technical(str(source))))
     path = Path(root) / SETTINGS
     atomic_json(path, read_json(source))
     if account is not None:
@@ -265,7 +265,7 @@ def take_earlier_settings(root=ROOT, account=None, output=print):
 
 WINDOW_OPENED = (
     '\nA setup window opened in your browser: it explains each step as it happens. Put it where you like.'
-    '\nClosed it by mistake? Open  {url}  again in a browser on this PC, from this account.'
+    '\nClosed it by mistake? Open  {url}  again in a browser on this server, from this account.'
 )
 
 
@@ -294,9 +294,9 @@ def no_window_said(url, user=None):
     tell the person to open a browser on this PC: it may have none."""
     port = url.split(':')[2].split('/')[0]
     return (
-        '\nNo window could be opened on this PC. Every question is asked here in the terminal; nothing is '
+        '\nNo window could be opened on this server. Every question is asked here in the terminal; nothing is '
         f'missing. To answer in a browser on another computer instead, connect from it with  {tunnel(port, user)}'
-        f'  and open  {url}  there (or open it in a browser on this PC, if it has one).'
+        f'  and open  {url}  there (or open it in a browser on this server, if it has one).'
     )
 
 
@@ -801,18 +801,14 @@ def ready_said(optional):
     return OPTIONAL_LEFT if optional else SETUP_COMPLETE
 
 
-# The window's badge and the small word over its heading, for each outcome: the same
-# outcome as the headline, so the two never say different things.
-OUTCOME_BADGE = {
-    'ready': ('Complete', 'Setup complete'),
-    'pending': ('Not finished', 'Not finished yet'),
-    'attention': ('Action required', 'Something failed'),
-}
+# The window's badge for each outcome, only where it adds to the headline: "Setup complete" and
+# "Setup isn't finished yet" say it all by themselves ('': no badge).
+OUTCOME_BADGE = {'ready': '', 'pending': '', 'attention': 'Action required'}
 
 
 def judge(left, checkup, summary, unchecked=None):
-    """The one outcome of a run, which the terminal's headline, the window's heading, its
-    badge and its label all say: {'outcome': ready | pending | attention, 'optional': how
+    """The one outcome of a run, which the terminal's headline, the window's heading and its
+    badge all say: {'outcome': ready | pending | attention, 'optional': how
     many optional extras did not finish}. `left`: the steps by how they ended
     (step_groups); `checkup`: the first checkup's verdict (None: it did not run);
     `summary`: what finish_states found, or None; `unchecked`: why it could not look
@@ -843,7 +839,7 @@ PIN_FILE = Path('/etc/nekoserver-control/pin.json')
 def show_dashboard(config, output, pin_file=PIN_FILE):
     port = dashboard_port(config)
     if port:
-        output(f'Dashboard:          http://127.0.0.1:{port}  (on this PC)')
+        output(f'Dashboard:          http://127.0.0.1:{port}  (on this server)')
         try:
             pin = PIN_SET if pin_file.exists() else PIN_NOT_SET
         except OSError:
@@ -880,14 +876,17 @@ def app_name(app):
     return neko_common.APPS[app][0] if app in neko_common.APPS else app
 
 
+# The heading of the steps this server has no use for: nothing here can use them, or you left
+# them out.
+NOT_USED_HERE = 'Not used on this server'
 NEXT_DONE = [
     '  Setup complete. The nightly backups, the weekly app updates and the monthly backup check',
     '  are scheduled. The dashboard shows how they are doing.',
 ]
 # Every step done, but the backups or the updates are not available on this system.
 NEXT_DONE_UNSCHEDULED = [
-    '  Every step finished, but the backups or the updates are not available on this system (see',
-    '  "Not available on this system" above).',
+    '  Every step finished, but the backups or the updates are not used on this server (see',
+    f'  "{NOT_USED_HERE}" above).',
 ]
 # The steps that schedule them: the updates, and at least one backup.
 SCHEDULES = 'maintenance'
@@ -981,7 +980,8 @@ def sorted_steps(plan, states):
 # What is so for each app, kept apart: installed, signed in, opens, tried by a person;
 # and for the server: a backup made, a restore tried. Nothing here sums them into one
 # "all done" (finish_states.py judges; these are the words).
-STATE_WORDS = {'done': 'done', 'failed': 'failed', 'not_tested': 'not tested yet', 'waiting': 'waiting'}
+NOT_TESTED_YET = 'not tested yet'
+STATE_WORDS = {'done': 'done', 'failed': 'failed', 'not_tested': NOT_TESTED_YET, 'waiting': 'waiting'}
 APP_STATES = (
     ('installed', 'Installed'),
     ('login', 'Login details verified'),
@@ -1005,7 +1005,6 @@ REASONS = {
     'not_installed_yet': 'tested once it is installed',
     'no_answer': "it didn't answer when the server opened it",
     'not_asked': "the server hasn't opened it yet",
-    'nobody_tried_yet': 'nobody has tested this yet',
     'empty_library': 'your library is empty. Add a video or a song you own, then test it',
     'you_said_it_did_not_work': "you said it didn't work",
     'has_not_run_yet': "this backup hasn't run yet",
@@ -1018,23 +1017,24 @@ REASONS = {
     'address_not_set_up': 'not set up',
     'answered_here': 'it answered when the server opened it',
     'no_answer_here': "it didn't answer when the server opened it",
-    'not_checked_from_here': 'not tested on the server',
     # The account and this PC's browser (finish_states.account, finish_states.browser).
     'account_made': 'NekoServer signed in to it',
     'account_not_confirmed': "the app didn't accept the saved login, so its account isn't confirmed",
-    'browser_signed_in_now': "this PC's Firefox is signed in (checked during this setup)",
+    'browser_signed_in_now': 'Firefox on the server is signed in (checked during this setup)',
     'browser_signed_in_earlier': (
-        "an earlier setup signed this PC's Firefox in. It wasn't checked this time, because Firefox was open"
+        "an earlier setup signed Firefox on the server in. It wasn't checked this time, because Firefox was open"
     ),
     'browser_waits_for_firefox_closed': 'Firefox was open. NekoServer signs it in once you close Firefox for a minute',
-    'browser_not_signed_in': "this PC's Firefox isn't signed in, so the app asks for its login when you open it",
-    'browser_not_tried_here': "setup didn't sign in this PC's Firefox",
+    'browser_not_signed_in': "Firefox on the server isn't signed in, so the app asks for its login when you open it",
+    'browser_not_tried_here': "setup didn't sign Firefox on the server in",
 }
 # A reason whose words say the whole state: a test put off ("Test later") is not tested
 # yet, and nothing implies that anyone is reminded of it; a step that waits for the person
 # is "action required", and one that waits for another step is not called that.
 WHOLE_STATES = {
-    'you_chose_later': 'not tested yet',
+    'you_chose_later': NOT_TESTED_YET,
+    'nobody_tried_yet': NOT_TESTED_YET,
+    'not_checked_from_here': NOT_TESTED_YET,
     'step_waits_for_you': 'action required (only you can finish it)',
     'step_waits_for_another': 'waiting for another step to finish (it then runs automatically)',
 }
@@ -1253,7 +1253,7 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     show_steps(
         'Optional, to finish later (everything else works without it):', optional, states, "didn't finish", output
     )
-    show_steps('Not available on this system:', by_status['unavailable'], states, 'not available', output)
+    show_steps(NOT_USED_HERE + ':', by_status['unavailable'], states, 'not used here', output)
     show_checkup(checkup, output)
     for said in started_empty_lines():
         output('\n' + said)
@@ -1320,7 +1320,7 @@ def scheduled(plan, states):
 
 # The finishing screen's lines for the logins and the phone page (show_end).
 PASSWORDS_LINE = "\nPasswords:          {command}  (an app's login, with a QR code)"
-PHONE_PAGE_LINE = 'Phone setup page:   {page}  (open it in a browser on this PC)'
+PHONE_PAGE_LINE = 'Phone setup page:   {page}  (open it in a browser on this server)'
 
 
 def show_end(config, data, plan, states, page, output):
@@ -1364,7 +1364,7 @@ def played(data):
 # ---- NekoServer is already on this PC ------------------------------------------------------
 # Shown only when something of a server, or saved answers, is found (install_state.py):
 # what it is, and the choices that apply. Never on a PC with nothing on it.
-EXISTING_TITLE = 'NekoServer was found on this PC. What would you like to do?'
+EXISTING_TITLE = 'NekoServer was found on this server. What would you like to do?'
 JOBS_CUT_OFF = {
     'upgrade': 'A NekoServer upgrade stopped half way. It must finish before anything else can change.',
     'drive_move': 'Moving NekoServer to another drive stopped half way. It must finish before anything else can change.',
@@ -1414,7 +1414,7 @@ def installed_found(found):
     """What setup says of a NekoServer that is set up here: its version, where its apps
     and files are (not when the drive mounted there is not connected), what still waits."""
     version = found.get('version')
-    said = [filled('NekoServer {version} is set up on this PC.', version=version) if version else SET_UP_HERE]
+    said = [filled('NekoServer {version} is set up on this server.', version=version) if version else SET_UP_HERE]
     if found.get('location') and 'data_ssd' not in (found.get('missing') or ()):
         said.append(filled('Its apps and files are on {place}.', place=technical(found['location'])))
     lines = [' '.join(said)]
@@ -1424,7 +1424,7 @@ def installed_found(found):
     return lines
 
 
-SET_UP_HERE = 'NekoServer is set up on this PC.'
+SET_UP_HERE = 'NekoServer is set up on this server.'
 STEPS_WAIT_FOR_YOU = {
     'one': 'Action required for {count} step: {steps}.',
     'other': 'Action required for {count} steps: {steps}.',
@@ -1467,7 +1467,7 @@ def stopped_said(job):
 
 # Where a setup that did not finish stopped (stopped_said).
 CUT_OFF = (
-    'Setup was cut off while it worked on {step} (the PC was restarted, or setup was closed). Finished steps '
+    'Setup was cut off while it worked on {step} (the server was restarted, or setup was closed). Finished steps '
     'stay finished. Continue picks up there.'
 )
 STOPPED_AT = 'Setup stopped at {step}. Continue picks up there.'
@@ -1495,11 +1495,11 @@ def what_found(found):
 
 # A release folder with no settings, beside an earlier one that has them (what_found).
 OLDER_COPY_FROM = (
-    'An earlier copy of NekoServer ({release}) on this PC still has your settings. Nothing is installed from this '
+    'An earlier copy of NekoServer ({release}) on this server still has your settings. Nothing is installed from this '
     'copy yet.'
 )
 OLDER_COPY = (
-    'An earlier copy of NekoServer on this PC still has your settings. Nothing is installed from this copy yet.'
+    'An earlier copy of NekoServer on this server still has your settings. Nothing is installed from this copy yet.'
 )
 UPGRADE_FROM_TO = 'From {old} to {new}. You see what changes before anything is installed.'
 RUNS_AGAIN = 'Shows your saved answers again first, then runs setup once more. Finished steps stay finished.'
@@ -1793,7 +1793,6 @@ def finish_once(code, path, default_state, output, window, ran, checked):
     # The window shows the same summary; give it a moment to fetch it.
     heading = next((text.strip() for text, kind in zip(lines, kinds) if kind == setup_progress.TITLE), '')
     shown_page = window_finish_page(config, summary, judged, (states, steps))
-    badge, label = OUTCOME_BADGE[judged['outcome']]
     setup_progress.event(
         'finished',
         lines=lines,
@@ -1801,7 +1800,7 @@ def finish_once(code, path, default_state, output, window, ran, checked):
         complete=complete,
         title=heading,
         page=shown_page,
-        outcome={**judged, 'badge': badge, 'label': label},
+        outcome={**judged, 'badge': OUTCOME_BADGE[judged['outcome']]},
     )
     window.delivered.wait(3)
     import finish_page

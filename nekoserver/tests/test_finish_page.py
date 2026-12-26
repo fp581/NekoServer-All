@@ -83,7 +83,7 @@ class FinishPageTests(unittest.TestCase):
             lines[backups + 1 : backups + 3],
             [
                 "    - Backup: not tested yet (this backup hasn't run yet)",
-                '    - Restore test: not tested yet (nobody has tested this yet)',
+                '    - Restore test: not tested yet',
             ],
         )
 
@@ -207,15 +207,15 @@ class OneOutcomeTests(unittest.TestCase):
                 judged = wizard.judge(steps, checkup, summary)
                 said = wizard.headline(judged, 9, 10, len(steps['broken']) + len(steps['waiting']))
                 heading = wizard.finish_heading(summary or {}, judged)[0]
-                badge, label = wizard.OUTCOME_BADGE[outcome]
                 ready = outcome == 'ready'
                 # Ready is told by the outcome's own words (wizard.ready_said, OUTCOMES), not by
                 # looking for "ready" in them: reworded, the check still holds.
                 self.assertEqual(said.startswith(wizard.ready_said(0)), ready, said)
                 ready_headings = (wizard.OUTCOMES['ready'], wizard.OUTCOMES['ready_unscheduled'])
                 self.assertEqual(heading in ready_headings or heading.startswith(wizard.ready_said(0)), ready, heading)
-                self.assertEqual((badge == 'Complete', label == 'Setup complete'), (ready, ready))
-        self.assertEqual(wizard.OUTCOME_BADGE['attention'], ('Action required', 'Something failed'))
+                # The badge repeats neither: shown only for what the headline leaves out.
+                self.assertEqual(bool(wizard.OUTCOME_BADGE[outcome]), outcome == 'attention')
+        self.assertEqual(wizard.OUTCOME_BADGE['attention'], 'Action required')
 
     def test_an_optional_extra_left_is_said_and_counted(self):
         judged = wizard.judge(left(optional=['assistant']), True, self.OPTIONAL)

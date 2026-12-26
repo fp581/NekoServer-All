@@ -136,7 +136,7 @@ class PreflightTests(unittest.TestCase):
 
 
 def wizard_badge(outcome):
-    """(the badge, the label) setup sends with an outcome (wizard.OUTCOME_BADGE)."""
+    """The badge setup sends with an outcome (wizard.OUTCOME_BADGE)."""
     import wizard
 
     return wizard.OUTCOME_BADGE[outcome]
@@ -325,7 +325,7 @@ class SetupWindowTests(unittest.TestCase):
             'night_end': 6,
             # What runs at each time, as guided_setup sends it for a server with every job.
             'daily_said': "Every night: the media apps' snapshot at the time you choose, the music copy 30 minutes "
-            "before it and the copy of this PC's own settings an hour after it.",
+            "before it and the copy of this server's own settings an hour after it.",
             'weekly_said': "Every week, onto the USB drive: your photos, your Nextcloud files, the password list and the app settings, with Immich's database copy 45 minutes before it.",
             'monthly_said': 'On the 1st of each month, NekoServer checks every backup. It must start at night, before 06:00.',
             'skip_label': 'Keep suggested times',
@@ -1364,27 +1364,21 @@ class SetupWindowTests(unittest.TestCase):
         }
         self.assertEqual(self.page([done, done])['title'], "Setup isn't finished yet. What is left is listed below.")
 
-    def test_the_badge_and_the_label_say_the_runs_one_outcome(self):
-        """The badge and the heading say the same outcome: never "Ready" beside "Setup is
-        incomplete", and "Setup complete" only when it is."""
+    def test_the_badge_adds_to_the_heading_and_never_contradicts_it(self):
+        """The badge goes by the run's one outcome, and is shown only where it says something the
+        heading does not: "Setup isn't finished yet" needs no "Not finished" beside it."""
         done = {**self.choose(), 'phase': 'finished', 'steps': [], 'finish': ['x'], 'title': 'x', 'complete': True}
-        for outcome, badge, label in (
-            ('ready', 'Complete', 'Setup complete'),
-            ('pending', 'Not finished', 'Not finished yet'),
-            ('attention', 'Action required', 'Something failed'),
-        ):
+        for outcome, badge in (('ready', ''), ('pending', ''), ('attention', 'Action required')):
             with self.subTest(outcome):
-                said = dict(zip(('badge', 'label'), wizard_badge(outcome)))
-                seen = self.page([{**done, 'outcome': {'outcome': outcome, 'optional': 0, **said}}])
-                self.assertEqual((seen['badge'], seen['label']), (badge, label))
+                said = {'outcome': outcome, 'optional': 0, 'badge': wizard_badge(outcome)}
+                seen = self.page([{**done, 'outcome': said}])
+                self.assertEqual(seen['badge'], badge)
                 self.assertEqual(seen['badgeState'], outcome)
         # Without the outcome: setup's verdict, and never "Setup complete" unless it is.
         seen = self.page([{**done, 'complete': False}])
-        self.assertEqual((seen['badge'], seen['label']), ('Not finished', 'Not finished yet'))
-        self.assertEqual(seen['badgeState'], 'pending')
+        self.assertEqual((seen['badge'], seen['badgeState']), ('', 'pending'))
         seen = self.page([{**done, 'stopped': True, 'complete': False}])
-        self.assertEqual((seen['badge'], seen['label']), ('Stopped', 'Stopped'))
-        self.assertEqual(seen['badgeState'], 'stopped')
+        self.assertEqual((seen['badge'], seen['badgeState']), ('Stopped', 'stopped'))
 
     def test_the_finishing_page_says_what_is_left_and_tries_a_step_again(self):
         import finish_page
@@ -1626,7 +1620,7 @@ class DriveLayoutTests(unittest.TestCase):
         [row] = drive_table.rows(inventory, config)
         self.assertEqual(
             drive_table.verdict(row, 'media_hdd', config),
-            'it is too small: the media and backups drive needs a drive of at least 54 GB (50 GB free once formatted)',
+            'it is too small, because the media and backups drive needs a drive of at least 54 GB (50 GB free once formatted)',
         )
         with self.assertRaisesRegex(RuntimeError, 'No drive here can be the media and backups drive'):
             storage.choose_new(config, [row], 'media_hdd', lambda q: '', lambda s: None)

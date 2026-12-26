@@ -93,7 +93,7 @@
     success: 'Completed',
     running: 'Running',
     needs_setup: 'Action required',
-    unavailable: 'Not available on this PC',
+    unavailable: 'Not used on this server',
     failed: 'Failed',
     blocked: 'Waiting',
     pending: 'Waiting'
@@ -776,7 +776,7 @@
   /* Both fields, or only the second when the first was typed in the terminal. */
   function buildNewPassword(page) {
     const first = page.digits ? 'New PIN' : page.what;
-    const second = page.digits ? 'Confirm PIN' : 'Confirm password';
+    const second = page.confirm || (page.digits ? 'Confirm PIN' : 'Confirm password');
     const again = hiddenInput('again', second);
     if (page.asking === 'again') {
       pageInputs = { again };
@@ -789,7 +789,7 @@
 
   // Why a new password or PIN cannot be sent yet, for each of the two.
   const PASSWORD_PROBLEMS = {
-    again: { password: 'Enter the password once more.', pin: 'Enter the PIN once more.' },
+    again: { password: 'Type the same password to confirm it.', pin: 'Type the same PIN to confirm it.' },
     empty: { password: 'Enter the password in both boxes.', pin: 'Enter the PIN in both boxes.' },
     short: {
       password: { one: 'Use at least {count} character.', other: 'Use at least {count} characters.' },
@@ -1458,11 +1458,11 @@
         });
       if (value && !chosen[value]) chosen[value] = role;
     }
-    // A drive of its own for an app's files cannot be the removable drive of the offline backup.
+    // A drive of its own for an app's files cannot be the USB backup drive.
     for (const place of page.places) {
       const value = values[place.key] || '';
       if (value.startsWith('drive:') && values.usb && value.slice(6) === values.usb)
-        return filled('The drive for “{place}” can’t also be the offline backup drive.', { place: place.title });
+        return filled('The drive for “{place}” can’t also be the USB backup drive.', { place: place.title });
     }
     return '';
   }
@@ -2173,6 +2173,7 @@
      (data-state), which tests read instead of the words. */
   function badge(text, kind, shows) {
     const node = $('phase-badge');
+    node.hidden = !text;
     node.textContent = text;
     node.className = 'badge' + (kind ? ' ' + kind : '');
     node.dataset.state = shows;
@@ -2289,7 +2290,7 @@
   }
 
   // The label of the address an app with neither address set up opens at (appCard).
-  const ON_THIS_PC = 'On this PC: ';
+  const ON_THIS_SERVER = 'On this server: ';
 
   /* An app's card: its states, its addresses, how signing in stands, its buttons and its test. */
   function appCard(app) {
@@ -2300,10 +2301,12 @@
     const addresses = app.addresses || [];
     parts.push(...addresses.map(addressRow));
     const buttons = [];
-    // An app with neither address set up opens on this PC only. Seen on another computer,
+    // An app with neither address set up opens on this server only. Seen on another computer,
     // the page says how to reach it from there instead (finish_page.opened_here).
     if (app.url && !addresses.some(address => address.url)) {
-      parts.push(el('div', { class: 'finish-address' }, el('b', { text: ON_THIS_PC }), el('code', { text: app.url })));
+      parts.push(
+        el('div', { class: 'finish-address' }, el('b', { text: ON_THIS_SERVER }), el('code', { text: app.url }))
+      );
       buttons.push(
         el('a', { class: 'secondary button', href: app.url, target: '_blank', rel: 'noopener', text: 'Open' })
       );
@@ -2487,24 +2490,22 @@
 
   function renderFinished(state) {
     progress(state);
-    // The run's one outcome (wizard.judge): the terminal's headline, this heading, the
-    // badge and the label all say it. Without it, setup's own verdict is used.
+    // The run's one outcome (wizard.judge): the terminal's headline, this heading and the
+    // badge all say it. Without it, setup's own verdict is used.
     const outcome = state.outcome;
     const ready = outcome ? outcome.outcome === 'ready' : state.complete === true;
     const title = state.title || (ready ? 'Setup complete' : "Setup isn't finished yet");
     // The finishing page's own heading (finish_page: what was checked) when setup made one,
     // on every render: the terminal's title is only for a setup without that page.
     $('finish-title').textContent = state.finish_page ? state.finish_page.heading : title;
-    // Stopped before the steps began (a site that could not be reached, say): not "finished".
-    let label = outcome?.label || (ready ? 'Setup complete' : 'Not finished yet');
-    let word = outcome?.badge || (ready ? 'Complete' : 'Not finished');
+    // Only what the heading does not say already (none: no badge).
+    let word = outcome?.badge || '';
     let shows = outcome?.outcome || (ready ? 'ready' : 'pending');
+    // Stopped before the steps began (a site that could not be reached, say): not "finished".
     if (state.stopped) {
-      label = 'Stopped';
       word = 'Stopped';
       shows = 'stopped';
     }
-    $('finish-label').textContent = label;
     badge(word, ready && !state.stopped ? 'done' : 'waiting', shows);
     // The question setup waits on while the page is open ("Try this step again" answers it).
     finishQuestion = state.question;
