@@ -43,7 +43,7 @@ pub(crate) static JOURNAL: std::sync::LazyLock<PathBuf> =
 const ON_ITS_WAY: Duration = Duration::from_secs(60);
 const NOT_STARTED: &str = "The change could not start, so nothing was changed. Try again. If it keeps failing, restart your server.";
 const STOPPED: &str = "The change stopped half way. Nothing more will change. Press Scan for drives to see your drives as they are now.";
-const UNFINISHED: &str = "A change to your drives stopped half way. Your server stopped during it, or a drive it needs is not connected. Restart your server, or press Try again on this page. If you have lost that drive for good, press Finish without that drive. Your server finishes the change, or puts it back as it was, before it does anything else.";
+const UNFINISHED: &str = "A change to your drives stopped half way. Your server stopped during it, or a drive it needs is not connected. Restart your server, or press Retry on this page. If you have lost that drive for good, press Finish without that drive. Your server finishes the change, or puts it back as it was, before it does anything else.";
 const NOTHING_WAITS: &str = "No change is waiting to finish.";
 const ASK_DISK: &str = "Press Scan for drives, then choose the drive again from the list.";
 
@@ -794,7 +794,7 @@ mod tests {
         assert_eq!(cut["error"], "E47");
         let said = cut["message"].as_str().unwrap();
         assert!(
-            said.contains("Try again") && said.contains("Finish without that drive"),
+            said.contains("Retry") && said.contains("Finish without that drive"),
             "{said}"
         );
         assert!(s.job()["unfinished"] == true);

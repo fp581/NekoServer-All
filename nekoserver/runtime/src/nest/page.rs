@@ -503,7 +503,7 @@ fn forget(place: &Place) -> Result<Value> {
     }
     let _ = std::fs::remove_file(place.pairing_file());
     let _ = std::fs::remove_dir_all(place.client());
-    Ok(ok("Your server no longer backs up to that nest. Your backups there stay until its owner removes your space."))
+    Ok(ok("Your server stopped sending backups to that nest. Your backups already there stay until its owner deletes your space. Your other backups continue as before."))
 }
 
 /// Refused while a restore from this nest is at work: it writes its progress and result in

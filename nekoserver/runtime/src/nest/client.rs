@@ -348,7 +348,7 @@ pub const FINISH_IN_SETUP: &str = "Backups wait until setup's restore has put th
 
 /// What a restore from a restore point the nest no longer has says (its tidy-up removed it
 /// after the page listed it).
-pub const POINT_GONE: &str = "That backup is no longer at the nest: the nest's clean-up deleted it. Look again and choose another backup";
+pub const POINT_GONE: &str = "That backup is no longer at the nest: the nest's clean-up deleted it. Press Refresh backup list and choose another backup";
 
 /// restic's reason for a restore or its listing that failed, said as POINT_GONE when the
 /// restore point is gone.

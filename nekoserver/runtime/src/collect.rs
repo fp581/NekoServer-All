@@ -3565,11 +3565,6 @@ fn unavailable_detail(status: &str, stopped: &[&str]) -> String {
 /// `reminder_days` (shared.json) while they are switched on. The phone gets it without a
 /// sound (notify.rs QUIET); a card plugged in overnight ends it.
 pub(crate) const CARDS_QUIET: &str = "cards:quiet";
-pub(crate) fn cards_reminder_days() -> f64 {
-    common::SHARED["cards"]["reminder_days"]
-        .as_f64()
-        .unwrap_or(30.0)
-}
 fn cards_reminder(s: &Value) -> Option<(&'static str, String, String)> {
     let set = &s["cards"]["set"];
     if s["cards"]["enabled"] != true || set["cards"].as_array().is_none_or(|c| c.is_empty()) {
@@ -4526,7 +4521,7 @@ fn app_alert(out: &mut Alerts, a: &Value) {
                 "warning"
             },
             filled(app_state_title(a), &[("name", &text(&a["name"]))]),
-            "On the Apps page, restart it from its menu (on a phone, tap ⋯ on the app first). If this keeps happening, the Help page shows what else to try.",
+            "On the Apps page, choose Restart app from its menu (on a phone, tap ⋯ on the app first). If this keeps happening, the Help page shows what else to try.",
         );
     }
 }
@@ -4695,7 +4690,7 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
             "media-failure".into(),
             "warning",
             "An app failed its check".into(),
-            "Server health → Health checks names the app. Open that app. If it doesn't work, restart it from its menu on the Apps page (on a phone, tap ⋯ on it first).",
+            "Server health → Health checks names the app. Open that app. If it doesn't work, choose Restart app from its menu on the Apps page (on a phone, tap ⋯ on it first).",
         );
     }
 }
@@ -4788,9 +4783,9 @@ fn vpn_alerts(out: &mut Alerts, s: &Value) {
             }
             .into(),
             if on {
-                "qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address, or still uses the previous VPN file, or Prowlarr's searches don't use the VPN yet. The Downloads through a VPN card on the Apps page shows why the change didn't take effect, for example a backup or setup that ran too long. Once that is fixed, retry the change on that card."
+                "qBittorrent is not behind the VPN: it is stopped, or still downloads from your home address, or still uses the previous VPN file, or Prowlarr's searches don't use the VPN yet. The Downloads through a VPN card on the Apps page shows why the change didn't take effect, for example a backup or setup that ran too long. Once that is fixed, press Retry on that card."
             } else {
-                "qBittorrent still runs behind the VPN, or Prowlarr still sends its searches through it. The Downloads through a VPN card on the Apps page shows why the change didn't take effect. Once that is fixed, retry the change on that card."
+                "qBittorrent still runs behind the VPN, or Prowlarr still sends its searches through it. The Downloads through a VPN card on the Apps page shows why the change didn't take effect. Once that is fixed, press Retry on that card."
             },
         );
     }
@@ -4824,7 +4819,7 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
     let r = &job["result"];
     if job["unfinished"] == true {
         out.add(STORAGE_CHANGE.into(), "warning", "A change on the Drives page stopped half way".into(),
-            "Open the Drives page and choose Try again. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.");
+            "Open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.");
     } else if matches!(text(&r["state"]), "failed" | "problem" | "undone")
         && recent(&r["finished_at"])
     {
@@ -6232,7 +6227,7 @@ mod change_alert_tests {
         };
         assert_eq!(
             raised("media_photos", "unfinished"),
-            ["Adding Photos did not finish"]
+            ["Couldn't finish adding Photos"]
         );
         assert_eq!(
             raised("media_photos", "needs_you"),
@@ -6287,7 +6282,7 @@ mod streaming_key_tests {
         // Its phone label: an alert without one is never sent.
         assert_eq!(
             crate::notify::label_of(STREAMING_KEY_NEEDED).as_deref(),
-            Some("Streaming in Jellyfin needs a free TMDB key")
+            Some("Streaming in Jellyfin needs a free TMDB key.")
         );
     }
     /// Why the key pasted last was not taken reaches the Apps page's card.
@@ -6407,7 +6402,7 @@ mod vpn_tests {
         // Its phone label: an alert without one is never sent.
         assert_eq!(
             crate::notify::label_of(VPN_DOWN).as_deref(),
-            Some("Downloads stopped: the download VPN is not connected")
+            Some("Downloads stopped: the download VPN is not connected.")
         );
     }
     /// A switch that did not take effect once the change was done needs attention, said
@@ -6435,7 +6430,7 @@ mod vpn_tests {
             detail.contains("is stopped, or still downloads"),
             "{detail}"
         );
-        assert!(detail.contains("Try again"), "{detail}");
+        assert!(detail.contains("Retry"), "{detail}");
         let off = raised(json!({"state": "up", "wanted": false, "not_applied": true}));
         assert_eq!(
             off[0]["title"],
@@ -6592,7 +6587,7 @@ mod os_tests {
         assert_eq!(found[0]["id"], "share:movies");
         assert_eq!(
             found[0]["title"],
-            "Your shared folder nas:/tank does not answer"
+            "Shared folder nas:/tank is not responding"
         );
         let detail = text(&found[0]["detail"]);
         assert!(detail.starts_with("/mnt/tank/films on nas:/tank is not connected. Jellyfin, Radarr are stopped until it is connected again"), "{detail}");
@@ -6627,7 +6622,7 @@ mod os_tests {
         assert!(
             quiet
                 .1
-                .starts_with("The drive is connected, but it did not answer"),
+                .starts_with("The drive is connected, but it didn't respond"),
             "{}",
             quiet.1
         );
@@ -6854,7 +6849,7 @@ mod os_tests {
         let detail = shown[0]["detail"].as_str().unwrap();
         assert!(detail.starts_with("Cannot connect to the Docker daemon. What usually fixes it: Docker, which runs the apps, is not running. 1. Start it:  sudo systemctl start docker Then run setup again in a terminal"), "{detail}");
         assert!(detail.contains("sudo bash install.sh"));
-        assert!(detail.contains("This page never starts setup itself"));
+        assert!(detail.contains("The dashboard can't start setup for you"));
         assert!(
             !detail.contains("Retry this step"),
             "the page has no Retry: {detail}"
@@ -7644,7 +7639,7 @@ mod os_tests {
         assert_eq!(shown[0]["level"], "critical");
         assert_eq!(
             shown[0]["title"],
-            "Shared folders (Samba) has stopped with an error"
+            "Shared folders (Samba) stopped with an error"
         );
     }
     /// The home network gateway starts by itself (drive return starts it with Docker and
@@ -7663,7 +7658,7 @@ mod os_tests {
         );
         assert_eq!(
             shown[0]["title"],
-            "Home network gateway (HTTPS) has stopped with an error"
+            "Home network gateway (HTTPS) stopped with an error"
         );
         // It stays stopped after giving up; the alert says so and how to start it.
         let said = shown[0]["detail"].as_str().unwrap_or_default().to_string()
@@ -7802,7 +7797,7 @@ mod os_tests {
         assert_eq!(
             failure_reason(&saved),
             format!(
-                "Failed while checking the USB drive: {}",
+                "It failed at this step: checking the USB drive. Reason: {}",
                 crate::backup::USB_MISSING
             )
         );
@@ -7899,17 +7894,14 @@ mod os_tests {
         assert!(text(&away["detail"]).contains("Plug it in"), "{away}");
         let other = usb("External filesystem mismatch");
         assert_eq!(other["level"], "critical");
-        assert_eq!(
-            other["title"],
-            "USB copy (photos and files) needs attention"
-        );
+        assert_eq!(other["title"], "USB copy (photos and files) failed");
         let _ = fs::remove_dir_all(&data);
     }
     #[test]
     fn failed_job_says_why_and_where() {
         assert_eq!(
             failure_reason(&json!({"stage":"copying photos and videos to the USB drive","reason":"Storage operation failed: mount exited with 32 (wrong fs type)"})),
-            "Failed while copying photos and videos to the USB drive: Storage operation failed: mount exited with 32 (wrong fs type)."
+            "It failed at this step: copying photos and videos to the USB drive. Reason: Storage operation failed: mount exited with 32 (wrong fs type)."
         );
         assert_eq!(
             failure_reason(&json!({})),
@@ -7956,7 +7948,7 @@ mod os_tests {
         };
         let offline = said(json!("unreachable"));
         assert!(
-            offline.contains("internet connection is probably down"),
+            offline.contains("Check that your router and internet connection work"),
             "{offline}"
         );
         assert!(offline.contains("sent by themselves"), "{offline}");
@@ -8031,7 +8023,7 @@ mod os_tests {
         let shown = alerts(&json!({ "battery": found }));
         assert_eq!(
             shown[0]["title"],
-            "Your server is running on its battery (41% left)"
+            "Your server is running on battery power (41% left)"
         );
         assert!(text(&shown[0]["detail"]).contains("Plug the charger in"));
         assert_eq!(battery(&dir.join("none")), json!({"discharging": false}));
@@ -8478,7 +8470,7 @@ mod user_panel_tests {
             .map(|a| text(&a["id"]))
             .collect();
         assert_eq!(ids, ["mount:media_hdd", "app:seerr"], "{shown}");
-        assert!(text(&shown[0]["detail"]).starts_with("Not connected, or not the drive you chose at setup. Stopped until it is connected again, so nothing is saved in its place: Jellyfin, Immich, Nextcloud. Connect it again"));
+        assert!(text(&shown[0]["detail"]).starts_with("The drive is not plugged in, or your server can't open it. Stopped until it is connected again, so nothing is saved in its place: Jellyfin, Immich and Nextcloud. Connect it again"));
         // An app that is not stopped by the drive still has its own alert, with advice
         // a household can follow.
         assert!(text(&shown[1]["detail"]).contains("Restart app"));
@@ -8517,7 +8509,7 @@ mod user_panel_tests {
         let apps = json!([{"id": "jellyfin", "name": "Jellyfin", "state": "exited"}]);
         let held = detail(&json!({"storage": storage("wrong_drive"), "applications": apps}));
         assert!(
-            held.contains("Stopped so nothing is saved there: Jellyfin."),
+            held.contains("Stopped so nothing is saved on the wrong drive: Jellyfin."),
             "{held}"
         );
         assert!(
@@ -8689,7 +8681,7 @@ mod user_panel_tests {
         assert_eq!(shown[0]["level"], "critical");
         let detail = text(&shown[0]["detail"]);
         assert!(
-            detail.contains("Paused apps: Jellyfin, Immich."),
+            detail.contains("Paused apps: Jellyfin and Immich."),
             "{detail}"
         );
         assert!(detail.contains("nekoserver-nas-watch.service"), "{detail}");
@@ -8714,7 +8706,7 @@ mod user_panel_tests {
         let said = text(&failing[0]["detail"]);
         for words in [
             "can no longer be read",
-            "may stop working any day",
+            "may stop working at any time",
             "Backups",
             "migrate.py list",
         ] {
@@ -8791,7 +8783,10 @@ mod user_panel_tests {
                 .collect();
             assert_eq!(ids, ["startup:docker.service:failed"], "{shown}");
             let detail = text(&shown[0]["detail"]);
-            assert!(detail.contains("(Jellyfin, Immich)"), "{detail}");
+            assert!(
+                detail.contains("can't run without it: Jellyfin and Immich."),
+                "{detail}"
+            );
             assert!(detail.contains("sudo systemctl start docker"), "{detail}");
         }
         // Docker running but not answering for a moment: the apps stay "unknown", and
@@ -8897,7 +8892,7 @@ mod user_panel_tests {
         ));
         assert_eq!(
             undone_reason(&saved),
-            "The update was undone. What it changed is back on its previous version and works as before. It is tried again next week. Why: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
+            "The update was undone. What it changed is back on its previous version and works as before. NekoServer tries the update again next week. Reason: Failed while starting the updated apps: prowlarr 3.1.0.5799-ls170: prowlarr was not ready after 5 minutes (Missing healthy services)."
         );
         assert_eq!(job_status(&saved, undone("updates", &saved)), "partial");
         // A reason led by an app's id names the app as the page does.
@@ -8927,7 +8922,7 @@ mod user_panel_tests {
         // The report keeps at most 300 characters, cut at a sentence or word.
         assert!(text(&saved["reason"]).chars().count() <= 300);
         let shown = failure_reason(&saved);
-        assert_eq!(shown, format!("Failed while checking every copy on the USB drive by checksum: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
+        assert_eq!(shown, format!("It failed at this step: checking every copy on the USB drive by checksum. Reason: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
         assert!(crate::backup::settle_advice().starts_with(crate::backup::SETTLE_START));
         // Without the advice: the last whole sentence, or the last whole word and "…".
         let words = "word ".repeat(70);
@@ -8989,19 +8984,25 @@ mod round_two_tests {
     #[test]
     fn whole_sentences_keep_their_full_stop() {
         let said = |reason: &str| failure_reason(&json!({ "reason": reason }));
-        assert_eq!(said("Free up space there"), "Failed: Free up space there.");
-        assert_eq!(said("Free up space there."), "Failed: Free up space there.");
+        assert_eq!(
+            said("Free up space there"),
+            "It failed: Free up space there."
+        );
+        assert_eq!(
+            said("Free up space there."),
+            "It failed: Free up space there."
+        );
         assert_eq!(
             said("One thing went wrong.…"),
-            "Failed: One thing went wrong."
+            "It failed: One thing went wrong."
         );
         assert_eq!(
             said("It stopped while copying…"),
-            "Failed: It stopped while copying…"
+            "It failed: It stopped while copying…"
         );
         assert_eq!(
             said("check  systemctl status nekoserver-app-backup.service"),
-            "Failed: check  systemctl status nekoserver-app-backup.service"
+            "It failed: check  systemctl status nekoserver-app-backup.service"
         );
         assert_eq!(
             said("missing /mnt/nekoserver-media/photos"),
@@ -9281,7 +9282,7 @@ mod round_two_tests {
         let row = |bad: u64| json!({"integrity": [{"id": "usb_photos", "name": "USB photo copy", "damaged": bad, "files": ["a.jpg"]}]});
         assert_eq!(
             alerts(&row(1))[0]["title"],
-            "USB photo copy: 1 file is damaged or missing"
+            "USB photo copy: 1 file failed the file check or is missing"
         );
         assert_eq!(
             alerts(&row(2))[0]["title"],
@@ -9494,7 +9495,7 @@ mod round_two_tests {
         );
         assert_eq!(
             (pulled[0]["level"].as_str(), pulled[0]["title"].as_str()),
-            (Some("warning"), Some("Backup cards needs attention"))
+            (Some("warning"), Some("Backup cards failed"))
         );
         // The reminder: after 30 days without a card written, not before, not when off.
         let quiet = |s: Value| -> Vec<String> {
@@ -9805,7 +9806,7 @@ mod split_helpers {
         );
         assert_eq!(
             job_reason("music", &none, ("pass", false), true, false).as_deref(),
-            Some("No successful run is known yet")
+            Some("It hasn't completed yet.")
         );
         assert_eq!(
             job_reason("music", &none, ("pass", false), true, true),
@@ -10180,7 +10181,7 @@ mod split_tests {
         }
         let said = text(&out.0[0]["detail"]).to_string();
         assert!(
-            said.contains("without their files until it is connected again: Jellyfin, Immich."),
+            said.contains("can't reach their files until it is connected again, and restart once it is: Jellyfin and Immich."),
             "{said}"
         );
         assert!(!said.contains("Another drive is connected"), "{said}");
@@ -10208,7 +10209,7 @@ mod split_tests {
         // The phone says it without the name.
         assert_eq!(
             crate::notify::label_of("nest:late:ab12").unwrap(),
-            "Family Nest: a family member's backups have stopped"
+            "A family member's backups to your Family Nest have stopped."
         );
     }
 
@@ -10345,7 +10346,7 @@ mod split_tests {
             said,
             [
                 ("critical", "The nest's Tailscale machine is signed out"),
-                ("warning", "The library's Tailscale sign-in runs out soon")
+                ("warning", "The library's Tailscale sign-in expires soon")
             ]
         );
         assert!(crate::notify::label_of("nest:machine:library").is_some());
@@ -10376,10 +10377,10 @@ mod split_tests {
             titles,
             [
                 "Backups to Dana failed",
-                "No backup to the family nest for 5 days",
+                "No backup to your Family Nest for 5 days",
                 "Nothing is being backed up to Ari",
                 "Some folders are left out of backups to Ana",
-                "Backups to Eve wait until setup's restore is done",
+                "Backups to Eve are waiting for setup's restore to finish",
                 "No folders are backed up to Flo"
             ]
         );
@@ -10428,8 +10429,8 @@ mod split_tests {
         assert_eq!(
             titles,
             [
-                "Backups to Gran wait until setup's restore is done",
-                "Backups to Eve wait until setup's restore is done"
+                "Backups to Gran are waiting for setup's restore to finish",
+                "Backups to Eve are waiting for setup's restore to finish"
             ]
         );
     }
@@ -10482,7 +10483,7 @@ mod split_tests {
         assert_eq!(out.0.len(), 1);
         assert_eq!(
             out.0[0]["title"],
-            "Backups to Grandma wait, because it has backups from before"
+            "Backups to Grandma are waiting: it has older backups of your home"
         );
         let detail = text(&out.0[0]["detail"]);
         assert!(
@@ -10523,7 +10524,9 @@ mod split_tests {
         for alert in &out.0 {
             let detail = text(&alert["detail"]);
             assert!(
-                detail.starts_with("2 backups are dated after today. The newest says 2027-09-01."),
+                detail.starts_with(
+                    "2 backups are dated after today. The newest is dated 2027-09-01."
+                ),
                 "{detail}"
             );
             assert!(

@@ -6593,8 +6593,8 @@ mod tests {
             "Archive: 1 file has no recorded checksum yet",
             "Archive: 1 file is on the USB drive only",
             "1 file differs between the media drive and the USB drive",
-            "1 photo file that was backed up and checked before is now missing",
-            "CRITICAL: 1 file has no copy left that matches the saved fingerprint",
+            "1 file in the photo backup that was backed up and checked before is now missing",
+            "CRITICAL: 1 file has no copy left that matches its saved fingerprint",
         ] {
             assert!(said.contains(words), "{words} not in {said}");
         }
@@ -7635,7 +7635,7 @@ mod tests {
         let said = copy_newest_dump(&hdd, &usb).unwrap().unwrap();
         assert!(
             said.starts_with(&format!(
-                "the newest Immich database copy ({newest}) is damaged (it does not match its fingerprint), so it was not copied"
+                "the newest Immich database copy ({newest}) is damaged (it doesn't match its fingerprint), so it was not copied"
             )),
             "{said}"
         );
@@ -8395,7 +8395,7 @@ mod tests {
         // Said every week until there is room, never as a failure of the whole copy.
         assert_eq!(run().no_room, ["alice/film.mkv"]);
         let said = no_room_said(&copy.no_room, Some(1_500_000_000));
-        assert!(said.starts_with("1 file was not copied: the USB drive has too little room left (1.5 GB is free there, and 2 GB of that stays reserved"), "{said}");
+        assert!(said.starts_with("1 file was not copied: the USB drive has too little space left (1.5 GB is free there, and 2 GB of that stays reserved"), "{said}");
         assert!(
             said.contains("Every other file was copied") && said.ends_with("alice/film.mkv"),
             "{said}"
@@ -9923,7 +9923,10 @@ mod tests {
         assert!(report.problem("archive").is_none());
         report.damaged = (1..=10).map(|n| format!("photo{n}.jpg")).collect();
         let text = report.findings("archive").unwrap();
-        assert!(text.starts_with("10 archive files are damaged"), "{text}");
+        assert!(
+            text.starts_with("10 files in the archive backup are damaged"),
+            "{text}"
+        );
         assert!(
             text.ends_with("photo10.jpg") && !text.contains("more"),
             "{text}"
@@ -9955,7 +9958,7 @@ mod tests {
         let text = report.problem("USB Nextcloud").unwrap();
         assert!(
             text.contains(
-                "1 USB Nextcloud file that was backed up and checked before is now missing"
+                "1 file in the USB Nextcloud backup that was backed up and checked before is now missing"
             ) && text.starts_with(&settle_advice())
                 && text.ends_with(SETTLE_MORE),
             "{text}"

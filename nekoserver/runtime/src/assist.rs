@@ -2232,17 +2232,19 @@ pub(crate) mod tests {
             {"name": "Host and user snapshot", "status": "pass", "last_success": now + 7200.0}]});
         let s = readings(&status, now);
         assert!(
-            s.contains("Backup Photo archive: pass; last success 3 days ago, next run in 4 days"),
+            s.contains(
+                "Backup Photo archive: completed; last success 3 days ago, next run in 4 days"
+            ),
             "{s}"
         );
         assert!(
-            s.contains("Backup USB copy (photos and files): fail (Plug it in); no success yet, next run in 5 hours"),
+            s.contains("Backup USB copy (photos and files): failed (Plug it in); no success yet, next run in 5 hours"),
             "{s}"
         );
         // Stamped by a clock that was ahead: no age is made up for it.
         assert!(
-            s.contains("Backup Host and user snapshot: pass\n")
-                || s.ends_with("Backup Host and user snapshot: pass"),
+            s.contains("Backup Host and user snapshot: completed\n")
+                || s.ends_with("Backup Host and user snapshot: completed"),
             "{s}"
         );
     }
@@ -2263,22 +2265,25 @@ pub(crate) mod tests {
              "last_success": null, "last_attempt": null}]});
         let s = readings(&status, now);
         assert!(
-            s.contains(&format!("Backup Host and user snapshot: pass; last success 60 minutes ago, next run in 6 hours; {waiting}")),
+            s.contains(&format!("Backup Host and user snapshot: completed; last success 60 minutes ago, next run in 6 hours; {waiting}")),
             "{s}"
         );
         assert!(
-            s.contains("Job Weekly app updates (not a backup): pass"),
+            s.contains("Job Weekly app updates (not a backup): completed"),
             "{s}"
         );
         assert!(!s.contains("Backup Weekly app updates"), "{s}");
         // The monthly run makes a snapshot: a backup.
-        assert!(s.contains("Backup Monthly check and snapshot: pass"), "{s}");
+        assert!(
+            s.contains("Backup Monthly check and snapshot: completed"),
+            "{s}"
+        );
         assert!(!s.contains("NekoServer upgrade"), "{s}");
         // An upgrade that ran is said, as a job.
         let ran = json!({"backups": [{"id": "upgrade", "name": "NekoServer upgrade", "status": "fail",
             "reason": "Failed: download", "last_success": null, "last_attempt": now - 60.0}]});
         assert!(readings(&ran, now)
-            .contains("Job NekoServer upgrade (not a backup): fail (Failed: download)"));
+            .contains("Job NekoServer upgrade (not a backup): failed (Failed: download)"));
     }
 
     /// The model gets each alert's own words of what to do, not only its title ("Media drive
@@ -2332,7 +2337,7 @@ pub(crate) mod tests {
             "{s}"
         );
         assert!(s.contains("App Seerr: restarting"), "{s}");
-        assert!(s.contains("Backup Photo archive: fail"), "{s}");
+        assert!(s.contains("Backup Photo archive: failed"), "{s}");
     }
 
     /// "What's using the CPU?": the model is given the PC's processor, memory and
@@ -2359,7 +2364,7 @@ pub(crate) mod tests {
         );
         assert!(s.contains("App Immich: running, using 0% processor"), "{s}");
         assert!(
-            s.contains("App Seerr: exited\n") || s.ends_with("App Seerr: exited"),
+            s.contains("App Seerr: stopped\n") || s.ends_with("App Seerr: stopped"),
             "{s}"
         );
         // Nothing read: no line made up.
@@ -2462,20 +2467,20 @@ pub(crate) mod tests {
         assert!(row.get("free").is_none(), "the collector gives no \"free\"");
         let not_mounted = readings(&json!({"storage": [row.clone()]}), 0.0);
         assert!(
-            not_mounted.contains("Drive Media drive: mounted, ? free"),
+            not_mounted.contains("Drive Media drive: connected, ? free"),
             "{not_mounted}"
         );
         row["total"] = json!(2_000_000_000_000u64);
         row["used"] = json!(1_487_500_000_000u64);
         let s = readings(&json!({"storage": [row]}), 0.0);
         assert!(
-            s.contains("Drive Media drive: mounted, 512.5 GB free"),
+            s.contains("Drive Media drive: connected, 512.5 GB free"),
             "{s}"
         );
         // A reading that makes no sense (more used than there is) is never a negative.
         let odd =
             json!({"storage": [{"name": "SSD", "status": "mounted", "total": 10, "used": 20}]});
-        assert!(readings(&odd, 0.0).contains("Drive SSD: mounted, 0.0 GB free"));
+        assert!(readings(&odd, 0.0).contains("Drive SSD: connected, 0.0 GB free"));
     }
 
     #[test]

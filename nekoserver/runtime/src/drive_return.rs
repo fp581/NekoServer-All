@@ -1374,7 +1374,7 @@ mod tests {
         assert_eq!(back, [PathBuf::from("/m"), PathBuf::from("/m/down")]);
         assert!(left_out(&[]).is_ok());
         let said = left_out(&missed).unwrap_err().to_string();
-        assert!(said.contains("/m/dead, /m/broken"), "{said}");
+        assert!(said.contains("/m/dead and /m/broken"), "{said}");
     }
     /// When the gateway does not start (so start_again fails), the apps on the drive are
     /// still tried, and the failure is still said.

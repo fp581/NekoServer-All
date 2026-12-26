@@ -164,7 +164,7 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
         ("An Immich snapshot is still running, or stopped half way.", ON_ITS_OWN),
         ("A NekoServer upgrade is still running, or stopped half way.", "The NekoServer upgrade section of the Updates page shows its progress, and what to do if it couldn't finish."),
         ("A move of the apps drive or the media drive to a new drive (started in a terminal) is still running, or stopped half way.", "If it stopped half way, finish it with this command in the NekoServer folder: sudo python3 migrate.py resume"),
-        ("A change on the Drives page is still running, or stopped half way.", "The Drives page shows its progress. If it stopped half way, press Try again there. For a drive that is lost for good, press Finish without that drive."),
+        ("A change on the Drives page is still running, or stopped half way.", "The Drives page shows its progress. If it stopped half way, press Retry there. For a drive that is lost for good, press Finish without that drive."),
     ];
     // A shorter list holds the last of these journals, so each keeps its own words.
     let first = WHAT.len() - journals.len();
@@ -314,7 +314,7 @@ fn blocking_job_with(
     let again = restarting.is_some_and(|app| services.contains(&app));
     let how = if state(resume).trim() == "failed" && !again {
         filled(
-            "Starting them again failed too. Once the cause is fixed, restart {apps} from its menu on the Apps page to try again. To see why it failed: sudo journalctl -u nekoserver-app-resume.service",
+            "Starting them again failed too. Once the cause is fixed, go to the Apps page and press Restart app on {apps} to try again. To see why it failed: sudo journalctl -u nekoserver-app-resume.service",
             &[("apps", &listed(&named, How::Or))],
         )
     } else if start(resume) {
@@ -991,7 +991,9 @@ mod tests {
         // drive move or an upgrade whose way back failed.
         fs::write(&files[6], "{}").unwrap();
         assert!(said().starts_with("A change on the Drives page"));
-        assert!(said().contains("press Try again there. For a drive that is lost for good, press Finish without that drive"));
+        assert!(said().contains(
+            "press Retry there. For a drive that is lost for good, press Finish without that drive"
+        ));
         fs::write(&files[5], "{}").unwrap();
         assert!(said().contains("sudo python3 migrate.py resume"));
         fs::write(&files[4], "{}").unwrap();

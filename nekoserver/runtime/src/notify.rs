@@ -161,19 +161,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
     };
     let said = match kind {
         "mount" | "space" | "smart" => drive_words(kind),
-        "backup"
-            if [
-                "updates",
-                "update_check",
-                "upgrade",
-                "system_updates",
-                "system_updates_monthly",
-            ]
-            .contains(&key) =>
-        {
-            "{name} needs attention."
-        }
-        "backup" => "{name} needs attention.",
+        "backup" => "{name}: the latest run didn't fully complete, or is overdue.",
         "major-update" => "A new major version of {name} is available.",
         "integrity" => "{name}: some files failed the file check or are missing.",
         _ => "{name} needs attention.",
@@ -1187,7 +1175,7 @@ mod tests {
         }
         assert_eq!(
             label("backup:maintenance").unwrap(),
-            "Monthly check and snapshot needs attention."
+            "Monthly check and snapshot: the latest run didn't fully complete, or is overdue."
         );
         assert_eq!(
             label("array-lost:md-md0").unwrap(),
@@ -1329,7 +1317,7 @@ mod tests {
         let id = "nas:iqn.2026-11.lab.nas:media";
         assert_eq!(
             label(id).as_deref(),
-            Some("Your network storage box is not connected")
+            Some("Your network storage box is not connected.")
         );
         assert!(label("nas:x;rm").is_none());
         let opened = json!({"format":"neko-notifications-v1","attempts":0,
@@ -1448,7 +1436,7 @@ mod tests {
         }
         assert_eq!(
             label("startup:smb.service:failed").unwrap(),
-            "Shared folders (Samba): stopped with an error"
+            "Shared folders (Samba) stopped with an error."
         );
         assert_eq!(
             label("startup:docker.service:silent").unwrap(),
@@ -1594,7 +1582,7 @@ mod tests {
         assert_eq!(e.len(), 1);
         assert!(label("integrity:usb_photos")
             .unwrap()
-            .contains("backup copies are damaged"));
+            .contains("failed the file check or are missing"));
     }
     #[test]
     fn untrusted_titles_and_ids_are_not_sent() {
@@ -1771,7 +1759,7 @@ mod review_tests {
     fn the_backup_cards_reminder_is_sent_without_a_sound() {
         assert_eq!(
             label("backup:cards").as_deref(),
-            Some("Backup cards: backup needs attention")
+            Some("Backup cards: the latest run didn't fully complete, or is overdue.")
         );
         assert_eq!(
             label("cards:quiet").as_deref(),

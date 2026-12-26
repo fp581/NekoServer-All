@@ -533,7 +533,7 @@ impl Chosen {
                 .ok_or_else(|| match choices["unanswered"][app].as_str() {
                     Some(e) => Error::new(e),
                     None => Error::new(
-                        "One of the libraries you chose is not there any more. Look again",
+                        "One of the libraries you chose is not there any more. Press Refresh library and choose again",
                     ),
                 })?;
             libraries.push((

@@ -577,7 +577,7 @@ pub(crate) mod tests {
             "{short}"
         );
         assert!(
-            short.contains("are saved until you restore from them"),
+            short.contains("are kept until you restore from them"),
             "{short}"
         );
         assert_eq!(

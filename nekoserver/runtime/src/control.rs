@@ -2817,9 +2817,9 @@ mod tests {
                 .to_string()
         };
         assert!(said("app_update_run", true).starts_with("Updating Jellyfin now"));
-        assert!(said("app_update_run", false).starts_with("The update of Jellyfin could not start"));
+        assert!(said("app_update_run", false).starts_with("The update of Jellyfin couldn't start"));
         assert!(
-            said("app_update_check", false).starts_with("The check for updates could not start")
+            said("app_update_check", false).starts_with("The check for app updates couldn't start")
         );
         assert!(said("app_update_check", true).starts_with("Looking for new versions now"));
     }

@@ -2611,7 +2611,8 @@ mod catalogue_tests {
         assert_eq!(counted(1usize, &super::SECONDS, &[]), "1 second");
         assert_eq!(counted(0u64, &super::MINUTES, &[]), "0 minutes");
         assert_eq!(super::duration_words(8160), "2 hours and 16 minutes");
-        assert_eq!(super::duration_words(3600), "1 hour");
+        assert_eq!(super::duration_words(3600), "60 minutes");
+        assert_eq!(super::duration_words(7200), "2 hours");
     }
     #[test]
     fn every_app_of_the_shared_catalogue_is_read_whole() {
@@ -3301,9 +3302,12 @@ mod lock_tests {
         let late = lock_wait(&path, Duration::from_millis(20)).unwrap_err();
         assert!(waited_out(&late) && waited_out(&late.reworded("Reworded")));
         let late = late.to_string();
-        assert!(late.contains("was still running after 0 minutes"), "{late}");
+        assert!(
+            late.contains("waited 0 minutes for another task to finish"),
+            "{late}"
+        );
         assert!(late.contains(&path.display().to_string()), "{late}");
-        assert!(late.contains("runs at its next time"), "{late}");
+        assert!(late.contains("runs at its next scheduled time"), "{late}");
         let line = waiting_line("the monthly update", Duration::from_secs(3 * 3600));
         assert!(
             line.starts_with("Waiting for the monthly update to finish"),

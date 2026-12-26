@@ -274,7 +274,7 @@ pub fn enrol(
         .find(|d| d.mount.as_deref() == Some(wanted.as_path()))
     else {
         return Ok(refuse(
-            "That card is no longer plugged in, or your server cannot open it. Look again.",
+            "That card is no longer plugged in, or your server cannot open it. Press Refresh card list.",
         ));
     };
     if request["acknowledged"] != true {
@@ -304,7 +304,7 @@ pub fn enrol(
         != Some(set_id.clone())
     {
         return Ok(refuse(
-            "Someone started using earlier backup cards again in the meantime. Look again.",
+            "Someone started using earlier backup cards again in the meantime. Press Refresh card list.",
         ));
     }
     let next = store
@@ -317,7 +317,7 @@ pub fn enrol(
         + 1;
     if request["number"].as_u64() != Some(next) {
         return Ok(refuse(&format!(
-            "The page was out of date. This card would be card {next}. Look again."
+            "The page was out of date. This card would be card {next}. Press Refresh card list."
         )));
     }
     let restore_tool = std::fs::read(tool).map_err(|e| common::at(e, tool))?;

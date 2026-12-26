@@ -19,7 +19,9 @@ pub const LANGUAGE: &str = "en";
 /// isolates, only in a sentence that reads right to left.
 const DIRECTIONS: [(&str, Direction); 1] = [("en", Direction::LeftToRight)];
 /// Each language's plural rule: a number in, the CLDR name of its form out.
-const PLURAL_RULES: [(&str, fn(u128) -> &'static str); 1] = [("en", english_plural)];
+/// A language's plural rule: a number in, the CLDR name of its form out.
+type Rule = fn(u128) -> &'static str;
+const PLURAL_RULES: [(&str, Rule); 1] = [("en", english_plural)];
 /// How each language says a list: the words between the items, and before the last.
 const LIST_WORDS: [(&str, [(&str, &str); 3]); 1] =
     [("en", [(", ", " and "), (", ", " or "), (", ", ", ")])];
@@ -34,7 +36,7 @@ enum Direction {
 #[cfg(test)]
 thread_local! {
     /// A test's stand-in for a right-to-left language and its plural rule.
-    static TRIED: std::cell::Cell<Option<(Direction, fn(u128) -> &'static str)>> =
+    static TRIED: std::cell::Cell<Option<(Direction, Rule)>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -46,7 +48,7 @@ fn direction() -> Direction {
     of_language(&DIRECTIONS)
 }
 
-fn plural_rule() -> fn(u128) -> &'static str {
+fn plural_rule() -> Rule {
     #[cfg(test)]
     if let Some((_, rule)) = TRIED.with(std::cell::Cell::get) {
         return rule;
@@ -284,7 +286,7 @@ mod tests {
         }
     }
 
-    fn as_if(direction: Direction, rule: fn(u128) -> &'static str, check: impl FnOnce()) {
+    fn as_if(direction: Direction, rule: Rule, check: impl FnOnce()) {
         TRIED.with(|tried| tried.set(Some((direction, rule))));
         check();
         TRIED.with(|tried| tried.set(None));

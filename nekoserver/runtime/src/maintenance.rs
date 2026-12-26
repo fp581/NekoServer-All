@@ -9860,7 +9860,7 @@ pub(crate) mod tests {
         );
         assert!(note.contains("about 10 GB"), "{note}");
         assert!(
-            note.contains("150-1, 250-1 in /mnt/media/backups/monthly"),
+            note.contains("150-1 and 250-1 in /mnt/media/backups/monthly"),
             "{note}"
         );
         assert!(note.contains("delete the ones you do not need"), "{note}");
@@ -11629,7 +11629,7 @@ pub(crate) mod tests {
             .unwrap()
             .to_string();
         assert!(
-            reason.ends_with("; then: Immich did not become healthy; USB copy not checked: the drive would not mount"),
+            reason.ends_with(". Putting the previous version back failed too: Immich did not become healthy; USB copy not checked: the drive would not mount"),
             "{reason}"
         );
         assert_eq!(load(&report).unwrap()["way_back_failed"], true);
@@ -11652,7 +11652,7 @@ pub(crate) mod tests {
         assert!(!undone, "the report would say rolled_back");
         assert_eq!(
             said.to_string(),
-            "immich was not ready after 5 minutes; then: jellyfin was not ready after 5 minutes"
+            "immich was not ready after 5 minutes. Putting the previous version back failed too: jellyfin was not ready after 5 minutes"
         );
         assert!(said.is(ErrorKind::WayBackFailed));
         let (said, undone) = failed_run(Error::new("refused"), Some("updating"), None);
@@ -12324,7 +12324,7 @@ mod split_helpers {
         let said = not_ready("jellyfin", 125, &Error::new("refused"), true).to_string();
         assert_eq!(
             said,
-            "jellyfin was not ready after 2 minutes (refused). If it was still updating its database, give it longer. Raise \"health_wait_seconds\" under \"maintenance\" (up to 1800), then run setup again:  sudo bash install.sh  The next monthly update then waits longer"
+            "jellyfin was not ready after 2 minutes (refused). If it was still updating its database, give it longer: raise \"health_wait_seconds\" under \"maintenance\" (up to 1800), then run setup again: sudo bash install.sh. The next monthly update then waits longer"
         );
         assert!(not_ready("navidrome", 60, &Error::new("x"), true)
             .to_string()
