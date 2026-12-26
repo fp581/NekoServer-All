@@ -398,7 +398,7 @@ class StepTests(unittest.TestCase):
                 mock.patch.object(account_store, 'save'),
             ):
                 account_store.collect(config, ['jellyfin'], prompt=lambda text: '1', output=said.append)
-        made = next(line for line in said if 'Made and saved' in line)
+        made = next(line for line in said if 'Created and saved' in line)
         self.assertIn('"Show login" shows it', made)
         self.assertRegex(made, r'username \S+, with a strong password')
         self.assertEqual(
@@ -406,7 +406,7 @@ class StepTests(unittest.TestCase):
                 [
                     line
                     for line in said
-                    if 'password' in line.lower() and 'strong' not in line and 'not printed' not in line
+                    if 'password' in line.lower() and 'strong' not in line and 'never shows the passwords' not in line
                 ]
             ),
             0,

@@ -104,7 +104,7 @@ class KeptSettingsTests(unittest.TestCase):
             )
         entry = saved['apps']['navidrome']
         self.assertEqual((entry['username'], entry['password'], entry['allow_create']), ('dana', KEPT, False))
-        self.assertIn('  Existing app data: enter the current login; it will not be reset.', said)
+        self.assertIn('  This app already has data. Enter its current login. Setup does not reset it.', said)
 
     def test_the_login_comes_from_a_password_list_the_recovery_menu_restored(self):
         restored = self.top / 'root' / 'nekoserver-passwords-20261112-1200' / 'secrets' / 'accounts'
@@ -121,7 +121,7 @@ class KeptSettingsTests(unittest.TestCase):
         with mock.patch.object(account_store, 'restored_login', return_value=('neko-admin', KEPT)):
             got = account_store.existing_login(self.config, 'navidrome', {}, None, None, said.append)
         self.assertEqual(got, ('neko-admin', KEPT))
-        self.assertTrue(said[0].startswith('  Its login is taken from the list of app passwords you restored'))
+        self.assertTrue(said[0].startswith('  Setup takes its login from the list of app passwords you restored'))
         self.assertFalse([line for line in said if KEPT in line], 'the password is never said')
 
     def test_a_restored_login_the_app_refused_is_not_used_again(self):
@@ -140,7 +140,7 @@ class KeptSettingsTests(unittest.TestCase):
             )
         asked.assert_called_once()
         self.assertEqual((saved['apps']['navidrome']['username'], refused['password']), ('dana', 'typed-' + KEPT))
-        self.assertTrue(any('remove that folder' in line for line in said))
+        self.assertTrue(any('delete that folder' in line for line in said))
 
     def test_without_one_it_says_where_a_backups_list_is_and_asks(self):
         asked = []
@@ -344,7 +344,7 @@ class KeptSettingsTests(unittest.TestCase):
                                           'state': 'needs_setup', 'source': 'generate'}})  # fmt: skip
         lines = []
         account_store.collect(self.config, ['navidrome'], prompt=lambda q='': '', output=lines.append)
-        self.assertIn('Choose c only if it already had an account', ' '.join(lines))
+        self.assertIn('Type c only if it already had an account', ' '.join(lines))
         self.assertEqual(saved['apps']['navidrome']['state'], 'needs_setup')  # kept, never replaced unasked
 
 

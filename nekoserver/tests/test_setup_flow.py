@@ -2142,7 +2142,7 @@ class AccountStoreTests(unittest.TestCase):
             with (
                 mock.patch.object(account_store, 'check_parent'),
                 mock.patch.object(account_store, 'private'),
-                self.assertRaisesRegex(RuntimeError, 'Incomplete account store'),
+                self.assertRaisesRegex(RuntimeError, 'The saved app logins are incomplete'),
             ):
                 account_store.load({'data_mount': d})
 
@@ -2159,9 +2159,9 @@ class AccountStoreTests(unittest.TestCase):
                 mock.patch.object(account_store, 'folder', return_value=outside),
                 mock.patch.object(account_store, 'check_parent') as looked,
             ):
-                with self.assertRaisesRegex(RuntimeError, 'must lie on the app SSD'):
+                with self.assertRaisesRegex(RuntimeError, 'must be on the apps drive'):
                     account_store.load(config)
-                with self.assertRaisesRegex(RuntimeError, 'must lie on the app SSD'):
+                with self.assertRaisesRegex(RuntimeError, 'must be on the apps drive'):
                     account_store.save(config, value)
             looked.assert_not_called()
             self.assertEqual(list(Path(elsewhere).iterdir()), [])

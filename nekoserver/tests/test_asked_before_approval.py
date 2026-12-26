@@ -94,9 +94,9 @@ class BackupPasswordAheadTests(unittest.TestCase):
         asked = typed('short', 'short', CHOSEN, CHOSEN + 'x', 'abc', 'abc')
         got = account_store.asked_backup(asked, self.said.append)
         self.assertIsNone(got)
-        self.assertIn('Use at least 8 characters, and no line breaks', self.said)
-        self.assertIn('The two did not match; try again', self.said)
-        self.assertIn(f'  Backup password: {account_store.BACKUP_LATER}', self.said)
+        self.assertIn('Use at least 8 characters, and no line breaks.', self.said)
+        self.assertIn("The two passwords don't match. Try again.", self.said)
+        self.assertIn(account_store.BACKUP_LATER, self.said)
 
     def test_the_window_shows_it_typed_in_with_either_choice_and_why(self):
         with account_store.accounts_page(settings(self.folder), [], ['dashboard_pin'], backup=True):
