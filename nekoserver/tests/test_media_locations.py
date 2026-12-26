@@ -584,7 +584,7 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(no['state'], 'done', no)
         (entry,) = self.pc.settings()['placement']['music']['extra']
         self.assertIs(entry['backup'], False)
-        self.assertIn('Your music: not backed up by NekoServer.', no['notes'])
+        self.assertIn('NekoServer does not back up your music in this folder.', no['notes'])
         self.assertEqual(self.kind(no, 'music')['folders'][0]['backup_said'], 'not backed up by NekoServer.')
         self.assertEqual(self.pc.jobs[-1], [])
         self.pc.ask(change='remove', kind='music', slot='music')
@@ -593,7 +593,7 @@ class MediaFoldersTests(unittest.TestCase):
         yes = self.pc.ask(change='add', kind='music', path=str(music), how='in_place', downloads=False, backup=True)
         (entry,) = self.pc.settings()['placement']['music']['extra']
         self.assertIs(entry['backup'], True)
-        self.assertIn('Your music: copied each night with the music backup.', yes['notes'])
+        self.assertIn('Your music in this folder is copied each night with the music backup.', yes['notes'])
         self.assertEqual([f['slot'] for f in self.pc.jobs[-1]], ['music'])
         # A music folder on a drive of this PC is not a NAS's: not asked, not backed up.
         (local,) = self.big_drive('music')
@@ -1634,7 +1634,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(yes['state'], 'done', yes)
         entry = self.pc.settings()['placement']['music']['extra'][0]
         self.assertIs(entry['backup'], True)
-        self.assertIn('Your music: copied each night with the music backup.', yes['notes'])
+        self.assertIn('Your music in this folder is copied each night with the music backup.', yes['notes'])
         existing = str(self.pc.ssd / 'library' / 'existing' / 'music')
         self.assertEqual(self.pc.jobs[-1], [{'slot': 'music', 'path': existing}])
         import backup_plan

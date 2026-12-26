@@ -32,7 +32,7 @@ def asked(kind, found, typed_answers):
         mock.patch.object(existing_media, 'with_choice', side_effect=lambda c, e: {'placement': {'entry': e}}),
     ):
         config = {}
-        existing_page.one_kind(config, kind, kind, (None, said.append))
+        existing_page.one_kind(config, kind, (None, said.append))
     return config['placement']['entry'], kept
 
 

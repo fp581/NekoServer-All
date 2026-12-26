@@ -517,11 +517,10 @@ def folder_that_can_be_added(config, kind, asked):
     """existing_media.check's answer for a folder to use where it is; Refusal for one that
     is connected already, inside or around one that is, one too many, or one the check
     turns down."""
-    words = WORDS[kind]
     real = os.path.realpath(asked['path'])
     folder_drive_there(config, asked['path'])
     if any(entry['path'] in (asked['path'], real) for entry in entries_of(config, kind).values()):
-        raise Refusal(ALREADY.format(path=real, words=words))
+        raise Refusal(filled(ALREADY[kind], path=technical(real)))
     overlapping(config, kind, real)
     if existing_media.is_full(config, kind):
         raise Refusal(existing_media.full_words(kind))
@@ -567,7 +566,7 @@ def made_and_backed_up(entry, found, asked, made, out):
         entry['made'] = made
     if entry['holds'] == 'music' and (made or existing_page.on_network_share(found)):
         entry['backup'] = asked.get('backup', True)
-        out['notes'].append(f'Your {WORDS["music"]}: {existing_page.BACKED_UP[entry["backup"]]}')
+        out['notes'].append(existing_page.MUSIC_BACKED_UP[entry['backup']])
 
 
 def add(config, asked, out, made=None):
@@ -718,7 +717,7 @@ def make_refusal(config, asked):
         raise Refusal(DRIVE_AWAY.format(drive=drive))
     path = made_folder(config, drive, kind)
     if any(entry['path'] == str(path) for entry in entries_of(config, kind).values()):
-        raise Refusal(ALREADY.format(path=path, words=words))
+        raise Refusal(filled(ALREADY[kind], path=technical(path)))
     if existing_media.is_full(config, kind):
         raise Refusal(existing_media.full_words(kind))
     for folder in (path.parent, path):
