@@ -917,7 +917,7 @@ mod tests {
         fn before(&self, _: &Project, service: &str) -> Result<Value> {
             Ok((self.reading)(service, &self.now(service)))
         }
-        fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()> {
+        fn check(&self, _: &Project, service: &str, before: &Value) -> Result<()> {
             let now = (self.reading)(service, &self.now(service));
             let verdict = match service {
                 "tailscale" => same_machine("The nest", before, &now),

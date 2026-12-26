@@ -2684,7 +2684,7 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
         ) {
             failed.push(filled(
                 "{app} couldn't be started: {error}",
-                &[("app", &app_name(&name)), ("error", &e)],
+                &[("app", &app_name(name)), ("error", &e)],
             ));
         }
     }
