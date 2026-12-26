@@ -719,8 +719,9 @@ def two_factor_required_of(listed, groups):
 
 
 NEXTCLOUD_TWO_FACTOR = (
-    'administrator found, password not tested. Two-factor sign-in is on, so Nextcloud does not accept a plain '
-    'password from NekoServer. The saved login stays saved, and two-factor sign-in can stay on.'
+    'administrator found, password not tested. Two-factor sign-in is on, so Nextcloud takes only an app password '
+    'from a program like NekoServer, not the saved one. The saved login stays saved, and two-factor sign-in can '
+    'stay on.'
 )
 
 
