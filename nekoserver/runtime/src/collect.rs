@@ -4433,7 +4433,7 @@ fn array_alert(out: &mut Alerts, a: &Value) {
                 format!("array-rebuild:{id}"),
                 "warning",
                 title,
-                "Keep your server on and every drive connected until it finishes. Server health → Drives shows the progress.",
+                "Keep your server on and every drive connected until it finishes. Server health → Drive space and health shows the progress.",
             );
         }
         "failing" => out.add(
@@ -6918,25 +6918,9 @@ mod os_tests {
             ] {
                 assert!(!detail.contains(jargon), "{detail}");
             }
-            // The menu names of the wording overhaul (plans/wording-overhaul/glossary-changes.md),
-            // with the name each still has in this branch's index.html until the dashboard's
-            // rewording is merged: then RENAMED_AT_MERGE goes.
-            const RENAMED_AT_MERGE: [(&str, &str); 3] = [
-                ("Apps", "Your apps"),
-                ("Health checks", "Checks & monitoring"),
-                ("Startup services", "Starts by itself"),
-            ];
             for menu in ["Server health", "Apps", "Processes", "Fans & lights"] {
-                let shown = RENAMED_AT_MERGE
-                    .iter()
-                    .find(|(new, _)| *new == menu)
-                    .map_or(menu, |(_, old)| old);
                 if detail.contains(menu) {
-                    assert!(
-                        page.contains(&format!("nav-text\">{menu}<"))
-                            || page.contains(&format!("nav-text\">{shown}<")),
-                        "{menu}"
-                    );
+                    assert!(page.contains(&format!("nav-text\">{menu}<")), "{menu}");
                 }
             }
             let headings: Vec<&str> = page
@@ -6946,13 +6930,7 @@ mod os_tests {
                 .collect();
             for (at, arrow) in detail.match_indices("→ ") {
                 let after = &detail[at + arrow.len()..];
-                let renamed = RENAMED_AT_MERGE
-                    .iter()
-                    .any(|(new, old)| after.starts_with(new) && headings.contains(old));
-                assert!(
-                    renamed || headings.iter().any(|h| after.starts_with(h)),
-                    "{after}"
-                );
+                assert!(headings.iter().any(|h| after.starts_with(h)), "{after}");
             }
         }
     }
