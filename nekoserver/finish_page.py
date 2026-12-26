@@ -169,9 +169,11 @@ def item_shown(item, names, retryable=()):
     when setup cannot run it from here)."""
     name = item_name(str(item.get('id', '')), names)
     action = item.get('action') or {}
+    # A step that waits for the person stands under "Action required": its name says the rest.
+    named_only = item.get('reason') == 'step_waits_for_you'
     step = action.get('step') if action.get('do') in ('retry_step', 'finish_step') else None
     return {
-        'text': filled('{name}: {state}', name=name, state=wizard.state_said(item)),
+        'text': name if named_only else filled('{name}: {state}', name=name, state=wizard.state_said(item)),
         'todo': TODO_SAID.get(action.get('do'), ''),
         'retry': step if step in retryable else None,
     }

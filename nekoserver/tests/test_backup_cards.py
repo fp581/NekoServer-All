@@ -659,7 +659,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
         why = 'The nightly run is still running: try again when it has finished.'
         StandInControl.start = {'ok': False, 'error': 'E42', 'message': why}
         seen = self.run_task(look='professional', width=1280, start='cards-check:2', go='dialog-go')
-        self.assertEqual(seen['toast'], 'E42 · ' + why)
+        self.assertEqual(seen['toast'], why + ' (E42)')
         self.assertEqual((seen['asked'], seen['lines']), ([], []))
 
     def test_a_card_taken_out_before_the_press_is_gone_from_the_list_after(self):
@@ -669,7 +669,7 @@ class CardTasksInBrowserTests(unittest.TestCase):
         why = "This is not one of your server's backup cards, or it was unplugged. Look for cards again."
         StandInControl.start = {'ok': False, 'error': 'E42', 'message': why}
         seen = self.run_task(look='neko', width=390, start='cards-check:2', go='dialog-go')
-        self.assertEqual(seen['toast'], 'E42 · ' + why)
+        self.assertEqual(seen['toast'], why + ' (E42)')
         self.assertEqual(len(seen['after']), 2, seen['after'])
         self.assertFalse([a for a in seen['after'] if 'Check this card' in a], seen['after'])
         self.assertNotIn('cards-check:2', seen['afterKeys'])

@@ -101,7 +101,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(
             [item['text'] for item in self.page['waiting']],
             [
-                wizard.title('gateway_tailnet') + ': action required (only you can finish it)',
+                wizard.title('gateway_tailnet'),  # under "Action required", which is not said again
                 "Prowlarr: failed (NekoServer couldn't sign in with the saved login)",
             ],
         )
