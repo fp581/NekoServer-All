@@ -1353,24 +1353,24 @@ fn listener(port: u16) -> Result<TcpListener> {
 }
 pub fn run(a: &Args) -> Result<()> {
     if common::root() && !cfg!(feature = "test-fixtures") {
-        return Err(Error::new("Unprivileged user required"));
+        return Err(Error::new("The dashboard's web server doesn't run as the administrator. Run setup again: sudo bash install.sh"));
     }
     let assets = common::safe(&a.path("assets")?)?;
     if !fs::metadata(&assets)?.is_dir() {
-        return Err(Error::new("Assets directory required"));
+        return Err(Error::new("The folder with the dashboard's pages is missing. Run setup again: sudo bash install.sh"));
     }
     let status = common::safe(Path::new(
         &a.value("status", "/run/nekoserver-dashboard/status.json"),
     ))?;
     let n = a.number("port", 8787)?;
     if !(1024..=65535).contains(&n) {
-        return Err(Error::new("Invalid unprivileged port"));
+        return Err(Error::new("The dashboard's port must be 1024 or higher"));
     }
     let port = n as u16;
     let public = match a.value("public-host", "").as_str() {
         "" => None,
         name if valid_public(name) => Some(name.to_string()),
-        _ => return Err(Error::new("Invalid Tailscale dashboard name")),
+        _ => return Err(Error::new("The dashboard's Tailscale name is not valid. Run setup again: sudo bash install.sh")),
     };
     let listener = listener(port)?;
     let server = Arc::new(Server {

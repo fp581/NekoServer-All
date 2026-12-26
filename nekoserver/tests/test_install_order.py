@@ -1866,7 +1866,7 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         source = (ROOT / 'runtime/src/backup.rs').read_text()
         # --source (the photos) is optional: an empty one is "no photos" (UsbRun::from_args).
         self.assertIn(
-            'let source = inside_media(\n            "source",\n            "The photo archive folder is not on the media drive",\n        )?;',
+            'let source = inside_media(\n            "source",\n            "The photo backup folder is not on the media drive",\n        )?;',
             source,
         )
         self.assertIn('"" => Ok(None),', source)
