@@ -153,7 +153,7 @@ class QuestionWordsTests(unittest.TestCase):
     def test_a_refused_login_says_nekoserver_could_not_sign_in(self):
         self.assertEqual(
             questions.words('login_retry', app='Jellyfin')['title'],
-            "NekoServer couldn't sign in to Jellyfin with the saved credentials. What now?",
+            "NekoServer couldn't sign in to Jellyfin with its saved login. What now?",
         )
 
 

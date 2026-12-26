@@ -9,7 +9,7 @@ account_store.py
     What email address do you want to sign in to {app} with? — This is the name of your account. Whether {app} can send you email, such as a password reset, depends on its own settings. | What user name do you want for {app}?
     Password for {app} (it is not shown while you type):
     Confirm password:
-    NekoServer couldn't sign in to {app} with the saved credentials. What now? — If you changed the password in {app} yourself, tell NekoServer the new one.
+    NekoServer couldn't sign in to {app} with its saved login. What now? — If you changed the password in {app} yourself, tell NekoServer the new one.
     {secret} (it is not shown while you type):
     Confirm PIN: | Confirm password:
     Backup password (at least {least} characters; it is not shown while you type):
@@ -69,7 +69,7 @@ modules/gateway_tailnet.py
 modules/heartbeat.py
     The check-in address (hidden; Enter alone sets this up later):
 modules/notifications.py
-    Send alerts to the new topic? — Your settings name another alerts topic than the one alerts go to now.
+    Send alerts to the new topic? — Your settings name a different alerts topic from the one alerts go to now.
     Your ntfy notification address: the address your phone subscribes to for server alerts (hidden; Enter alone sets alerts up later):
     Its access token (hidden; Enter alone when it has none):
     Did the test message arrive on your phone? — {said} Look at your phone now: a message called "NekoServer test" should be there.

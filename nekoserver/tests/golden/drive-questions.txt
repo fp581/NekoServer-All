@@ -84,12 +84,12 @@ Now choose the drive for your apps, your photos and your music (the apps drive).
   1) WD SN770, 477 GB NVMe SSD  (recommended)
 Number of the drive for your apps, your photos and your music (the apps drive) (Enter for 1, the recommended one): [1]
 Drive 1 (WD SN770, 477 GB NVMe SSD) is the apps drive. Choosing it changes nothing on it.
-It is the system drive (the drive Linux runs from). NekoServer stores this in a folder on it (/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full system drive stops Linux too. A drive of its own is the safer choice.
+It is the system drive (the drive Linux runs from). NekoServer then uses a folder on it (/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full system drive stops Linux too. A drive of its own is the safer choice.
 Now choose the drive for your films and shows, your Nextcloud files and the backups (the media and backups drive). It needs at least 50 GB free (a drive of 54 GB or more). 500 GB or more is recommended.
   1) WD SN770, 477 GB NVMe SSD  (recommended)
 Number of the drive for your films and shows, your Nextcloud files and the backups (the media and backups drive) (Enter for 1, the recommended one): [1]
 Drive 1 (WD SN770, 477 GB NVMe SSD) is the media and backups drive. Choosing it changes nothing on it.
-It is the system drive (the drive Linux runs from). NekoServer stores this in a folder on it (/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full system drive stops Linux too. A drive of its own is the safer choice.
+It is the system drive (the drive Linux runs from). NekoServer then uses a folder on it (/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full system drive stops Linux too. A drive of its own is the safer choice.
 The backups are then on the same disk as what they copy. They still help after a mistake or a broken app, but not when that disk fails: an offline backup on a removable drive is what covers that.
 
 ===== A PC with no drive that can be used =====

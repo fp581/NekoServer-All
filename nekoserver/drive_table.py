@@ -591,7 +591,7 @@ def role_of(row, config):
 # with one drive beside it, is a server too).
 SYSTEM_STATE = 'the system drive (the drive Linux runs from)'  # how such a drive stands (state)
 SYSTEM_DISK = (
-    f'It is {SYSTEM_STATE}. NekoServer stores this in a folder on it '
+    f'It is {SYSTEM_STATE}. NekoServer then uses a folder on it '
     '(/var/lib/nekoserver). If that drive fails, you lose Linux and what is stored there together, and a full '
     'system drive stops Linux too. A drive of its own is the safer choice.'
 )

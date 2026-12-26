@@ -2087,7 +2087,7 @@ def wished_places(context, inventory):
         if (role := drive_table.role_of(row, config)) in WINDOW_ROLES
     }
     places = {}
-    for what, words, threshold in where(config):
+    for what, words, threshold in where_words(config):
         if what not in asked:
             continue
         if kept_location(config, what):
@@ -2298,7 +2298,7 @@ def ahead_lines(config, inventory, places, installs=None):
         folder = system_folder(record, key)
         where = 'the system drive' if folder and not on_one_drive(folder) else named(record.get('uuid'))
         lines.append(f'{PAGE_ROLES[key]}: {where}')
-    lines += [place_line(config, what, words, places[what]) for what, words, _ in where(config) if what in places]
+    lines += [place_line(config, what, words, places[what]) for what, words, _ in where_words(config) if what in places]
     for what, row in (installs or {}).items():
         lines.append(f'{INSTALLED_NAMES[what]}: installed on {drive_table.brief(row)}, a drive of its own')
     return lines + offline_line(config, named) + own_folder_lines(config)
@@ -2471,7 +2471,7 @@ def storage_page(context, inventory, again=False):
                 else {}
             ),
         }
-        for what, words, threshold in where(config)
+        for what, words, threshold in where_words(config)
         if what in asked
     ]
     asked = {**asked, **{'install_' + what: '' for what in installs}}
@@ -2733,7 +2733,7 @@ WITH_DOWNLOADS = {
 }
 
 
-def where(config):
+def where_words(config):
     """WHERE in this server's words: a kind's downloads named only when its download apps
     are part of this server (neko_common.FINDING)."""
     from neko_common import FINDING, media_group
@@ -2860,7 +2860,7 @@ def choose_locations(context, input_fn=None, interactive=None, inventory=None):
     asking = (interactive and (input_fn or input), (room, on_nas), others)
     # A kind whose app is not part of this server is asked about if it is added later.
     changed = False
-    for what, words, threshold in where(config):
+    for what, words, threshold in where_words(config):
         if asked_where(config, what):
             # Every kind is settled, whatever an earlier one did: place_of before the "or".
             changed = place_of(context, (what, words, threshold), asking) or changed

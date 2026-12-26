@@ -214,7 +214,7 @@ Q = {
     },
     'login_retry': {
         'screen': LOGINS,
-        'title': "NekoServer couldn't sign in to {app} with the saved credentials. What now?",
+        'title': "NekoServer couldn't sign in to {app} with its saved login. What now?",
         'hint': 'If you changed the password in {app} yourself, tell NekoServer the new one.',
         'kind': 'choice',
         'choices': [('', 'Try the saved login again'), ('c', 'I changed it: here is the new one')],
@@ -374,7 +374,7 @@ Q = {
     'alerts_switch': {
         'screen': ALERTS,
         'title': 'Send alerts to the new topic?',
-        'hint': 'Your settings name another alerts topic than the one alerts go to now.',
+        'hint': 'Your settings name a different alerts topic from the one alerts go to now.',
         'kind': 'yesno',
         'yes': 'Use the new one',
         'no': 'Keep the old one',
