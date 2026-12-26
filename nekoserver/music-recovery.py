@@ -65,13 +65,13 @@ def checked_file(root, row, seen):
     seen.add(str(rel))
     checksum = row['sha256']
     if not isinstance(checksum, str) or not re.fullmatch(r'[0-9a-f]{64}', checksum):
-        raise RuntimeError('the list has a fingerprint (checksum) that is not valid, so it may be damaged')
+        raise RuntimeError('the list has a checksum that is not valid, so it may be damaged')
     source = safe_path(root / 'objects' / checksum[:2] / checksum)
     if type(row.get('size')) is not int or row['size'] < 0 or not source.is_file():
         raise RuntimeError('a saved music file is missing or not valid, so the backup may be damaged')
     with source.open('rb') as stream:
         if source.stat().st_size != row['size'] or hashlib.file_digest(stream, 'sha256').hexdigest() != checksum:
-            raise RuntimeError('a saved music file does not match its fingerprint (checksum), so it is damaged')
+            raise RuntimeError('a saved music file does not match its checksum, so it is damaged')
     # The file's date, when the list has one (a file from an older list gets today's).
     mtime = row.get('mtime')
     if mtime is not None and type(mtime) is not int:
@@ -169,9 +169,7 @@ def write_copy(folder, source, rel, checksum, mtime=None):
     with source.open('rb') as inp:
         if copy_checked_into(inp, folder, str(rel), what=str(rel)) != checksum:
             os.unlink(str(rel), dir_fd=folder)
-            raise RuntimeError(
-                'a restored music file does not match its fingerprint (checksum), so the restore stopped'
-            )
+            raise RuntimeError('a restored music file does not match its checksum, so the restore stopped')
     if mtime is not None:
         os.utime(str(rel), (mtime, mtime), dir_fd=folder, follow_symlinks=False)
 

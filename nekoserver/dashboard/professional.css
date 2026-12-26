@@ -267,6 +267,7 @@
     .badge.fail,
     .badge.critical,
     .badge.unhealthy,
+    .badge.unresponsive,
     .badge.missing,
     .badge.exited,
     .badge.docker_down,

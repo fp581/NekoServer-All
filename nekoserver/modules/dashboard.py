@@ -1226,7 +1226,7 @@ def check_openrgb_private(log):
     subprocess.run(['systemctl', 'stop', PROXY_SOCKET, PROXY, OPENRGB], capture_output=True, timeout=60, check=False)
     log(
         'Lighting: OpenRGB did not get a private network of its own, so it was stopped and lighting is off for now. '
-        'Restart the computer and run setup again; if this stays, set "rgb": false under "dashboard" in my-config.json'
+        'Restart this server and run setup again; if this stays, set "rgb": false under "dashboard" in my-config.json'
     )
     return False
 

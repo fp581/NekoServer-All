@@ -84,7 +84,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual([s['label'] for s in jellyfin['signin']['states']], ['Login details verified'])
         self.assertEqual(jellyfin['login'], 'jellyfin')  # what Show login fetches
         self.assertEqual(jellyfin['test']['title'], 'Play a video in Jellyfin')
-        self.assertEqual(jellyfin['test']['words'], 'not tested yet (nobody has tested this yet)')
+        self.assertEqual(jellyfin['test']['words'], 'not tested yet')
         # Asked as a question whose answers say what they record.
         self.assertEqual(
             (jellyfin['test']['question'], jellyfin['test']['yes'], jellyfin['test']['no']),
@@ -178,7 +178,8 @@ class SeenElsewhereTests(unittest.TestCase):
             shown = finish_page.page(CONFIG, SUMMARY, pin_set=True)
         self.assertEqual((shown['apps'][1]['url'], shown['apps'][1]['reach']), ('http://127.0.0.1:9696', ''))
         self.assertEqual(
-            (shown['dashboard']['url'], shown['dashboard']['where']), ('http://127.0.0.1:8787', 'It opens on this PC.')
+            (shown['dashboard']['url'], shown['dashboard']['where']),
+            ('http://127.0.0.1:8787', 'It opens on this server.'),
         )
 
     def test_the_window_on_this_pc_decides(self):
@@ -407,7 +408,7 @@ class FinishItemsTests(unittest.TestCase):
             [
                 ('Account available', ''),
                 ('Login details verified', ''),
-                ('Firefox on this PC', "an earlier setup signed this PC's Firefox in. It wasn't checked this time, because Firefox was open"),
+                ('Firefox on the server', "an earlier setup signed Firefox on the server in. It wasn't checked this time, because Firefox was open"),
             ],
         )  # fmt: skip
         self.assertIn('Sign in separately on each phone or TV', jellyfin['signin']['devices'])
@@ -420,7 +421,7 @@ class FinishItemsTests(unittest.TestCase):
             [
                 (wizard.title('app_backup'), 'its last run completed'),
                 (wizard.title('music_backup'), "it hasn't run yet"),
-                ('Restore test', 'not tested yet (nobody has tested this yet)'),
+                ('Restore test', 'not tested yet'),
             ],
         )
 
@@ -480,7 +481,7 @@ class TryAgainTests(unittest.TestCase):
         setup_progress.enable()
         self.addCleanup(setup_progress.disable)
         setup_progress.event('plan', steps=['docker'])
-        outcome = {'outcome': 'attention', 'optional': 0, 'badge': 'Needs fixing', 'label': 'NEEDS ATTENTION'}
+        outcome = {'outcome': 'attention', 'optional': 0, 'badge': 'Needs fixing'}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'my-config.json'
             path.write_text(json.dumps({'data_mount': folder}))

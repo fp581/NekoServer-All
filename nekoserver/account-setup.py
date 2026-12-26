@@ -24,6 +24,7 @@ from neko_common import (
     default_settings,
     media_services,
     navidrome_login,
+    without_stop,
 )
 from recovery_tools import lock
 
@@ -155,7 +156,7 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
         output(
             filled(
                 "The saved logins couldn't be read: {why}. Check that the apps drive is connected, then try again.",
-                why=str(exc),
+                why=without_stop(exc),
             )
         )
         return 2
@@ -221,7 +222,7 @@ def signin(settings, app, output=print):
         output(
             app + ': no saved login could be tried (none is saved, or the app takes no password now: '
             'two-factor sign-in in Nextcloud, password sign-in switched off in Seerr, qBittorrent letting '
-            'this PC in without one)'
+            'this server in without one)'
         )
         return NO_LOGIN
     output(app + ': signed in with its saved login')

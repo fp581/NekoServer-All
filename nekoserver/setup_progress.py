@@ -506,7 +506,8 @@ def password_page(what, **rules):
     page in the window: two hidden fields that must match before they are sent. The
     terminal is still asked twice (page_field 'password', then 'again'). `rules` are what
     the window checks before sending, as the caller checks them itself: `least` and
-    `most` (its length), `digits` (0-9 only), `optional` (both may be left empty).
+    `most` (its length), `digits` (0-9 only), `optional` (both may be left empty); `confirm` is the
+    second field's own label (else "Confirm password" or "Confirm PIN").
     Neither entry is ever in an event: the page's fields carry no values."""
     with page('new_password', {'password': '', 'again': ''}, what=what, **rules):
         yield

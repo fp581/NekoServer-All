@@ -71,7 +71,7 @@ APPS = {
     # (streamyfin_plugin gives every phone Seerr's address). Jellyfin's own phone app
     # still works with the same address and login.
     'jellyfin': {
-        'title': 'Jellyfin: movies and shows',
+        'title': 'Jellyfin: films and shows',
         'iphone': 'Streamyfin (App Store)',
         'android': 'Streamyfin (Google Play)',
         'stores': {
@@ -90,7 +90,7 @@ APPS = {
         ],
     },
     'seerr': {
-        'title': 'Seerr: request movies and shows',
+        'title': 'Seerr: request films and shows',
         'iphone': 'No app needed: use Safari',
         'android': 'No app needed: use Chrome',
         'sign_in': 1,
@@ -211,15 +211,15 @@ def login_lines(config, app, page=False):
 PAGE_USERNAME = 'Username: {user}'
 PAGE_NO_USERNAME = 'Username and password: shown by the command below.'
 PAGE_PASSWORD = (
-    "Password: on the PC, open a terminal (Ctrl+Alt+T) and run  {command}  It shows the password on the PC's "
+    "Password: on the server, open a terminal (Ctrl+Alt+T) and run  {command}  It shows the password on the server's "
     'screen, with a QR code to scan.'
 )
 TERMINAL_LOGIN = (
-    "Your login is {user}. To see the password on the PC's screen (with a QR code you can scan), open a second "
-    'terminal on the PC (Ctrl+Alt+T) and run:  {command}'
+    "Your login is {user}. To see the password on the server's screen (with a QR code you can scan), open a second "
+    'terminal on the server (Ctrl+Alt+T) and run:  {command}'
 )
 TERMINAL_PASSWORD = (
-    "To see the password on the PC's screen (with a QR code you can scan), open a second terminal on the PC "
+    "To see the password on the server's screen (with a QR code you can scan), open a second terminal on the server "
     '(Ctrl+Alt+T) and run:  {command}'
 )
 
@@ -366,7 +366,7 @@ PAGE_TITLE = 'Phone setup'
 PAGE_HEADING = 'Set up your phone'
 PAGE_INTRO = (
     "Do these in order. Each code says what scanning it with your phone camera does. Each app's card says how to "
-    "see its password: a command you run in a terminal on this PC shows it on the PC's screen, one app at a time, "
+    "see its password: a command you run in a terminal on the server shows it on the server's screen, one app at a time, "
     'with a QR code. Passwords are never on this page.'
 )
 CARD_TITLE = '{number}. {title}'

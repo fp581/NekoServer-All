@@ -539,7 +539,7 @@ class AppVersionTests(Server, unittest.TestCase):
         ran = self.restore('1', '1', 'yes', 'yes', missing=lambda ids: ids[:2])
         self.assertIn('--load-images', ran)
         said = self.said()
-        self.assertIn('Put the app versions saved in this snapshot back on this PC too?', said)
+        self.assertIn('Put the app versions saved in this snapshot back on this server too?', said)
         self.assertIn('2 of the 3 app versions this snapshot was made with are not on this server.', said)
         self.assertIn('  App versions: put back too (', said)
         self.assertLess(said.index('Put the app versions'), said.index('Review this restore'))

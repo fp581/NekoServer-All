@@ -477,10 +477,9 @@ console.log(
     accounts,
     title: elements['finish-title']?.textContent ?? '',
     shown,
-    badge: elements['phase-badge']?.textContent ?? '',
+    badge: elements['phase-badge']?.hidden ? '' : (elements['phase-badge']?.textContent ?? ''),
     // The state the badge shows, by its fixed name (data-state), whatever its words.
     badgeState: elements['phase-badge']?.dataset.state ?? null,
-    label: elements['finish-label']?.textContent ?? '',
     // Every text on the finishing page, in order (its strings too), for what it says.
     finishText: under(elements['finish-page'])
       .flatMap(node => [node.textContent, ...(node.children ?? []).filter(c => typeof c === 'string')])

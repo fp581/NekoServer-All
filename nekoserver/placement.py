@@ -44,11 +44,11 @@ CORE, CLOUD, BACKUP, OFFLINE = 'core', 'cloud', 'backup', 'offline'
 ROWS = (
     (CORE, 'NekoServer itself and everything else', True, None),
     ('photos', 'Photos (Immich)', True, 'its photos'),
-    ('movies', 'Movies and shows (Jellyfin, Seerr and the download apps)', True, 'its films and shows'),
+    ('movies', 'Films and shows (Jellyfin, Seerr and the download apps)', True, 'its films and shows'),
     ('music', 'Music (Navidrome)', True, 'its music'),
     (CLOUD, 'Nextcloud', True, 'its files'),
     (BACKUP, 'Backup', False, 'the backup copies'),
-    (OFFLINE, 'Offline backup (optional)', False, 'a copy on a removable drive'),
+    (OFFLINE, 'Weekly USB copy (optional)', False, 'a copy on a drive you can unplug'),
 )
 INSTALL, DATA = 'install', 'data'
 
@@ -95,7 +95,7 @@ def install_of(config, row):
     if row not in placeable or not isinstance(drive, str) or drive not in extra_drives(config):
         raise RuntimeError(
             f'"{row}" under "{INSTALL_SECTION}" in my-config.json names {drive!r}: it must be "ssd" or a drive listed '
-            'under "storage", for Photos, Movies and shows, Music or Nextcloud. Take the line out and run setup again.'
+            'under "storage", for Photos, Films and shows, Music or Nextcloud. Take the line out and run setup again.'
         )
     return drive
 

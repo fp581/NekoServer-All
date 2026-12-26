@@ -179,6 +179,7 @@ html [hidden][hidden] {
   box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--purple) 60%, transparent);
 }
 .nav-list {
+  --nav-height: 46px;
   margin-top: 34px;
   display: flex;
   flex-direction: column;
@@ -192,7 +193,7 @@ html [hidden][hidden] {
   border-radius: 12px;
   font-size: 15px;
   color: var(--muted);
-  min-height: 46px;
+  min-height: var(--nav-height);
 }
 .nav-icon {
   width: 22px;
@@ -211,6 +212,19 @@ html [hidden][hidden] {
 .nav:hover {
   background: var(--raised);
   color: var(--text);
+}
+/* Alerts and Help, the last two of the menu, stay in sight at its foot when a low window (or
+ * large text) makes it longer than the window: the entries above scroll under them. */
+.nav:is([data-route='attention'], [data-route='help']) {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+.nav[data-route='attention'] {
+  bottom: var(--nav-height);
+}
+.nav:is([data-route='attention'], [data-route='help']):not(.active, :hover) {
+  background: var(--side);
 }
 /* A longer label (a translation) wraps inside the sidebar instead of pushing out of it. */
 .nav-text,
@@ -368,6 +382,7 @@ h1 {
 .badge.fail,
 .badge.critical,
 .badge.unhealthy,
+.badge.unresponsive,
 .badge.missing,
 .badge.exited,
 .badge.docker_down,
@@ -637,14 +652,15 @@ h1 {
   align-items: center;
   gap: 12px 20px;
 }
+/* The words, and a link beside them, stand at the middle of the cat. */
 .section-head.with-cat > div {
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 1 / span 2;
   min-width: 0;
 }
 .section-head.with-cat > :is(a, button, .badge) {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 1 / span 2;
   justify-self: end;
   max-width: 100%;
 }
@@ -825,6 +841,10 @@ h1 {
   font-size: 14px;
   margin: 4px 0 0;
 }
+/* A link beside a heading stands on the heading's line. */
+.section-head > .text-link {
+  align-self: center;
+}
 .section-head > a,
 .section-head > .badge,
 .section-head > .button {
@@ -883,7 +903,6 @@ h1 {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  margin: 0 0 16px;
 }
 .update-tabs button {
   border: 1px solid var(--line);
@@ -897,6 +916,17 @@ h1 {
 .update-tabs button[aria-selected='true'] {
   border-color: var(--accent, currentColor);
   font-weight: 600;
+}
+/* A version waiting: its words keep a readable width, and its buttons go below them when they
+ * do not fit beside. */
+.update-row {
+  flex-wrap: wrap;
+}
+.update-row > span {
+  flex: 1 1 22rem;
+}
+.update-row > .update-actions {
+  margin-top: 0;
 }
 .update-actions {
   display: flex;
@@ -2225,7 +2255,6 @@ body.tv {
 }
 .drive-section-title {
   margin: 18px 0 10px;
-  font-size: 16px;
 }
 /* A drive's long name ("Media and backups drive") in a badge, beside a card's title on a
  * phone at 320 px: the badge goes under the title, and wraps (the browser test). */
@@ -2295,6 +2324,24 @@ body.tv {
   }
 }
 
+/* ---------- a low window: every entry of the menu in sight at once ---------- */
+@media (min-width: 1101px) and (max-height: 1040px) {
+  .sidebar {
+    padding-block: 16px 12px;
+  }
+  .nav-list {
+    --nav-height: 38px;
+    margin-top: 14px;
+    gap: 1px;
+  }
+  .nav {
+    padding-block: 6px;
+  }
+  .sidebar-bottom {
+    padding-top: 12px;
+  }
+}
+
 /* ---------- tablet: icon rail ---------- */
 @media (max-width: 1100px) {
   .sidebar {
@@ -2309,6 +2356,7 @@ body.tv {
     display: none;
   }
   .nav-list {
+    --nav-height: 58px;
     margin-top: 22px;
     width: 100%;
   }
@@ -2318,7 +2366,6 @@ body.tv {
     padding: 9px 4px;
     font-size: 11.5px;
     text-align: center;
-    min-height: 58px;
     justify-content: center;
     line-height: 1.2;
     position: relative;
@@ -2498,6 +2545,9 @@ body.tv {
   }
   .section-head.with-cat:is([data-cat='apps'], [data-cat='help']) {
     grid-template-columns: 108px minmax(0, 1fr);
+  }
+  .section-head.with-cat > div {
+    grid-row: 1;
   }
   .section-head.with-cat > :is(a, button, .badge),
   .section-head.with-cat:is([data-cat='apps'], [data-cat='help']) > :is(a, button, .badge) {

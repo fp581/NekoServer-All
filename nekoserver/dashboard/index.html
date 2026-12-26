@@ -146,7 +146,7 @@
             <p id="hero-text">This usually takes up to a minute after your server starts.</p>
             <div class="hero-bottom">
               <a class="button small" id="hero-action" href="#health">View server health</a
-              ><span class="badge unknown" id="overall">Waiting</span><span id="updated">Not updated yet</span>
+              ><span class="badge unknown" id="overall" hidden></span><span id="updated">Not updated yet</span>
             </div>
           </div>
         </section>
@@ -172,23 +172,24 @@
           >
         </section>
 
-        <section class="panel" data-page="home attention">
+        <section class="panel" data-page="home attention" id="attention-panel">
           <header class="section-head with-cat" data-cat="attention">
             <div>
-              <h2>Alerts</h2>
+              <h2 data-only="home">Alerts</h2>
+              <h2 class="sr-only" data-only="attention">Active alerts</h2>
+              <p id="attention-count" data-only="attention"></p>
             </div>
             <a href="#attention" class="text-link" data-only="home">View alerts →</a>
           </header>
           <div id="attention-list"><p class="empty">Waiting for your server’s status.</p></div>
         </section>
 
-        <section class="panel ask" data-page="ask">
+        <section class="panel ask" data-page="ask" aria-labelledby="page-title">
           <header class="section-head with-cat" data-cat="ask">
             <div>
-              <h2>Ask Neko</h2>
+              <p id="ask-model"></p>
             </div>
           </header>
-          <p class="hint" id="ask-model"></p>
           <div id="ask-log" class="ask-log" aria-live="polite"></div>
           <form id="ask-form" class="ask-form">
             <label class="field" for="ask-input">Your question</label>
@@ -216,7 +217,7 @@
         <section class="panel" data-page="home apps">
           <header class="section-head with-cat" data-cat="apps">
             <div>
-              <h2>Apps</h2>
+              <h2 data-only="home">Apps</h2>
               <p data-only="apps">Select ☆ to keep favourites at the top in this browser.</p>
             </div>
             <a href="#apps" class="text-link" data-only="home">View all apps →</a>
@@ -242,7 +243,7 @@
         <section class="panel" data-page="backups">
           <header class="section-head with-cat" data-cat="backups">
             <div>
-              <h2>Backups</h2>
+              <h2 class="sr-only">Backup status</h2>
               <p>
                 Your latest backups and their next runs, whether their files still match, and whether restoring them was
                 tested.
@@ -352,12 +353,11 @@
         </section>
 
         <!-- PROCESSES -->
-        <section class="panel" data-page="processes">
+        <section class="panel" data-page="processes" aria-labelledby="page-title">
           <header class="section-head with-cat" data-cat="processes">
             <div>
-              <h2>Processes</h2>
+              <span class="badge neutral" id="process-count">Waiting</span>
             </div>
-            <span class="badge neutral" id="process-count">Waiting</span>
           </header>
           <div class="process-controls">
             <label class="search"
@@ -431,26 +431,25 @@
         <section class="panel" data-page="updates">
           <header class="section-head with-cat" data-cat="updates">
             <div>
-              <h2>Updates</h2>
+              <h2 class="sr-only">What to update</h2>
+              <div class="update-tabs" role="tablist" aria-label="What to update">
+                <button type="button" role="tab" id="tab-apps" data-tab="apps" aria-selected="true">App updates</button>
+                <button type="button" role="tab" id="tab-nekoserver" data-tab="nekoserver" aria-selected="false">
+                  NekoServer upgrade
+                </button>
+                <button type="button" role="tab" id="tab-system" data-tab="system" aria-selected="false">
+                  Linux updates
+                </button>
+              </div>
             </div>
           </header>
-          <div class="update-tabs" role="tablist" aria-label="What to update">
-            <button type="button" role="tab" id="tab-apps" data-tab="apps" aria-selected="true">App updates</button>
-            <button type="button" role="tab" id="tab-nekoserver" data-tab="nekoserver" aria-selected="false">
-              NekoServer upgrade
-            </button>
-            <button type="button" role="tab" id="tab-system" data-tab="system" aria-selected="false">
-              Linux updates
-            </button>
-          </div>
           <div id="updates-tab" role="tabpanel"></div>
         </section>
 
         <!-- ADD APPS -->
-        <section class="panel" data-page="add">
+        <section class="panel" data-page="add" aria-labelledby="page-title">
           <header class="section-head">
             <div>
-              <h2>Add apps</h2>
               <p>Install apps and extras you skipped during setup. Each is set up and connected like the others.</p>
             </div>
           </header>
@@ -461,7 +460,7 @@
         <section class="panel" data-page="media">
           <header class="section-head">
             <div>
-              <h2>Media folders</h2>
+              <h2 class="sr-only">Your folders</h2>
               <p>
                 Choose folders for your films, shows and music, and where new downloads go. Disconnecting a folder
                 leaves its files on the drive.
@@ -476,7 +475,7 @@
         <section class="panel" data-page="themes">
           <header class="section-head">
             <div>
-              <h2>Themes</h2>
+              <h2 class="sr-only">Theme previews</h2>
               <p>Select a preview to apply it.</p>
             </div>
           </header>
@@ -485,10 +484,9 @@
         </section>
 
         <!-- DRIVES -->
-        <section class="panel" data-page="drives">
+        <section class="panel" data-page="drives" aria-labelledby="page-title">
           <header class="section-head">
             <div>
-              <h2>Drives</h2>
               <p>
                 See every disk in your server and what is stored on each drive, and move files between drives. Nothing
                 is erased or deleted until you type the confirmation words and your PIN.
@@ -502,7 +500,7 @@
         <section class="panel" data-page="cards">
           <header class="section-head">
             <div>
-              <h2>Backup cards</h2>
+              <h2 class="sr-only">Your backup cards</h2>
               <p>
                 SD cards and USB sticks that hold a copy of your photos and documents. Leave one of your backup cards
                 plugged in overnight, and NekoServer copies what is new onto it. Keep the other cards somewhere else,
@@ -511,15 +509,14 @@
             </div>
           </header>
           <div id="cards-set"></div>
-          <h3>Cards and USB sticks plugged in</h3>
+          <h2>Cards and USB sticks plugged in</h2>
           <div id="cards-drives" class="card-grid two"></div>
         </section>
 
         <!-- FAMILY NEST -->
-        <section class="panel" data-page="nest">
+        <section class="panel" data-page="nest" aria-labelledby="page-title">
           <header class="section-head">
             <div>
-              <h2>Family Nest</h2>
               <p>
                 Back up this home’s folders to a family member’s NekoServer in another house, over Tailscale, and keep
                 space here for their backups. This page needs your PIN.
@@ -533,7 +530,7 @@
         <section class="panel" data-page="help">
           <header class="section-head with-cat" data-cat="help">
             <div>
-              <h2>Help</h2>
+              <h2>Guides</h2>
             </div>
           </header>
           <div class="card-grid two" id="help-cards"></div>

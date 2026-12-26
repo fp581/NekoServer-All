@@ -8,26 +8,26 @@ from translatable import filled
 
 # What each step does, in one line a person who never ran a server can follow.
 STEP_EXPLANATIONS = {
-    'system': 'Checks this PC: processor, memory, Python, Docker, firewall and the Linux it runs. Where SELinux is on, adds NekoServer\'s rules to it.',
+    'system': 'Checks this server: processor, memory, Python, Docker, firewall and the Linux it runs. Where SELinux is on, adds NekoServer\'s rules to it.',
     'network_storage': 'Connects the drives on your NAS, over iSCSI or NFS, when you switched that on.',
     'storage': 'Asks which drives hold your apps, your media and the backups (one drive is enough), and opens them for use.',
     'capacity': 'Makes sure each drive has room for what will go on it.',
     'recovery': 'Saves a copy of NekoServer and your settings on the apps drive, so a reinstall can find them.',
     'account_credentials': 'Prepares a username and password for every app (random, or ones you choose).',
-    'server_os': 'Stops the PC from going to sleep and keeps its logs from growing without end.',
+    'server_os': 'Stops this server from going to sleep and keeps its logs from growing without end.',
     'docker': 'Installs Docker, which runs each app in its own container, with its data on the apps drive.',
     'recovery_checkpoint': 'Saves a note of how Docker is set up, so a reinstall can connect your apps again.',
-    'media': 'Installs Jellyfin (movies and shows), Navidrome (music), Seerr, Sonarr, Radarr, Bazarr (subtitles), Lidarr, Prowlarr and qBittorrent.',
+    'media': 'Installs Jellyfin (films and shows), Navidrome (music), Seerr, Sonarr, Radarr, Bazarr (subtitles), Lidarr, Prowlarr and qBittorrent.',
     'photos': 'Installs Immich, your own photo backup and gallery, with an archive copy of every original.',
     'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media and backups drive.',
     'photo_backup': 'Copies the app settings and the password list, and photos and files when set up, '
-    'to the offline backup drive each week (no photo or file is deleted from it).',
+    'to the USB backup drive each week (no photo or file is deleted from it).',
     'nextcloud': 'Installs Nextcloud, your private cloud drive for files.',
     'accounts': 'Creates your account in each app and finishes their first-run setup for you.',
     'hardware_video': "Lets Jellyfin and Immich use the graphics chip, so video plays smoothly.",
     'onboarding': 'Connects the apps to each other: libraries, download paths, sources and requests.',
     'music': 'Checks music playback and puts Navidrome on the desktop.',
-    'assistant': 'Installs the AI assistant you chose for the dashboard\'s Ask Neko page, with its model running on this PC.',
+    'assistant': 'Installs the AI assistant you chose for the dashboard\'s Ask Neko page, with its model running on this server.',
     'gateway_lan': 'Gives your apps one address at home, with HTTPS, through the Caddy gateway.',
     'tailscale': 'Installs Tailscale: a private network between your own devices, so the apps work from anywhere.',
     'gateway_tailnet': 'Gives each app a private Tailscale address and walks you through setting up your phone.',
@@ -49,7 +49,7 @@ STEP_EXPLANATIONS = {
 
 # What each system package is for (NekoServer's names; a family may call them differently).
 PACKAGES = {
-    'docker': 'Runs each app in its own container, apart from the rest of the PC',
+    'docker': 'Runs each app in its own container, apart from the rest of the server',
     'docker-compose': "Starts each app's containers together from one description",
     'tailscale': 'A private network between your own devices: your apps from anywhere, no open ports',
     'caddy': 'The home gateway: one address with HTTPS for all your apps',
@@ -72,11 +72,11 @@ PACKAGES = {
     'bluez': 'Bluetooth, for controllers and headphones',
     'bluez-utils': 'The Bluetooth command-line tools',
     'python3': 'The language setup is written in',
-    'open-iscsi': "Connects this PC to the disks on your NAS (iSCSI)",
+    'open-iscsi': "Connects this server to the disks on your NAS (iSCSI)",
     'nfs-utils': 'Opens the folders your NAS shares (NFS)',
     'restic': 'Makes the encrypted Family Nest backups, and restores them',
     'openssl': 'Encrypts the Family Nest Recovery Kit on a USB key',
-    'needs-restarting': 'Tells the Updates page when the computer needs a restart after an update',
+    'needs-restarting': 'Tells the Updates page when this server needs a restart after an update',
 }
 
 # Setup's first page, "What would you like this server to do?": every part a person can
@@ -157,8 +157,8 @@ EXTRAS = (
         'part': 'apps',
         'on_default': True,
         'step': 'media',
-        'title': 'Movies and shows - Jellyfin',
-        'explanation': 'Watch your movies and shows.',
+        'title': 'Films and shows - Jellyfin',
+        'explanation': 'Watch your films and shows.',
         'small': 'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.',
         'requires': 'Room on the media and backups drive for your films and shows.',
         'dashboard': 'add',
@@ -206,9 +206,9 @@ EXTRAS = (
         'new_default': False,
         'step': 'tv',
         'title': 'Steam on your TV',
-        'explanation': 'For a TV plugged into this PC: Steam with controller and graphics support, Remote Play from your '
-        'gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this PC has no TV.',
-        'requires': 'A TV plugged into this PC, and a desktop (a graphical session) on it. A controller is optional.',
+        'explanation': 'For a TV plugged into this server: Steam with controller and graphics support, Remote Play from your '
+        'gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this server has no TV.',
+        'requires': 'A TV plugged into this server, and a desktop (a graphical session) on it. A controller is optional.',
         'dashboard': 'add',
         'guide': 'TV-SETUP.md',
         'installs': ('steam', 'steam-devices', 'vulkan-intel', 'lib32-vulkan-intel', 'firefox', 'bluez'),
@@ -257,7 +257,7 @@ EXTRAS = (
         'step': 'assistant',
         'title': 'Add a local AI assistant',
         'explanation': 'Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a '
-        'problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this PC. Setup '
+        'problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this server. Setup '
         'shows how much memory each model needs before you choose one.',
         'requires': 'Several GB of free memory for its model, and room for it on the apps drive.',
         'dashboard': 'terminal',
@@ -276,17 +276,16 @@ EXTRAS = (
         'on_default': False,
         'needs': ('movies_downloads', 'music_downloads'),
         # The two it needs have the same title: said once, with the cards they are in.
-        'needs_said': 'Also find and download new ones (in Movies and shows, or in Music)',
+        'needs_said': 'Also find and download new ones (in Films and shows, or in Music)',
         'step': 'media',
         'title': 'Downloads through a VPN',
         'explanation': "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your "
         'home address. When the VPN is down, qBittorrent downloads nothing. Your other apps do not change. Setup asks '
         "for your provider's WireGuard or OpenVPN file.",
-        'small': 'Needs a paid VPN plan that allows torrents. Free plans usually forbid them. Streaming in Jellyfin '
-        'still uses your home address.',
+        'small': 'Free VPN plans usually forbid torrents. Streaming in Jellyfin still uses your home address.',
         'requires': "A paid VPN plan that allows torrents, and your provider's WireGuard (.conf) or OpenVPN (.ovpn) file.",
         'dashboard': 'card',
-        'dashboard_why': 'Switch it on with your VPN file on the Downloads through a VPN card, on Your apps.',
+        'dashboard_why': 'Switch it on with your VPN file on the Downloads through a VPN card, on the Apps page.',
         'guide': 'DOWNLOAD-VPN.md',
         'installs': (),
     },
@@ -303,7 +302,7 @@ EXTRAS = (
         'explanation': 'Back up the folders you choose to a family member\'s NekoServer in another house, and keep '
         'room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them '
         'cleans up old ones. You set it up on the dashboard.',
-        'small': 'Both homes need NekoServer and Tailscale. No ports are opened on your router.',
+        'small': 'No ports are opened on your router.',
         'requires': 'This server signed in to Tailscale, and a family member who runs NekoServer too.',
         'dashboard': 'add',
         'guide': 'FAMILY-NEST.md',
@@ -318,7 +317,7 @@ EXTRAS = (
         'step': 'network_storage',
         'title': 'My media and backup drives are in a NAS (a storage device on my home network)',
         'explanation': 'For a NAS that offers iSCSI disks (a WD My Cloud EX, Synology, QNAP...) or shares folders '
-        'over NFS. The apps drive stays on this PC. Setup asks for the NAS\'s address, sees which of '
+        'over NFS. The apps drive stays on this server. Setup asks for the NAS\'s address, sees which of '
         'the two it offers, and asks which disks or folders to use. It never formats one, and it tests a shared '
         'folder before using it. '
         'This is new: it was tested in a lab, not yet on many real NAS boxes (SUPPORT.md).',
@@ -344,8 +343,7 @@ EXTRAS = (
         'explanation': 'Copy your photos and documents onto SD cards or USB sticks you keep somewhere else. '
         'Each night a card is plugged in, NekoServer adds what is new. When a card is full, it asks for the '
         'next one. You choose the cards on the dashboard. The copies are not encrypted, so keep the cards somewhere safe.',
-        'small': "Immich's original photos and videos, and Nextcloud's files. The cards must be formatted ext4 or exFAT. "
-        'NekoServer never formats one.',
+        'small': "What is copied: Immich's original photos and videos, and Nextcloud's files. NekoServer never formats a card.",
         'requires': 'SD cards or USB sticks, formatted ext4 or exFAT.',
         'dashboard': 'add',
         'guide': 'BACKUP-CARDS.md',

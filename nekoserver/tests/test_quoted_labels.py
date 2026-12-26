@@ -1,0 +1,247 @@
+"""A text that names a button, a page or a card uses the name it has now.
+
+"Press Scan for drives", "the Media folders page", "Server health → Health checks": when a label
+changes, every text that names it must change with it, or a person looks for a button that is not
+there. This test reads every text of the product's Python files and of the two pages (the
+dashboard and the setup window), takes what each one tells the person to press, select or choose
+and each page or card it names, and checks that the dashboard, the setup window or one of setup's
+questions has it. A name of something outside NekoServer (another app's menu, a key of the
+keyboard) is in ELSEWHERE, with where it is. The runtime's texts (Rust) are read too."""
+
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import ast
+import re
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGES = ('dashboard/app.js', 'setup-gui/setup.js')
+HTML = ('dashboard/index.html', 'setup-gui/index.html')
+
+# Text, comments and regular expressions of a script, so that only its strings are read.
+JS_TOKENS = re.compile(
+    r"//[^\n]*|/\*.*?\*/|'((?:\\.|[^'\\\n])*)'|\"((?:\\.|[^\"\\\n])*)\"|`((?:\\.|[^`\\])*)`"
+    r'|/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[gimsuy]*(?=\s*[.,;)\]])',
+    re.S,
+)
+# Setup's and the recovery menu's questions, the steps' titles and the parts of the first page.
+LABEL_FILES = (
+    'questions.py',
+    'wizard.py',
+    'explanations.py',
+    'recovery_wizard.py',
+    'modules/heartbeat.py',
+    'modules/notifications.py',
+)
+RUST_STRING_JSON = re.compile(r'"([^"\\]+)"')
+RUST_STRING = re.compile(r'^[ \t]*//[^\n]*$|"((?:\\.|[^"\\])*)"', re.M | re.S)
+
+# "press X", "select X", "choose X": the words a text names a button by. What follows starts with
+# a capital letter, perhaps inside quotation marks.
+PRESSED = re.compile(r'\b(?:[Pp]ress|[Ss]elect|[Cc]lick|[Tt]ap|[Cc]hoose|[Rr]ight-click)\s+(?P<label>["“]?[A-Z][^\n]*)')
+PAGE = re.compile(
+    r"\b(?:the|The|on|On|Open|open|See|see) (?:dashboard's )?(?P<name>[A-Z][a-z]+(?: (?:&|[A-Z][a-z]+|[a-z]{4,8})){0,2}) page\b"
+)
+CARD = re.compile(r'\bthe ["“]?(?P<name>[A-Z][a-z]+(?: (?:a|to|for|[A-Z]+|[a-z]{4,9})){0,4})["”]? card\b')
+# Names pages and parts of pages had before, where a text still sends a person there. They hold
+# no word "page" to be found by, so they are looked for by name.
+RETIRED = re.compile(
+    r'\b(?:on|On|in|In|open|Open|see|See) (?:Your apps|Needs attention|Checks & monitoring|Backups & protection)\b'
+)
+PLACE = re.compile(r'(?:(?:Open|Check|See) )?(?P<page>[A-Z][A-Za-z& ]+?) → (?P<heading>[A-Z][^.,;)"”]*)')
+# What may stand right after a label that is not in quotation marks; anything else means that the
+# label goes on and is another one ("Delete the old copy" is not "Delete").
+AFTER = re.compile(
+    r'(?:$|\s*[^\w\s&]|\s+(?:on|in|and|or|again|there|under|beside|for|at|below|above|first|when|then|from|with|here|'
+    r'before|after|now|button|instead|next|once|if|to|page|card|yourself|by|shows|names|says)\b)'
+)
+
+# Names of things outside NekoServer's own pages: what a text may name that no page here has.
+ELSEWHERE = {
+    'Enter alone': 'the keyboard',
+    'Ctrl+C': 'the keyboard',
+    'Ctrl+L': 'the keyboard',
+    'Enabled': "Radarr's, Sonarr's, Lidarr's and Prowlarr's Authentication Required setting",
+    'Form': "Bazarr's Authentication setting",
+    'Select': "Radarr's and Sonarr's lists",
+    'Test': "Prowlarr's form for a source",
+    'Upload': "Immich's page",
+    'Discover': "the Streamyfin app's search",
+    'Grant access': "Nextcloud's sign-in page",
+    'Log in': "the Nextcloud app's first page",
+    'Install app': "a phone browser's menu",
+    'Share': "Safari's button",
+    'Share…': "Tailscale's menu of a machine",
+    'Disable key expiry': "Tailscale's menu of a machine",
+    'Approve': "Tailscale's page of a machine",
+    'Enable HTTPS': "Tailscale's DNS page",
+    'Enable MagicDNS': "Tailscale's DNS page",
+    'Tailscale download': "a page of Tailscale's",
+    'Disable': "Jellyfin's page of a plugin",
+    'This PC': 'Windows File Explorer',
+    'Go': "the Mac Finder's menu",
+    'NekoServer Dashboard': "the desktop's app menu (modules/desktop.py makes it)",
+    'Access controls': "a page of Tailscale's",
+    'I AGREE': "a package's own answer (a format)",
+}
+
+
+def python_texts(path):
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    docs = {
+        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+    }
+    inside = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            inside.update(id(value) for value in node.values)
+            yield ''.join(value.value if isinstance(value, ast.Constant) else '{}' for value in node.values)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs | inside:
+            yield node.value
+
+
+def script_texts(path):
+    for found in JS_TOKENS.finditer(path.read_text(encoding='utf-8')):
+        text = next((group for group in found.groups() if group is not None), None)
+        if text is not None:
+            yield text.replace("\\'", "'").replace('\\n', '\n')
+
+
+def rust_texts(path):
+    """The strings of a Rust file up to its tests, a line broken with a backslash joined again."""
+    source = path.read_text(encoding='utf-8').split('#[cfg(test)]')[0]
+    for found in RUST_STRING.finditer(source):
+        if found[1]:
+            yield re.sub(r'\\\n\s*', '', found[1]).replace('\\"', '"').replace('\\n', '\n')
+
+
+class PageTexts(HTMLParser):
+    """The texts and accessible names of a page's own HTML."""
+
+    def __init__(self):
+        super().__init__()
+        self.found = []
+
+    def handle_starttag(self, tag, attrs):
+        self.found += [value for name, value in attrs if name in ('title', 'aria-label', 'placeholder') and value]
+
+    def handle_data(self, data):
+        if data.strip():
+            self.found.append(' '.join(data.split()))
+
+
+def html_texts(path):
+    page = PageTexts()
+    page.feed(path.read_text(encoding='utf-8'))
+    return page.found
+
+
+def product_python():
+    return [path for path in [*ROOT.glob('*.py'), *ROOT.glob('modules/*.py')] if not path.name.startswith('test_')]
+
+
+def as_pattern(label):
+    """A label as a pattern: each {mark} in it stands for any words."""
+    return re.compile(re.sub(r'\\\{\w*\\\}', '.+?', re.escape(label)))
+
+
+def labels():
+    """Every whole text of the pages and of setup's questions that can be a label: short, one
+    line, starting with a capital letter, and no sentence."""
+    texts = [text for page in PAGES for text in script_texts(ROOT / page)]
+    texts += [text for page in HTML for text in html_texts(ROOT / page)]
+    texts += [text for name in LABEL_FILES for text in python_texts(ROOT / name)]
+    texts += RUST_STRING_JSON.findall((ROOT / 'runtime/src/shared.json').read_text(encoding='utf-8'))
+    # A choice of a menu may go on after its name ("Repair a drive. A repair changes the drive ...").
+    texts += [text.split('. ')[0] for text in texts if '. ' in text]
+    short = (re.sub(r'\s*[→↗]$', '', text.strip()) for text in texts)
+    return sorted({t for t in short if 1 < len(t) <= 70 and t[0].isupper() and '\n' not in t and not t.endswith('.')})
+
+
+class Known:
+    def __init__(self):
+        found = labels()
+        self.whole = {label for label in found if '{' not in label} | set(ELSEWHERE)
+        self.patterns = [as_pattern(label) for label in found if '{' in label and re.search(r'[A-Za-z]{3,} ', label)]
+
+    def has(self, name):
+        name = name.strip()
+        return name in self.whole or any(pattern.fullmatch(name) for pattern in self.patterns)
+
+    def starts(self, text):
+        """Whether `text` starts with a label that ends there."""
+        words = [found.end() for found in re.finditer(r'[^\s]+', text)]
+        ends = {
+            end - len(cut)
+            for end in words
+            for cut in ('', '.', ',', ')', '),', ').', ':', ';', '?')
+            if text[:end].endswith(cut)
+        }
+        return any(self.has(text[:end]) and AFTER.match(text[end:]) for end in ends)
+
+
+def named(text):
+    """What a text names: (kind, name or the text from the name on)."""
+    for found in PRESSED.finditer(text):
+        label = found['label']
+        if label[0] in '"“':
+            yield 'button', re.split(r'["”]', label[1:])[0].rstrip('.,')
+        else:
+            yield 'pressed', label
+    for kind, pattern in (('page', PAGE), ('card', CARD)):
+        for found in pattern.finditer(text):
+            yield kind, found['name']
+    for found in RETIRED.finditer(text):
+        yield 'page', 'retired: ' + found[0]
+    for found in PLACE.finditer(text):
+        yield 'page', found['page'].strip()
+        yield 'pressed', found['heading'].strip()
+
+
+def unknown(texts, known):
+    """The names in `texts` that no page has."""
+    for text in texts:
+        for kind, name in named(text):
+            if not (known.starts(name) if kind == 'pressed' else known.has(name)):
+                yield f'{kind}: {name[:80]}   in: {text[:160]!r}'
+
+
+class QuotedLabelTests(unittest.TestCase):
+    maxDiff = None
+
+    def test_an_old_name_is_found_out(self):
+        known = Known()
+        for text in (
+            'Press Try again on the page.',
+            'Then press "Look again".',
+            'Use the card on Your apps.',
+            'Select Delete the old copy to go on.',
+            'The Backup drives page shows it.',
+            'See Server health → Checks & monitoring.',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(len(list(unknown([text], known))), 1)
+
+    def test_python_and_the_pages_name_what_is_there(self):
+        known = Known()
+        found = []
+        for path in product_python():
+            found += [f'{path.name}: {row}' for row in unknown(python_texts(path), known)]
+        for page in PAGES:
+            found += [f'{page}: {row}' for row in unknown(script_texts(ROOT / page), known)]
+        for page in HTML:
+            found += [f'{page}: {row}' for row in unknown(html_texts(ROOT / page), known)]
+        self.assertEqual(found, [], '\n' + '\n'.join(found))
+
+    def test_the_runtime_names_what_is_there(self):
+        known = Known()
+        found = []
+        for path in sorted((ROOT / 'runtime/src').rglob('*.rs')):
+            found += [f'{path.name}: {row}' for row in unknown(rust_texts(path), known)]
+        self.assertEqual(found, [], '\n' + '\n'.join(found))
+
+
+if __name__ == '__main__':
+    unittest.main()

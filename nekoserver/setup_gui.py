@@ -71,12 +71,12 @@ def refusal(title, text):
 SPENT = refusal(
     'This setup window is open somewhere else',
     'It was opened again in another browser window, which is the one that works now. Use that one, '
-    'or load this address again from the same account on this PC to use it here instead.',
+    'or load this address again from the same account on this server to use it here instead.',
 )
 # Another account (or one that can't be told) asks for the page before the window does.
 OTHER_ACCOUNT = refusal(
     'Only the account that runs setup can open this window',
-    'Open it from that account\'s desktop on this PC (or as root).',
+    'Open it from that account\'s desktop on this server (or as root).',
 )
 
 

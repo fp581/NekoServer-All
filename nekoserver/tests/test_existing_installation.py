@@ -47,7 +47,7 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(
             wizard.found_said(here),
             [
-                'NekoServer 0.49.0 is set up on this PC. Its apps and files are on /srv/nekoserver.',
+                'NekoServer 0.49.0 is set up on this server. Its apps and files are on /srv/nekoserver.',
                 'Action required for 2 steps: Steam on your TV and Server heartbeat.',
             ],
         )
@@ -94,7 +94,7 @@ class ChoosingTests(unittest.TestCase):
     def test_the_choices_are_numbered_and_enter_takes_the_first_which_is_said(self):
         choice, said = self.choose('')
         self.assertEqual(choice, 'update')
-        self.assertIn('=== NekoServer was found on this PC. What would you like to do? ===', said)
+        self.assertIn('=== NekoServer was found on this server. What would you like to do? ===', said)
         self.assertIn('  1) Review this NekoServer upgrade', said)
         self.assertIn('  3) Restore from a backup', said)
         self.assertEqual(self.choose('2')[0], 'change')
@@ -140,7 +140,7 @@ class RunTests(unittest.TestCase):
         for here in (found('nothing', []), None):
             code, said, settings = self.run_with(here)
             settings.assert_called_once()  # straight on to the settings and the first page
-            self.assertFalse([line for line in said if 'was found on this PC' in str(line)])
+            self.assertFalse([line for line in said if 'was found on this server' in str(line)])
 
     def test_restore_names_the_one_command_that_starts_it_and_changes_nothing(self):
         here = found('installed', ['change', 'restore'], location='/srv/nekoserver')

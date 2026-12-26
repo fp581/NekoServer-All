@@ -675,7 +675,7 @@ def restore_tests(modules, config):
         out += [
             (
                 'cloud_restore',
-                'Restore Nextcloud files from the USB drive',
+                'Restore Nextcloud files from the weekly USB copy',
                 'Run  sudo bash install.sh --recover , choose "Nextcloud files" and restore one user into a new folder. Open a few files of different kinds and compare them with the originals. Your files in Nextcloud are not replaced. You only upload the restored ones if you want them back.',
             )
         ]
@@ -752,8 +752,8 @@ def manual_tests(modules, config):
         out += [
             (
                 'external_backup',
-                'Weekly backup to the USB drive',
-                'After a weekly copy, check that new files are on the USB drive. Unplug the drive between two copies, connect it again, and check that the next copy works. Delete a test file, and check that its copy on the USB drive stays.',
+                'Weekly USB copy',
+                'After the weekly USB copy has run, check that new files are on the USB backup drive. Unplug the drive between two copies, connect it again, and check that the next copy works. Delete a test file, and check that its copy on that drive stays.',
             )
         ]
     if 'samba' in modules or 'tailscale' in modules:
@@ -1201,11 +1201,11 @@ def external_row(check):
     problem = drive_problem(config, ('usb',)) if state == 'mounted' else None
     check.judged(
         'external:identity',
-        'Offline backup drive',
+        'USB backup drive',
         verdict(state == 'mounted' and problem is None, state == 'wrong_drive' or problem is not None),
-        'The offline backup drive setup chose is connected.',
+        'The USB backup drive you chose in setup is connected.',
         problem
-        or 'The offline backup drive is not connected, which is fine between two copies. Connect it, then check again.',
+        or 'The USB backup drive is not connected, which is fine between two copies. Connect it, then check again.',
     )
 
 
@@ -1560,7 +1560,7 @@ def record_manual(report, prompt=input):
         passed, failed = technical('PASS ' + check['id']), technical('FAIL ' + check['id'])
         asked = filled(MANUAL_ASKED, passed=passed, failed=failed)
         with setup_progress.asked_as('text', asked):
-            value = prompt(asked + ', or Enter to leave it untested: ').strip()
+            value = prompt(asked + ', or press Enter if you have not tested it yet: ').strip()
         if value in ('PASS ' + check['id'], 'FAIL ' + check['id']):
             check.update(
                 status='pass' if value.startswith('PASS ') else 'fail',

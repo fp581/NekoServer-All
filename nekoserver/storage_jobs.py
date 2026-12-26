@@ -21,7 +21,7 @@ import time
 import types
 from pathlib import Path
 
-from neko_common import SHARED
+from neko_common import SHARED, without_stop
 from setup_progress import LOG_FINISHED, LOG_NEEDS_SETUP, LOG_PASS, LOG_UNAVAILABLE, STEP_MARKERS
 from translatable import counted, filled, listed as said_list, number
 
@@ -432,7 +432,7 @@ def disk_row(disk, world, counts):
 NAMED_WORDS = {
     'role': 'NekoServer stores your apps, or your media and backups, on it.',
     'settings': 'NekoServer already uses it as an Extra drive.',
-    'offline_backup': 'It is your offline backup drive.',
+    'offline_backup': 'It is your USB backup drive.',
     'cards': 'It is one of your backup cards.',
     'migrate_old': 'Your files were moved off this drive. NekoServer leaves it alone while you can still switch back to it.',
 }
@@ -1127,10 +1127,9 @@ def beside_words(config, kinds):
     )
     if 'photos' in kinds:
         said += (
-            ' Only the weekly copy of Photos on a USB drive would survive losing it.'
+            ' Only the weekly USB copy of Photos would survive losing it.'
             if weekly_copy_drive(config)
-            else ' Only the weekly copy of Photos on a USB drive would survive losing it, and no USB drive is set up '
-            'for it yet.'
+            else ' Only a weekly USB copy of Photos would survive losing it, and no USB backup drive is set up yet.'
         )
     if 'music' in kinds:
         said += ' Music is not in the weekly USB copy, so losing that drive would lose your music and its backup.'
@@ -3669,7 +3668,7 @@ def unswitch_words(job, kind, here, to, why):
         kind=KIND_NAMES[kind],
         here=place_words(here),
         to=place_words(to),
-        why=str(why).rstrip('.'),
+        why=without_stop(why),
     )
     if job.action == 'back':
         said += BACK_UNSWITCH_WORDS.format(to=place_words(to), here=place_words(here))

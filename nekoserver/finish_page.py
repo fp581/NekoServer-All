@@ -78,7 +78,7 @@ def reach_said(found):
 SIGNIN_PARTS = (
     ('account', 'Account', 'Account available'),
     ('login', 'Login details', 'Login details verified'),
-    ('browser', 'Firefox on this PC', 'Signed in to Firefox on this PC'),
+    ('browser', 'Firefox on the server', 'Firefox on the server is signed in'),
 )
 
 
@@ -235,7 +235,7 @@ def dashboard_shown(config, pin_set, elsewhere=False):
         'and lights. To set a PIN, run setup again.'
     )
     if not elsewhere:
-        return {'url': f'http://127.0.0.1:{port}', 'where': 'It opens on this PC.', 'pin': pin}
+        return {'url': f'http://127.0.0.1:{port}', 'where': 'It opens on this server.', 'pin': pin}
     away = tailscale_dashboard(config)
     if away:
         return {'url': away, 'where': 'It opens on any computer or phone signed in to your Tailscale.', 'pin': pin}

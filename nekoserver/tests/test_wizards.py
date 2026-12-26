@@ -396,9 +396,9 @@ class WizardFlowTests(unittest.TestCase):
         self.saved(self.root / 'ssd/installer/releases/v0.30.0/config.json', 'ssd')
         asked, out = self.setup_until_ready('')
         # Said first, with the one choice that applies; Enter alone takes it.
-        self.assertIn('=== NekoServer was found on this PC. What would you like to do? ===', out)
+        self.assertIn('=== NekoServer was found on this server. What would you like to do? ===', out)
         self.assertTrue(
-            any('An earlier copy of NekoServer (0.30.0) on this PC still has your settings' in line for line in out)
+            any('An earlier copy of NekoServer (0.30.0) on this server still has your settings' in line for line in out)
         )
         self.assertIn('  1) Use these saved answers', out)
         self.assertIn('Enter alone: 1, Use these saved answers', asked[0])

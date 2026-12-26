@@ -23,6 +23,7 @@ from neko_common import (
     safe_path,
     verify_storage,
     write_units,
+    without_stop,
 )
 
 HDD_UNIT = 'nekoserver-hdd-policy.service'
@@ -621,7 +622,7 @@ def hdd_not_started(why):
     """The step's reason when the media drive's power service did not start (`why`: what it
     logged, or '')."""
     if why:
-        return filled(HDD_NOT_STARTED_BECAUSE, why=why, unit=technical(HDD_UNIT))
+        return filled(HDD_NOT_STARTED_BECAUSE, why=without_stop(why), unit=technical(HDD_UNIT))
     return filled(HDD_NOT_STARTED, unit=technical(HDD_UNIT))
 
 

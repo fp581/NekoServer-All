@@ -2561,16 +2561,16 @@ def offline_line(config, named):
     chosen (no drive connected can be one, so nothing was asked)."""
     photos = config.get('photos', {})
     if photos.get('external_backup_uuid'):
-        return ['Offline backup: ' + named(photos['external_backup_uuid'])]
+        return ['USB backup drive: ' + named(photos['external_backup_uuid'])]
     if photos.get(OFFLINE_WANTED) is False:
-        return ['Offline backup: none for now']
+        return ['USB backup drive: none for now']
     return [OFFLINE_NONE_YET]
 
 
 # The review's line when no connected drive could be the offline backup (as the weekly
 # copy's step then says, photo_backup.NO_DRIVE_YET).
 OFFLINE_NONE_YET = (
-    'Offline backup: not set up, because no drive connected now can be one. To add one, connect a drive you can unplug '
+    'USB backup drive: not set up, because no drive connected now can be one. To add one, connect a drive you can unplug '
     'and run  sudo bash install.sh  again'
 )
 
@@ -2667,14 +2667,14 @@ PAGE_HINT = (
 PAGE_ROLES = {
     'data_ssd': 'Apps drive',
     'media_hdd': 'Media and backups drive',
-    'usb': 'Offline backup drive (optional)',
+    'usb': 'USB backup drive (optional)',
 }
 # Each role as a sentence names it, where the window says a drive is taken ("already the apps
 # drive"; setup.js takenDrives). The words the window made from the title before 2.0.0-rc.15.
 PAGE_ROLES_IN_SENTENCE = {
     'data_ssd': 'the apps drive',
     'media_hdd': 'the media and backups drive',
-    'usb': 'the offline backup drive (optional)',
+    'usb': 'the USB backup drive (optional)',
 }
 PAGE_PLACES = {
     'ssd': 'Apps drive',
@@ -2687,12 +2687,12 @@ PAGE_PLACES_RECOMMENDED = {
 # What the Backups line holds, as the page says it: your files are there too unless their
 # own line names another drive.
 BACKUPS_HOLD = (
-    'the backups NekoServer makes (all but the offline one), and your files where a line below says "Media and backups '
+    'the backups NekoServer makes (all but the weekly USB copy), and your files where a line below says "Media and backups '
     'drive"'
 )
 SAME_DRIVE_AS_BACKUP = (
     'The backup is then on the same drive: it protects against a mistake, not against losing that drive. For a copy '
-    'on another drive, set up the offline backup too'
+    'on another drive, choose a USB backup drive too'
 )
 SMB_SAID = (
     "To use a drive on a NAS (a storage device on your home network), choose that on setup's first page. NekoServer "
@@ -3233,13 +3233,13 @@ PHOTOS_ON_ONE_DRIVE = (
     'versions, but losing that drive loses both.'
 )
 # ... and what follows, by whether the server has an offline backup.
-OFFLINE_IS_THE_COPY = 'The weekly offline backup is the copy on another drive.'
+OFFLINE_IS_THE_COPY = 'The weekly USB copy is the copy on another drive.'
 OFFLINE_LEFT_OUT = (
-    'The offline backup, a copy on another drive, is not set up. To add it, connect a drive you can unplug and run  '
+    'The weekly USB copy, on another drive, is not set up. To add it, connect a drive you can unplug and run  '
     'sudo bash install.sh  again.'
 )
 OFFLINE_WAITING = (
-    'For a copy on another drive, set up the weekly offline backup: choose its drive when setup asks for it.'
+    'For a copy on another drive, set up the weekly USB copy: choose a USB backup drive when setup asks for it.'
 )
 
 
@@ -3541,13 +3541,13 @@ def choose_usb(context):
     try:
         chosen = select_external(context.config, inventory, out_fn=context.log)
     except RuntimeError as exc:
-        context.log(f'No offline backup drive yet. {without_stop(exc)}. Setup asks again at the weekly backup step.')
+        context.log(f'No USB backup drive yet. {without_stop(exc)}. Setup asks again at the weekly USB copy\'s step.')
         return
     if chosen is None:
         # "None for now" is an answer: the weekly copy is left out, and nothing asks again.
         photos[OFFLINE_WANTED] = False
         context.log(
-            'Offline backup: none, as you chose, so there is no weekly copy on a drive you can unplug. To add one later, '
+            'USB backup drive: none, as you chose, so there is no weekly USB copy. To add one later, '
             'connect the drive and run  sudo bash install.sh  again: setup asks for it before it changes anything.'
         )
     if hasattr(context, 'persist_config'):

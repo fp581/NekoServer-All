@@ -23,7 +23,7 @@ Finishing screen (`finishing_screen`, wizard.py:430; `headline`, wizard.py:337):
 - The `NEXT_DONE` lines (wizard.py): `Installation complete. Scheduled backups and updates
   are enabled: the nightly backups, the weekly` and `app updates and the monthly backup check run
   on their own; the dashboard shows how they are doing.`
-- `Dashboard:          http://127.0.0.1:8787  (on this PC)` and `Dashboard PIN:      set`
+- `Dashboard:          http://127.0.0.1:8787  (on this server)` and `Dashboard PIN:      set`
   (`show_dashboard`, wizard.py:351; the port is `dashboard.port` in config.json).
 - `Your apps:` with the home address and the Tailscale links (`show_addresses`, wizard.py:371).
 

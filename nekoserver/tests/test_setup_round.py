@@ -393,7 +393,7 @@ class WindowPageTests(unittest.TestCase):
         {
             'steps': [
                 {'id': 'docker', 'title': 'Docker', 'status': 'failed', 'reason': 'Could not reach x'},
-                {'id': 'media', 'title': 'Movie, TV and music apps', 'status': 'blocked', 'reason': WAITS_FOR_DOCKER},
+                {'id': 'media', 'title': 'Media apps', 'status': 'blocked', 'reason': WAITS_FOR_DOCKER},
             ],
             'finish': ['', '=' * 64, '  Setup stopped: 1 step needs attention', '=' * 64, 'Done: 0 of 2 steps.'],
             'title': STOPPED_ONE,
@@ -455,14 +455,14 @@ class WindowPageTests(unittest.TestCase):
             ]
         )
         self.assertTrue(seen['progressHidden'])
-        self.assertEqual((seen['label'], seen['badge']), ('Stopped', 'Stopped'))  # stopped, not "finished"
+        self.assertEqual(seen['badge'], 'Stopped')  # stopped, not "finished"
         self.assertEqual(seen['badgeState'], 'stopped')
         self.assertEqual(seen['title'], setup_gui.STOPPED_TITLE)
         seen = self.page([self.state('finished', **self.FINISHED)])
-        self.assertEqual(seen['label'], 'Not finished yet')  # a step failed: never "finished"
-        self.assertEqual(seen['badgeState'], 'pending')
+        # A step failed: never "finished". The heading says so; a badge would only repeat it.
+        self.assertEqual((seen['badge'], seen['badgeState']), ('', 'pending'))
         seen = self.page([self.state('finished', **{**self.FINISHED, 'complete': True})])
-        self.assertEqual(seen['label'], 'Setup complete')
+        self.assertEqual((seen['badge'], seen['badgeState']), ('', 'ready'))
 
     def test_every_switch_says_yes_or_no_and_a_press_is_saved_at_once(self):
         extras = [
@@ -518,7 +518,7 @@ class FinishingScreenTests(unittest.TestCase):
         self.assertNotIn('music_backup', text)
         needs = text.index(wizard.ACTION_REQUIRED)
         self.assertIn("  - Docker: Could not reach download.docker.com (Docker's site).", text[needs:])
-        self.assertIn('  - After Docker: Recovery checkpoint, Movie, TV and music apps and Music', text)
+        self.assertIn('  - After Docker: Recovery checkpoint, Media apps and Music', text)
         self.assertLess(needs, text.index('After Docker'))
         self.assertIn('Done: 3 of 7 steps.', text)
         self.assertIn(STOPPED_ONE, text)  # fewer than half done
@@ -794,7 +794,9 @@ class DriveSizeTests(unittest.TestCase):
             '(a drive of 22 GB or more). 100 GB or more is recommended.',
             out,
         )
-        too_small = 'it is too small: the apps drive needs a drive of at least 22 GB (20 GB free once formatted)'
+        too_small = (
+            'it is too small, because the apps drive needs a drive of at least 22 GB (20 GB free once formatted)'
+        )
         self.assertIn(f'  3) Cruzer, 16 GB drive, named "SSD"  - not this one: {too_small}', out)
         self.assertIn('  4) Samsung SSD 870, 466 GB drive, named "Fast"  (recommended)', out)
         self.assertIn(
@@ -833,7 +835,7 @@ class DriveSizeTests(unittest.TestCase):
             'No drive here can be the apps drive (your apps, your photos and your music).', str(caught.exception)
         )
         self.assertIn(
-            'drive 3 (Cruzer, 16 GB drive, named "SSD"): it is too small: the apps drive needs a drive of at '
+            'drive 3 (Cruzer, 16 GB drive, named "SSD"): it is too small, because the apps drive needs a drive of at '
             'least 22 GB (20 GB free once formatted)',
             str(caught.exception),
         )

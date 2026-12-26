@@ -19,6 +19,9 @@ const CALLS = new Set([
   'raiseFixed',
   'backupSummary',
   'recentCopies',
+  'controlMessage',
+  'homeSays', // renderHome and renderAttention, on a page kept for it
+  'monitorCard',
   'integrityResult',
   'nextRun',
   'shortText',
@@ -269,6 +272,9 @@ const ASK_PAGE = [
   'nestNewSlotCard',
   'nestForgetCard',
   'memberRow',
+  // Home drawn (homeSays below).
+  'renderHome',
+  'renderAttention',
   'processRow',
   'mediaBackupField',
   'presetRow'
@@ -1714,6 +1720,24 @@ SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They 
     held,
     routes: ['/api/control/old-backups-go']
   });
+};
+
+/* Home drawn from a status, its alerts and the live readings (or their error's code): whether it
+   shows the count of the alerts and the panel that lists them, and its CPU temperature card. */
+SPECIAL.homeSays = ({ s, issues, live, liveError }) => {
+  keptPage();
+  const near = () => ({ setAttribute() {}, append() {} });
+  globalThis.document.createElementNS = near;
+  Object.assign(app.state, { route: 'home', status: app.validStatus(s), statusError: null, issues, live, liveError });
+  app.renderHome();
+  app.renderAttention();
+  const at = id => globalThis.document.getElementById(id);
+  return { badge: !at('overall').hidden, alerts: !at('attention-panel').hidden, temperature: shown(at('glance').children[2]) };
+};
+/* The words of a warning's card on Server health (argument: [its guide, its state, old readings]). */
+SPECIAL.monitorCard = ([guide, value, old]) => {
+  keptPage();
+  return shown(app.monitorCard(guide, value, old));
 };
 
 /* A drive array member's row (argument: the member as status.json has it): its badge's

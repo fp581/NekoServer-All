@@ -112,7 +112,7 @@ def read_settings(path):
         neko_common.take_places(config, [path])  # the places chosen on the Drives page
         return config, None
     except RuntimeError as exc:
-        return None, f'{exc}.'
+        return None, neko_common.with_stop(exc)
 
 
 AFTER_FAILURE = (

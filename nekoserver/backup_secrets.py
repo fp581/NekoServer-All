@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from neko_common import atomic_write, safe_path
+from neko_common import atomic_write, safe_path, without_stop
 import snapshot_restore
 
 KEY_DIR = Path('/etc/nekoserver-backups')
@@ -35,6 +35,7 @@ CERT_NAME = 'secrets-recipient.pem'
 ARCHIVE_NAME = 'secrets.tar.cms'
 SUBJECT = '/CN=NekoServer backup secrets'
 MIN_LENGTH = 8
+CONFIRM_BACKUP = 'Confirm backup password'  # the second entry's label, in the terminal and the window
 # Said when the password opens this server's backup key but the backup was sealed with an
 # earlier one (the key made again: a new install, or a new backup password). "Wrong
 # password" would be misleading here: the password is right, just not for this backup.
@@ -171,13 +172,13 @@ def setup(ask=getpass.getpass, out=print, key_dir=KEY_DIR, tries=3, intro=True, 
     import setup_progress
 
     # In the setup window the two entries are one page; the terminal is asked twice.
-    with setup_progress.password_page('Backup password', least=MIN_LENGTH):
+    with setup_progress.password_page('Backup password', confirm=CONFIRM_BACKUP, least=MIN_LENGTH):
         for _ in range(tries):
             password = setup_progress.page_field('password', ask, 'Backup password: ')
             if len(password) < MIN_LENGTH:
                 out(f'Use at least {MIN_LENGTH} characters.')
                 continue
-            if setup_progress.page_field('again', ask, 'Same backup password again: ') != password:
+            if setup_progress.page_field('again', ask, CONFIRM_BACKUP + ': ') != password:
                 out('The two passwords differ. Try again.')
                 continue
             create_key(password, key_dir)
@@ -350,7 +351,7 @@ def asked_restore(snapshot, destination, out=print):
     except OSError as exc:
         # A folder on a read-only or full drive: said as one plain line, with what to do,
         # not as a traceback.
-        raise RuntimeError(NOT_WRITTEN.format(reason=snapshot_restore.failure_reason(exc))) from None
+        raise RuntimeError(NOT_WRITTEN.format(reason=without_stop(snapshot_restore.failure_reason(exc)))) from None
 
 
 NEW_FOLDER = 'Choose a new folder, inside an existing folder, for the restored password files'
@@ -424,8 +425,8 @@ APP_ARCHIVE_KEY = 'archive-key.cms'
 # How the archive's password makes its key: the same as the weekly copy (usb_app_settings.rs ENC_ARGS).
 APP_ENC_ARGS = ['-aes-256-ctr', '-pbkdf2', '-iter', '100000', '-salt']
 APP_COPY_DAMAGED = (
-    'The copy of the app settings on the USB drive is damaged ({what} does not match its checksum); '
-    'nothing was restored. Use a nightly backup on the backup drive, or the next weekly copy'
+    'The copy of the app settings on the USB backup drive is damaged ({what} does not match its checksum); '
+    'nothing was restored. Use a nightly backup on the backup drive, or the next weekly USB copy'
 )
 
 
@@ -535,7 +536,7 @@ def asked_open_app_settings(copy, into, out=print):
     try:
         return open_app_settings(copy, into, restore_password(), out=out)
     except OSError as exc:
-        raise RuntimeError(NOT_WRITTEN.format(reason=snapshot_restore.failure_reason(exc))) from None
+        raise RuntimeError(NOT_WRITTEN.format(reason=without_stop(snapshot_restore.failure_reason(exc)))) from None
 
 
 def main():

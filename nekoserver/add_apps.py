@@ -614,7 +614,9 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         if held is not None:
             held.close()
         row.update(
-            status='refused', finished_at=now(), said=[without_stop(why) + '. Nothing was changed. Try again when it has finished.']
+            status='refused',
+            finished_at=now(),
+            said=[without_stop(why) + '. Nothing was changed. Try again when it has finished.'],
         )
         earlier = last_report(config)
         if held is None and earlier.get('status') == 'running':
