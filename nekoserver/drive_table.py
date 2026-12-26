@@ -76,46 +76,8 @@ def role(key):
     return ROLES[key][0]
 
 
-# What each place of files is called where a drive's line says what it holds, and whether
-# this server keeps such files (neko_common.location says on which drive).
-PLACE_WORDS = (
-    ('photos', 'your photos'),
-    ('music', 'your music'),
-    ('movies', 'your movies and shows'),
-    ('cloud', 'your Nextcloud files'),
-)
-
-
-def places_on(config, drive):
-    """The kinds of files this server keeps on `drive` ('ssd' or 'media'), as the settings
-    place them now (neko_common.location; its default where nothing was chosen yet)."""
-    from neko_common import LOCATIONS, location, media_group, nextcloud_enabled
-
-    kept = {
-        'photos': media_group(config, 'photos'),
-        'music': media_group(config, 'music'),
-        'movies': media_group(config, 'movies'),
-        'cloud': nextcloud_enabled(config),
-    }
-    found = []
-    for what, words in PLACE_WORDS:
-        try:
-            where = location(config, what)
-        except RuntimeError:
-            where = LOCATIONS[what][0]
-        if kept[what] and where == drive:
-            found.append(words)
-    return found
-
-
 def holds(config, key):
-    """What goes on the drive of this role, on this server: the apps, and the files the
-    settings really put there (photos and music go to the media drive on a server whose
-    apps drive is small), never files this server does not keep."""
-    if key == 'data_ssd':
-        return translatable.listed(['your apps', *places_on(config, 'ssd')])
-    if key == 'media_hdd':
-        return translatable.listed([*places_on(config, 'media'), 'the backups'])
+    """What goes on the drive of this role, on this server (neko_common.drive_holds)."""
     from neko_common import drive_holds
 
     return drive_holds(config, key)

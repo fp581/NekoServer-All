@@ -887,14 +887,14 @@ class HoldsTests(unittest.TestCase):
 
     def test_the_default_places(self):
         self.assertEqual(drive_table.holds(self.BASE, 'data_ssd'), 'your apps, your photos and your music')
-        self.assertEqual(drive_table.holds(self.BASE, 'media_hdd'), 'your movies and shows and the backups')
+        self.assertEqual(drive_table.holds(self.BASE, 'media_hdd'), 'your films and shows and the backups')
 
     def test_photos_and_music_on_the_media_drive(self):
         config = {**self.BASE, 'locations': {'photos': 'media', 'music': 'media'}}
         self.assertEqual(drive_table.holds(config, 'data_ssd'), 'your apps')
         self.assertEqual(
             drive_table.holds(config, 'media_hdd'),
-            'your photos, your music, your movies and shows and the backups',
+            'your photos, your music, your films and shows and the backups',
         )
 
     def test_files_this_server_does_not_keep_are_never_named(self):

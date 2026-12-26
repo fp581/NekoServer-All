@@ -162,7 +162,7 @@ def reading_test(address, token='', opener=None):
 
 
 def set_up_later():
-    """The step's result when the person chooses "Set up alerts later": it stays on the
+    """The step's result when the person chooses "Set up phone alerts later": it stays on the
     list of things still to do, nothing is installed and nothing is claimed."""
     return {
         'status': 'needs_setup',
@@ -232,7 +232,11 @@ def first_destination(context):
 
 
 FORM_TITLE = 'Send alerts to my phone'
-LATER = 'Leave the address empty, or press Skip for now, to set this up later. Nothing else waits for it.'
+# The form's skip button, and its note, which names it.
+LATER_LABEL = 'Set up phone alerts later'
+LATER = (
+    'Leave the address empty, or select Set up phone alerts later, to do this another time. Nothing else waits for it.'
+)
 ADDRESS_HINT = (
     'That is not a topic address. It starts with https:// and ends with the topic name, '
     'such as https://ntfy.example.com/my-server-alerts. Copy it again and paste it.'
@@ -276,7 +280,13 @@ def alerts_form(context, ask=None):
         {'key': 'token', 'label': 'Access token (only if your ntfy server gave you one)', 'secret': True},
     ]
     with setup_progress.page(
-        'fields', {'address': '', 'token': ''}, what=FORM_TITLE, rows=rows, lines=lines, note=LATER
+        'fields',
+        {'address': '', 'token': ''},
+        what=FORM_TITLE,
+        rows=rows,
+        lines=lines,
+        note=LATER,
+        skip_label=LATER_LABEL,
     ):
         for _ in range(3):
             try:
