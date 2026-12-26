@@ -902,7 +902,7 @@ def asked_kind(host, input_fn, out_fn):
 # ("nfs": {"server": "192.168.1.20", "media": "/volume1/media", "backup": "/volume1/backup"}).
 # Never the application SSD: there is no question for it.
 FOLDER_ROLES = ('media', 'backup')
-BACKUP_WORDS = 'the backup drive (it gets a weekly copy of your photos and Nextcloud files)'
+BACKUP_WORDS = 'the drive for the weekly USB copy (your photos and Nextcloud files)'
 
 
 def saved_folders(values):
@@ -1123,7 +1123,7 @@ HAS_MEDIA_DRIVE = (
     'and run setup again. {untouched}'
 )
 HAS_BACKUP_DRIVE = (
-    'This server already has an offline backup drive (UUID {uuid}). Setup never swaps it for a shared folder by itself, '
+    'This server already has a USB backup drive (UUID {uuid}). Setup never swaps it for a shared folder by itself, '
     'because the backup on it would stay behind. To use the NAS instead, first copy its files to the shared folder '
     'yourself (STORAGE.md, "Folders a NAS shares over NFS"), then take "external_backup_uuid" out of "photos" in '
     'my-config.json and run setup again. {untouched}'

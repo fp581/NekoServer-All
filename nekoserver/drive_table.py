@@ -27,7 +27,7 @@ from translatable import filled, technical
 ROLES = {
     'data_ssd': ('the apps drive',),
     'media_hdd': ('the media and backups drive',),
-    'usb': ('the offline backup drive',),
+    'usb': ('the USB backup drive',),
 }
 NAMES_CHANGE = (
     'The short names in the details (sdb1, nvme0n1p2) are Linux\'s own and can change at the next start. '
@@ -598,9 +598,9 @@ SYSTEM_DISK = (
 # Said when the backups go to the disk the apps are on.
 SAME_DISK_BACKUPS = (
     'The backups are then on the same disk as what they copy. They still help after a mistake or a broken app, '
-    'but not when that disk fails: an offline backup on a removable drive is what covers that.'
+    'but not when that disk fails: the weekly USB copy, on a drive you can unplug, is what covers that.'
 )
-SYSTEM_NOT_OFFLINE = 'it is the system drive, and the offline backup must be a drive of its own that you can take away'
+SYSTEM_NOT_OFFLINE = 'it is the system drive, and the USB backup drive must be a drive of its own that you can unplug'
 # Said after SYSTEM_DISK on a PC that keeps snapshots of that disk (1.0.1, seen on CachyOS:
 # Btrfs with snapper). The snapshots hold NekoServer's folder as well.
 SYSTEM_SNAPSHOTS = (
@@ -688,7 +688,7 @@ def shared_verdict(row):
         return 'it is on the NAS'
     needed = storage.sizes('data_ssd')[0] + storage.sizes('media_hdd')[0]
     if not storage.big_enough(device, needed):
-        return f'it is too small for both: the apps and the media and backups together need {needed} GB free'
+        return f'it is too small for both, because the apps and the media and backups together need {needed} GB free'
     return ''
 
 
@@ -727,7 +727,7 @@ def drive_verdict(row, key, config):
     if not storage.big_enough(device, smallest):
         counted = f" ({row['size_note']})" if row['size_note'] else ''
         return (
-            f'it is too small{counted}: {role(key)} needs a drive of at least {storage.drive_needed(smallest)} GB '
+            f'it is too small{counted}, because {role(key)} needs a drive of at least {storage.drive_needed(smallest)} GB '
             f'({smallest} GB free once formatted)'
         )
     return ''
@@ -741,7 +741,7 @@ def backup_verdict(row, config):
         return backup_size_verdict(row)
     if row['fstype'] not in BACKUP_FILESYSTEMS:
         return Verdict(
-            f"it is formatted {UNSUITABLE.get(row['fstype'], row['fstype'])}; a backup drive must be exFAT or ext4 "
+            f"it is formatted {UNSUITABLE.get(row['fstype'], row['fstype'])}; the USB backup drive must be exFAT or ext4 "
             '(FAT32 cannot hold files over 4 GB, such as videos)',
             'Copy off anything you need from it, then format it yourself (this erases it) with the Disks app '
             '(GNOME) or KDE Partition Manager',
@@ -756,7 +756,7 @@ def backup_verdict(row, config):
 
 
 def backup_size_verdict(row):
-    """Why a drive that could be the offline backup is too small for it, or '' (so a
+    """Why a drive that could be the USB backup drive is too small for it, or '' (so a
     small drive is never offered with nothing said)."""
     from modules import storage
     from modules.capacity import USB_MIN
@@ -765,7 +765,7 @@ def backup_size_verdict(row):
     if found is None or found >= USB_MIN * storage.GIB:
         return ''
     counted = f" ({row['size_note']})" if row['size_note'] else ''
-    return f'it is too small{counted}: the offline backup needs at least {USB_MIN} GB'
+    return f'it is too small{counted}, because the USB backup drive needs at least {USB_MIN} GB'
 
 
 def usable(table, key, config):

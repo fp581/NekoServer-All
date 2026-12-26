@@ -283,16 +283,16 @@ LOOK_EVERY = 2
 CLOSING_SECONDS = 4  # Firefox writes its settings as it closes
 ASKED_STAMP = 'reports/browser-signin-asked'
 ASK_EVERY = 24 * 3600  # the person is asked to close Firefox once a day at most
-# What is true afterwards: Firefox on this PC is signed in to these apps. Another browser,
+# What is true afterwards: Firefox on the server is signed in to these apps. Another browser,
 # a phone or a TV signs in separately, and an app may ask again later (its sign-in ends).
 WAITING_SAID = (
     'Close Firefox for a minute',
-    'Then NekoServer signs Firefox on this PC in to your apps. It notices when Firefox is closed, signs in, '
+    'Then NekoServer signs Firefox on the server in to your apps. It notices when Firefox is closed, signs in, '
     'and tells you when you can open it again.',
 )
 DONE_SAID = (
     'Firefox is signed in to your apps',
-    'NekoServer signed Firefox on this PC in to your apps and checked each one. You can open Firefox again. An '
+    'NekoServer signed Firefox on the server in to your apps and checked each one. You can open Firefox again. An '
     'app may ask for its login again later. Phones, TVs and other browsers sign in separately.',
 )
 
@@ -405,10 +405,10 @@ def connect(port, owner, seconds=60, clock=time.monotonic, sleep=time.sleep):
             sleep(0.5)
 
 
-# Each app's line (sign_in_all): what was checked in Firefox on this PC.
-ALREADY_SIGNED_IN = '{app}: Firefox on this PC was already signed in (checked just now)'
-NOW_SIGNED_IN = '{app}: Firefox on this PC is now signed in (checked just now)'
-NOT_SIGNED_IN = '{app}: Firefox on this PC is not signed in ({reason})'
+# Each app's line (sign_in_all): what was checked in Firefox on the server.
+ALREADY_SIGNED_IN = '{app}: Firefox on the server was already signed in (checked just now)'
+NOW_SIGNED_IN = '{app}: Firefox on the server is now signed in (checked just now)'
+NOT_SIGNED_IN = '{app}: Firefox on the server is not signed in ({reason})'
 
 
 def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, port=PORT):
@@ -417,7 +417,7 @@ def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, po
     Refused when the browser itself could not be used (none here, open now)."""
     firefox = firefox or find_firefox()
     if not firefox:
-        raise Refused('no Firefox on this PC')
+        raise Refused('the server has no Firefox')
     if in_use(user):
         raise Refused('Firefox is open', code=FIREFOX_OPEN)
     if not port_free(port):

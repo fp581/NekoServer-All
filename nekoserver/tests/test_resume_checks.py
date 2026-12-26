@@ -344,7 +344,7 @@ PLAN = ['system', 'storage', 'docker', 'media', 'onboarding', 'dashboard']
 
 
 class TheFoundPage(unittest.TestCase):
-    """ "NekoServer was found on this PC" after a setup that was cut off."""
+    """ "NekoServer was found on this server" after a setup that was cut off."""
 
     def seen(self, states, checked=None):
         return {

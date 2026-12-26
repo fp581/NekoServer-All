@@ -42,9 +42,9 @@ FIXES = (
             r'Network is unreachable',
             r'No route to host',
         ),
-        'title': 'This PC could not reach a site it downloads from',
+        'title': 'This server could not reach a site it downloads from',
         'steps': (
-            'Open any web page in a browser on this PC. If none opens, the PC is offline: check its network cable '
+            'Open any web page in a browser on this server. If none opens, it is offline: check its network cable '
             'or Wi-Fi, and that the router is on.',
             'If other pages open but the site named above does not, something on your network blocks it: a '
             'router or parental filter, an ad-blocker such as Pi-hole, a proxy or a VPN. Allow that site there, or '

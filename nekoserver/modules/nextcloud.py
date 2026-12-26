@@ -722,11 +722,11 @@ SWITCHED_BACK_ON = (
     "and switch Personal files on again on setup's first page."
 )
 TURNED_OFF = (
-    'Nextcloud is switched off and stopped. Your files (in {folder}), its database and the copies already on the USB drive '
+    'Nextcloud is switched off and stopped. Your files (in {folder}), its database and the copies already on the USB backup drive '
     'stay, and the recovery menu can still restore those copies.' + SWITCHED_BACK_ON
 )
 TURNED_OFF_NO_DRIVES = (
-    'Nextcloud is switched off and stopped. Your files, its database and the copies already on the USB drive stay, and the '
+    'Nextcloud is switched off and stopped. Your files, its database and the copies already on the USB backup drive stay, and the '
     'recovery menu can still restore those copies.' + SWITCHED_BACK_ON
 )
 

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import host
 import setup_progress
-from neko_common import VERSION, find_program, safe_path
+from neko_common import VERSION, find_program, safe_path, without_stop
 from neko_common import mounted_here
 from translatable import filled, listed, technical
 
@@ -372,7 +372,7 @@ def site_of(key):
     try:
         parts = urlsplit(key)
         if not parts.hostname:
-            return key if '/' not in key else 'a page of this PC'
+            return key if '/' not in key else 'a page of this server'
         return f'{parts.scheme}://{parts.hostname}' + (f':{parts.port}' if parts.port else '')
     except ValueError:
         return 'an address'
@@ -483,7 +483,7 @@ def check_passed(verify, output):
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         passed, why = False, str(exc)
     if not passed:
-        output(filled(NOT_DONE_WHY, why=why) if why else NOT_DONE)
+        output(filled(NOT_DONE_WHY, why=without_stop(why)) if why else NOT_DONE)
     return passed
 
 
@@ -1084,7 +1084,7 @@ GROUP_EXPLAINED = {
     'photos': ('', 'Photos: Immich, your own photo backup and gallery, with its archive and its weekly USB copy.'),
     'movies': (
         '',
-        'Movies and shows: Jellyfin to watch them, Seerr to ask for new ones, and Sonarr, Radarr and Prowlarr',
+        'Films and shows: Jellyfin to watch them, Seerr to ask for new ones, and Sonarr, Radarr and Prowlarr',
         'with qBittorrent, which find and download them. Bazarr finds their subtitles. Video plays on the',
         'graphics chip.',
     ),
@@ -1480,7 +1480,7 @@ def times_settled(ctx, output, how):
 
 
 def jobs_moved(config, now, chosen):
-    """On a server set up by an older release the music copy, the copy of this PC's own settings
+    """On a server set up by an older release the music copy, the copy of this server's own settings
     and Immich's database copy had times of their own; from "backup_times" they keep a
     fixed distance from the daily and weekly times (job_times). Each one `chosen` moves,
     in words ("the music copy moves from 03:45 to 22:30"), so nothing changes unsaid."""
@@ -1492,7 +1492,7 @@ def jobs_moved(config, now, chosen):
     moved = []
     for job, words in (
         ('music', 'the music copy'),
-        ('host', "the copy of this PC's own settings"),
+        ('host', "the copy of this server's own settings"),
         (database, "Immich's database copy"),
     ):
         before, later = job_said(now, job), job_said(after, job)
@@ -1520,7 +1520,7 @@ def monthly_offered(current, night_end):
 
 # What runs at each time, said beside it in the terminal and the window.
 DAILY_SAID = 'Every night: {what}.'
-WEEKLY_SAID = 'Every week, onto the USB drive: {what}.'
+WEEKLY_SAID = 'Every week, onto the USB backup drive: {what}.'
 MONTHLY_SAID = (
     'On the 1st of each month, NekoServer checks every backup, takes a snapshot of every app and runs a restore '
     'test. The weekly app updates start at this time too. It must start at night, before {end}.'
@@ -1552,7 +1552,8 @@ def daily_words(config):
     # The settings copy runs an hour after the daily time on every server (job_times),
     # with or without media apps.
     parts.append(
-        "the copy of this PC's own settings " + ('an hour after it' if parts else 'an hour after the time you choose')
+        "the copy of this server's own settings "
+        + ('an hour after it' if parts else 'an hour after the time you choose')
     )
     return listed(parts)
 
@@ -1629,7 +1630,7 @@ def clock_change_misses(config, which, chosen, today=None):
 
     times = job_times({**config, BACKUP_TIMES: chosen})
     if which == 'daily':
-        jobs = [("the copy of this PC's own settings", times['host'], None, NEXT_NIGHT)]
+        jobs = [("the copy of this server's own settings", times['host'], None, NEXT_NIGHT)]
         if music_backed_up(config):
             jobs.insert(0, ('the music copy', times['music'], None, NEXT_NIGHT))
         if any(media_group(config, group) for group in ('movies', 'music')):

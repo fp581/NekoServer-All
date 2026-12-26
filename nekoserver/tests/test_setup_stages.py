@@ -411,7 +411,7 @@ class WindowStateTests(unittest.TestCase):
         self.assertEqual(
             groups,
             {
-                'Getting this PC ready': ('failed', True, ['system', 'docker']),
+                'Getting this server ready': ('failed', True, ['system', 'docker']),
                 'Your apps': ('waiting', False, ['media', 'assistant']),
                 'Checks': ('waiting', False, ['heartbeat']),
             },
@@ -521,7 +521,7 @@ class WindowPageTests(unittest.TestCase):
             {'id': 'assistant', 'title': 'AI assistant', 'status': 'pending', 'reason': '', 'optional': True},
         ]
         groups = [
-            {'title': 'Getting this PC ready', 'status': 'failed', 'open': True, 'steps': ['system', 'docker']},
+            {'title': 'Getting this server ready', 'status': 'failed', 'open': True, 'steps': ['system', 'docker']},
             {'title': 'Your apps', 'status': 'running', 'open': True, 'steps': ['media', 'assistant']},
         ]
         return self.state('running', steps=steps, groups=groups, current='media', total=4, done=1, log='/x/install.log')
@@ -533,7 +533,7 @@ class WindowPageTests(unittest.TestCase):
             [
                 [
                     'group group-failed',
-                    'Getting this PC ready',
+                    'Getting this server ready',
                     'Failed',
                     True,
                     ['System check: Completed', 'Docker: Failed'],

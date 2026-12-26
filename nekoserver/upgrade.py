@@ -157,8 +157,8 @@ def work_at_hand(lock=SETUP_LOCK, journal=JOURNAL, maintenance=None, recovery=No
         )
     if (storage_jobs.STATE / storage_jobs.JOURNAL).exists():
         return 'drives_change', (
-            'A change on the Drives page is not finished yet (Try again there, or Finish without that drive for a '
-            'drive lost for good, or restart the computer)'
+            'A change on the Drives page is not finished yet (press Retry there, or Finish without that drive for a '
+            'drive lost for good, or restart this server)'
         )
     held = held_lock_reason([(lock, SETUP_RUNNING), (recovery, SHARED_LOCK)])
     return (held, LOCK_WORDS[held]) if held else None
@@ -593,7 +593,7 @@ def restart_pending(root='/'):
     except (host.Unsupported, OSError):
         return None
     if family.reboot_pending(root):
-        return 'This computer waits for a restart after a system update (restart it first)'
+        return 'This server waits for a restart after a system update (restart it first)'
     return None
 
 
@@ -988,8 +988,8 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         # then. It waits ("back_waits"): the resume service finishes it as the computer starts.
         record('back_waits', journal)
         out(
-            f'Going back to {previous.name} needs a restart first: a system update asked for one. Restart the '
-            'computer; going back then finishes by itself as it starts. App updates and the monthly check wait '
+            f'Going back to {previous.name} needs a restart first: a system update asked for one. Restart this '
+            'server. Going back then finishes by itself as it starts. App updates and the monthly check wait '
             'until then.'
         )
         return 2

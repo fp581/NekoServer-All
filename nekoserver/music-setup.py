@@ -19,6 +19,7 @@ from neko_common import (
     default_settings,
     media_services,
     music_library,
+    without_stop,
 )
 
 
@@ -56,7 +57,7 @@ def main(argv=None):
         config = read_settings(args.config)
         verify_storage(config)
     except RuntimeError as exc:  # a drive not connected, or the runtime not built yet
-        print(filled('Music setup stopped: {reason}. Nothing was changed.', reason=str(exc)), file=sys.stderr)
+        print(filled('Music setup stopped: {reason}. Nothing was changed.', reason=without_stop(exc)), file=sys.stderr)
         return 2
     if 'navidrome' not in media_services(config):
         parser.error(
@@ -79,7 +80,7 @@ def main(argv=None):
             result = music_client.save(config, value)
         except RuntimeError as exc:
             # The check's own words say what to change (they hold no secret).
-            print(filled("The listener login didn't work: {reason}. Nothing was saved.", reason=str(exc)))
+            print(filled("The listener login didn't work: {reason}. Nothing was saved.", reason=without_stop(exc)))
             return 2
         except (OSError, ValueError):
             print(

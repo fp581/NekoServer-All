@@ -869,7 +869,9 @@ def backup_least():
 def asked_backup(password_prompt, output):
     """The backup password on the accounts page: typed twice, with either choice. None
     after three tries that did not match (the backups step then asks for it)."""
-    least = backup_least()
+    import backup_secrets
+
+    least, confirm = backup_least(), backup_secrets.CONFIRM_BACKUP + ': '
     output(filled('{name}: {note}', name=BACKUP_NAME, note=BACKUP_NOTE))
     for _ in range(3):
         value = setup_progress.page_field(
@@ -877,7 +879,7 @@ def asked_backup(password_prompt, output):
             password_prompt,
             filled(BACKUP_TYPED, least=least),
         )
-        again = setup_progress.page_field(AGAIN_KEY + BACKUP_KEY, password_prompt, CONFIRM_PASSWORD)
+        again = setup_progress.page_field(AGAIN_KEY + BACKUP_KEY, password_prompt, confirm)
         if len(value) < least or control(value):
             problem = filled(BACKUP_TOO_SHORT, least=least)
         elif value != again:

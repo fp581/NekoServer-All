@@ -44,7 +44,7 @@ from neko_common import typed_folder as typed_folder_named
 
 # tar's messages ("Not found in archive") are read in English whatever language the PC is
 # set to, or a password list without an app's .env would be refused as damaged.
-from neko_common import in_english
+from neko_common import in_english, without_stop
 from neko_common import (
     cards_enabled,
     take_places,
@@ -491,12 +491,12 @@ def original_date(name, folder, changed):
 # The words of a restore's checked copies (Checked), each a whole sentence.
 KEPT_OFF = {
     'one': (
-        "{count} file ({examples}) is not on this USB drive, because its filesystem (exFAT) can't store its "
-        "name. The media drive's weekly copy holds it: restore it from there."
+        "{count} file ({examples}) is not on this USB backup drive, because its filesystem (exFAT) can't store its "
+        "name. The media drive's weekly photo copy holds it: restore it from there."
     ),
     'other': (
-        "{count} files (for example {examples}) are not on this USB drive, because its filesystem (exFAT) "
-        "can't store their names. The media drive's weekly copy holds them: restore them from there."
+        "{count} files (for example {examples}) are not on this USB backup drive, because its filesystem (exFAT) "
+        "can't store their names. The media drive's weekly photo copy holds them: restore them from there."
     ),
 }
 UNVERIFIED = {
@@ -1106,7 +1106,7 @@ def copy_listed(chosen, destination, checked):
 
 NO_INVENTORY = (
     'This backup has no list yet of which files you had at each backup (it is written by each '
-    'weekly copy since 0.39.6), so files you deleted or renamed come back too.'
+    'weekly backup since 0.39.6), so files you deleted or renamed come back too.'
 )
 
 
@@ -1128,7 +1128,7 @@ def damaged_list_options(listed, output):
     output(
         f'\nThe list of files of the newest backup ({listed[0][1]}) is damaged and cannot be read '
         '(a power cut or a drive error while it was written). Your files from that backup are still '
-        'saved. Only the list of which files you had then is lost. The next weekly copy writes a new list.'
+        'saved. Only the list of which files you had then is lost. The next weekly backup writes a new list.'
     )
     older = next(((path, date) for path, date in listed[1:] if read_inventory(path) is not None), None)
     options = recommend_everything(listed)[:1]
@@ -1596,7 +1596,7 @@ class Usb:
         except BlockingIOError:
             os.close(fd)
             raise RuntimeError(
-                'the weekly backup is using the USB drive right now. '
+                'the weekly USB copy is using the USB backup drive right now. '
                 'Try again when it has finished (usually within an hour)'
             ) from None
         self.lock = fd
@@ -1646,7 +1646,7 @@ class Usb:
         except subprocess.TimeoutExpired:
             raise RuntimeError(
                 filled(
-                    'this server did not say within 30 seconds whether the USB drive is open at {folder}. Check that the '
+                    'this server did not say within 30 seconds whether the USB backup drive is open at {folder}. Check that the '
                     'drive is plugged in, then try again',
                     folder=technical(str(self.mount)),
                 )
@@ -1678,7 +1678,7 @@ class Usb:
         if not private_mount_options(found[1], self.fstype):
             raise RuntimeError(
                 filled(
-                    'the USB drive is open in a way that lets other accounts on this server read it. Close it '
+                    'the USB backup drive is open in a way that lets other accounts on this server read it. Close it '
                     '(sudo umount {folder}) and try again. NekoServer then opens it privately',
                     folder=technical(str(self.mount)),
                 )
@@ -1769,7 +1769,7 @@ def usb_if_free(config, output):
         try:
             usb = held.enter_context(Usb(config))
         except RuntimeError as exc:
-            output(f'The USB drive is not looked at: {exc}.')
+            output(f'The USB backup drive is not looked at: {without_stop(exc)}.')
             usb = None
         yield usb
 
@@ -1779,14 +1779,16 @@ def restore_photos(config, prompt, output):
     archive = media / config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
     with usb_if_free(config, output) as usb:
         places = {
-            'hdd': f'The media drive: the weekly copy in {archive}',
-            'usb': f'The USB drive: the weekly copy in {usb}',
+            'hdd': f'The media drive: the weekly photo copy in {archive}',
+            'usb': f'The USB backup drive: the weekly USB copy in {usb}',
         }
         sources = [('hdd', places['hdd'])] if archive.is_dir() else []
         if usb and ((usb / 'upload').is_dir() or (usb / 'library').is_dir()):
             sources.append(('usb', places['usb']))
         if not sources:
-            output('No photo backup was found on the media drive or the USB drive. Is the USB drive plugged in?')
+            output(
+                'No photo backup was found on the media drive or the USB backup drive. Is the USB backup drive plugged in?'
+            )
             return
         where = choose('Which backup of your photos?', sources, prompt, output)
         if where is None:
@@ -1802,7 +1804,7 @@ def restore_photos(config, prompt, output):
             prompt,
             output,
             ledger_root=base,
-            other='the USB drive' if where == 'hdd' else 'the media drive',
+            other='the USB backup drive' if where == 'hdd' else 'the media drive',
             report=functools.partial(note_findings, config, section),
         )
         target = restore_target(config, f'photos-{stamp()}', prompt, output, usb) if chosen else None
@@ -2021,9 +2023,9 @@ def restore_cloud(config, prompt, output):
     with Usb(config) as usb:
         users = cloud_users(usb) if usb else []
         if not users:
-            output('No Nextcloud copy found on the USB drive (is it plugged in?).')
+            output('No Nextcloud copy found on the USB backup drive (is it plugged in?).')
             return
-        output(f'\nNextcloud files are backed up in one place: the weekly copy on the USB drive ({usb / "nextcloud"}).')
+        output(f'\nNextcloud files are backed up in one place: the weekly USB copy ({usb / "nextcloud"}).')
         user = choose('Whose Nextcloud files?', [(u, u) for u in users], prompt, output)
         if user is None:
             return
@@ -2040,7 +2042,7 @@ def restore_cloud(config, prompt, output):
         if target is None:
             output(NOTHING_RESTORED)
             return
-        source = f'The USB drive: the weekly copy of {user}\'s files in {usb / "nextcloud" / user}'
+        source = f'The USB backup drive: the weekly USB copy of {user}\'s files in {usb / "nextcloud" / user}'
         untouched = f'The files in Nextcloud now ({cloud_files(config)}) stay as they are.'
         if not files_approved(config, f'{MENU[1][1]} of {user}', source, chosen, target, untouched, prompt, output):
             return
@@ -2244,7 +2246,9 @@ def usb_password_lists(usb):
     newest monthly snapshots' encrypted lists, with what opens them), newest first."""
     if not usb:
         return []
-    return [(p, d + ' (copy on the USB drive)') for p, d in monthly_snapshots(Path(usb) / USB_PASSWORDS, need=SEALED)]
+    return [
+        (p, d + ' (copy on the USB backup drive)') for p, d in monthly_snapshots(Path(usb) / USB_PASSWORDS, need=SEALED)
+    ]
 
 
 def restore_passwords(config, prompt, output):
@@ -2256,7 +2260,7 @@ def restore_passwords(config, prompt, output):
         runs = newest_first(hdd + usb_password_lists(usb))
         if runs:
             return restore_password_list(config, runs, prompt, output)
-    output('No password list was found on the media drive, nor on the USB drive (or it is not plugged in).')
+    output('No password list was found on the media drive, nor on the USB backup drive (or it is not plugged in).')
 
 
 def list_time(run):
@@ -2334,7 +2338,7 @@ def password_list_done(target):
 
 
 USB_APP_SETTINGS = 'app-settings'  # the weekly copy's folder on the USB drive for the newest app settings
-FROM_USB = ' (copy on the USB drive, opened with the backup password)'
+FROM_USB = ' (copy on the USB backup drive, opened with the backup password)'
 
 
 def usb_app_settings(usb):
@@ -2405,7 +2409,7 @@ def restore_night(config, kind, prompt, output, usb):
     if not shown:
         output(
             f'No nightly backup of {label} was found on the media drive yet'
-            + (', nor on the USB drive (or it is not plugged in).' if kind == 'apps' else '.')
+            + (', nor on the USB backup drive (or it is not plugged in).' if kind == 'apps' else '.')
         )
         return
     run = choose(f'Which night\'s backup of the {label}? The newest is first.', shown, prompt, output)
@@ -2576,7 +2580,7 @@ def restore_monthly(config, prompt, output):
         ('Apps in it', listing(snapshot_apps(run), 'plain') or 'not listed in this snapshot'),
         (
             'Not in it',
-            'Linux itself, your photos, your Nextcloud files, movies, shows and music. A monthly snapshot never holds those.',
+            'Linux itself, your photos, your Nextcloud files, films, shows and music. A monthly snapshot never holds those.',
         ),
         ('Into', f'{target} (a new folder)'),
         ('App versions', versions),
@@ -2714,7 +2718,7 @@ def listed(section):
     )
 
 
-DRIVE_NAMES = {'HDD': 'media drive', 'USB': 'USB drive'}
+DRIVE_NAMES = {'HDD': 'media drive', 'USB': 'USB backup drive'}
 
 
 class DriveGone(OSError):
@@ -3067,7 +3071,10 @@ def repair_said(fixed, failed, unrecorded):
     """What happened to one file's copies, in words ('' when nothing needed repairing)."""
     done = [DRIVE_NAMES.get(label, label) for label in fixed if label not in unrecorded]
     said = [counted(len(done), REPAIRED, drives=listing(done))] if done else []
-    said += [filled(NOT_REPAIRED, drive=DRIVE_NAMES.get(label, label), why=why) for label, why in failed.items()]
+    said += [
+        filled(NOT_REPAIRED, drive=DRIVE_NAMES.get(label, label), why=without_stop(why))
+        for label, why in failed.items()
+    ]
     said += [filled(NOT_RECORDED, drive=DRIVE_NAMES.get(label, label), why=why) for label, why in unrecorded.items()]
     return ' '.join(said)
 
@@ -3135,7 +3142,7 @@ def open_trees(config, usb, output):
     for tree in {tree.label: tree for tree in trees.values() if tree.gone}.values():
         output(
             f'  Not used: {tree.gone}. Its copies were NOT repaired, and their warnings stay listed. '
-            f'Connect the right drive (or restart the computer), then choose this again.'
+            f'Connect the right drive (or restart the server), then choose this again.'
         )
     return trees
 
@@ -3173,7 +3180,7 @@ def cloud_job(work, trees, config, output):
         live = cloud_files(config) if holder_ready(config, 'cloud') else None
         return [(work['usb_nextcloud'], [cloud], live, ('usb_nextcloud',), True, [])]
     if usb is None and (work['usb_nextcloud'] or work['usb_photos']):
-        output('  The USB drive is not plugged in: its copies were not checked and stay listed.')
+        output('  The USB backup drive is not plugged in: its copies were not checked and stay listed.')
     return []
 
 
@@ -3377,7 +3384,7 @@ def on_the_drive(config, folder):
     """What NekoServer keeps on the drive mounted at `folder`, in words."""
     if Path(folder) == Path(config['data_mount']):
         return 'the apps themselves, their settings and their databases'
-    return 'movies, shows and music, and the backups NekoServer keeps there'
+    return 'films, shows and music, and the backups NekoServer keeps there'
 
 
 # A drive's problem in drive_facts: whether it takes new files, then Linux's count of errors.
@@ -3626,7 +3633,7 @@ def also_connected(uuid, folder, run):
         return None
     return filled(
         '{folder} cannot be disconnected on its own: it is also connected, or holds another drive, at {others}. '
-        'Start the PC from a Linux USB stick and check the drive there with e2fsck instead.',
+        'Start the server from a Linux USB stick and check the drive there with e2fsck instead.',
         folder=technical(str(folder)),
         others=listing([technical(other) for other in others]),
     )
@@ -3660,7 +3667,7 @@ def unmounted(folder, run):
         raise RuntimeError(
             f'{folder} could not be closed ({(done.stderr or "").strip()[:200]}). A program still uses it:\n'
             + ((users.stderr or '') + (users.stdout or '')).strip()[:1500]
-            + '\nClose it (or restart the PC), then choose this again. The apps stay stopped until then.'
+            + '\nClose it (or restart the server), then choose this again. The apps stay stopped until then.'
         )
 
 
@@ -3828,15 +3835,15 @@ def repair_backups(config, prompt, output):
     aside = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     counts = {
         'the photo copy on the media drive': len(work['archive']),
-        'the photo copy on the USB drive': len(work['usb_photos']),
-        'the Nextcloud copy on the USB drive': len(work['usb_nextcloud']),
+        'the photo copy on the USB backup drive': len(work['usb_photos']),
+        'the Nextcloud copy on the USB backup drive': len(work['usb_nextcloud']),
     }
     say(
         output,
         '\n' + FIX_NAME,
         'The last checks found backup copies that are damaged or missing:',
         *(f'  {file_count(count)} in {place}' for place, count in counts.items() if count),
-        'Each one is compared with the checksum recorded when it was backed up (its fingerprint), and',
+        'Each one is compared with the checksum recorded when it was backed up, and',
         'replaced by a copy that still matches it: the other backup\'s, or your own file in the app.',
         'A damaged copy is moved to a folder named "neko-damaged" on the same drive, where it is kept, not deleted.',
         'Your own photos and files in the apps are only read. No app is stopped.',
@@ -4103,7 +4110,7 @@ KEPT_ON_HDD = {'photos', 'passwords', 'apps', 'host', 'music', 'monthly'}
 ALSO_ON_USB = {'photos', 'passwords', 'apps'}
 HDD_AWAY = (
     'Your server cannot open the media drive at {mount}. It may be unplugged, or another drive may be there. '
-    'So NekoServer cannot see the backups it stores on it. Plug it in (or restart the PC), then choose this again.'
+    'So NekoServer cannot see the backups it stores on it. Plug it in (or restart the server), then choose this again.'
 )
 
 

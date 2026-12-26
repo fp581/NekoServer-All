@@ -98,7 +98,10 @@ class FolderTests(unittest.TestCase):
     def test_the_apps_must_have_that_folder(self):
         seerr = Seerr(roots=('/data/movies',))
         app = radarr(('/data/movies',))
-        with mock.patch.object(sp, 'app_key', return_value='key'), self.assertRaisesRegex(sp.SetupRequired, 'library folder'):
+        with (
+            mock.patch.object(sp, 'app_key', return_value='key'),
+            self.assertRaisesRegex(sp.SetupRequired, 'library folder'),
+        ):
             sp.provider(seerr, app, '/srv', 'radarr', True, False, OWN)
         self.assertEqual(seerr.posted, [])
 
@@ -121,7 +124,8 @@ class FolderTests(unittest.TestCase):
         seerr = Seerr([ours])
         row = provider(seerr, OWN)
         self.assertEqual(
-            (row['status'], row['reason']), ('pass', f'Requests are saved in {OWN} from now on. Nothing else was changed.')
+            (row['status'], row['reason']),
+            ('pass', f'Requests are saved in {OWN} from now on. Nothing else was changed.'),
         )
         self.assertEqual(seerr.saved, [{**ours, 'activeDirectory': OWN}])  # its folder, and nothing else
         self.assertEqual(len(seerr.put), 1)
@@ -260,7 +264,9 @@ class ChoiceTakenBackTests(unittest.TestCase):
 
     def test_a_folder_that_is_nobodys_choice_keeps_the_general_message(self):
         seerr = Seerr([made('/mnt/elsewhere')], roots=('/mnt/elsewhere', '/data/movies'))
-        with self.assertRaisesRegex(sp.SetupRequired, 'does not have, so requests may not arrive. Setup did not change it'):
+        with self.assertRaisesRegex(
+            sp.SetupRequired, 'does not have, so requests may not arrive. Setup did not change it'
+        ):
             provider(seerr, '/data/movies')
 
     def test_the_check_after_setup_is_told_the_folder_the_settings_name(self):
@@ -291,7 +297,9 @@ class ProfileChoiceTests(unittest.TestCase):
             self.assertEqual(sp.standard_profile(values, 'sonarr')['id'], 4)
         self.assertIn('Requests to Sonarr use the quality profile HD-1080p.', said.call_args[0][0])
         with mock.patch('builtins.print'):
-            self.assertEqual(sp.standard_profile([{'id': 9, 'name': 'Mine'}], 'radarr')['id'], 9)  # none known: the first
+            self.assertEqual(
+                sp.standard_profile([{'id': 9, 'name': 'Mine'}], 'radarr')['id'], 9
+            )  # none known: the first
         self.assertFalse(hasattr(sp, 'choose'))
 
     def test_lidarr_takes_standard_or_the_first(self):

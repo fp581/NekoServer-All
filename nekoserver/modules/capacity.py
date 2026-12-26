@@ -389,11 +389,11 @@ def assess(
         needed = max(USB_MIN * GIB, pending + int((photos + cloud) * 0.2))
         if free_now < needed:
             warn.append(
-                f'The offline backup drive has {gib(free_now)} free. The next weekly copy still has to add '
+                f'The USB backup drive has {gib(free_now)} free. The next weekly USB copy still has to add '
                 f'{gib(pending)} ({usb_pending_words(config)}), and {gib(needed)} or more free is recommended so there is '
                 'room for later copies too. Use a bigger drive for it, or free up space on it.'
             )
-            named.append('offline backup drive')
+            named.append('USB backup drive')
     return stop, warn
 
 

@@ -57,7 +57,7 @@ retrying() {
     if grep -qE '^(Hit|Get):' "$output"; then
       echo 'Some package sources could not be reached (the lines above say which); going on with their lists from before.'
     else
-      echo 'None of the package sources could be reached (the lines above say why); going on with the lists from before, which may be out of date. If installing fails next, check that this PC is online, then run setup again.'
+      echo 'None of the package sources could be reached (the lines above say why); going on with the lists from before, which may be out of date. If installing fails next, check that this server is online, then run setup again.'
     fi
   fi
   # The sources a failure names: apt's "E: The repository '...' does not have a Release
@@ -73,15 +73,15 @@ retrying() {
     echo "The package source $broken is broken (the lines above say why) and was left out; going on with the other sources. Turn it off ($off) if you no longer need it." >&2
     code=0
   elif grep -qiE "$clock_pattern" "$output"; then
-    echo "This PC's clock looks wrong (check the date and time with  timedatectl): let the network set it (sudo timedatectl set-ntp true), wait a minute, then run  sudo bash install.sh  again." >&2
+    echo "This server's clock looks wrong (check the date and time with  timedatectl): let the network set it (sudo timedatectl set-ntp true), wait a minute, then run  sudo bash install.sh  again." >&2
   elif [[ -n "$broken" ]]; then
     [[ "$program" != dnf ]] || off='enabled=0 in its file under /etc/yum.repos.d/'
-    echo "Setup stopped because the package source $broken failed (the lines above say why). Check that this PC is online; if it is, that source is broken (an extra one left from an older system, or one whose signing key expired): turn it off ($off), then run  sudo bash install.sh  again." >&2
+    echo "Setup stopped because the package source $broken failed (the lines above say why). Check that this server is online; if it is, that source is broken (an extra one left from an older system, or one whose signing key expired): turn it off ($off), then run  sudo bash install.sh  again." >&2
   elif ((code != 0)) && [[ "$program" != env ]] && worth_retrying "$code" "$output"; then
     # Three tries and the source still did not answer: say what to do, not only the package
     # manager's own lines (apt's say "Failed to fetch").
     # (zypper runs as env ...: zypper_run judges its codes and says them itself.)
-    echo 'The package source still did not answer after 3 tries, so setup stopped here. Check that this PC is online, and that its network does not block the site named above, then run  sudo bash install.sh  again.' >&2
+    echo 'The package source still did not answer after 3 tries, so setup stopped here. Check that this server is online, and that its network does not block the site named above, then run  sudo bash install.sh  again.' >&2
   fi
   rm -f -- "$output"
   return "$code"
@@ -221,7 +221,7 @@ if "$apply"; then
       echo 'Run it with doas:  doas bash install.sh' >&2
     else
       # Debian set up with a root password has no sudo at first.
-      echo 'Setup needs administrator rights, and this PC has no sudo yet. Become root with  su -  (it asks for the root password), then either:' >&2
+      echo 'Setup needs administrator rights, and this server has no sudo yet. Become root with  su -  (it asks for the root password), then either:' >&2
       if command -v apt-get >/dev/null; then
         echo "  install sudo:  apt install sudo  and  usermod -aG sudo $(id -un)  then log out, log in again and run  sudo bash install.sh  here, or" >&2
       else
@@ -346,8 +346,8 @@ if "$apply"; then
   if [[ "$family" == debian && -e /run/reboot-required ]]; then
     # A system update is only finished after a restart; change no service before it. It can
     # be one setup itself installed on an earlier run (capabilities.py RESTART_FIRST).
-    echo 'NekoServer setup cannot run on this computer yet.' >&2
-    echo 'A restart is needed first. A system update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this computer (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.' >&2
+    echo 'NekoServer setup cannot run on this server yet.' >&2
+    echo 'A restart is needed first. A system update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.' >&2
     exit 3
   fi
   if [[ "$family" == debian ]] && ! "$recover" && command -v python3 >/dev/null; then
@@ -526,7 +526,7 @@ if "$apply"; then
       if [[ ! -d "/usr/lib/modules/$(uname -r)" ]]; then
         echo
         echo 'A new Linux kernel was installed by the update.'
-        echo 'Restart the PC now (sudo reboot), then run  sudo bash install.sh  again.'
+        echo 'Restart this server now (sudo reboot), then run  sudo bash install.sh  again.'
         echo 'The system packages were updated; nothing of NekoServer was set up yet. It starts from here next time.'
         exit 3
       fi
@@ -666,7 +666,7 @@ if "$apply" && ! "$recover" && python3 "$ROOT/native_runtime.py" needs-build &&
   ! take_release_build; then
   # NekoServer's own background program (the Rust runtime) is built here, on this PC,
   # the first time and after each update: git keeps its sources, not the binary.
-  echo "Building NekoServer's background program for this PC."
+  echo "Building NekoServer's background program for this server."
   echo 'Setup installs the build tools it needs, then compiles the runtime. This can take several minutes and needs internet access.'
   python3 "$ROOT/host.py" toolchain || no_build_tools
   builder=''

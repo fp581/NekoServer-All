@@ -13,7 +13,7 @@ import urllib.request
 import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - only for the media app's own config.xml on this server; Python's expat loads no external entities and limits entity expansion
 
 import account_store as store
-from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path
+from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path, without_stop
 from qbit_setup import BLOCKED
 from translatable import filled
 
@@ -326,7 +326,7 @@ NOT_TRIED_PASSWORD_OFF = 'not_tried_password_off'  # password sign-in is switche
 NOT_TRIED_TWO_FACTOR = 'not_tried_two_factor'  # two-factor sign-in is on (Nextcloud)
 NOT_TRIED = frozenset((NOT_TRIED_LET_IN, NOT_TRIED_PASSWORD_OFF, NOT_TRIED_TWO_FACTOR))
 ARR_LET_IN = (
-    'login details not tested. This app lets computers on your home network in without a password (in the '
+    'login details not tested yet. This app lets computers on your home network in without a password (in the '
     'app: Settings, General, Security, Authentication Required, "Disabled for Local Addresses"), so NekoServer '
     'could not test the saved password. The saved login stays saved. To let NekoServer test it, choose '
     '"Enabled" there.'
@@ -426,7 +426,7 @@ BAZARR_NO_SIGN_IN = (None, '', 'None')
 BAZARR_SIGN_INS = ('form', 'basic')
 BAZARR_LOGIN = '/api/system/account'
 BAZARR_LET_IN = (
-    'login details not tested. Bazarr lets this computer in without a password, so NekoServer could not test '
+    'login details not tested yet. Bazarr lets this server in without a password, so NekoServer could not test '
     'the saved password. The saved login stays saved. To let NekoServer test it, choose Form under '
     'Authentication in Bazarr (Settings, General, Security).'
 )
@@ -479,7 +479,7 @@ def bazarr_page_key(client):
 
 def bazarr_password_proved(client, entry, method, key):
     """Bazarr's password tried in a session of its own, the way Bazarr asks for it.
-    Returns NOT_TRIED_LET_IN when Bazarr lets this computer in without one, or None.
+    Returns NOT_TRIED_LET_IN when Bazarr lets this server in without one, or None.
     Assumption, checked by the real-apps run: the sign-in page posts action, username and
     password to /api/system/account and gets 204 with a session cookie."""
     client.headers.pop('X-API-KEY', None)
@@ -498,7 +498,7 @@ def bazarr_password_proved(client, entry, method, key):
 
 
 QBITTORRENT_LET_IN = (
-    'login details not tested. qBittorrent lets some computers in without a password (in qBittorrent: Tools, '
+    'login details not tested yet. qBittorrent lets some computers in without a password (in qBittorrent: Tools, '
     'Options, Web UI, "Bypass authentication for clients ..."), so NekoServer could not test the saved '
     'password. The saved login stays saved. To let NekoServer test it, untick those boxes.'
 )
@@ -595,7 +595,7 @@ def seerr_signed_in_as(client, result, entry):
 
 
 SEERR_PASSWORD_OFF = (
-    'login details not tested. Password sign-in is switched off in Seerr (Settings, Users, "Enable Local '
+    'login details not tested yet. Password sign-in is switched off in Seerr (Settings, Users, "Enable Local '
     'Sign-In"), so Seerr takes no password and NekoServer could not test the saved one. The saved login stays '
     'saved. To let NekoServer test it, switch that setting on again.'
 )
@@ -719,7 +719,7 @@ def two_factor_required_of(listed, groups):
 
 
 NEXTCLOUD_TWO_FACTOR = (
-    'administrator found, password not tested. Two-factor sign-in is on, so Nextcloud takes only an app password '
+    'administrator found, password not tested yet. Two-factor sign-in is on, so Nextcloud takes only an app password '
     'from a program like NekoServer, not the saved one. The saved login stays saved, and two-factor sign-in can '
     'stay on.'
 )
@@ -919,7 +919,7 @@ NO_ANSWER = (0, 502, 503)
 # moment); a 500 on every try is an app that is broken, not a login that is wrong.
 SERVER_ERROR = 500
 STOPPED_ANSWERING = (
-    'it stopped answering part-way through (it may be starting again, or this PC or its drive is very busy). '
+    'it stopped answering part-way through (it may be starting again, or this server or its drive is very busy). '
     'Setup changed nothing'
 )
 SERVER_ERROR_SAID = (
@@ -1139,11 +1139,11 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
         advice = filled(ADMIN_FIRST, admin=admin)
     if app == 'immich' and isinstance(exc, (NotAnswering, NotRunning)) and immich_waits_for_its_photos(config):
         reason, advice = PHOTOS_FIRST
-    output(filled(NOT_VERIFIED, app=store.APPS[app][0], reason=reason, advice=advice))
+    output(filled(NOT_VERIFIED, app=store.APPS[app][0], reason=without_stop(reason), advice=advice))
 
 
 STOPPED_WITH_CODE = (
-    'it stopped answering part-way through (HTTP {code}: it may be starting again, or this PC or its drive is very '
+    'it stopped answering part-way through (HTTP {code}: it may be starting again, or this server or its drive is very '
     'busy). Setup changed nothing'
 )
 ADMIN_FIRST = 'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'

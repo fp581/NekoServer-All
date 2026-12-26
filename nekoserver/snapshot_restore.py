@@ -140,7 +140,7 @@ def check_row(kind, snapshot, row, inventory):
         or metadata.st_size != row['size']
         or sha256_file(path) != row.get('sha256')
     ):
-        raise RuntimeError('a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged')
+        raise RuntimeError('a file of the snapshot does not match its checksum or size, so it is damaged')
     if row['kind'] == 'symlink' and (
         not isinstance(row.get('link_target'), str) or path.read_text() != row['link_target']
     ):
@@ -269,7 +269,7 @@ def copy_row(kind, snapshot, target, row):
             found.update(block)
     if found.hexdigest() != row['sha256']:
         raise RuntimeError(
-            'a restored file does not match its fingerprint (checksum), so the restore stopped. What was restored so far stays in the folder'
+            'a restored file does not match its checksum, so the restore stopped. What was restored so far stays in the folder'
         )
 
 
@@ -321,7 +321,7 @@ def main(kind, description, argv=None):
     parser.add_argument(
         'command',
         choices=('verify', 'restore'),
-        help='verify: check every file of the snapshot against its fingerprint (changes nothing). '
+        help='verify: check every file of the snapshot against its checksum (changes nothing). '
         'restore: check it, then copy it into a new folder',
     )
     parser.add_argument(

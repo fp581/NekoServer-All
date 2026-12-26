@@ -66,7 +66,7 @@ class WordsTests(unittest.TestCase):
         page = questions.window('nas_folder', words='your films')
         self.assertEqual(
             (page['title'], page['skip_label']),
-            ('Which shared folder is for your films?', 'Use a drive on this PC instead'),
+            ('Which shared folder is for your films?', 'Use a drive on this server instead'),
         )
         self.assertTrue(page['above'])
 

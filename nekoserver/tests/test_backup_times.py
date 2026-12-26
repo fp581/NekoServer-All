@@ -721,7 +721,7 @@ class SetupQuestionTests(unittest.TestCase):
         )
         self.assertEqual(ctx.saved, 1)
         self.assertIn(
-            "With these times, the music copy moves from 03:45 to 22:00, the copy of this PC's own settings moves "
+            "With these times, the music copy moves from 03:45 to 22:00, the copy of this server's own settings moves "
             "from 02:00 to 23:30 and Immich's database copy moves from Fri 21:00 to Fri 21:15.",
             printed,
         )
@@ -732,7 +732,7 @@ class SetupQuestionTests(unittest.TestCase):
         guided_setup.choose_backup_times(ctx, prompt=self.window_prompt('23:00', page), output=printed.append)
         self.assertEqual(ctx.config['backup_times'], page)
         self.assertIn(
-            "With these times, the music copy moves from 03:45 to 22:30, the copy of this PC's own settings moves "
+            "With these times, the music copy moves from 03:45 to 22:30, the copy of this server's own settings moves "
             "from 02:00 to 00:00 and Immich's database copy moves from Fri 21:00 to Fri 19:15.",
             printed,
         )
@@ -936,7 +936,8 @@ class OnlyWhatTheServerHasTests(unittest.TestCase):
         neither = {'media_apps': {'movies': False, 'music': False}}
         # It runs an hour after the time chosen (job_times), media apps or not.
         self.assertEqual(
-            guided_setup.daily_words(neither), "the copy of this PC's own settings an hour after the time you choose"
+            guided_setup.daily_words(neither),
+            "the copy of this server's own settings an hour after the time you choose",
         )
         self.assertEqual(neko_common.minutes_later('23:00', 60), job_times(settings(daily='23:00'))['host'])
 

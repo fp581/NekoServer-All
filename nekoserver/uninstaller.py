@@ -172,9 +172,9 @@ UNITS_REMOVED = {
 }
 
 # What the plan says about sleep, Samba and the drives' folders (Plan._server_group, _mounts_group).
-SLEEP_AGAIN = "The PC may sleep again: NekoServer's no-sleep and log-size settings go (sleep settings you had before NekoServer stay)"
+SLEEP_AGAIN = "This server may sleep again: NekoServer's no-sleep and log-size settings go (sleep settings you had before NekoServer stay)"
 SLEEP_AND_UNMASK = (
-    "The PC may sleep again: NekoServer's no-sleep and log-size settings go, and these are unmasked: {units} (sleep "
+    "This server may sleep again: NekoServer's no-sleep and log-size settings go, and these are unmasked: {units} (sleep "
     'settings you had before NekoServer stay)'
 )
 SAMBA_OFF = 'Samba ({unit}) is switched off: {why}'
@@ -214,7 +214,7 @@ CHOICES = (
     ),
     ('media', False, 'Your films, shows and music (the library on the media drive)', True),
     ('cloud', False, 'Your Nextcloud files (on the media drive)', True),
-    ('backups', False, 'The backups: on the media drive and on the USB drive', True),
+    ('backups', False, 'The backups: on the media drive and on the USB backup drive', True),
     (
         'mounts',
         False,
@@ -1419,7 +1419,7 @@ class Plan:
         if key == 'backups' and not self.mounted(self.external):
             notes.append(
                 filled(
-                    'The USB drive is not open at {folder} right now (NekoServer opens it for each weekly copy). Plug '
+                    'The USB backup drive is not open at {folder} right now (NekoServer opens it for each weekly USB copy). Plug '
                     'it in and open it there first, or delete its folders yourself',
                     folder=technical(self.external),
                 )
@@ -1483,7 +1483,7 @@ class Plan:
         if self.records['external'].get('uuid'):
             lines.append(
                 filled(
-                    '   - {folder} (the USB drive: the weekly copy, when it is plugged in)',
+                    '   - {folder} (the USB backup drive: the weekly USB copy, when it is plugged in)',
                     folder=technical(self.external),
                 )
             )
@@ -2082,7 +2082,7 @@ def _admitted(plan, call):
 # would then only fail again, and NekoServer could not be removed at all.
 DOCKER_DOWN = (
     ' That service needs Docker, and Docker cannot start now (docker.service: {state}). Often a drive Docker stores '
-    'its data on is missing. So it cannot finish yet. Connect the missing drive and restart the computer.'
+    'its data on is missing. So it cannot finish yet. Connect the missing drive and restart this server.'
 )
 JOB_FAILED = (
     ' Its service already tried and failed (see  sudo journalctl -u {unit} ). Starting it again only helps once '
@@ -2109,7 +2109,7 @@ def _no_cut_off_job(plan, call):
     import storage_jobs
 
     for record, finish in (
-        (storage_jobs.STATE / storage_jobs.JOURNAL, 'restart the computer, or press "Try again" on the Drives page'),
+        (storage_jobs.STATE / storage_jobs.JOURNAL, 'restart this server, or press "Retry" on the Drives page'),
         (migrate.JOURNAL, 'run  sudo python3 migrate.py resume'),
     ):
         if plan.at(str(record)).exists():
@@ -2132,7 +2132,7 @@ def _job_not_finished(record, unit, call):
     return (
         filled(
             'A NekoServer task stopped half way. Its note {record} is still there, and removing NekoServer now would '
-            'delete what finishes it. Run  sudo systemctl start {unit}  (or restart the computer) and let it finish.',
+            'delete what finishes it. Run  sudo systemctl start {unit}  (or restart this server) and let it finish.',
             record=technical(record),
             unit=technical(unit),
         )
@@ -2205,7 +2205,7 @@ EXIT_STATUS = 'exit status '  # what a failed command said when it said nothing
 STILL_RUNNING = ('active', 'activating', 'deactivating', 'reloading', 'refreshing')
 STOPPED = ('inactive', 'failed')  # what systemctl is-active says of a service that has stopped
 NOTHING_DELETED = (
-    ' Nothing has been deleted yet. Fix that (or restart the computer), then run  sudo bash uninstall.sh  again.'
+    ' Nothing has been deleted yet. Fix that (or restart this server), then run  sudo bash uninstall.sh  again.'
 )
 
 
@@ -2281,7 +2281,7 @@ def _stop_units(plan, units, call, out, sleep=None, check=None):
     if CONTROL_UNIT in units and not _fans_handed_back(plan, sleep):
         raise Stopped(
             'The fan control stopped, but some fans were not handed back to the motherboard (their records are still in '
-            '/run/nekoserver-control). Check the fans: restarting the computer hands every fan back.' + NOTHING_DELETED
+            '/run/nekoserver-control). Check the fans: restarting this server hands every fan back.' + NOTHING_DELETED
         )
 
 

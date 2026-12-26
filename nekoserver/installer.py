@@ -300,7 +300,7 @@ def atomic_json_write(path, data):
 REQUIRED = {
     'data_mount': 'where the apps drive is mounted',
     'media_mount': 'where the media and backups drive is mounted',
-    'external_backup_mount': 'where the offline backup drive is mounted',
+    'external_backup_mount': 'where the USB backup drive is mounted',
 }
 
 
@@ -845,7 +845,7 @@ def refresh_settings(args, states, complete_status, modules, config, log):
 # The last line's sentences after its marker (finished): the steps done out of those this PC
 # can have, those it cannot, those not done, and the log.
 STEPS_DONE = {'one': '{done} of {count} step done.', 'other': '{done} of {count} steps done.'}
-NOT_AVAILABLE_HERE = 'Not available on this system: {count}.'
+NOT_USED_HERE = 'Not used on this server: {count}.'
 NOT_DONE = 'Failed, waiting or not finished: {count}.'
 LOG_AT = 'Log: {log}'
 
@@ -856,7 +856,7 @@ def finished(plan, tally, log):
     here = len(plan) - len(tally.unavailable)
     said = [LOG_FINISHED, counted(here, STEPS_DONE, done=here - len(tally.failures))]
     if tally.unavailable:
-        said.append(filled(NOT_AVAILABLE_HERE, count=len(tally.unavailable)))
+        said.append(filled(NOT_USED_HERE, count=len(tally.unavailable)))
     said += [filled(NOT_DONE, count=len(tally.failures)), filled(LOG_AT, log=technical(str(log.path)))]
     log(' '.join(said))
     if tally.failed:
@@ -1168,7 +1168,7 @@ def outcome(result, complete_status):
         # finishing screen lists it as something for later, not as an unfinished server.
         return {**waiting, 'later': True} if result.get('later') is True else waiting
     if isinstance(result, dict) and result.get('status') == UNAVAILABLE:
-        return {'status': UNAVAILABLE, 'reason': result.get('reason', 'Not available on this system')}
+        return {'status': UNAVAILABLE, 'reason': result.get('reason', 'Not used on this server')}
     return {'status': complete_status, 'timestamp': dt.datetime.now(dt.timezone.utc).isoformat()}
 
 
@@ -1318,7 +1318,7 @@ def main(argv=None):
     # Named as people run it (install.sh hands its options on), not as this file.
     parser = argparse.ArgumentParser(
         prog='sudo bash install.sh',
-        description='Set up NekoServer on this PC. With no options it runs the guided setup (--wizard).',
+        description='Set up NekoServer on this server. With no options it runs the guided setup (--wizard).',
         epilog='The other options are for repairs and checks; README.md, "Other ways to run setup", lists each one.',
     )
     mode = parser.add_mutually_exclusive_group()

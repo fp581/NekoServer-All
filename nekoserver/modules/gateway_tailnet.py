@@ -42,7 +42,7 @@ def phone_steps(ctx, result, done=()):
             'The setup window has every code on this one page: for each app, a code that opens it in the '
             'phone\'s app store, and a code of its address, to scan with the phone camera instead of typing.'
             if setup_progress.has_window()
-            else 'Setup opened a page with QR codes on this computer. Keep it open: every app below has a code '
+            else 'Setup opened a page with QR codes on this server. Keep it open: every app below has a code '
             'you can scan with the phone camera instead of typing the address.'
         )
     except (OSError, RuntimeError) as exc:

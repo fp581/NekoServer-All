@@ -447,7 +447,7 @@ class InstallScriptTests(unittest.TestCase):
         # It does not end on apt's own lines alone: it says what to do (a network that
         # refuses the archive, say).
         self.assertIn('still did not answer after 3 tries, so setup stopped here', result.stderr)
-        self.assertIn('Check that this PC is online', result.stderr)
+        self.assertIn('Check that this server is online', result.stderr)
 
     def test_any_other_apt_failure_stops_at_once(self):
         self.use_debian()
@@ -502,7 +502,7 @@ class InstallScriptTests(unittest.TestCase):
         self.addCleanup(os.environ.pop, 'NEEDS_BUILD', None)
         result, log = self.run_script(self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Building NekoServer's background program for this PC", result.stdout)
+        self.assertIn("Building NekoServer's background program for this server", result.stdout)
         self.assertLess(log.index('BOOTSTRAP'), log.index('TOOLCHAIN'))  # Rust after the apps' packages
         self.assertLess(log.index('TOOLCHAIN'), log.index('BUILD'))
         self.assertLess(log.index('BUILD'), log.index('START --wizard'))
@@ -671,7 +671,7 @@ class InstallScriptTests(unittest.TestCase):
         result, log = self.run_script(self.root, replace=no_sudo)
         apt.unlink()
         self.assertEqual(result.returncode, 1)
-        self.assertIn('this PC has no sudo yet', result.stderr)
+        self.assertIn('this server has no sudo yet', result.stderr)
         self.assertIn('apt install sudo', result.stderr)
         self.assertIn('SUDO_USER=', result.stderr)
         self.assertNotIn('START', log)
@@ -717,7 +717,7 @@ class InstallScriptTests(unittest.TestCase):
         )
         result, log = self.run_script(self.root, replace=no_sudo_no_apt)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('this PC has no sudo yet', result.stderr)
+        self.assertIn('this server has no sudo yet', result.stderr)
         self.assertNotIn('apt install', result.stderr)
         self.assertIn("install sudo with your Linux's package manager", result.stderr)
         self.assertIn('SUDO_USER=', result.stderr)

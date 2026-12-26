@@ -38,14 +38,14 @@ SELINUX_ENFORCING = (
 
 # Said first when setup must stop before it changes anything (preflight, require), then
 # each thing it lacks as a sentence of its own.
-CANNOT_RUN = 'NekoServer setup cannot run on this computer yet.'
+CANNOT_RUN = 'NekoServer setup cannot run on this server yet.'
 # Said when Linux asks for a restart (/run/reboot-required or the like): what happened, why,
 # and what to do. Setup's own package step can be what asked for it, so no earlier update is
 # blamed. install.sh says the same words (test_host checks they match).
 RESTART_FIRST = (
     'A restart is needed first. A system update, which can be one setup itself has just installed, changed '
     'parts of Linux that only take effect after a restart, and setup cannot continue safely before then. '
-    'Restart this computer (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.'
+    'Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.'
 )
 # A required thing this computer lacks, with what was found instead.
 REQUIRED = '{label} is required (found: {found}).'
@@ -88,7 +88,7 @@ def firewall_hint(firewalls):
 FIREWALL_HINT = (
     'A firewall is on ({firewalls}). Allow your home network to reach the shared folders (port 445) and the home '
     'addresses (ports 8442-8447, or 8450-8499 when one of those is taken), for example  {example} . Tailscale '
-    "needs no rule. Setup checks the home addresses from this PC itself, which a firewall doesn't block: test "
+    "needs no rule. Setup checks the home addresses from this server itself, which a firewall doesn't block: test "
     'them from a phone on your home Wi-Fi'
 )
 
@@ -184,7 +184,7 @@ def clock(run=subprocess.run, which=shutil.which):
 # A wrong clock makes downloads and the package managers fail with errors that do not
 # name it ("certificate not yet valid", "signature from the future").
 CLOCK_NOTE = (
-    'no: the network does not keep this PC\'s clock right. A wrong clock makes downloads and package '
+    'no: the network does not keep this server\'s clock right. A wrong clock makes downloads and package '
     'installs fail with confusing errors (a certificate or a signature "not yet valid" or "expired"). Check '
     'the date and time (timedatectl) and let the network set them: sudo timedatectl set-ntp true'
 )
@@ -264,12 +264,12 @@ def detect(run=subprocess.run, root='/', machine=None, python=None, which=shutil
         ),
         row(
             'date',
-            "This PC's date",
+            "This server's date",
             today,
             today >= EARLIEST_RIGHT_DATE,
             True,
             problem=(
-                f"this PC's clock says {today}, which is wrong (this release did not exist then), so every "
+                f"this server's clock says {today}, which is wrong (this release did not exist then), so every "
                 'download would fail. Let the network set it:  sudo timedatectl set-ntp true  (or set it by hand: '
                 "sudo timedatectl set-time 'YYYY-MM-DD HH:MM'), then run  sudo bash install.sh  again."
             ),
@@ -308,7 +308,7 @@ def missing(rows):
 
 
 def report(rows, log=print):
-    log('This computer:')
+    log('This server:')
     for row in rows:
         if row['ok']:
             mark = 'ok   '

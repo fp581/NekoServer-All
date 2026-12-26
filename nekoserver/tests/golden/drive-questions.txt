@@ -12,7 +12,7 @@ Everything connected to this server:
   4) SanDisk Ultra, 29 GB USB drive, named "BACKUP" - ready to use
        Can be the offline backup drive.
        Details: sdc1 on sdc, exFAT, UUID USB0-0001, not open
-  5) Cruzer Blade, 15 GB USB drive, named "stick" - can't be used: it is too small: the media and backups drive needs a drive of at least 54 GB (50 GB free once formatted)
+  5) Cruzer Blade, 15 GB USB drive, named "stick" - can't be used: it is too small, because the media and backups drive needs a drive of at least 54 GB (50 GB free once formatted)
        Details: sdd1 on sdd, ext4, UUID small-0001, not open, about 3 % full
   6) ST1000DM010, 932 GB HDD - can't be used: it has no filesystem yet
        To use it, format it as ext4 yourself with the Disks app (GNOME) or KDE Partition Manager, or in a terminal with  sudo mkfs.ext4 /dev/sde  (this erases what is on it; setup never formats a drive).
@@ -33,13 +33,13 @@ Now choose the drive for your apps, your photos and your music (the apps drive).
   2) Samsung SSD 870, 466 GB SSD, named "apps", about 1 % full  (recommended)
   3) WDC WD20EZRZ, 1.8 TB HDD, named "media", about 40 % full, holds files
   4) SanDisk Ultra, 29 GB USB drive, named "BACKUP"  - not this one: it is formatted exFAT, which Linux apps can't keep their files on
-  5) Cruzer Blade, 15 GB USB drive, named "stick", about 3 % full  - not this one: it is too small: the apps drive needs a drive of at least 22 GB (20 GB free once formatted)
+  5) Cruzer Blade, 15 GB USB drive, named "stick", about 3 % full  - not this one: it is too small, because the apps drive needs a drive of at least 22 GB (20 GB free once formatted)
   6) ST1000DM010, 932 GB HDD  - not this one: it has no filesystem yet
   7) Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media"  - not this one: it is on the NAS, and the apps drive must be connected to this server (by USB 3, or inside it): it holds the databases and is what makes the apps fast
   8) KINGSTON SNV2S250G, 233 GB NVMe SSD
   9) Crucial MX500, 238 GB SSD, named "Windows"  - not this one: it is formatted NTFS (Windows), which Linux apps can't keep their files on
 Number of the drive for your apps, your photos and your music (the apps drive) (Enter for 2, the recommended one): [5]
-Drive 5 (Cruzer Blade, 15 GB USB drive, named "stick") cannot be the apps drive: it is too small: the apps drive needs a drive of at least 22 GB (20 GB free once formatted). Choose another one from the list.
+Drive 5 (Cruzer Blade, 15 GB USB drive, named "stick") cannot be the apps drive: it is too small, because the apps drive needs a drive of at least 22 GB (20 GB free once formatted). Choose another one from the list.
 Number of the drive for your apps, your photos and your music (the apps drive) (Enter for 2, the recommended one): [2]
 Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.
 Now choose the drive for your films and shows, your Nextcloud files and the backups (the media and backups drive). It needs at least 50 GB free (a drive of 54 GB or more). 500 GB or more is recommended.
@@ -47,7 +47,7 @@ Now choose the drive for your films and shows, your Nextcloud files and the back
   2) Samsung SSD 870, 466 GB SSD, named "apps", about 1 % full
   3) WDC WD20EZRZ, 1.8 TB HDD, named "media", about 40 % full, holds files  (recommended)
   4) SanDisk Ultra, 29 GB USB drive, named "BACKUP"  - not this one: it is formatted exFAT, which Linux apps can't keep their files on
-  5) Cruzer Blade, 15 GB USB drive, named "stick", about 3 % full  - not this one: it is too small: the media and backups drive needs a drive of at least 54 GB (50 GB free once formatted)
+  5) Cruzer Blade, 15 GB USB drive, named "stick", about 3 % full  - not this one: it is too small, because the media and backups drive needs a drive of at least 54 GB (50 GB free once formatted)
   6) ST1000DM010, 932 GB HDD  - not this one: it has no filesystem yet
   7) Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media"
   8) KINGSTON SNV2S250G, 233 GB NVMe SSD
@@ -59,7 +59,7 @@ Now choose the drive for the weekly copy of your Nextcloud files (the offline ba
   2) Samsung SSD 870, 466 GB SSD, named "apps", about 1 % full  - not this one: it is already the apps drive
   3) WDC WD20EZRZ, 1.8 TB HDD, named "media", about 40 % full, holds files  - not this one: it is already the media and backups drive
   4) SanDisk Ultra, 29 GB USB drive, named "BACKUP"  (recommended)
-  5) Cruzer Blade, 15 GB USB drive, named "stick", about 3 % full  - not this one: it is too small: the offline backup needs at least 16 GB
+  5) Cruzer Blade, 15 GB USB drive, named "stick", about 3 % full  - not this one: it is too small, because the USB backup drive needs at least 16 GB
   6) ST1000DM010, 932 GB HDD  - not this one: it has no filesystem yet
   7) Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media"
   8) KINGSTON SNV2S250G, 233 GB NVMe SSD

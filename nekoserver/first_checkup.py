@@ -12,6 +12,7 @@ import os
 import subprocess
 import time
 
+from neko_common import without_stop
 from translatable import counted, filled, technical
 
 # (service, what it is, its job report in reports/jobs/), in the order they run. The
@@ -22,7 +23,7 @@ JOBS = (
     ('nekoserver-host-backup', 'System and user settings', 'host'),
     ('nekoserver-music-backup', 'Music library', 'music'),
     ('nekoserver-immich-db-backup', 'Photos and the Immich database, to the media and backups drive', 'database'),
-    ('nekoserver-photo-backup', 'Photos and files, to the offline backup drive', 'external'),
+    ('nekoserver-photo-backup', 'Photos and files, to the USB backup drive', 'external'),
 )
 
 
@@ -130,7 +131,7 @@ def run_jobs(config, output, run):
             output(
                 filled(
                     NOT_FINISHED_WHY if why else NOT_FINISHED,
-                    why=why,
+                    why=without_stop(why or ''),
                     command=technical(f'journalctl -u {unit}.service -n 50'),
                 )
             )

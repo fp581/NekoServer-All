@@ -2728,7 +2728,7 @@ MEDIA_SECTION = 'media_apps'
 MEDIA_GROUPS = ('photos', 'movies', 'music')
 GROUP_NAMES = {
     'photos': 'Photos (Immich)',
-    'movies': 'Movies and shows (Jellyfin)',
+    'movies': 'Films and shows (Jellyfin)',
     'music': 'Music (Navidrome)',
 }
 # Finding and downloading is part of its group, as people expect: Movies and shows is Jellyfin with
@@ -2827,7 +2827,7 @@ def drive_holds(config, key):
     if key == 'media_hdd':
         return listed([*held_on(config, 'media'), 'the backups'])
     copied = ['photos'] * immich_wanted(config) + [NEXTCLOUD_FILES] * nextcloud_enabled(config)
-    return 'the weekly copy of your ' + (listed(copied) or 'files')
+    return 'the weekly USB copy of your ' + (listed(copied) or 'files')
 
 
 def app_wanted(config, app):

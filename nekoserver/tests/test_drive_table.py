@@ -178,7 +178,8 @@ class TableTests(DriveListCase):
         self.assertEqual(why[1], '')
         self.assertTrue(why[4].startswith('it is formatted exFAT, which Linux apps can'), why[4])
         self.assertEqual(
-            why[5], 'it is too small: the apps drive needs a drive of at least 22 GB (20 GB free once formatted)'
+            why[5],
+            'it is too small, because the apps drive needs a drive of at least 22 GB (20 GB free once formatted)',
         )
         self.assertTrue(why[6].startswith('it has no filesystem yet. To use it, format it as ext4 yourself'), why[6])
         self.assertIn('sudo mkfs.ext4 /dev/sde  (this erases what is on it; setup never formats a drive)', why[6])
@@ -725,7 +726,9 @@ class StoragePageTests(DriveListCase):
             # Each role's drives with why one cannot be it: the capacity is said in numbers.
             ssd = page['roles'][0]
             self.assertTrue(ssd['needs'].startswith('It needs at least 20 GB free (a drive of 22 GB or more). 100 GB'))
-            self.assertIn('it is too small: the apps drive needs a drive of at least 22 GB', ssd['rows'][4]['why'])
+            self.assertIn(
+                'it is too small, because the apps drive needs a drive of at least 22 GB', ssd['rows'][4]['why']
+            )
             self.assertEqual(ssd['rows'][1]['why'], '')
             self.assertEqual([place['key'] for place in page['places']], ['photos', 'movies', 'music', 'cloud'])
             # Backups are a line of their own; files kept beside their backup are told so.

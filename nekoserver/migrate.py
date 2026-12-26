@@ -16,7 +16,7 @@ NekoServer keeps a note of how far the move got, so a power cut at any point is 
 2. Copies everything while your apps keep running. This is the long part. Owners,
    permissions, hard links, ACLs and extended attributes are copied too.
 3. Stops the apps, Docker, Samba and NekoServer's tasks, and copies what changed meanwhile.
-4. Compares every file on both drives by its fingerprint (checksum). Any difference stops
+4. Compares every file on both drives by its checksum. Any difference stops
    the move, and your apps start again on the old drive, as before.
 5. Switches: your server opens the new drive where the old one was (the old line in
    /etc/fstab is saved beside it), the settings name the new drive, and setup runs again,
@@ -64,6 +64,7 @@ from neko_common import (
     nest_slots,
     read_journal,
     settings_path,
+    without_stop,
 )
 
 JOURNAL = Path('/etc/nekoserver-backups/migrate.json')
@@ -1124,7 +1125,7 @@ def copy_to_new(journal, drive, old, new, places, out):
     same_drives(mountpoint, old, staging, new)
     copy(mountpoint, staging, final=True, out=out)
     record(journal, phase='verifying')
-    out('Comparing every file on both drives by its fingerprint (checksum). This reads both drives once more...')
+    out('Comparing every file on both drives by its checksum. This reads both drives once more...')
     # Mounted again first, so the comparison reads the new drive, not Linux's memory of
     # what was just copied onto it: a new drive that kept other bytes would otherwise pass.
     run(['umount', str(staging)], 300)
@@ -1211,7 +1212,7 @@ def stopped_safely(exc, label, journal, staging, out=print):
     missing = drive_not_back(saved)
     if missing:
         record(journal, phase='restart_failed')
-        out(f'{stop}: {exc}. But {missing}')
+        out(f'{stop}: {without_stop(exc)}. But {missing}')
         return 2
     failed = start_again(saved.get('stopped'), out)
     if failed:
@@ -1221,7 +1222,7 @@ def stopped_safely(exc, label, journal, staging, out=print):
                 '{stop}: {exc}. {unchanged}, {as_before}. But these did not start again: {units}. Start each one, '
                 'then finish with these commands: sudo systemctl start <name>  then  sudo python3 migrate.py resume',
                 stop=stop,
-                exc=str(exc),
+                exc=without_stop(exc),
                 unchanged=unchanged,
                 as_before=UNCHANGED,
                 units=listed(failed),
@@ -1229,7 +1230,7 @@ def stopped_safely(exc, label, journal, staging, out=print):
         )
         return 2
     journal.unlink(missing_ok=True)
-    out(f'{stop}: {exc}. {unchanged}, {UNCHANGED}, and your apps run as before.')
+    out(f'{stop}: {without_stop(exc)}. {unchanged}, {UNCHANGED}, and your apps run as before.')
     return 1
 
 
@@ -1400,7 +1401,9 @@ def switched(settings, config, drive, journal, staging, fstab, out):
     try:
         setup_again(config, settings, log_file, out)
     except RuntimeError as exc:
-        out(f'The new drive is in place, but {exc}. Fix that, then finish with: sudo python3 migrate.py resume')
+        out(
+            f'The new drive is in place, but {without_stop(exc)}. Fix that, then finish with: sudo python3 migrate.py resume'
+        )
         return 2
     return started_and_checked(config, drive, journal, out)
 
