@@ -25,7 +25,7 @@ import guided_setup
 import host
 import known_fixes
 import resume_checks
-from translatable import filled, listed
+from translatable import counted, filled, listed, technical
 from neko_common import (
     atomic_json,
     mount_path,
@@ -236,7 +236,7 @@ def failure_reason(exc):
     if str(exc):
         return str(exc)
     if isinstance(exc, EOFError):
-        return 'Stopped at a question (end of input); run setup again in a terminal'
+        return 'Setup stopped at a question that got no answer (end of input, such as Ctrl+D). Run setup again in a terminal.'
     return type(exc).__name__
 
 
@@ -331,6 +331,23 @@ RETIRED_DEFAULTS = (('photos', 'database_keep', 8, 4, 'weekly Immich database co
 RETENTION_REVIEWED = 'retention_reviewed'
 
 
+# The log's line for each earlier count (retire_old_defaults, review_backup_counts): changed
+# on a yes, else kept as it is (every one kept, or a number of them).
+FEWER_FROM_NOW = 'Backups: the newest {new} {what} are kept from now on, not {old}.'
+OLD_COUNT_STAYS = (
+    'Backups: the newest {old} {what} are still kept. New servers keep {new}. To change it, set "{key}" under '
+    '"{group}" in my-config.json.'
+)
+COUNT_STAYS = (
+    'Backups: {kept} are still kept, as before. New servers keep {default}, and at most {most}. Setup deleted no '
+    'backup. To change it, use the page "When should backups run?" when you run setup again.'
+)
+EVERY_ONE_STAYS = (
+    'Backups: {kept} is still kept, as before. New servers keep {default}, and at most {most}. Setup deleted no '
+    'backup. To change it, use the page "When should backups run?" when you run setup again.'
+)
+
+
 def retire_old_defaults(config, ask=None):
     """Backup counts still at an earlier template default, reviewed once: with `ask` (a
     yes/no question to the person at the keyboard) each one moves to the current default
@@ -345,11 +362,10 @@ def retire_old_defaults(config, ask=None):
             continue
         if ask is not None and ask(keep_fewer_words(old, new, what)) is True:
             options[key] = new
-            lines.append(f'Backups: the newest {new} {what} are kept from now on, not {old}')
+            lines.append(filled(FEWER_FROM_NOW, new=new, what=what, old=old))
         else:
             lines.append(
-                f'Backups: the newest {old} {what} stay kept (the default is {new} now; '
-                f'set "{key}" under "{group}" in my-config.json to change it)'
+                filled(OLD_COUNT_STAYS, old=old, what=what, new=new, key=technical(key), group=technical(group))
             )
     if ask is None and lines:
         return lines, False  # asked when someone is at the keyboard
@@ -386,10 +402,8 @@ def review_backup_counts(config, ask=None, held=None):
                 + backup_plan.rule(group)
             )
         else:
-            lines.append(
-                f'Backups: {kept} stay kept, as before (new servers keep {backup_plan.DEFAULT}, at most '
-                f'{backup_plan.MOST}); nothing was removed. The backup page of setup changes it'
-            )
+            stays = EVERY_ONE_STAYS if keep == 0 else COUNT_STAYS
+            lines.append(filled(stays, kept=kept, default=backup_plan.DEFAULT, most=backup_plan.MOST))
     if ask is None and waiting:
         return lines, marked  # asked when someone is at the keyboard
     config[backup_plan.REVIEWED] = True
@@ -477,26 +491,41 @@ def validate_config(config):
         raise InstallerError('Photo archive must be separate from the Immich upload tree')
     problem = services_problem(config.get('media', {}).get('services'))
     if problem:
-        raise InstallerError(
-            f'"services" under "media" in the settings file {problem}. It lists the media apps by name: '
-            + ', '.join(MEDIA_APPS)
-            + '. Fix that line, or copy it from config.json in this folder'
-        )
+        raise InstallerError(filled(SERVICES_FIX, problem=problem, apps=listed(MEDIA_APPS, 'plain')))
+
+
+# A wrong "services" line under "media" (services_problem), then how to fix it.
+SERVICES_FIX = (
+    '{problem} The line lists the media apps by name, from these: {apps}. Fix that line, or copy it from '
+    'config.json in this folder'
+)
+SERVICES_MISSING = 'The settings file has no "services" line under "media".'
+SERVICES_NOT_A_LIST = (
+    'The "services" line under "media" in the settings file must list at least one app, like ["jellyfin"].'
+)
+SERVICES_UNKNOWN = {
+    'one': 'The "services" line under "media" in the settings file names an app NekoServer does not have: {apps}.',
+    'other': 'The "services" line under "media" in the settings file names apps NekoServer does not have: {apps}.',
+}
+SERVICES_TWICE = {
+    'one': 'The "services" line under "media" in the settings file names an app twice: {apps}.',
+    'other': 'The "services" line under "media" in the settings file names apps twice: {apps}.',
+}
 
 
 def services_problem(selected):
     """What is wrong with the media apps a settings file lists (`media.services`), in
     words, or None. Each wrong name is named, so that a name mistyped by hand is found."""
     if selected is None:
-        return 'is missing'
+        return SERVICES_MISSING
     if not isinstance(selected, list) or not selected:
-        return 'must be a list of at least one app, like ["jellyfin"]'
-    unknown = [name for name in selected if name not in MEDIA_APPS]
+        return SERVICES_NOT_A_LIST
+    unknown = [technical(str(name)) for name in selected if name not in MEDIA_APPS]
     if unknown:
-        return 'names an app NekoServer does not have: ' + ', '.join(str(name) for name in unknown)
+        return counted(len(unknown), SERVICES_UNKNOWN, apps=listed(unknown, 'plain'))
     twice = sorted({name for name in selected if selected.count(name) > 1})
     if twice:
-        return 'names an app twice: ' + ', '.join(twice)
+        return counted(len(twice), SERVICES_TWICE, apps=listed([technical(name) for name in twice], 'plain'))
     return None
 
 
@@ -537,14 +566,19 @@ def record_profile(path, profile, plan, previous, log):
     done = {name for name, state in previous.items() if state.get('status') == 'success'}
     left_out = sorted(done - set(plan))
     if left_out:
-        log(
-            f'The recorded setup profile is kept: this run ({profile or "the steps switched on"}) leaves out '
-            'steps already set up: ' + ', '.join(left_out)
-        )
+        kept = PROFILE_KEPT if profile else PROFILE_KEPT_SWITCHED_ON
+        log(filled(kept, profile=technical(profile or ''), steps=listed([technical(n) for n in left_out], 'plain')))
         return
     atomic_json(path, {'format': PROFILE_FORMAT, 'profile': profile})
 
 
+# A run narrower than the server (record_profile): the profile recorded before stays.
+PROFILE_KEPT = (
+    'The recorded setup profile is kept: this run (profile {profile}) leaves out steps already set up: {steps}'
+)
+PROFILE_KEPT_SWITCHED_ON = (
+    'The recorded setup profile is kept: this run (the steps switched on) leaves out steps already set up: {steps}'
+)
 INSTALL_LOG = 'install.log'
 # The steps that run NekoServer's own program: its files are checked before they start.
 RUNTIME_STEPS = {
@@ -808,15 +842,23 @@ def refresh_settings(args, states, complete_status, modules, config, log):
                 log(f'{name}: settings not refreshed: {exc}')
 
 
+# The last line's sentences after its marker (finished): the steps done out of those this PC
+# can have, those it cannot, those not done, and the log.
+STEPS_DONE = {'one': '{done} of {count} step done.', 'other': '{done} of {count} steps done.'}
+NOT_AVAILABLE_HERE = 'Not available on this system: {count}.'
+NOT_DONE = 'Failed, waiting or not finished: {count}.'
+LOG_AT = 'Log: {log}'
+
+
 def finished(plan, tally, log):
     """The last line, counted as the finishing screen and the setup window count (steps
     done, out of the steps this PC can have), and the exit code."""
     here = len(plan) - len(tally.unavailable)
-    log(
-        f'{LOG_FINISHED} {here - len(tally.failures)} of {here} steps done; '
-        + (f'{len(tally.unavailable)} not available on this system; ' if tally.unavailable else '')
-        + f'{len(tally.failures)} failed, waiting or unfinished; log={log.path}'
-    )
+    said = [LOG_FINISHED, counted(here, STEPS_DONE, done=here - len(tally.failures))]
+    if tally.unavailable:
+        said.append(filled(NOT_AVAILABLE_HERE, count=len(tally.unavailable)))
+    said += [filled(NOT_DONE, count=len(tally.failures)), filled(LOG_AT, log=technical(str(log.path)))]
+    log(' '.join(said))
     if tally.failed:
         return STEP_FAILED
     return WAITING if tally.failures else 0
@@ -1031,6 +1073,11 @@ def keep_fewer_words(old, new, what):
 
 
 MOST_RETRIES = 3
+# A step that failed every retry (retry_now): setup goes on without it.
+TRIED_OUT = (
+    "{step}: retried {times} times and it still doesn't finish. Setup continues with the steps that don't need "
+    'it. To try this step again, run  sudo bash install.sh  later.'
+)
 
 
 def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None, reason_id=None):
@@ -1042,10 +1089,7 @@ def retry_now(name, reason, tried, log, interactive=None, asked=None, card=None,
     if not (sys.stdin.isatty() if interactive is None else interactive):
         return False
     if tried >= MOST_RETRIES:
-        log(
-            f'{name}: tried again {MOST_RETRIES} times and it still does not finish. Setup goes on with the '
-            'steps that do not need it; run  sudo bash install.sh  again later for this one.'
-        )
+        log(filled(TRIED_OUT, step=technical(name), times=MOST_RETRIES))
         # The window says it too, on the step's card in the list (it is not asked again).
         setup_progress.event('tried_out', name=name, times=MOST_RETRIES)
         return False
@@ -1095,8 +1139,15 @@ def blocked(held):
     return {
         'status': 'blocked',
         'waiting_for': held,
-        'reason': filled('Waiting for {steps} to finish first', steps=listed([title(n) for n in held])),
+        'reason': counted(len(held), WAITING_FIRST, steps=listed([title(n) for n in held])),
     }
+
+
+# A waiting step's reason (blocked): what it waits for, and that nothing is needed for it.
+WAITING_FIRST = {
+    'one': 'Waiting for {steps} to finish first. Once it does, this step runs automatically.',
+    'other': 'Waiting for {steps} to finish first. Once they do, this step runs automatically.',
+}
 
 
 def outcome(result, complete_status):

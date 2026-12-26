@@ -172,7 +172,7 @@
         "not_here": null,
         "choice": {
           "label": "Also find and download new ones",
-          "hint": "Finds and downloads music you are entitled to, and adds them to your library. You choose where it searches later.",
+          "hint": "Finds and downloads music you are entitled to, and adds it to your library. You choose where it searches later.",
           "default": true
         },
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/MUSIC.md"
@@ -180,7 +180,7 @@
       {
         "id": "music_downloads",
         "title": "Also find and download new ones",
-        "explanation": "Finds and downloads music you are entitled to, and adds them to your library. You choose where it searches later.",
+        "explanation": "Finds and downloads music you are entitled to, and adds it to your library. You choose where it searches later.",
         "small": null,
         "requires": "Room for what is downloaded. You choose the download sources in Prowlarr.",
         "part": "apps",

@@ -61,7 +61,7 @@ class NotTriedTests(unittest.TestCase):
             ('qbittorrent', account_setup.NOT_TRIED_LET_IN, account_setup.QBITTORRENT_LET_IN),
             ('seerr', account_setup.NOT_TRIED_PASSWORD_OFF, account_setup.SEERR_PASSWORD_OFF),
             ('nextcloud', account_setup.NOT_TRIED_TWO_FACTOR, account_setup.NEXTCLOUD_TWO_FACTOR),
-            ('jellyfin', None, 'verified'),
+            ('jellyfin', None, account_setup.LOGIN_VERIFIED),
         ):
             with self.subTest(app):
                 self.assertEqual(account_setup.note_words(app, note), words)

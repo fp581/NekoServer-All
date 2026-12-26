@@ -2665,18 +2665,44 @@ def media_apps_wanted(config):
     return any(media_group(config, group) for group in MEDIA_GROUPS)
 
 
+# The kinds of files on a drive, as drive_holds names them, in the order it names them.
+HELD_WORDS = (
+    ('photos', 'your photos'),
+    ('music', 'your music'),
+    ('movies', 'your films and shows'),
+    ('cloud', 'your Nextcloud files'),
+)
+
+
+def held_on(config, drive):
+    """The kinds of files this server keeps on `drive` ('ssd' or 'media'), in words, as the
+    settings place them now (location; its default where nothing was chosen yet)."""
+    kept = {
+        'photos': media_group(config, 'photos'),
+        'music': media_group(config, 'music'),
+        'movies': media_group(config, 'movies'),
+        'cloud': nextcloud_enabled(config),
+    }
+    found = []
+    for what, words in HELD_WORDS:
+        try:
+            where = location(config, what)
+        except RuntimeError:
+            where = LOCATIONS[what][0]
+        if kept[what] and where == drive:
+            found.append(words)
+    return found
+
+
 def drive_holds(config, key):
     """What goes on the drive of this role ('data_ssd', 'media_hdd', 'usb'), naming only
-    what this server has (never "photos" with Photos off)."""
-    cloud = nextcloud_enabled(config)
+    what this server has (never "photos" with Photos off) and where the settings really
+    put it (photos and music go to the media drive on a server whose apps drive is small)."""
     if key == 'data_ssd':
-        return listed(
-            ['your apps'] + ['photos'] * media_group(config, 'photos') + ['music'] * media_group(config, 'music')
-        )
+        return listed(['your apps', *held_on(config, 'ssd')])
     if key == 'media_hdd':
-        kept = ['movies', 'shows'] * media_group(config, 'movies') + [NEXTCLOUD_FILES] * cloud
-        return 'your ' + listed([*kept, 'the backups']) if kept else 'the backups'
-    copied = ['photos'] * immich_wanted(config) + [NEXTCLOUD_FILES] * cloud
+        return listed([*held_on(config, 'media'), 'the backups'])
+    copied = ['photos'] * immich_wanted(config) + [NEXTCLOUD_FILES] * nextcloud_enabled(config)
     return 'the weekly copy of your ' + (listed(copied) or 'files')
 
 

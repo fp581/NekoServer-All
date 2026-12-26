@@ -145,7 +145,7 @@ class TableTests(DriveListCase):
             for word in ('ext4', 'xfs', 'UUID', row['name'] + ' ', row['name'] + ':'):
                 self.assertNotIn(word, main, main)
         self.assertEqual(
-            drive_table.details(table[1]), 'Details: sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full'
+            drive_table.details(table[1]), 'Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full'
         )
         states = [drive_table.state(row, config) for row in table]
         self.assertEqual(states[1], 'ready to use')
@@ -153,13 +153,13 @@ class TableTests(DriveListCase):
         self.assertEqual(states[5], "can't be used: it has no filesystem yet")
         # The filesystem, its UUID, where it is open and how full it is.
         inside = {row['name']: drive_table.inside(row) for row in table}
-        self.assertEqual(inside['sda1'], 'ext4, UUID ssd-0001; not open; about 1 % full')
+        self.assertEqual(inside['sda1'], ['ext4', 'UUID ssd-0001', 'not open', 'about 1 % full'])
         self.assertEqual(
-            inside['sdb1'], 'ext4, UUID hdd-0001; open at /run/media/neko/media; about 40 % full, holds files'
+            inside['sdb1'], ['ext4', 'UUID hdd-0001', 'open at /run/media/neko/media', 'about 40 % full', 'holds files']
         )
-        self.assertEqual(inside['sdf'], 'ext4, UUID nas-0001; the NAS disk 0x6001405abc; not open')
-        self.assertEqual(inside['sdg1'], 'NTFS (Windows), UUID WIN0-0001; not open')
-        self.assertEqual((inside['nvme0n1'], inside['sde']), ('', ''))
+        self.assertEqual(inside['sdf'], ['ext4', 'UUID nas-0001', 'the NAS disk 0x6001405abc', 'not open'])
+        self.assertEqual(inside['sdg1'], ['NTFS (Windows)', 'UUID WIN0-0001', 'not open'])
+        self.assertEqual((inside['nvme0n1'], inside['sde']), ([], []))
 
     def test_each_role_says_which_drives_can_have_it_and_why_the_others_cannot(self):
         config = dict(FOLDERS)
@@ -588,8 +588,8 @@ class WindowFormTests(DriveListCase):
                 'name': 'sda1',
                 'what': 'Samsung SSD 870, 466 GB SSD, named "apps"',
                 'state': 'ready to use',
-                'details': 'Details: sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full',
-                'about': 'sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full',
+                'details': 'Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full',
+                'about': 'sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full',
                 'role': '',
                 'why': '',
                 'why_short': '',
@@ -765,9 +765,7 @@ class StoragePageTests(DriveListCase):
             self.assertEqual(ctx.config['storage']['media_hdd'], {'uuid': 'hdd-0001', 'fstype': 'ext4'})
             # A place named by the window is taken as it is ("media"), with no number typed.
             room = {'ssd': 400, 'media': 900}
-            self.assertEqual(
-                storage.asked_location(ctx, "Immich's photos", 'ssd', room, False, never, key='photos'), 'media'
-            )
+            self.assertEqual(storage.asked_location(ctx, 'photos', 'ssd', room, False, never), 'media')
             # The page offers drives 2 and 3 as "a drive of their own" too (the roles are chosen
             # on the same page). Picked in the window once they are the apps drive and the
             # backups' drive, they are those two drives, never refused with the terminal's "Type
@@ -887,14 +885,14 @@ class HoldsTests(unittest.TestCase):
 
     def test_the_default_places(self):
         self.assertEqual(drive_table.holds(self.BASE, 'data_ssd'), 'your apps, your photos and your music')
-        self.assertEqual(drive_table.holds(self.BASE, 'media_hdd'), 'your movies and shows and the backups')
+        self.assertEqual(drive_table.holds(self.BASE, 'media_hdd'), 'your films and shows and the backups')
 
     def test_photos_and_music_on_the_media_drive(self):
         config = {**self.BASE, 'locations': {'photos': 'media', 'music': 'media'}}
         self.assertEqual(drive_table.holds(config, 'data_ssd'), 'your apps')
         self.assertEqual(
             drive_table.holds(config, 'media_hdd'),
-            'your photos, your music, your movies and shows and the backups',
+            'your photos, your music, your films and shows and the backups',
         )
 
     def test_files_this_server_does_not_keep_are_never_named(self):

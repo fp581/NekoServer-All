@@ -21,7 +21,8 @@ import time
 from pathlib import Path
 
 import host
-from translatable import filled
+import translatable
+from translatable import filled, technical
 
 MIN_PYTHON = (3, 11)
 MIN_SYSTEMD = 247  # first release with every unit option NekoServer writes
@@ -80,13 +81,16 @@ def firewall_hint(firewalls):
             'accept  (your network instead of 192.168.1.0/24; to keep it after a restart, put the same rule in '
             '/etc/nftables.conf too, in the input chain above its reject line)'
         )
-    return (
-        ', '.join(firewalls) + ' is on: allow your home network to reach shared folders (port 445) and the home '
-        'addresses (ports 8442-8447, or 8450-8499 when one of those is taken), for example  '
-        + example
-        + '. Tailscale needs no rule. Setup checks the home addresses from this PC itself, which a firewall '
-        'does not block: test them from a phone on your home Wi-Fi'
-    )
+    return filled(FIREWALL_HINT, firewalls=translatable.listed([technical(f) for f in firewalls]), example=example)
+
+
+# What to do about a firewall that is on (firewall_hint), with a rule for it as the example.
+FIREWALL_HINT = (
+    'A firewall is on ({firewalls}). Allow your home network to reach the shared folders (port 445) and the home '
+    'addresses (ports 8442-8447, or 8450-8499 when one of those is taken), for example  {example} . Tailscale '
+    "needs no rule. Setup checks the home addresses from this PC itself, which a firewall doesn't block: test "
+    'them from a phone on your home Wi-Fi'
+)
 
 
 def memory_gib(root='/'):
@@ -227,7 +231,7 @@ def detect(run=subprocess.run, root='/', machine=None, python=None, which=shutil
         row('python', 'Python 3.11 or newer', '.'.join(map(str, python)), tuple(python) >= MIN_PYTHON, True),
         row(
             'systemd',
-            'systemd ' + str(MIN_SYSTEMD) + ' or newer',
+            filled('systemd {version} or newer', version=MIN_SYSTEMD),
             str(systemd) if systemd else 'not found',
             systemd >= MIN_SYSTEMD,
             True,

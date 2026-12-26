@@ -617,7 +617,7 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(self.window.started.is_set())
         # A switch that comes with Start is saved, and shown in the next review first.
         said = self.refused('api/start', {'choices': {'tv': False}, 'reviewed': shown + 1})
-        self.assertIn('Check the review again', said['reason'])
+        self.assertIn('Check the review, then start setup again', said['reason'])
         self.assertFalse(self.window.started.is_set())
         self.assertFalse(json.loads(self.settings.read_text())['tv']['wanted'])
         # The review as it is now: setup starts.
@@ -636,7 +636,7 @@ class WindowTests(unittest.TestCase):
         self.window.show('apps')
         self.window.show('storage')
         said = self.refused('api/start', {'choices': {}, 'reviewed': shown})
-        self.assertIn('Check the review again', said['reason'])
+        self.assertIn('Check the review, then start setup again', said['reason'])
         self.assertFalse(self.window.started.is_set())
         self.assertFalse(self.window.frozen)
         # The new review names another drive: the old one's button still does not start it.
@@ -1511,7 +1511,7 @@ class NoTerminalWordsTests(unittest.TestCase):
                 'The backups run every night at 04:15.',
                 'Type the folder, then press Enter. Enter alone when you have none.',
                 '  1) sda 932 GB',
-                '       Details: sda; ext4',
+                '       Details: sda, ext4',
                 'Sun  (from the setup window)',
                 'D:/Movies is not a folder on this PC.',
             ],

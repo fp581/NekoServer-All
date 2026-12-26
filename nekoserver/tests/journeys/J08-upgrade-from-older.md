@@ -20,7 +20,7 @@ Cleanup: restore the 0.47.9 snapshot
 
 The upgrade that works:
 
-- Setup's first page reads `Review this NekoServer update` and `From <old> to <new>`, and the
+- Setup's first page reads `Review this NekoServer upgrade` and `From <old> to <new>`, and the
   saved answers are kept.
 - The release channel in the settings is kept (`test_the_release_channel_in_the_settings_is_kept`,
   tests/test_installer_flow.py); a server that chose no channel is offered stable releases only

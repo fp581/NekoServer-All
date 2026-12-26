@@ -759,7 +759,7 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
         return
     for selected in chosen_indexers(schemas, recommended_names(), existing=existing):
         if already_there(existing, selected):
-            print(indexer_name(selected) + ': already configured; skipping duplicate')
+            print(filled('{source}: already in Prowlarr, so it is not added twice.', source=indexer_name(selected)))
             continue
         outcome, said = add_indexer(selected, key, profiles, apply, config)
         if outcome == 'added':
@@ -768,7 +768,7 @@ def configure_indexers(root, apply, config=None, picker=True, answer=None):
         elif outcome == 'rejected':
             rejected.append(indexer_name(selected))
         else:
-            print(indexer_name(selected) + ': not added (' + said + ')')
+            print(filled('{source}: not added ({reason})', source=indexer_name(selected), reason=said))
     remember_answer(root, 'indexers', ', '.join(added) if added else 'none chosen')
     if added:
         print(translatable.counted(len(added), SOURCES_ADDED, sources=translatable.listed(added)))
@@ -827,9 +827,10 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
         offer_waiting(root, names)
         if names:
             print(
-                'New recommended download sources ('
-                + translatable.listed(names)
-                + '): the dashboard asks whether to add them'
+                filled(
+                    'New recommended download sources ({sources}): the dashboard asks whether to add them.',
+                    sources=translatable.listed(names),
+                )
             )
         return []
     offer_waiting(root, [])

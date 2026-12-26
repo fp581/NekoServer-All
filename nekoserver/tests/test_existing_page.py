@@ -144,11 +144,12 @@ class PageTests(unittest.TestCase):
         """The Media folders page's words for a folder made on an Extra drive are the question's
         own, with its place given, never the share's words with a part replaced."""
         asked = existing_page.backup_question()
-        self.assertIn(existing_page.SHARE_PLACE, asked['hint'])
-        self.assertEqual(asked['hint_made'], asked['hint'].replace(existing_page.SHARE_PLACE, existing_page.MADE_PLACE))
-        with mock.patch.dict(questions.Q['existing_backup'], hint='{what} is copied each night ({where}).'):
+        self.assertIn('on the network share', asked['hint'])
+        self.assertIn('in the new folder', asked['hint_made'])
+        made = {**questions.Q['existing_backup']['variants'], 'made': {'hint': 'Copied each night.'}}
+        with mock.patch.dict(questions.Q['existing_backup'], variants=made):
             reworded = existing_page.backup_question()
-        self.assertEqual(reworded['hint_made'], 'music is copied each night (in the new folder).')
+        self.assertEqual(reworded['hint_made'], 'Copied each night.')
 
     def test_a_music_folder_on_a_drive_of_this_pc_is_not_called_a_share(self):
         """A local drive's "share" is its device: the page said "Your music: /mnt/big/music
@@ -213,6 +214,12 @@ class PageTests(unittest.TestCase):
         self.assertEqual(neko_common.typed_folder('/mnt/tank/films'), '/mnt/tank/films')
         self.assertEqual(neko_common.typed_folder('~other/x', {'SUDO_USER': 'nobody'}), '~other/x')
 
+    def test_new_ones_going_to_the_library_are_said_in_each_kinds_own_sentence(self):
+        said = []
+        existing_page.another_place({}, 'music', 'music', (typed('1'), said.append))
+        self.assertEqual(said, ['New music is saved in the NekoServer library.'])
+        self.assertEqual(set(existing_page.NEW_IN_LIBRARY), {kind for kind, _, _ in existing_page.KINDS})
+
     def test_the_words(self):
         asked = questions.Q['existing_media']
         self.assertEqual(asked['title'], 'Do you already have films, shows or music that this server should use?')
@@ -221,11 +228,12 @@ class PageTests(unittest.TestCase):
             [label for _, label in questions.Q['existing_use']['choices']],
             ['Use the files where they are (nothing is copied)', 'Copy them into the NekoServer library'],
         )
-        self.assertEqual(questions.Q['existing_new_files']['title'], 'Save new {what} here too?')
+        self.assertEqual(questions.words('existing_new_files', variant='music')['title'], 'Save new music here too?')
         self.assertIn('The files already there stay where they are', questions.Q['existing_new_files']['hint'])
         self.assertEqual((asked['yes'], asked['no']), ('Yes, I have some', 'No, start empty'))
-        self.assertIn('not its network address', questions.Q['existing_folder']['hint'])
-        self.assertEqual(questions.Q['existing_folder']['skip_label'], 'I have no {what}')
+        shows = questions.words('existing_folder', variant='tv')
+        self.assertIn('not its network address', shows['hint'])
+        self.assertEqual(shows['skip_label'], 'I have no shows')
 
 
 def writable(found, ok=True, **more):
@@ -318,8 +326,8 @@ class MoreFoldersTests(unittest.TestCase):
         )
         self.assertEqual(config[existing_page.COPIES], [{'holds': 'movies', 'path': '/mnt/tank/kids'}])
         more = [values for key, values in keys if key == 'existing_more_folder']
-        self.assertEqual(more, [{'what': 'films', 'cap': existing_media.FOLDERS_PER_KIND}] * 3)
-        words = questions.words('existing_more_folder', what='films', cap=existing_media.FOLDERS_PER_KIND)
+        self.assertEqual(more, [{'variant': 'movies', 'cap': existing_media.FOLDERS_PER_KIND}] * 3)
+        words = questions.words('existing_more_folder', variant='movies', cap=existing_media.FOLDERS_PER_KIND)
         self.assertEqual(words['title'], 'Do you have films in another folder?')
         self.assertIn(f'up to {existing_media.FOLDERS_PER_KIND} folders', words['hint'])
         self.assertEqual(questions.Q['existing_more_folder']['skip_label'], 'Done adding folders')

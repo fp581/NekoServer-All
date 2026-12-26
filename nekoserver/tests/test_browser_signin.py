@@ -95,14 +95,14 @@ class SignInTests(unittest.TestCase):
         page = Page()
         with self.assertRaises(browser_signin.Refused) as raised:
             self.sign_in(page, password='wrong')
-        self.assertIn('did not sign the browser in', str(raised.exception))
+        self.assertIn("didn't sign the browser in", str(raised.exception))
         self.assertNotIn('wrong', str(raised.exception))
 
     def test_an_app_that_never_shows_a_sign_in_page_is_said(self):
         page = Page(boxes_after=10_000)
         with self.assertRaises(browser_signin.Refused) as raised:
             self.sign_in(page)
-        self.assertIn('no sign-in page', str(raised.exception))
+        self.assertIn("didn't show a sign-in page", str(raised.exception))
 
     def test_seerr_is_signed_in_from_its_page_with_its_own_login(self):
         page = Page()

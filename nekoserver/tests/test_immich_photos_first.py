@@ -68,7 +68,7 @@ class PhotosFirstTests(unittest.TestCase):
     def test_a_new_hdd_before_the_photo_restore_says_to_restore_the_photos_first(self):
         for exc in (account_setup.NotAnswering(0, 180), account_setup.NotRunning('Immich is not running')):
             said = self.said(exc)
-            self.assertIn('Immich administrator: not verified', said)
+            self.assertIn('Immich administrator: login details not verified', said)
             self.assertIn('its photos are not on this drive', said)
             self.assertIn('Restore the photos first', said)
             self.assertIn('sudo bash install.sh --recover', said)
