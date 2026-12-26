@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defuse
 from pathlib import Path
 from neko_common import (
     SOURCES_ADVICE,
+    app_named,
     atomic_write,
     checked_run,
     compose_image_override,
@@ -41,7 +42,7 @@ import account_store
 import setup_progress
 from neko_common import mounted_here
 import translatable
-from translatable import filled
+from translatable import filled, technical
 
 # The most one request to an app may take, its answer read whole: Prowlarr's catalogue,
 # the biggest, comes in a few seconds; an app answering a byte at a time never ends.
@@ -1404,6 +1405,20 @@ def kept(app, key, path):
     )
 
 
+# A library folder an app cannot use ({path}: as the app sees it; {folder}: as the server does).
+FOLDER_OUT_OF_REACH = (
+    '{app} cannot reach its library folder {path}, so it cannot save anything there. Check that the drive with your '
+    'library is connected, then run setup again.'
+)
+FOLDER_NOT_KEPT = (
+    '{app} did not keep the library folder {path} setup gave it, or cannot reach it, so it cannot save anything there. '
+    'Check that the drive with your library is connected, then run setup again.'
+)
+FOLDER_MISSING = (
+    'The library folder {folder} is missing on the server. Check that its drive is connected, then run setup again.'
+)
+
+
 def root_folder(app, root, media, apply, music=None, config=None, ready=existing_media.new_files_ready):
     """One app's library folders, made in the app when missing: NekoServer's own
     (/data/tv), and the person's folder for new files when one was chosen
@@ -1412,8 +1427,9 @@ def root_folder(app, root, media, apply, music=None, config=None, ready=existing
     bare mount folder, so nothing is asked of the app then and the step says why."""
     category = ROOT_CATEGORY[app]
     path = '/data/' + category
-    if not library_host(category, root, media, music).is_dir():
-        raise RuntimeError('Host library directory missing')
+    host = library_host(category, root, media, music)
+    if not host.is_dir():
+        raise RuntimeError(filled(FOLDER_MISSING, folder=technical(host)))
     key = app_key(app, root)
     one_root_folder(app, key, path, 'Neko Music', apply)
     yours = ready(config, category) if config else None
@@ -1473,7 +1489,7 @@ def one_root_folder(app, key, path, name, apply):
     found = next((r for r in listed(app, key, ROOT_FOLDERS) if r.get('path', '').rstrip('/') == path), None)
     if found:
         if found.get('accessible') is False:
-            raise RuntimeError('Existing root folder is inaccessible')
+            raise RuntimeError(filled(FOLDER_OUT_OF_REACH, app=app_named(app), path=technical(path)))
         print(f'{app}: root folder already present')
         return
     payload = {'path': path}
@@ -1483,7 +1499,7 @@ def one_root_folder(app, key, path, name, apply):
     if apply:
         request(app, key, ROOT_FOLDERS, 'POST', payload)
         if not kept(app, key, path):
-            raise RuntimeError('Root folder was not retained or is inaccessible')
+            raise RuntimeError(filled(FOLDER_NOT_KEPT, app=app_named(app), path=technical(path)))
 
 
 def configure_root_folders(root, media, apply, apps=('sonarr', 'radarr', 'lidarr'), music=None, config=None):
@@ -1492,7 +1508,7 @@ def configure_root_folders(root, media, apply, apps=('sonarr', 'radarr', 'lidarr
         try:
             root_folder(app, root, media, apply, music, config)
         except (RuntimeError, ValueError, OSError, KeyError) as exc:
-            problem(f'{app}: root folder incomplete ({exc})')
+            problem(filled('{app}: its library folder is not set up. {why}', app=app_named(app), why=str(exc)))
             failures.append(f'{app} ({exc})')
     if failures:
         raise RuntimeError(
