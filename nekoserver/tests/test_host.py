@@ -1255,7 +1255,9 @@ class UnavailableTvTest(unittest.TestCase):
         self.assertEqual(state['tv'], {'status': 'unavailable', 'reason': 'Not on this Linux'})
         lines = ' '.join(str(call.args[0]) for call in printed.call_args_list)
         self.assertIn('UNAVAILABLE tv: Not on this Linux', lines)
-        self.assertIn('Finished: 0 of 0 steps done; 1 not available on this system; 0 failed', lines)
+        self.assertIn(
+            'Finished: 0 of 0 steps done. Not available on this system: 1. Failed, waiting or not finished: 0.', lines
+        )
         self.assertNotIn('PASS tv', lines)
 
     def test_finishing_screen_shows_it_without_blocking_ready(self):
@@ -1396,7 +1398,7 @@ class CapabilitiesTest(unittest.TestCase):
             (Path(tmp) / 'etc/ufw').mkdir(parents=True)
             (Path(tmp) / 'etc/ufw/ufw.conf').write_text('ENABLED=yes\n')
             rows = self.rows(tmp)
-            self.assertIn('ufw is on', capabilities.value(rows, 'firewall'))
+            self.assertIn('A firewall is on (ufw)', capabilities.value(rows, 'firewall'))
             self.assertIn('sudo ufw allow', capabilities.value(rows, 'firewall'))
             self.assertEqual(capabilities.missing(rows), [])
         # Fedora's firewalld gets its own command.

@@ -1511,7 +1511,7 @@ class NoTerminalWordsTests(unittest.TestCase):
                 'The backups run every night at 04:15.',
                 'Type the folder, then press Enter. Enter alone when you have none.',
                 '  1) sda 932 GB',
-                '       Details: sda; ext4',
+                '       Details: sda, ext4',
                 'Sun  (from the setup window)',
                 'D:/Movies is not a folder on this PC.',
             ],

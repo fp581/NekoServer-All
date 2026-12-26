@@ -145,7 +145,7 @@ class TableTests(DriveListCase):
             for word in ('ext4', 'xfs', 'UUID', row['name'] + ' ', row['name'] + ':'):
                 self.assertNotIn(word, main, main)
         self.assertEqual(
-            drive_table.details(table[1]), 'Details: sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full'
+            drive_table.details(table[1]), 'Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full'
         )
         states = [drive_table.state(row, config) for row in table]
         self.assertEqual(states[1], 'ready to use')
@@ -153,13 +153,13 @@ class TableTests(DriveListCase):
         self.assertEqual(states[5], "can't be used: it has no filesystem yet")
         # The filesystem, its UUID, where it is open and how full it is.
         inside = {row['name']: drive_table.inside(row) for row in table}
-        self.assertEqual(inside['sda1'], 'ext4, UUID ssd-0001; not open; about 1 % full')
+        self.assertEqual(inside['sda1'], ['ext4', 'UUID ssd-0001', 'not open', 'about 1 % full'])
         self.assertEqual(
-            inside['sdb1'], 'ext4, UUID hdd-0001; open at /run/media/neko/media; about 40 % full, holds files'
+            inside['sdb1'], ['ext4', 'UUID hdd-0001', 'open at /run/media/neko/media', 'about 40 % full', 'holds files']
         )
-        self.assertEqual(inside['sdf'], 'ext4, UUID nas-0001; the NAS disk 0x6001405abc; not open')
-        self.assertEqual(inside['sdg1'], 'NTFS (Windows), UUID WIN0-0001; not open')
-        self.assertEqual((inside['nvme0n1'], inside['sde']), ('', ''))
+        self.assertEqual(inside['sdf'], ['ext4', 'UUID nas-0001', 'the NAS disk 0x6001405abc', 'not open'])
+        self.assertEqual(inside['sdg1'], ['NTFS (Windows)', 'UUID WIN0-0001', 'not open'])
+        self.assertEqual((inside['nvme0n1'], inside['sde']), ([], []))
 
     def test_each_role_says_which_drives_can_have_it_and_why_the_others_cannot(self):
         config = dict(FOLDERS)
@@ -588,8 +588,8 @@ class WindowFormTests(DriveListCase):
                 'name': 'sda1',
                 'what': 'Samsung SSD 870, 466 GB SSD, named "apps"',
                 'state': 'ready to use',
-                'details': 'Details: sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full',
-                'about': 'sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full',
+                'details': 'Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full',
+                'about': 'sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full',
                 'role': '',
                 'why': '',
                 'why_short': '',

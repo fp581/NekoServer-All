@@ -70,7 +70,7 @@ def show_refused(screen):
     if os.geteuid() != 0:
         return filled(
             'Run it with sudo (only the administrator may see the passwords):  {command}',
-            command=technical('sudo python3 ' + str(Path(__file__).resolve()) + ' show'),
+            command=technical(filled('sudo python3 {tool} show', tool=str(Path(__file__).resolve()))),
         )
     if not screen.isatty():
         return (

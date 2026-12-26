@@ -807,11 +807,11 @@ class SetupWindowTests(unittest.TestCase):
         },
         {
             'number': 2, 'name': 'sda1', 'what': 'Samsung SSD 870, 466 GB SSD, named "apps"', 'state': 'ready to use',
-            'details': 'Details: sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full', 'role': '', 'why': '',
+            'details': 'Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full', 'role': '', 'why': '',
         },
         {
             'number': 3, 'name': 'sdb1', 'what': 'WDC WD20EZRZ, 1.8 TB HDD, named "media"',
-            'state': 'chosen as the media and backups drive', 'details': 'Details: sdb1 on sdb; ext4, UUID hdd-0001; not open',
+            'state': 'chosen as the media and backups drive', 'details': 'Details: sdb1 on sdb, ext4, UUID hdd-0001, not open',
             'role': 'Chosen as the media and backups drive',
             'why': 'it is already the media and backups drive',
         },
@@ -847,12 +847,12 @@ class SetupWindowTests(unittest.TestCase):
                 {
                     'name': '2 · Samsung SSD 870, 466 GB SSD, named "apps"',
                     'facts': ['ready to use'],
-                    'details': 'sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full', 'off': False, 'radioHidden': False,
+                    'details': 'sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full', 'off': False, 'radioHidden': False,
                 },
                 {
                     'name': '3 · WDC WD20EZRZ, 1.8 TB HDD, named "media"',
                     'facts': ['Can’t be used for this: it is already the media and backups drive'],
-                    'details': 'sdb1 on sdb; ext4, UUID hdd-0001; not open', 'off': True, 'radioHidden': False,
+                    'details': 'sdb1 on sdb, ext4, UUID hdd-0001, not open', 'off': True, 'radioHidden': False,
                 },
             ],
         )  # fmt: skip
@@ -953,7 +953,7 @@ class SetupWindowTests(unittest.TestCase):
         ready = {**page, 'fields': {**page['fields'], 'data_ssd': '2'}}
         chosen = self.page([self.asked(question, ready)])['storage'][0]
         self.assertEqual(chosen['note'], 'ready to use')
-        self.assertEqual(chosen['details'], 'sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full')
+        self.assertEqual(chosen['details'], 'sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full')
         self.assertEqual(lists[2]['options'], [['', 'None for now', False]])  # the offline copy can wait
         self.assertEqual([option[0] for option in lists[3]['options']], ['', 'ssd', 'media'])
         # Files kept on the backups' drive: what that means is said under the line, only then.

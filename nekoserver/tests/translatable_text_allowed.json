@@ -20,11 +20,6 @@
    "spliced value": 2
   }
  },
- "account-setup.py": {
-  "show_refused": {
-   "spliced value": 1
-  }
- },
  "add_apps.py": {
   "needs_said": {
    "English list": 1
@@ -60,41 +55,9 @@
    "spliced value": 1
   }
  },
- "capabilities.py": {
-  "detect": {
-   "spliced value": 1
-  },
-  "firewall_hint": {
-   "English list": 1,
-   "spliced value": 1
-  }
- },
  "dashboard/app.js": {
   "moveWords": {
    "spliced value": 1
-  }
- },
- "drive_table.py": {
-  "fullness": {
-   "English list": 1
-  },
-  "inside": {
-   "English list": 1
-  },
-  "linux_words": {
-   "English list": 1
-  },
-  "listed": {
-   "English list": 1
-  },
-  "plain_words": {
-   "English list": 1
-  },
-  "said": {
-   "case change": 1
-  },
-  "system_caution": {
-   "English list": 1
   }
  },
  "existing_media.py": {
@@ -105,19 +68,9 @@
    "grammar in code": 1
   }
  },
- "explanations.py": {
-  "FINDING_SWITCH": {
-   "spliced value": 1
-  }
- },
  "favourite_shows.py": {
   "said": {
    "English list": 1
-  }
- },
- "finish_page.py": {
-  "backups_shown": {
-   "case change": 1
   }
  },
  "gateway_tools.py": {
@@ -147,12 +100,6 @@
   }
  },
  "guided_setup.py": {
-  "ask_weekly": {
-   "case change": 1
-  },
-  "asked_media_apps": {
-   "English list": 1
-  },
   "remember_media_apps": {
    "English list": 1
   }
@@ -271,9 +218,6 @@
  "media-connect.py": {
   "configure_indexers": {
    "English list": 2
-  },
-  "recommended_added": {
-   "spliced value": 1
   }
  },
  "media_locations.py": {
@@ -649,20 +593,6 @@
  "p2p_stream.py": {
   "given_once": {
    "English list": 1
-  }
- },
- "phone_guide.py": {
-  "card": {
-   "spliced value": 1
-  },
-  "login_lines": {
-   "spliced value": 1
-  },
-  "page_html": {
-   "spliced value": 1
-  },
-  "show_command": {
-   "spliced value": 1
   }
  },
  "phone_status.py": {

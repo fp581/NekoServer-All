@@ -5,27 +5,27 @@ Everything connected to this PC:
        Details: nvme0n1
   2) Samsung SSD 870, 466 GB SSD, named "apps" - ready to use
        Can be the apps drive, the media and backups drive or the offline backup drive.
-       Details: sda1 on sda; ext4, UUID ssd-0001; not open; about 1 % full
+       Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full
   3) WDC WD20EZRZ, 1.8 TB HDD, named "media" - has files: kept as they are
        Can be the apps drive, the media and backups drive or the offline backup drive.
-       Details: sdb1 on sdb; ext4, UUID hdd-0001; open at /run/media/neko/media; about 40 % full, holds files
+       Details: sdb1 on sdb, ext4, UUID hdd-0001, open at /run/media/neko/media, about 40 % full, holds files
   4) SanDisk Ultra, 29 GB USB drive, named "BACKUP" - ready to use
        Can be the offline backup drive.
-       Details: sdc1 on sdc; exFAT, UUID USB0-0001; not open
+       Details: sdc1 on sdc, exFAT, UUID USB0-0001, not open
   5) Cruzer Blade, 15 GB USB drive, named "stick" - can't be used: it is too small: the media and backups drive needs a drive of at least 54 GB (50 GB free once formatted)
-       Details: sdd1 on sdd; ext4, UUID small-0001; not open; about 3 % full
+       Details: sdd1 on sdd, ext4, UUID small-0001, not open, about 3 % full
   6) ST1000DM010, 932 GB HDD - can't be used: it has no filesystem yet
        To use it, format it as ext4 yourself with the Disks app (GNOME) or KDE Partition Manager, or in a terminal with  sudo mkfs.ext4 /dev/sde  (this erases what is on it; setup never formats a drive).
        Details: sde
   7) Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media" - ready to use
        Can be the media and backups drive or the offline backup drive.
-       Details: sdf; ext4, UUID nas-0001; the NAS disk 0x6001405abc; not open
+       Details: sdf, ext4, UUID nas-0001, the NAS disk 0x6001405abc, not open
   8) KINGSTON SNV2S250G, 233 GB NVMe SSD - ready to use
        Can be the apps drive, the media and backups drive or the offline backup drive.
-       Details: nvme1n1p1 on nvme1n1; xfs, UUID nvme-0002; not open
+       Details: nvme1n1p1 on nvme1n1, xfs, UUID nvme-0002, not open
   9) Crucial MX500, 238 GB SSD, named "Windows" - can't be used: it is formatted NTFS (Windows), which Linux apps can't keep their files on
        To use it, copy its files elsewhere first, then format it as ext4 yourself with the Disks app (GNOME) or KDE Partition Manager, or in a terminal with  sudo mkfs.ext4 /dev/sdg1  (this erases what is on it; setup never formats a drive).
-       Details: sdg1 on sdg; NTFS (Windows), UUID WIN0-0001; not open
+       Details: sdg1 on sdg, NTFS (Windows), UUID WIN0-0001, not open
 The short names in the details (sdb1, nvme0n1p2) are Linux's own and can change at the next start. You never have to type them: NekoServer remembers each drive by its ID.
 Setup never formats a drive and changes nothing by showing this list.
 Now choose the drive for your apps, your photos and your music (the apps drive). It needs at least 20 GB free (a drive of 22 GB or more). 100 GB or more is recommended.

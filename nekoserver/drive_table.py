@@ -20,7 +20,7 @@ import subprocess
 import setup_progress
 from neko_common import extra_drives, printable, typed
 import translatable
-from translatable import filled
+from translatable import filled, technical
 
 # The roles a drive can have, by what setup calls them; what goes on each is holds(), for
 # the apps this server has and where its files are placed.
@@ -382,6 +382,7 @@ def numbered_rows(found):
         for device in (row['device'], row['backup']):
             if device is not None:
                 device['said'] = brief(row)
+                device['said_first'] = brief(row, first=True)
     return found
 
 
@@ -399,13 +400,13 @@ def plain_words(row):
     if row['export']:
         # Its folder on the NAS tells two of them apart; the NAS's address is in its details.
         return f"a folder the NAS shares ({row['export'].partition(':')[2] or row['export']})"
-    named = f'named "{row["label"]}"' if row['label'] else ''
+    named = filled('named "{label}"', label=translatable.as_given(row['label'])) if row['label'] else ''
     said = [row['model'] or named, ' '.join(part for part in (size_of(row), row['type']) if part)]
     if row['model'] and named:
         said.append(named)
     if len(row['disks']) > 1:
-        said.append(f"over {len(row['disks'])} disks")
-    return ', '.join(part for part in said if part) or 'a drive'
+        said.append(filled('over {count} disks', count=len(row['disks'])))
+    return translatable.listed([part for part in said if part], 'plain') or 'a drive'
 
 
 def told_apart(found):
@@ -453,8 +454,10 @@ def linux_words(row):
     if row['export']:
         return f"the NAS shares it at {row['export']}"
     disk = row['disks'][0] if row['disks'] else ''
-    name = row['name'] + (f' on {disk}' if disk and disk != row['name'] else '')
-    return '; '.join(part for part in (name, inside(row)) if part)
+    name = technical(row['name'])
+    if disk and disk != row['name']:
+        name = filled('{name} on {disk}', name=name, disk=technical(disk))
+    return translatable.listed([name, *inside(row)], 'plain')
 
 
 class Standing(str):
@@ -499,43 +502,54 @@ def how_to(row, config):
     return rest.rstrip('.') + '.' if rest else ''
 
 
-def brief(row):
-    """The drive as every message after the list names it: its number there and what it is."""
-    return f"drive {row['number']} ({words(row)})"
+def brief(row, first=False):
+    """The drive as every message after the list names it: its number there and what it is
+    (`first`: to start a sentence with)."""
+    return filled(BRIEF_FIRST if first else BRIEF, number=row['number'], drive=words(row))
+
+
+# A drive as the messages after the list name it (brief): in a sentence, or starting one.
+BRIEF = 'drive {number} ({drive})'
+BRIEF_FIRST = 'Drive {number} ({drive})'
 
 
 def said(device, first=False):
     """A chosen drive as the list named it (`first`: to start a sentence with); its Linux
     name alone when it came from no list."""
-    named = device.get('said')
-    if not named:
-        return str(device.get('name', ''))
-    return named[0].upper() + named[1:] if first else named
+    named = device.get('said_first' if first else 'said')
+    return named or technical(str(device.get('name', '')))
 
 
 def fullness(row):
     """'about 40 % full, holds files', 'empty', or '' when setup cannot tell."""
+    return translatable.listed(fullness_facts(row), 'plain')
+
+
+def fullness_facts(row):
+    """How full the drive is, each fact a value of its own: ['empty'], ['about 40 % full',
+    'holds files'], or [] when setup cannot tell."""
     if row['files'] is False:
-        return 'empty'
-    known = [] if row['full'] is None else [f"about {row['full']} % full"]
-    return ', '.join(known + (['holds files'] if row['files'] else []))
+        return ['empty']
+    known = [] if row['full'] is None else [filled('about {full} % full', full=row['full'])]
+    return known + (['holds files'] if row['files'] else [])
 
 
 def inside(row):
-    """The filesystem's facts: its type and UUID, where it is open, how full it is."""
+    """The filesystem's facts, each a value of its own: its type and UUID, the NAS disk,
+    where it is open, how full it is."""
     if row['export'] or not row['fstype']:
-        return ''
+        return []
     from modules.storage import NOT_LINUX
 
-    facts = [f"{NOT_LINUX.get(row['fstype'], row['fstype'])}, UUID {row['uuid'] or 'none'}"]
+    uuid = filled('UUID {uuid}', uuid=technical(row['uuid'])) if row['uuid'] else 'no UUID'
+    facts = [NOT_LINUX.get(row['fstype'], technical(row['fstype'])), uuid]
     if (row['device'] or {}).get('wwn') and row['device'].get('network'):
-        facts.append(f"the NAS disk {row['device']['wwn']}")
-    facts.append(f"open at {row['mountpoint']}" if row['mountpoint'] else 'not open')
-    if fullness(row):
-        facts.append(fullness(row))
+        facts.append(filled('the NAS disk {wwn}', wwn=technical(row['device']['wwn'])))
+    facts.append(filled('open at {folder}', folder=technical(row['mountpoint'])) if row['mountpoint'] else 'not open')
+    facts += fullness_facts(row)
     if row['size_note']:
         facts.append(row['size_note'])
-    return '; '.join(facts)
+    return facts
 
 
 def system_roles(config):
@@ -603,7 +617,7 @@ def system_caution():
     from modules import storage
 
     tools = storage.system_snapshots()
-    return SYSTEM_DISK + (' ' + SYSTEM_SNAPSHOTS.format(tools=' and '.join(tools)) if tools else '')
+    return SYSTEM_DISK + (' ' + filled(SYSTEM_SNAPSHOTS, tools=translatable.listed(tools)) if tools else '')
 
 
 def system_verdict(key, config):
@@ -821,7 +835,7 @@ def listed(table, key, config):
     lines = [' '.join(part for part in (f'Now choose {asked_for(config, key)}.', needs(key)) if part)]
     for row in table:
         why = verdict(row, key, config)
-        facts = ', '.join(part for part in (words(row), fullness(row)) if part)
+        facts = translatable.listed([part for part in (words(row), fullness(row)) if part], 'plain')
         # The reason in short: how to make the drive usable is in the full list above, and
         # said again when that drive is chosen all the same.
         lines.append(f"  {row['number']}) {facts}" + (f'  - not this one: {first_sentence(why)}' if why else ''))

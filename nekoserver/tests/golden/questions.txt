@@ -37,7 +37,7 @@ guided_setup.py
     Change any of these answers? — Your answers from last time are listed above. "Keep them" (in the terminal: no) goes straight on.
     Install {group}? — {about}
     How many {field['what']} should NekoServer keep? ({least} to {most}, Enter for {offered} | leaves them as they are):
-    On which day should the weekly USB copy run? ({days}; Enter for {now['usb_day']}):
+    On which day should the weekly USB copy run? ({days}; Enter for {now}):
     At what time on that day? (HH:MM, Enter for {now['usb']}):
     {offer}, or press Enter to keep {chosen[which]}:
     {keep}: press Enter. To choose your own times, type change:

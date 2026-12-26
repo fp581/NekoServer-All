@@ -827,9 +827,10 @@ def recommended_added(root, key, schemas, existing, profiles, ask=None):
         offer_waiting(root, names)
         if names:
             print(
-                'New recommended download sources ('
-                + translatable.listed(names)
-                + '): the dashboard asks whether to add them'
+                filled(
+                    'New recommended download sources ({sources}): the dashboard asks whether to add them.',
+                    sources=translatable.listed(names),
+                )
             )
         return []
     offer_waiting(root, [])

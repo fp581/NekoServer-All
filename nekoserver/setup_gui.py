@@ -267,8 +267,7 @@ UNREADABLE = object()
 # choose() with start: the choices are not the ones the review on the screen was made from.
 CHANGED = object()
 CHANGED_SAID = (
-    "Your choices changed after this review appeared, so setup didn't start. Check the review, then start "
-    'setup again.'
+    "Your choices changed after this review appeared, so setup didn't start. Check the review, then start setup again."
 )
 UNREADABLE_SAID = (
     'Setup can\'t read your settings file right now. There may be a mistake in it, such as a comma. Your switch '

@@ -23,7 +23,7 @@ FROZEN = {
     'LOG_NEEDS_SETUP': 'NEEDS SETUP ',
     'LOG_UNAVAILABLE': 'UNAVAILABLE ',
     'LOG_BLOCKED': 'BLOCKED ',
-    'LOG_FINISHED': 'Finished:',  # the line goes on with a space: 'Finished: 3 of 4 steps done; ...'
+    'LOG_FINISHED': 'Finished:',  # the line goes on with a space: 'Finished: 3 of 4 steps done. ...'
 }
 
 

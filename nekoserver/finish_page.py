@@ -255,7 +255,7 @@ def backups_shown(summary):
     """Each backup as its last run went, said as that: a backup that has not run is not
     verified, and a restore nobody tried says nothing about one that ran."""
     found = summary.get('backups') or []
-    shown = [state_shown(wizard.title(backup['step']), backup) for backup in found]
+    shown = [state_shown(ITEM_NAMES['step'](backup['step']), backup) for backup in found]
     for item, backup in zip(shown, found):
         item['words'] = wizard.backup_said(backup)
     if not found:

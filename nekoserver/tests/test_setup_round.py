@@ -820,7 +820,7 @@ class DriveSizeTests(unittest.TestCase):
         )
         self.assertNotIn('it is already the apps drive', row)
         # The UUID is shown in the drive's details and never has to be typed.
-        self.assertIn('       Details: sdc1 on sdc; ext4, UUID ssd-0001; not open', out)
+        self.assertIn('       Details: sdc1 on sdc, ext4, UUID ssd-0001, not open', out)
         self.assertFalse(any('UUID=' in line or 'mounted=' in line for line in out))
 
     def test_no_drive_big_enough_stops_before_anything_with_the_sizes(self):
