@@ -21,7 +21,7 @@ import time
 import types
 from pathlib import Path
 
-from neko_common import SHARED, without_stop
+from neko_common import NEXTCLOUD_FILES, SHARED, without_stop
 from setup_progress import LOG_FINISHED, LOG_NEEDS_SETUP, LOG_PASS, LOG_UNAVAILABLE, STEP_MARKERS
 from translatable import counted, filled, listed as said_list, number, size_words
 
@@ -52,7 +52,7 @@ def testing():
 
 # ---- what a job says, with its promise kept apart ----------------------------------------------
 # A job's words may promise that nothing was changed. That promise is kept apart from the words
-# around it, by its code (Said), until the result is written: an undo that kept or changed
+# around it, by its code (JobWords), until the result is written: an undo that kept or changed
 # something takes it back (undone_words) by the code, never by finding its words, and the result
 # keeps the code beside the words (`promise`).
 PROMISE_WORDS = {
@@ -72,13 +72,28 @@ NOTHING_CHANGED_PROMISES = ('nothing_changed', 'as_before')
 DETAIL = ' Technical detail: '
 
 
-class Said:
+class JobWords:
     """A job's words: `before`, the promise (`promise`, a key of PROMISE_WORDS, then `end`, the
     rest of its sentence), `after`, and a technical detail said last (`detail`, with all that is
     said after it, as in the words). Joined to other words with +, as strings are; str() gives the
     words as the page shows them. `quoted` holds what setup said that the words quote (Quoted):
     its steps' own promises that nothing was changed stay in the words only while the job itself
-    makes that promise."""
+    makes that promise.
+
+    An undo that kept a file takes the promise back by its code; the words around it stay:
+
+        words = JobWords('The disk is full. ', 'nothing_changed', '.')
+        str(words)                                     "The disk is full. Nothing was changed."
+        str(words.instead('files_and_settings_kept'))  "The disk is full. Your files are still where
+                                                       they were, and your settings were not changed."
+
+    A quoted step that said "Nothing was changed." loses that sentence in the same moment:
+
+        step = Quoted('No NAS. Nothing was changed.')
+        words = JobWords(f'Setup stopped: {step} ', 'nothing_changed', '.', quoted=[step])
+        str(words.instead('settings_kept'))            "Setup stopped: No NAS. Your settings were not
+                                                       changed."
+    """
 
     def __init__(self, before='', promise=None, end='', after='', detail='', quoted=()):
         self.before, self.promise, self.end, self.after, self.detail = before, promise, end, after, detail
@@ -87,7 +102,7 @@ class Said:
     def but(self, **changed):
         """These words with some of their parts changed."""
         parts = {'before': self.before, 'promise': self.promise, 'end': self.end, 'after': self.after}
-        return Said(**{**parts, 'detail': self.detail, 'quoted': self.quoted, **changed})
+        return JobWords(**{**parts, 'detail': self.detail, 'quoted': self.quoted, **changed})
 
     def text(self):
         """The words without the detail, with what they quote as it was said."""
@@ -112,7 +127,7 @@ class Said:
     def __add__(self, more):
         if self.detail:
             return self.but(detail=self.detail + str(more))
-        if not isinstance(more, Said):
+        if not isinstance(more, JobWords):
             return self.but(after=self.after + more)
         quoted = self.quoted + more.quoted
         if self.promise is None:
@@ -136,12 +151,12 @@ class Said:
         """The words without a promise that nothing was changed (and the rest of its sentence),
         with no spaces at their end."""
         kept = self.but(promise=None, end='') if self.promise in NOTHING_CHANGED_PROMISES else self
-        return Said(kept.words().rstrip(), detail=kept.detail, quoted=kept.quoted)
+        return JobWords(kept.words().rstrip(), detail=kept.detail, quoted=kept.quoted)
 
 
 def said_of(words):
-    """`words` as Said: plain words promise nothing."""
-    return words if isinstance(words, Said) else Said(str(words))
+    """`words` as JobWords: plain words promise nothing."""
+    return words if isinstance(words, JobWords) else JobWords(str(words))
 
 
 # The sentences setup's steps end a reason with when they refused before changing anything
@@ -182,19 +197,19 @@ class Quoted:
 
 
 def quoting(words, *quotes):
-    """`words` (plain) that quote what setup said (each a Quoted, or None), as Said."""
-    return Said(words, quoted=[quote for quote in quotes if quote is not None])
+    """`words` (plain) that quote what setup said (each a Quoted, or None), as JobWords."""
+    return JobWords(words, quoted=[quote for quote in quotes if quote is not None])
 
 
 # The end of what a refused change says.
-NOTHING_CHANGED = Said(promise='nothing_changed', end='.')
+NOTHING_CHANGED = JobWords(promise='nothing_changed', end='.')
 AND_NOTHING_CHANGED = ' ' + NOTHING_CHANGED
-AND_AS_BEFORE = Said(' ', 'as_before', '.')
+AND_AS_BEFORE = JobWords(' ', 'as_before', '.')
 # What a job stopped before its commit point says when the files and settings are as they were.
-FILES_AND_SETTINGS_KEPT = Said(promise='files_and_settings_kept', end='.')
+FILES_AND_SETTINGS_KEPT = JobWords(promise='files_and_settings_kept', end='.')
 # The end of a delete that stopped before it deleted anything, and of an erase refused before it wrote.
-AND_NOTHING_DELETED = Said(' ', 'nothing_deleted', '.')
-AND_NOTHING_ERASED = Said(' ', 'nothing_erased', '.')
+AND_NOTHING_DELETED = JobWords(' ', 'nothing_deleted', '.')
+AND_NOTHING_ERASED = JobWords(' ', 'nothing_erased', '.')
 
 
 # ---- what is plugged in ------------------------------------------------------------------
@@ -526,7 +541,7 @@ def confirm_form(words):
 
 
 def same_words(typed, wanted):
-    """The confirm compared as the contract says, the same way as on the page: case and runs
+    """The confirm compared the same way as on the page: case and runs
     of spaces ignored, and never a match for no words asked."""
     return bool(confirm_form(wanted)) and confirm_form(typed) == confirm_form(wanted)
 
@@ -543,7 +558,7 @@ LINUX_DATA = '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
 
 
 class Refused(RuntimeError):
-    """A disk that may not be written to, with the refusal's code and its words (`said`, a Said:
+    """A disk that may not be written to, with the refusal's code and its words (`said`, a JobWords:
     it promises that nothing was erased only while nothing was written to the disk yet)."""
 
     def __init__(self, code, words, begun=False):
@@ -746,18 +761,10 @@ FACTS = SHARED.get('storage_jobs', {})
 FORMAT = 'neko-storage-v1'
 STATE = Path(FACTS.get('state', '/etc/nekoserver-backups/storage'))
 KINDS = ('backups', 'photos', 'movies', 'music', 'cloud')
-# Named after the app, so its capital letter stays inside a sentence too. (CONFIRM_KINDS has the
-# words a person types, which stay when these change.)
-NEXTCLOUD_FILES = 'Nextcloud files'
-KIND_WORDS = {
-    'backups': 'backups',
-    'photos': 'photos',
-    'movies': 'films and shows',
-    'music': 'music',
-    'cloud': NEXTCLOUD_FILES,
-}
 # A kind's name as a sentence says it, the same as its card on the Drives page (storage.rs kind_name):
 # a name, so no sentence changes its grammar for it ("everything in Photos", "Move Music to …").
+# (neko_common.DATA_WORDS has the plain words, and CONFIRM_KINDS those a person types, which stay
+# when these change.)
 KIND_NAMES = {
     'backups': 'Backups',
     'photos': 'Photos',
@@ -2140,7 +2147,7 @@ JOBS = ('look', 'use', 'release', 'move', 'back', 'delete_old', 'mirror_add', 'r
 
 
 class Stop(RuntimeError):
-    """A job that ends without a change, with its words (`said`, a Said), the advice the page shows,
+    """A job that ends without a change, with its words (`said`, a JobWords), the advice the page shows,
     and `power_cut_said` when its words name the power cut that stopped it."""
 
     def __init__(self, message, advice=None, power_cut_said=False):
@@ -2883,7 +2890,7 @@ def switch_data(job, kind, here, to, sources, staged, size):
                         kind=KIND_NAMES[kind],
                         drive=place_words(to),
                     )
-                    + Said(promise='nothing_changed', end=', and your apps are running as before.'),
+                    + JobWords(promise='nothing_changed', end=', and your apps are running as before.'),
                     f'Check {place_words(to)} (its cable).'
                     + (BACK_AGAIN if job.action == 'back' else ' Then try again.'),
                 )
@@ -3609,7 +3616,7 @@ def copied_back(job, kind, here, copy):
 
 
 def not_copied_back_fields(problem):
-    """The journal's words of why an undo could not copy everything back (a Said): whole, as an
+    """The journal's words of why an undo could not copy everything back (a JobWords): whole, as an
     older release reads them, and in their parts, so the detail stays last when more is said."""
     return {
         'not_copied_back': str(problem),
@@ -3624,12 +3631,12 @@ OLD_DETAIL = ' Technical detail: '
 
 
 def not_copied_back_said(undo):
-    """Why an undo could not copy everything back, as Said, from the journal (not_copied_back_fields)."""
+    """Why an undo could not copy everything back, as JobWords, from the journal (not_copied_back_fields)."""
     words, detail = undo.get('not_copied_back_words'), undo.get('not_copied_back_detail')
     if isinstance(words, str) and isinstance(detail, str):
-        return Said(words, detail=detail)
+        return JobWords(words, detail=detail)
     words, _, detail = str(undo['not_copied_back']).partition(OLD_DETAIL)
-    return Said(words, detail=detail)
+    return JobWords(words, detail=detail)
 
 
 def apps_wrote(job, kind):
@@ -4077,7 +4084,7 @@ def back_kept(job):
 
 
 def undone_words(job, words):
-    """`words` (Said, or plain words) of a job that ended, with what its undo left at the new place
+    """`words` (JobWords, or plain words) of a job that ended, with what its undo left at the new place
     (left_words); a promise that nothing was changed is taken back, by its code, while the undo
     has kept or changed something before the commit point (drop_staging keeps a new copy that may
     hold what is not the job's). A technical detail stays at the very end."""
@@ -4604,9 +4611,9 @@ def own_notes(path):
 
 def trouble_said(error, config):
     """trouble's two parts as they go at the end of a result: the plain sentence, then the detail
-    (Said, which keeps the detail last when more is said)."""
+    (JobWords, which keeps the detail last when more is said)."""
     plain, raw = trouble(error, config)
-    return Said(plain, detail=raw)
+    return JobWords(plain, detail=raw)
 
 
 def trouble_words(error, config):
@@ -5523,7 +5530,7 @@ def mirror_result(job, fields, power_cut=False):
     else:
         message = fields['message']
         if fields.get('promise'):  # mirror_add.py's words, with the code of what they promise
-            message = Said(message + ' ', fields['promise'], '.')
+            message = JobWords(message + ' ', fields['promise'], '.')
         job.result(fields['state'], message, fields.get('advice'), fields.get('power_cut', power_cut))
         (job.folder / PROGRESS).unlink(missing_ok=True)
     if getattr(job, 'following', None) is not None:
@@ -5749,7 +5756,7 @@ def undone_without_drive(job, saved, gone, words):
     later = old_copy_named_later(job, saved, gone)
     also += NAMED_LATER if later else ''
     promise = 'files_and_settings_kept' if put or kept or later else 'nothing_changed'
-    said = Said(f'{CUT_OFF} {words} ', promise, '.', also)
+    said = JobWords(f'{CUT_OFF} {words} ', promise, '.', also)
     words = undone_words(job, said)
     job.result('undone', words, power_cut=True, power_cut_said=True)
     job.done()

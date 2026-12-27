@@ -1523,7 +1523,9 @@ def extra_drives(config):
 PLACES_RECORD = Path('/etc/nekoserver-os/places.json')
 PLACE_NAMES = {'ssd': 'the apps drive', 'media': 'the media drive'}
 NEXTCLOUD_FILES = 'Nextcloud files'
-KIND_NAMES = {
+# Each kind of data as a word inside a sentence. (storage_jobs.KIND_NAMES has them as the names
+# of their cards on the Drives page.)
+DATA_WORDS = {
     'backups': 'backups',
     'photos': 'photos',
     'movies': 'films and shows',
@@ -1627,7 +1629,7 @@ def current_places(config, record=None):
     else:
         new.pop('locations', None)
     said = [
-        filled('{kind} on {place}', kind=KIND_NAMES.get(kind, kind), place=place_name(place))
+        filled('{kind} on {place}', kind=DATA_WORDS.get(kind, kind), place=place_name(place))
         for kind, place in sorted(saved['locations'].items())
     ]
     if said:

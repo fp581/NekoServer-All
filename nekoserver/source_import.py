@@ -47,7 +47,7 @@ class NotMountedYet(SourceGone):
     not connect when the import opened it (the NAS off or asleep, say)."""
 
 
-class Said(RuntimeError):
+class NotCopied(RuntimeError):
     """Why a source was not copied, in words for the person and with no folder of theirs
     in it: the report keeps them as they are (other errors get one general reason)."""
 
@@ -102,7 +102,7 @@ def source_folder(source):
     if source.get('type') == 'remote':
         value = source.get('mounted_path')
         if not value:
-            raise Said(
+            raise NotCopied(
                 'This shared folder is on your list, but this server has no folder where it opens. Open (mount) it on the server, '
                 'then add it again with that folder.'
             )
@@ -448,7 +448,7 @@ def import_target(folder, media, category):
     managed = target.resolve()
     here = folder.resolve()
     if here == managed or managed in here.parents or here in managed.parents:
-        raise Said(
+        raise NotCopied(
             'This folder is inside the NekoServer library, or has the library in it, so it cannot be copied there.'
         )
     return target
@@ -771,7 +771,7 @@ def copy_source(source, media, apply=False, uid=None, gid=None, guard=None, prog
 
 
 def room_checked(media, entries, links, linkable):
-    """The bytes the copies need on `media`'s library drive; Said when they do not fit."""
+    """The bytes the copies need on `media`'s library drive; NotCopied when they do not fit."""
     required = sum(stat.st_size for _, _, stat in entries)
     if not linkable:
         required += sum(stat.st_size for _, _, stat, _ in links)
@@ -779,7 +779,7 @@ def room_checked(media, entries, links, linkable):
     # What the library drive keeps free for downloads, imports and streaming, never filled.
     free = max(0, room.free - neko_common.room_to_keep(room))
     if required > free:
-        raise Said(
+        raise NotCopied(
             # Says how much is missing: rounded, both sizes could read "1.5 GB".
             f'Nothing was copied, because there is not enough room: the files need {size_words(required)}, and the library '
             f'drive has {size_words(free)} for them ({size_words(required - free)} too little). It always keeps 5 GB, or 5%, '
@@ -848,11 +848,11 @@ def copy_one(entry, folder, owner, inodes_kept, copied_again, count, skipped):
 
 
 def room_for_one_more(folder, size):
-    """Said (Said) when the library drive has no room for one more copy of `size` bytes:
+    """NotCopied when the library drive has no room for one more copy of `size` bytes:
     a further name the drive would not link, copied instead."""
     free = shutil.disk_usage(folder).free
     if size > free:
-        raise Said(
+        raise NotCopied(
             f'Copying stopped half way, because the library drive is full: the next file needs {size_words(size)}, and there '
             f'are {size_words(free)} free. The files before it were copied. Free up space on that drive, then copy again.'
         )
@@ -1103,7 +1103,7 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
                 file=str(exc),
             ),
         }
-    except Said as exc:
+    except NotCopied as exc:
         return {'status': 'needs_setup', 'reason': str(exc)}
     except IncompleteSource as exc:
         # Only paths inside the source are reported, never the source's own location.

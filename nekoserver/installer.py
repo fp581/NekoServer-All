@@ -1156,7 +1156,7 @@ def outcome(result, complete_status):
     done."""
     if isinstance(result, dict) and result.get('status') == 'needs_setup':
         waiting = {'status': 'needs_setup', 'reason': result.get('reason', 'Setup incomplete')}
-        # A reason the step knows the kind of (known_fixes.Said) keeps it beside the words.
+        # A reason the step knows the kind of (known_fixes.KnownReason) keeps it beside the words.
         if known_fixes.reason_id_of(waiting['reason']):
             waiting['reason_id'] = known_fixes.reason_id_of(waiting['reason'])
         # The apps it waits for (the accounts step's): what a later run compares, not the words.

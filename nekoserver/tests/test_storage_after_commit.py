@@ -307,7 +307,7 @@ class UndoBeforeTheCommit(AfterCommit):
 
 class PromiseByItsCode(AfterCommit):
     """Whether the words of a job that stopped may still say nothing was changed is decided by the
-    promise's code (storage_jobs.Said), never by finding its words: in other words, an undo that
+    promise's code (storage_jobs.JobWords), never by finding its words: in other words, an undo that
     kept something takes the promise back all the same, and the result keeps the code."""
 
     REWORDED = {'nothing_changed': "Rien n'a été changé", 'as_before': 'Tout est comme avant'}
@@ -568,7 +568,7 @@ class UndoAfterTheSwitch(AfterCommit):
         for fields in (
             {'not_copied_back': why},
             storage_jobs.not_copied_back_fields(
-                storage_jobs.Said('A file could not be copied, moved or read.', detail=COPY_STOPPED)
+                storage_jobs.JobWords('A file could not be copied, moved or read.', detail=COPY_STOPPED)
             ),
         ):
             with self.subTest(fields=sorted(fields)):

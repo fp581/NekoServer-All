@@ -1053,7 +1053,7 @@ class PromiseWordsTests(unittest.TestCase):
     def test_the_words_around_a_promise_are_joined_as_strings_are(self):
         said = 'The copy stopped.' + storage_jobs.AND_NOTHING_CHANGED
         self.assertEqual(str(said), 'The copy stopped. Nothing was changed.')
-        trouble = storage_jobs.Said('A drive is full.', detail='[Errno 28] No space left on device')
+        trouble = storage_jobs.JobWords('A drive is full.', detail='[Errno 28] No space left on device')
         joined = said + ' ' + trouble
         self.assertEqual(
             str(joined),
@@ -1071,7 +1071,7 @@ class PromiseWordsTests(unittest.TestCase):
         """What setup said when it stopped may end with a step's own "Nothing was changed.": a
         job's words that quote it keep it while the job promises the same, and drop it as soon
         as the job's own promise is taken back or was never made, also from the detail."""
-        Said, Quoted, quoting = storage_jobs.Said, storage_jobs.Quoted, storage_jobs.quoting
+        JobWords, Quoted, quoting = storage_jobs.JobWords, storage_jobs.Quoted, storage_jobs.quoting
         quote = Quoted('its setup ended with a failed step (FAILED storage: No NAS. Nothing was changed.; the log: x)')
         promised = quoting(f'Setup stopped: {quote}.', quote) + storage_jobs.AND_NOTHING_CHANGED
         self.assertEqual(promised.promise, 'nothing_changed')
@@ -1081,13 +1081,22 @@ class PromiseWordsTests(unittest.TestCase):
         self.assertEqual(str(promised.unpromised()), unsaid.rstrip())
         self.assertEqual(str(quoting(f'It stopped: {quote}', quote)), 'It stopped: ' + quote.unpromised)
         # A detail that quotes it, and a quote whose last full stop the words left out.
-        detailed = Said('The change stopped.', detail=f'{quote}', quoted=[quote])
+        detailed = JobWords('The change stopped.', detail=f'{quote}', quoted=[quote])
         self.assertNotIn('Nothing was changed', str(detailed))
         why = Quoted('FAILED photos: the paths differ. Nothing was changed.')
         self.assertEqual(
             str(quoting(f'(Setup could not use them: {str(why).rstrip(".")}).', why)),
             '(Setup could not use them: FAILED photos: the paths differ).',
         )
+
+    def test_the_examples_in_the_docstring_of_job_words(self):
+        words = storage_jobs.JobWords('The disk is full. ', 'nothing_changed', '.')
+        self.assertEqual(str(words), 'The disk is full. Nothing was changed.')
+        kept = 'The disk is full. Your files are still where they were, and your settings were not changed.'
+        self.assertEqual(str(words.instead('files_and_settings_kept')), kept)
+        step = storage_jobs.Quoted('No NAS. Nothing was changed.')
+        words = storage_jobs.JobWords(f'Setup stopped: {step} ', 'nothing_changed', '.', quoted=[step])
+        self.assertEqual(str(words.instead('settings_kept')), 'Setup stopped: No NAS. Your settings were not changed.')
 
     def test_a_steps_promise_is_found_in_setups_plain_words_by_its_frozen_sentences(self):
         """Setup's reasons come back from its log as plain words (also an older release's, from a

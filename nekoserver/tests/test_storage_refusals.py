@@ -163,7 +163,7 @@ class WordsTests(unittest.TestCase):
             },
         )
         self.assertEqual(storage_jobs.delete_words('movies', kept=True), 'delete kept films and shows')
-        with mock.patch.dict(storage_jobs.KIND_WORDS, movies='Filme und Serien'):
+        with mock.patch.dict(storage_jobs.KIND_NAMES, movies='Filme und Serien'):
             self.assertEqual(storage_jobs.delete_words('movies'), 'delete films and shows')
 
 

@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import neko_common  # noqa: E402
 import storage_jobs
 
 ROOT = Path(__file__).resolve().parent.parent  # noqa: E402
@@ -192,7 +193,7 @@ class LookTests(unittest.TestCase):
             small, big, arrays=[{'id': 'md-md0', 'min_bytes': 2 * 10**12, 'degraded': True, 'rebuilding': False}]
         )['mirror_offers']['md-md0']
         self.assertEqual([o['ok'] for o in offers], [False, True])
-        self.assertEqual(offers[0]['words'], 'It is too small. It needs at least 2 TB.')
+        self.assertEqual(offers[0]['words'], 'It is too small. It needs at least 2.0 TB.')
 
     def test_a_btrfs_pool_that_lost_a_drive_is_offered_the_disks_big_enough(self):
         from tests.test_mirror_add import SHOW, UUID
@@ -221,9 +222,19 @@ class WordsTests(unittest.TestCase):
         away = storage_jobs.lost_words('music', 'Extra drive d3', 'Apps drive', 'Extra drive d3 is gone.', True)
         self.assertTrue(away.startswith('Extra drive d3 is gone. So everything in Music stays on Apps drive'), away)
 
+    def test_the_dashboard_names_each_kind_as_setup_does(self):
+        source = (Path(storage_jobs.__file__).parent / 'runtime/src/storage.rs').read_text(encoding='utf-8')
+        names = re.search(r'fn kind_name\(.*?\n\}', source, re.DOTALL)[0]
+        self.assertEqual(dict(re.findall(r'"(\w+)" => "([^"]+)"', names)), storage_jobs.KIND_NAMES)
+        # The same words inside a sentence: only the first letter differs.
+        self.assertEqual(
+            {kind: name.lower() for kind, name in storage_jobs.KIND_NAMES.items()},
+            {kind: words.lower() for kind, words in neko_common.DATA_WORDS.items()},
+        )
+
     def test_no_kind_sentence_keeps_a_plural_verb_for_every_kind(self):
         source = (Path(storage_jobs.__file__)).read_text(encoding='utf-8')
-        self.assertIsNone(re.search(r"KIND_WORDS(\[kind\]|\.get\(kind, kind\))\} (are|were|stay)\b", source))
+        self.assertIsNone(re.search(r"KIND_NAMES(\[kind\]|\.get\(kind, kind\))\} (are|were|stay)\b", source))
         self.assertIsNone(re.search(r"\{kind\} (are|were|stay)\b", source))
 
 

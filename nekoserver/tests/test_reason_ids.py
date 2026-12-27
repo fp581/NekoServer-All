@@ -138,7 +138,7 @@ class RaisedWithIdTests(unittest.TestCase):
         self.assertId(self.certificate_problem(limited), known_fixes.RATE_LIMITED)
 
     def test_a_needs_setup_result_keeps_its_id(self):
-        said = known_fixes.Said(REWORDED, 'tailscale_certificate')
+        said = known_fixes.KnownReason(REWORDED, 'tailscale_certificate')
         record = installer.outcome({'status': 'needs_setup', 'reason': said}, 'success')
         self.assertEqual(record['reason_id'], 'tailscale_certificate')
         self.assertEqual(json.loads(json.dumps(record))['reason'], REWORDED)
