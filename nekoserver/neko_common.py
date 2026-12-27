@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from translatable import as_given, counted, filled, listed, technical
+from translatable import as_given, counted, filled, listed, size_words, technical
 
 # What a setup step says when it is run without administrator rights.
 NEEDS_ROOT = 'This part of setup needs administrator rights. Run  sudo bash install.sh .'
@@ -197,6 +197,9 @@ def unknown_zone(value):
 # The facts setup shares with the runtime (runtime/src/shared.json, built into it): one
 # copy, so the two can never disagree.
 SHARED = json.loads((Path(__file__).resolve().parent / 'runtime/src/shared.json').read_text())
+
+# The one name of each backup, check and update, by the id of its report (reports/jobs).
+JOB_NAMES = {job: name for job, name in SHARED['job_names'].items() if job != '_about'}
 
 # A release's number as the code and its folders name it: 2.0.0, or a numbered pre-release
 # from 2.0.0 on, 2.0.0-beta.2 or 2.0.0-rc.1 (shared.json "release_number"; a tag adds "v").
@@ -1520,7 +1523,9 @@ def extra_drives(config):
 PLACES_RECORD = Path('/etc/nekoserver-os/places.json')
 PLACE_NAMES = {'ssd': 'the apps drive', 'media': 'the media drive'}
 NEXTCLOUD_FILES = 'Nextcloud files'
-KIND_NAMES = {
+# Each kind of data as a word inside a sentence. (storage_jobs.KIND_NAMES has them as the names
+# of their cards on the Drives page.)
+DATA_WORDS = {
     'backups': 'backups',
     'photos': 'photos',
     'movies': 'films and shows',
@@ -1624,7 +1629,7 @@ def current_places(config, record=None):
     else:
         new.pop('locations', None)
     said = [
-        filled('{kind} on {place}', kind=KIND_NAMES.get(kind, kind), place=place_name(place))
+        filled('{kind} on {place}', kind=DATA_WORDS.get(kind, kind), place=place_name(place))
         for kind, place in sorted(saved['locations'].items())
     ]
     if said:
@@ -2896,15 +2901,17 @@ def navidrome_login(config):
 def media_apps_installed(config):
     """The media apps this server already has, Immich among them: those whose Compose
     file is on the SSD. None on a new server (or before the SSD is mounted)."""
+    return [app for app in (*MEDIA_APPS, 'immich') if app_installed(config, app)]
+
+
+def app_installed(config, app):
+    """Whether setup has set up `app` on this server: its Compose file is on the apps drive,
+    whether the app runs now or not (collect.rs app_state goes by the same file)."""
     data = os.path.realpath(mount_path(config['data_mount']))
-    found = []
-    for app in (*MEDIA_APPS, 'immich'):
-        # The SSD's path comes from the settings file: a file is looked at only once it
-        # is proved to lie on the SSD with every link followed.
-        manifest = os.path.realpath(os.path.join(data, 'compose', app, 'compose.yaml'))
-        if manifest.startswith(data + os.sep) and os.path.isfile(manifest):
-            found.append(app)
-    return found
+    # The SSD's path comes from the settings file: a file is looked at only once it
+    # is proved to lie on the SSD with every link followed.
+    manifest = os.path.realpath(os.path.join(data, 'compose', app, 'compose.yaml'))
+    return manifest.startswith(data + os.sep) and os.path.isfile(manifest)
 
 
 # The steps that are only about the media apps: with them left out each one sets nothing
@@ -3457,17 +3464,10 @@ def ensure_room(folder, need, what='This restore'):
     reserve = room_to_keep(usage)
     if need + reserve > usage.free:
         raise RuntimeError(
-            f'There is not enough free space. {what} needs {size_said(need)}, and the drive must keep {size_said(reserve)} '
-            f'free (5 GB, or 5% of it), but it has only {size_said(usage.free)} free. Free up space on it, or choose a folder '
+            f'There is not enough free space. {what} needs {size_words(need)}, and the drive must keep {size_words(reserve)} '
+            f'free for the apps that write there, but it has only {size_words(usage.free)} free. Free up space on it, or choose a folder '
             'on another drive.'
         )
-
-
-def size_said(size):
-    """A size in words: GB from 1 GB up, MB below (never "0.0 GB")."""
-    if size >= GIB:
-        return f'{size / GIB:.1f} GB'
-    return f'{max(1, round(size / 1024**2))} MB'
 
 
 FILES = {'one': '{count} file', 'other': '{count} files'}

@@ -52,6 +52,30 @@ def status(**parts):
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class DashboardPageTests(unittest.TestCase):
+    def test_the_lights_panel_says_why_there_is_nothing_to_set(self):
+        off = {'status': 'disabled', 'devices': []}
+        no_openrgb = {'status': 'not_available', 'missing': 'openrgb', 'devices': []}
+        no_proxy = {'status': 'not_available', 'missing': 'systemd-socket-proxyd', 'devices': []}
+        switched_off, fans_off, debian, no_systemd_proxy = page(
+            ['lightState', {'lights': off, 'fans': {'enabled': True}}],
+            ['lightState', {'lights': off, 'fans': {'enabled': False}}],
+            ['lightState', {'lights': no_openrgb, 'fans': {'enabled': True}}],
+            ['lightState', {'lights': no_proxy, 'fans': {'enabled': True}}],
+        )
+        self.assertEqual(switched_off[1], 'Off')
+        self.assertIn('switched off in setup', switched_off[2])
+        self.assertIn('"rgb": false', switched_off[2])
+        # Lighting needs fan control: with that off, the setting to change is the other one.
+        self.assertIn('"fan_control": false', fans_off[2])
+        self.assertNotIn('"rgb"', fans_off[2])
+        self.assertEqual(debian[1], 'Not available')
+        self.assertEqual(
+            debian[2],
+            'RGB lighting is switched on in setup, but this server’s Linux doesn’t offer OpenRGB, the program that '
+            'controls the lights. So there is nothing to set here.',
+        )
+        self.assertIn('systemd-socket-proxyd', no_systemd_proxy[2])
+
     def test_the_system_tab_says_which_system_updates_nekoserver_installs(self):
         both, weekly, monthly, none, unknown = page(
             ('systemUpdatesNote', {'security_weekly': True, 'all_monthly': True}),

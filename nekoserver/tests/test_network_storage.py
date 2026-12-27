@@ -280,7 +280,7 @@ class ConnectionTests(unittest.TestCase):
     def test_a_lun_is_described_by_size_filesystem_and_identity(self):
         disk = {'lun': 1, 'path': 'x', 'device': '/dev/sdc'}
         row = {'name': 'sdc', 'size': '1.8T', 'wwn': '0x6001405abc', 'children': [{'fstype': 'ext4', 'uuid': 'u-1'}]}
-        self.assertEqual(nas.described(disk, row), 'LUN 1: /dev/sdc, 1.8T, ext4 (UUID u-1); identity 0x6001405abc')
+        self.assertEqual(nas.described(disk, row), 'LUN 1: /dev/sdc, 2.0 TB, ext4 (UUID u-1); identity 0x6001405abc')
         self.assertIn('empty: no filesystem yet', nas.described(disk, {'name': 'sdc', 'size': '1.8T'}))
 
     def test_a_lun_that_cannot_be_inspected_stops_setup_instead_of_passing_as_empty(self):
@@ -547,7 +547,7 @@ class StepTests(unittest.TestCase):
         self.assertGreaterEqual(ctx.saved, 1)
         said = '\n'.join(ctx.lines)
         self.assertIn('iqn.2004-10.com.ubuntu:01:laptop', said)  # to allow on the NAS
-        self.assertIn('LUN 1: /dev/sdc, 1.8T, ext4 (UUID u-1)', said)
+        self.assertIn('LUN 1: /dev/sdc, 2.0 TB, ext4 (UUID u-1)', said)
         self.assertIn('one box', said)
         self.assertNotIn('a-long-secret-1', said)
         tool.assert_any_call(['systemctl', 'enable', 'NetworkManager-wait-online.service'], 60)
@@ -608,7 +608,7 @@ class DriveStepTests(unittest.TestCase):
 
         table = drive_table.rows(self.INVENTORY, {}, list(found.values()))
         row = next(row for row in table if row['uuid'] == 'nas-1')
-        self.assertEqual(drive_table.words(row), '1.8 TB network disk (iSCSI)')
+        self.assertEqual(drive_table.words(row), '2.0 TB network disk (iSCSI)')
         self.assertIn('the NAS disk 0x6001405abc', drive_table.inside(row))
         record = {}
         storage.new_drive(record, found['nas-1'])

@@ -229,7 +229,7 @@ class SymlinkSafeImportTests(unittest.TestCase):
             # Room for one copy only: nothing is copied, and the report says how much is missing.
             room = shutil._ntuple_diskusage(total=100, used=93, free=7)
             with mock.patch.object(source_import.shutil, 'disk_usage', return_value=room):
-                with self.assertRaisesRegex(source_import.Said, 'Nothing was copied'):
+                with self.assertRaisesRegex(source_import.NotCopied, 'Nothing was copied'):
                     source_import.copy_source(self.entry, self.media, apply=True)
             self.assertEqual(self.copied(), [])
             result = source_import.copy_source(self.entry, self.media, apply=True)

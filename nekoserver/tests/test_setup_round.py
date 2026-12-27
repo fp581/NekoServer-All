@@ -791,20 +791,20 @@ class DriveSizeTests(unittest.TestCase):
         self.assertEqual(out[0], 'Everything connected to this server:')  # the list comes first
         self.assertIn(
             'Now choose the drive for your apps, your photos and your music (the apps drive). It needs at least 20 GB free '
-            '(a drive of 22 GB or more). 100 GB or more is recommended.',
+            '(a drive of 23 GB or more). 100 GB or more is recommended.',
             out,
         )
         too_small = (
-            'it is too small, because the apps drive needs a drive of at least 22 GB (20 GB free once formatted)'
+            'it is too small, because the apps drive needs a drive of at least 23 GB (20 GB free once formatted)'
         )
-        self.assertIn(f'  3) Cruzer, 16 GB drive, named "SSD"  - not this one: {too_small}', out)
-        self.assertIn('  4) Samsung SSD 870, 466 GB drive, named "Fast"  (recommended)', out)
+        self.assertIn(f'  3) Cruzer, 17.2 GB drive, named "SSD"  - not this one: {too_small}', out)
+        self.assertIn('  4) Samsung SSD 870, 500 GB drive, named "Fast"  (recommended)', out)
         self.assertIn(
-            '  2) WD SN770, 477 GB NVMe SSD  - not this one: it has too little room: 0 GB free, and the apps drive needs at least 20 GB there',
+            '  2) WD SN770, 512 GB NVMe SSD  - not this one: it has too little room: 0 GB free, and the apps drive needs at least 20 GB there',
             out,
         )
         self.assertIn(
-            f'Drive 3 (Cruzer, 16 GB drive, named "SSD") cannot be the apps drive: {too_small}. '
+            f'Drive 3 (Cruzer, 17.2 GB drive, named "SSD") cannot be the apps drive: {too_small}. '
             'Choose another one from the list.',
             out,
         )
@@ -813,7 +813,7 @@ class DriveSizeTests(unittest.TestCase):
             out,
         )
         self.assertIn(
-            'Drive 4 (Samsung SSD 870, 466 GB drive, named "Fast") is the apps drive. '
+            'Drive 4 (Samsung SSD 870, 500 GB drive, named "Fast") is the apps drive. '
             'Choosing it changes nothing on it.',
             out,
         )
@@ -835,8 +835,8 @@ class DriveSizeTests(unittest.TestCase):
             'No drive here can be the apps drive (your apps, your photos and your music).', str(caught.exception)
         )
         self.assertIn(
-            'drive 3 (Cruzer, 16 GB drive, named "SSD"): it is too small, because the apps drive needs a drive of at '
-            'least 22 GB (20 GB free once formatted)',
+            'drive 3 (Cruzer, 17.2 GB drive, named "SSD"): it is too small, because the apps drive needs a drive of at '
+            'least 23 GB (20 GB free once formatted)',
             str(caught.exception),
         )
         self.assertIn('Nothing was changed', str(caught.exception))
@@ -892,8 +892,8 @@ class DriveSizeTests(unittest.TestCase):
         config, out = self.resolve(['4', 'sdc1', '5', 'sdd1'], config)
         self.assertEqual(config['storage']['data_ssd']['uuid'], 'ssd-0001')
         self.assertIn(
-            'Drive 3 (Cruzer, 16 GB drive, named "SSD"), the drive saved as the apps drive, is too small: '
-            'NekoServer needs one of at least 22 GB (20 GB free once formatted). Choose the apps drive (your apps, your photos and your music) again:',
+            'Drive 3 (Cruzer, 17.2 GB drive, named "SSD"), the drive saved as the apps drive, is too small: '
+            'NekoServer needs one of at least 23 GB (20 GB free once formatted). Choose the apps drive (your apps, your photos and your music) again:',
             out,
         )
 
@@ -917,10 +917,10 @@ class DriveSizeTests(unittest.TestCase):
         line = storage.disk_line(self.INVENTORY)
         self.assertEqual(
             line,
-            'Drives on this server: nvme0n1 477 GB WD SN770 (the system drive), sdb 16 GB Cruzer, '
-            'sdc 466 GB Samsung SSD 870, sdd 1.8 TB WDC WD20',
+            'Drives on this server: nvme0n1 512 GB WD SN770 (the system drive), sdb 17.2 GB Cruzer, '
+            'sdc 500 GB Samsung SSD 870, sdd 2.0 TB WDC WD20',
         )
-        self.assertEqual(storage.size_words('9.6M'), '10 MB')
+        self.assertEqual(storage.drive_size_words('9.6M'), '10.1 MB')
         self.assertIsNone(storage.size_bytes(None))
 
 
@@ -1026,7 +1026,7 @@ class DocsTests(unittest.TestCase):
                 self.assertNotIn('three drives besides the disk linux is on', text.lower().replace('*', ''))
         # The install manual has the details (the front page links to it).
         manual = (ROOT / README).read_text()
-        self.assertIn('16 GB', manual)
+        self.assertIn('18 GB', manual)
         self.assertIn('sudo apt install git', manual)
         guide = (ROOT / README).read_text()
         for size in ('20 GB', '100 GB', '50 GB', '500 GB'):

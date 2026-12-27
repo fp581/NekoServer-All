@@ -392,9 +392,9 @@ def numbered_rows(found):
 
 
 def size_of(row):
-    from modules.storage import size_words
+    from modules.storage import drive_size_words
 
-    return size_words(row.get('size')) if row.get('size') else ''
+    return drive_size_words(row.get('size')) if row.get('size') else ''
 
 
 def plain_words(row):
@@ -764,10 +764,11 @@ def backup_size_verdict(row):
     from modules.capacity import USB_MIN
 
     found = storage.size_bytes(row['size'])
-    if found is None or found >= USB_MIN * storage.GIB:
+    needed = USB_MIN * storage.GIB
+    if found is None or found >= needed:
         return ''
     counted = f" ({row['size_note']})" if row['size_note'] else ''
-    return f'it is too small{counted}, because the USB backup drive needs at least {USB_MIN} GB'
+    return f'it is too small{counted}, because the USB backup drive needs at least {storage.gb_on_box(needed)} GB'
 
 
 def usable(table, key, config):

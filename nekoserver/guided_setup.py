@@ -13,11 +13,20 @@ from urllib.parse import urlsplit
 
 import host
 import setup_progress
-from neko_common import VERSION, find_program, safe_path, without_stop
+from neko_common import JOB_NAMES, VERSION, find_program, safe_path, without_stop
 from neko_common import mounted_here
 from translatable import filled, listed, technical
 
 
+# The backups as a sentence names them: JOB_NAMES' names, in the letters a sentence writes.
+THE_JOBS = {
+    'music': 'the music backup',
+    'database': 'the Immich database backup',
+    'external': 'the weekly USB copy',
+    'applications': 'the nightly app backup',
+    'host': 'the server settings backup',
+    'maintenance': 'the monthly check',
+}
 # When a nightly job that a backup time moved runs first (the backups page's review).
 NEXT_NIGHT = 'the next night'
 
@@ -1328,6 +1337,7 @@ def choose_backup_times(ctx, prompt=None, output=None):
         table=backup_rows(ctx.config),
         daily_said=daily_said(ctx.config),
         weekly_copy=weekly_copy(ctx.config),
+        weekly_name=JOB_NAMES['external'],
         weekly_said=weekly_said(ctx.config),
         monthly_said=filled(MONTHLY_SAID, end=f'{night_end:02d}:00'),
         skip_label=keep,
@@ -1480,10 +1490,10 @@ def times_settled(ctx, output, how):
 
 
 def jobs_moved(config, now, chosen):
-    """On a server set up by an older release the music copy, the copy of this server's own settings
+    """On a server set up by an older release the music backup, the server settings backup
     and Immich's database copy had times of their own; from "backup_times" they keep a
     fixed distance from the daily and weekly times (job_times). Each one `chosen` moves,
-    in words ("the music copy moves from 03:45 to 22:30"), so nothing changes unsaid."""
+    in words ("the music backup moves from 03:45 to 22:30"), so nothing changes unsaid."""
     from neko_common import BACKUP_TIMES, job_times, photo_schedule
 
     after = job_times({**config, BACKUP_TIMES: chosen})
@@ -1491,9 +1501,9 @@ def jobs_moved(config, now, chosen):
     database = 'photo_database_weekly' if weekly else 'photo_database'
     moved = []
     for job, words in (
-        ('music', 'the music copy'),
-        ('host', "the copy of this server's own settings"),
-        (database, "Immich's database copy"),
+        ('music', THE_JOBS['music']),
+        ('host', THE_JOBS['host']),
+        (database, THE_JOBS['database']),
     ):
         before, later = job_said(now, job), job_said(after, job)
         if before != later:
@@ -1538,23 +1548,21 @@ def weekly_said(config):
 
 
 def daily_words(config):
-    """What runs at the daily time, for this server only (the music copy only with Music on,
+    """What runs at the daily time, for this server only (the music backup only with Music on,
     say)."""
     from neko_common import media_group
 
     parts = []
     if any(media_group(config, group) for group in ('movies', 'music')):
-        parts.append("the media apps' snapshot at the time you choose")
+        parts.append(filled('{backup} at the time you choose', backup=THE_JOBS['applications']))
     from neko_common import music_backed_up
 
     if music_backed_up(config):
-        parts.append('the music copy 30 minutes before it')
+        parts.append(filled('{backup} 30 minutes before it', backup=THE_JOBS['music']))
     # The settings copy runs an hour after the daily time on every server (job_times),
     # with or without media apps.
-    parts.append(
-        "the copy of this server's own settings "
-        + ('an hour after it' if parts else 'an hour after the time you choose')
-    )
+    hour_after = '{backup} an hour after it' if parts else '{backup} an hour after the time you choose'
+    parts.append(filled(hour_after, backup=THE_JOBS['host']))
     return listed(parts)
 
 
@@ -1571,7 +1579,9 @@ def weekly_words(config):
     photos, cloud = photo_backup.copies(config)
     taken = [name for name, on in (('your photos', photos), ('your Nextcloud files', cloud)) if on]
     what = listed(taken + ['the password list', 'the app settings'])
-    return what + (", with Immich's database copy 45 minutes before it" if photos else '')
+    if not photos:
+        return what
+    return filled('{copied}, with {backup} 45 minutes before it', copied=what, backup=THE_JOBS['database'])
 
 
 WEEKLY_HINT = 'Type a time of day as HH:MM, for example 03:00.'
@@ -1630,17 +1640,17 @@ def clock_change_misses(config, which, chosen, today=None):
 
     times = job_times({**config, BACKUP_TIMES: chosen})
     if which == 'daily':
-        jobs = [("the copy of this server's own settings", times['host'], None, NEXT_NIGHT)]
+        jobs = [(THE_JOBS['host'], times['host'], None, NEXT_NIGHT)]
         if music_backed_up(config):
-            jobs.insert(0, ('the music copy', times['music'], None, NEXT_NIGHT))
+            jobs.insert(0, (THE_JOBS['music'], times['music'], None, NEXT_NIGHT))
         if any(media_group(config, group) for group in ('movies', 'music')):
-            jobs.insert(0, ("the media apps' snapshot", times['app'], None, NEXT_NIGHT))
+            jobs.insert(0, (THE_JOBS['applications'], times['app'], None, NEXT_NIGHT))
     elif which == 'weekly':
-        jobs = [('the weekly USB copy', times['usb'], on_weekday(times['usb_day']), 'a week later')]
+        jobs = [(THE_JOBS['external'], times['usb'], on_weekday(times['usb_day']), 'a week later')]
     else:
         update_day = on_weekday(config.get('maintenance', {}).get('update_day', 'Wed'))
         jobs = [
-            ('the monthly check', times['monthly'], lambda date: date.day == 1, 'a month later'),
+            (THE_JOBS['maintenance'], times['monthly'], lambda date: date.day == 1, 'a month later'),
             (
                 'the weekly app updates',
                 times['monthly'],

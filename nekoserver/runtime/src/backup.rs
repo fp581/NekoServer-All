@@ -2466,11 +2466,7 @@ fn no_room_said(files: &[String], free: Option<u128>) -> String {
     let Some(bytes) = free else {
         return counted(files.len(), &NO_ROOM, &[("files", &shown)]);
     };
-    let amount = if bytes < 1_000_000_000 {
-        format!("{} MB", bytes / 1_000_000)
-    } else {
-        format!("{:.1} GB", bytes as f64 / 1e9)
-    };
+    let amount = crate::usb_app_settings::size_said(bytes);
     counted(
         files.len(),
         &NO_ROOM_FREE,
@@ -8611,7 +8607,7 @@ mod tests {
         // that file out too.
         let full = Error::from(std::io::Error::from_raw_os_error(libc::ENOSPC));
         assert!(common::drive_full(&full), "{full}");
-        assert!(no_room_said(&copy.no_room, Some(3_000_000)).contains(": 3 MB is free,"));
+        assert!(no_room_said(&copy.no_room, Some(3_000_000)).contains(": 3.0 MB is free,"));
         assert!(!common::drive_full(&Error::new(
             "Source changed during the copy"
         )));

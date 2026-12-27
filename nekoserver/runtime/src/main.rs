@@ -188,6 +188,7 @@ fn entry() -> Result<()> {
             "await-drives",
             "set-pin",
             "no-lights",
+            "lights-missing",
             "no-fans",
             "config",
         ],

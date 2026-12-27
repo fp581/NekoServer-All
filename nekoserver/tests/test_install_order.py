@@ -273,7 +273,7 @@ class DrivePickingTests(unittest.TestCase):
             )
         message = str(caught.exception)
         self.assertIn(
-            'drive 2 (WDC WD20EZAZ, 2.0 TB drive): it has no filesystem yet. To use it, format it as ext4',
+            'drive 2 (WDC WD20EZAZ, 2.2 TB drive): it has no filesystem yet. To use it, format it as ext4',
             message,
         )
         # A server often has no desktop: the terminal's command is given too.
@@ -282,7 +282,7 @@ class DrivePickingTests(unittest.TestCase):
         for name in ('zram0', 'mmcblk0boot0', 'nbd0'):
             self.assertNotIn(name, message)
         # A disk with a partition that has no filesystem is listed, but never one to format.
-        self.assertIn('drive 3 (1.0 TB drive): nothing on it is a filesystem', message)
+        self.assertIn('drive 3 (1.1 TB drive): nothing on it is a filesystem', message)
         self.assertNotIn('/dev/sdc', message)
 
 
@@ -1662,7 +1662,7 @@ class UsbPickerTests(unittest.TestCase):
         self.assertIn('  2) drive, ID ending uuid-0001  - not this one: it is already the media drive', offered)
         self.assertNotIn('nvme0n1p3', offered)  # spare partition of the system disk: the disk is one row
         # Worded as the SSD and HDD lists are, not as UUIDs and mount points.
-        self.assertIn('  4) 1.0 TB drive', shown)
+        self.assertIn('  4) 1.1 TB drive', shown)
         # No "enabled" under Nextcloud: it is set up, so its files are what the copy takes.
         self.assertIn(
             'Now choose the drive for the weekly USB copy of your Nextcloud files (the USB backup drive).', shown

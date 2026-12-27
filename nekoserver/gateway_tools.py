@@ -1140,7 +1140,7 @@ CERT_SOON = 'The first one can take a few minutes.'
 
 
 def no_certificate_yet(name, status, log, now):
-    """Why the HTTPS addresses do not open yet, with its kind (known_fixes.Said): Let's
+    """Why the HTTPS addresses do not open yet, with its kind (known_fixes.KnownReason): Let's
     Encrypt's weekly limit when its time is still to come, else a certificate still to come."""
     first = f'Tailscale has not got the HTTPS certificate for {name} yet, so the app addresses do not open on the phone'
     why = certificate_why(name, status, log, now)
@@ -1148,7 +1148,7 @@ def no_certificate_yet(name, status, log, now):
     words = filled(
         '{first}. {why} Run  sudo bash install.sh  again later: it checks again.', first=first, why=why or CERT_SOON
     )
-    return known_fixes.Said(words, kind, first)
+    return known_fixes.KnownReason(words, kind, first)
 
 
 def https_problem(links, wait=CERT_WAIT, sleep=time.sleep, clock=time.monotonic, probe=https_answers, now=None):

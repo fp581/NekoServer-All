@@ -472,7 +472,7 @@ def lsblk_row(device, run=subprocess.run):
     """What lsblk says of one disk and what it holds (size, filesystem, UUID, WWN).
     RuntimeError, with the reason, when it could not say: a disk setup could not look
     at must never pass for an empty one (and get the command that formats it)."""
-    shown = run_tool(['lsblk', '-J', '-o', 'NAME,SIZE,TYPE,FSTYPE,UUID,WWN,SERIAL,MOUNTPOINT', device], 30, run)
+    shown = run_tool(['lsblk', '-J', '-b', '-o', 'NAME,SIZE,TYPE,FSTYPE,UUID,WWN,SERIAL,MOUNTPOINT', device], 30, run)
     if shown.returncode:
         reason = (shown.stderr or '').strip()[:200] or f'exit status {shown.returncode}'
         raise RuntimeError(f'lsblk could not read {device}: {reason}')
@@ -482,11 +482,15 @@ def lsblk_row(device, run=subprocess.run):
         raise RuntimeError(f'lsblk gave no readable answer for {device}') from None
     if not rows or not isinstance(rows[0], dict):
         raise RuntimeError(f'lsblk listed no disk at {device}')
-    return rows[0]
+    from modules.storage import with_exact_size
+
+    return with_exact_size(rows[0])
 
 
 def described(disk, row):
     """One LUN as setup lists it: where it comes from, its size, what is on it."""
+    from modules.storage import drive_size_words
+
     filesystems = [r for r in [row, *row.get('children', [])] if r.get('fstype')]
     held = (
         listed([technical(f"{r.get('fstype')} (UUID {r.get('uuid')})") for r in filesystems], 'plain')
@@ -495,7 +499,7 @@ def described(disk, row):
     )
     identity = row.get('wwn') or row.get('serial') or 'no WWN reported'
     name = row.get('name') or Path(disk['device']).name
-    size = row.get('size') or 'size unknown'
+    size = drive_size_words(row.get('size'))
     return f"LUN {disk['lun']}: /dev/{name}, {size}, {held}; identity {identity}"
 
 

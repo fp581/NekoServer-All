@@ -26,6 +26,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 
 ### The dashboard shows what is true
 
+- **Each backup has one name** in setup, on its finishing page, in the server check, on the dashboard and in phone alerts: Immich database backup, Photo copy to the media drive, Nightly app backup, Server settings backup, Weekly USB copy, Music backup. The finishing page no longer calls the Immich database backup "Weekly photo copy to the media drive".
 - A failed backup is never hidden behind a running one: "1 backup failed · 1 running". Home and the Backups page always give the same answer.
 - The Backups page gives three separate answers: **Latest backup**, **File check** and **Restore test**. With two or more Family Nests, each nest counts by its own last restore, and the nests that did not work or are not tested yet are named.
 - The Backups page no longer shows the music backup as off while it copies music from an Extra drive or from a folder you chose to back up.
@@ -57,6 +58,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 
 ### Drives and backups
 
+- **A drive has the same size everywhere, the one printed on its box.** A 2 TB drive no longer reads "1.8 TB" in setup and the recovery menu. The smallest drives setup accepts are the same as before, now named in those sizes: 23 GB for the apps, 58 GB for media, 18 GB for the USB backup drive.
 - **With an SSD and a hard disk, setup recommends the SSD for the apps whatever the sizes.** Before, an SSD as big as the hard disk or bigger got the media, and the apps ran from the hard disk.
 - **A disk that changed since the page showed it is never erased.** The server looks again first.
 - An erase that was refused after it had begun no longer says that nothing was erased.
@@ -84,6 +86,8 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 ### Setup and upgrades
 
 - Setup waits for a busy Jellyfin to finish adding its libraries, and asks again when GitHub does not give a plugin's list. Streaming could be left not set up before.
+- After an upgrade, setup says that an app this release adds is new, no longer that it "was set up before, but is not running now".
+- On a Linux without OpenRGB, the Fans & lights page says so, no longer that lighting is switched off in setup.
 - When Linux needs a restart, setup says so plainly, and that its own installs can be the reason.
 - An upgrade refused until setup runs in a terminal (new Arch packages) is no longer tried again every night.
 - Setup's finishing page: an answer you give to a test shows at once and stays when you reload the page. Test later no longer hides a test that did not work, and Restore test shows as done only when every restore test worked.

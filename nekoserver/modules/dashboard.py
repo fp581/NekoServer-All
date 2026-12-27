@@ -297,6 +297,7 @@ def control_units(
     nest=False,
     vpn=False,
     streaming=False,
+    lights_missing=None,
 ):
     """The root control service (fans, lights, and restarting or closing apps from the
     dashboard) and, with lighting, OpenRGB's server and the link to it. The control
@@ -312,7 +313,9 @@ def control_units(
     (JoinsNamespaceOf=, as systemd-socket-proxyd's manual shows), which passes the bytes
     on to 127.0.0.1:6742 there. The control service does not share a namespace with
     OpenRGB, so it shares no /tmp with it either; OpenRGB shares /tmp with the proxy
-    only, which never uses it."""
+    only, which never uses it.
+    `lights_missing`: the program lighting needs that this Linux does not offer, which the
+    page then says."""
     binary = str(code / "nekoserver-runtime")
     # Never after Docker, nor after a drive's mount: Docker waits for its drives, and every
     # program that asks for Docker starts that wait again, so with the media drive missing
@@ -334,6 +337,7 @@ def control_units(
         # off: it never takes a fan over. The settings say which apps may be restarted.
         + f'ExecStart={binary} control'
         + ('' if lighting else ' --no-lights')
+        + (f' --lights-missing {lights_missing}' if lights_missing else '')
         + ('' if fans else ' --no-fans')
         + CONFIG_FLAG
         + str(COLLECTOR_SETTINGS)
@@ -1115,6 +1119,18 @@ def install_smart(cfg):
     family.install(['smartmontools'])
 
 
+def lights_need(log):
+    """The program RGB lighting needs that this Linux does not offer, by its name, or None
+    when all it needs is there (OpenRGB is installed for it)."""
+    if not socket_proxyd():
+        log(
+            'Lighting: this Linux lacks systemd-socket-proxyd, which NekoServer needs to keep other programs away from OpenRGB, '
+            'so the dashboard cannot control RGB lighting.'
+        )
+        return 'systemd-socket-proxyd'
+    return None if install_openrgb(log) else 'openrgb'
+
+
 def prepare_control(
     code,
     definitions,
@@ -1131,17 +1147,24 @@ def prepare_control(
     """The control group and OpenRGB; lighting is left out when OpenRGB, or systemd's
     socket proxy that leads to it, can't be had. Returns whether lighting is on."""
     control_group()
-    if lighting and not socket_proxyd():
-        log(
-            'Lighting: this Linux lacks systemd-socket-proxyd, which NekoServer needs to keep other programs away from OpenRGB, '
-            'so the dashboard cannot control RGB lighting.'
-        )
-    elif not lighting or install_openrgb(log):
+    missing = lights_need(log) if lighting else None
+    if not missing:
         return lighting
     for unit in LIGHTING_UNITS:
         definitions.pop(unit, None)
     definitions.update(
-        control_units(code, False, fans, data, settings=settings, cards=cards, nest=nest, vpn=vpn, streaming=streaming)
+        control_units(
+            code,
+            False,
+            fans,
+            data,
+            settings=settings,
+            cards=cards,
+            nest=nest,
+            vpn=vpn,
+            streaming=streaming,
+            lights_missing=missing,
+        )
     )
     return False
 

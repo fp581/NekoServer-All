@@ -65,9 +65,11 @@ A kind of files in a sentence is its card's name: Photos, Films and shows, Music
 | snapshot | The copy of an app taken before it is updated, and the monthly one | |
 | server settings backup | The nightly backup of the settings of the server and NekoServer, Samba's settings and accounts, Steam's settings and saves, and the extra folders the owner lists in `extra_paths`. Never "home folders" or "user files" | host backup, host and user snapshot, nightly settings backup, system backup, system and user settings, server settings and user files |
 | weekly USB copy | The weekly task that copies to the USB backup drive. "The weekly copy" only in a sentence that has just named it | weekly offline backup, weekly USB backup, offline copy, USB photo backup |
-| nightly app backup | The nightly copy of the apps' settings and databases, with Nextcloud's | media apps backup |
-| weekly photo copy | The weekly archive of Immich's originals on the media drive | weekly photo backup |
-| monthly check | The task of the 1st of the month: every backup compared, one snapshot tested. Setup introduces it as "a monthly backup check" | monthly update, monthly maintenance |
+| nightly app backup | The nightly copy of the apps' settings and databases, with Nextcloud's | media apps backup, app backup, nightly app snapshot |
+| music backup | The nightly copy of the music to the media drive | music library backup |
+| photo copy to the media drive | The task that copies Immich's originals. What it made is "the photo copy on the media drive". Weekly on most servers, but a setting can change that, so its name says no schedule | weekly photo copy, weekly photo backup, photo archive (which stays the name of its folder, in the technical guides) |
+| Immich database backup | The task that copies Immich's database (albums, people, faces) to the media drive | photo database copy, Immich database, as the name of a task |
+| monthly check | The task of the 1st of the month: every backup compared, a new snapshot made and one tested. Setup introduces it as "a monthly backup check" | monthly update, monthly maintenance, monthly check and snapshot |
 | file check | Whether stored files are still what was saved: "passed the file check" | fingerprint, integrity check, files intact, checksum check |
 | checksum, SHA-256 checksums | The technical name only, in second place or in a tool's own words | fingerprint |
 | restore; restore test | Bringing files back; trying it to see that it works | restore tried, rehearsal |
@@ -75,6 +77,9 @@ A kind of files in a sentence is its card's name: Photos, Films and shows, Music
 | recovery menu | `sudo bash install.sh --recover` | recovery helper, recovery tool |
 | Backup cards | SD cards and USB sticks that take turns: "backup card 2" | SD and USB backups, set |
 | the backup password | Opens the password list and settings in the backups | |
+
+Each task has one name in setup, the server check, the dashboard and the phone alerts: `job_names` in
+`runtime/src/shared.json`. A name must be true for every schedule the settings allow.
 
 The three answers on the Backups page: **Latest backup**, **File check**, **Restore test**.
 

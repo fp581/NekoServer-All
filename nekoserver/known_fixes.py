@@ -2,7 +2,7 @@
 reason); when the reason is one of the kinds below, setup shows the fix under it, in the
 terminal and in the setup window, with "Retry this step".
 
-A failure NekoServer raises itself names its kind where it is raised (KnownFailure, Said):
+A failure NekoServer raises itself names its kind where it is raised (KnownFailure, KnownReason):
 the id is saved with the step's reason (`reason_id`), and the fix is found by it. Words
 the failing program itself says (apt, pacman, dnf, zypper, Docker, curl) are still read,
 and so are NekoServer's own reasons as earlier releases worded them, saved before ids
@@ -206,7 +206,7 @@ class KnownFailure(RuntimeError):
         self.short = short
 
 
-class Said(str):
+class KnownReason(str):
     """A reason a step returns rather than raises (its needs_setup result), with its kind
     as KnownFailure has it. It is the words themselves wherever words are wanted."""
 
@@ -230,12 +230,12 @@ def known(reason_id):
 
 
 def reason_id_of(failure):
-    """The id a KnownFailure or a Said carries, or None."""
+    """The id a KnownFailure or a KnownReason carries, or None."""
     return known(getattr(failure, 'reason_id', None))
 
 
 def short_of(failure):
-    """The first sentence a KnownFailure or a Said carries, or ''."""
+    """The first sentence a KnownFailure or a KnownReason carries, or ''."""
     found = getattr(failure, 'short', '')
     return found if isinstance(found, str) else ''
 

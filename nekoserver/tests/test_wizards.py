@@ -1764,7 +1764,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn(
             '2 files (for example library/u1/colon:a.jpg and library/u1/img_0001.jpg) are not on this USB', said
         )
-        self.assertIn("The media drive's weekly photo copy holds them", said)
+        self.assertIn("The photo copy on the media drive holds them", said)
         self.assertIn('Done: 1 file copied', said)
         self.assertFalse((self.root / 'ssd/reports/integrity.json').exists())
 

@@ -1,6 +1,6 @@
 """An alert's Open button brings its card into view: the card is scrolled to once its page
 is shown and drawn, never while it is still on a hidden page visited before (where the
-scroll does nothing and the page then opens at its top), and only once (bug 933)."""
+scroll does nothing and the page then opens at its top), and only once."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json

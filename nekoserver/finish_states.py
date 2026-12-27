@@ -1,7 +1,7 @@
-"""How the finished server stands, for setup's last page (P09, "ready / remaining tasks").
+"""How the finished server stands, for setup's last page ("ready", and the tasks that remain).
 
-Four things are kept apart for every app that was chosen, and two for the server, because
-they are different kinds of knowledge:
+For every app that was chosen, "installed" to "tried" are kept apart, and for the server
+"backup" and "restore", because they are different kinds of knowledge:
 
     installed   its setup step finished and its container runs        (a program checked)
     login       NekoServer signed in to it with the saved login       (a program checked)
@@ -285,7 +285,7 @@ def tried(facts, test, app=None, needs_library=False, usable=True):
 
 
 def app_rows(facts):
-    """Every chosen app with its four states, and the test a person can try in it."""
+    """Every chosen app with each of its states, and the test a person can try in it."""
     tests = {app: (test, needs_library) for test, app, needs_library in APP_TESTS}
     found = []
     for app in facts['apps']:

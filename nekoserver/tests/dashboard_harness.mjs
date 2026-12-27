@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const CALLS = new Set([
+  'lightState',
   'collectIssues',
   'filesIntact',
   'appState',

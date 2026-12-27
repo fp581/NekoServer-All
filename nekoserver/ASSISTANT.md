@@ -84,9 +84,9 @@ Neko can name one fix from this list, and nothing else:
 | Restart an app | Its containers stop and start again, as **Restart app** on the Apps page does |
 | Check for updates | The daily check for new app versions, now; it changes nothing |
 | Update an app now | Installs a version that is waiting, as **Update now** does: a snapshot first, the update, a check, and the update is undone if the check fails |
-| Run a backup now | The media apps' snapshot, the server's own settings, the Immich database copy or the USB copy, as its timer would |
+| Run a backup now | The nightly app backup, the server settings backup, the Immich database backup or the weekly USB copy, as its timer would |
 
-The server checks every suggestion against this list and against what is installed here. The page then shows exactly what will happen, with any warning (the media apps' snapshot pauses the apps for a few minutes). The fix runs only when you press **Run this fix** and type the PIN. A backup is refused while setup, an upgrade or another backup is running, or while a task waits after it stopped half way. Anything outside the list is refused and noted in the control service's log (`journalctl -u nekoserver-control`). Neko cannot run a command of its own.
+The server checks every suggestion against this list and against what is installed here. The page then shows exactly what will happen, with any warning (the nightly app backup pauses the apps for a few minutes). The fix runs only when you press **Run this fix** and type the PIN. A backup is refused while setup, an upgrade or another backup is running, or while a task waits after it stopped half way. Anything outside the list is refused and noted in the control service's log (`journalctl -u nekoserver-control`). Neko cannot run a command of its own.
 
 ### When it looks like a bug in NekoServer
 

@@ -53,9 +53,9 @@ KEY_BYTES = 16
 # The name of the language profile NekoServer makes in Bazarr: an identifier kept in
 # Bazarr, never reworded or translated (tests/test_names_in_other_apps.py pins it).
 PROFILE_NAME = 'NekoServer'
-# The subtitle sources that need no account (plans/subtitles-2.0-plan.md, 2.2): Wizdom
-# (Hebrew), the subtitles already inside the video file, Subvault (English, shows) and
-# YIFY (films, many languages). Sources behind Cloudflare are left out.
+# The subtitle sources that need no account: Wizdom (Hebrew), the subtitles already inside the
+# video file, Subvault (English, shows) and YIFY (films, many languages). Sources behind
+# Cloudflare are left out.
 PROVIDERS = ('wizdom', 'embeddedsubtitles', 'subvault', 'yifysubtitles')
 # Bazarr's own weekly backup of its settings and database is switched off: NekoServer's
 # nightly app backup and the monthly snapshot copy its whole data folder already
@@ -190,14 +190,14 @@ def profile(profile_id, languages):
     (the form its own Settings, Languages page sends: bazarr/api/system/settings.py)."""
     items = [
         {
-            'id': number,
+            'id': place,
             'language': code,
             'audio_exclude': 'False',
             'audio_only_include': 'False',
             'hi': 'False',
             'forced': 'False',
         }
-        for number, code in enumerate(languages, 1)
+        for place, code in enumerate(languages, 1)
     ]
     return {
         'profileId': profile_id,
@@ -259,8 +259,8 @@ def client_for(key, factory=None):
     return client
 
 
-def saved(client, fields):
-    """The fields saved through Bazarr's settings API. It answers 204 when it took them,
+def send_settings(client, fields):
+    """Saves the fields through Bazarr's settings API. It answers 204 when it took them,
     and refuses a wrong value with 400 or 406 (raised by the client)."""
     client.call(SETTINGS_API, 'POST', form=fields, raw=True)
 
@@ -331,7 +331,7 @@ def connect(client, root, apps, config, key_of):
     languages = subtitles.subtitle_languages(config)
     record = read_record(root)
     fields, profile_id = fields_to_send(client, record, apps, keys, languages)
-    saved(client, fields)
+    send_settings(client, fields)
     wrong = differs(settings_now(client), apps, keys)
     if wrong:
         raise RuntimeError(filled(NOT_KEPT, setting=technical(wrong)))

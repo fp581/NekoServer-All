@@ -149,7 +149,7 @@ def tree_listing(*roots):
 
 def promises_unchanged(said):
     """Whether `said` promises the places were left as they were: a Drives job's result by its
-    promise's code (storage_jobs.Said), never its words; a move's line in the terminal
+    promise's code (storage_jobs.JobWords), never its words; a move's line in the terminal
     (migrate.py, which keeps no record of what it said) by migrate's own promise words."""
     import migrate
     import storage_jobs

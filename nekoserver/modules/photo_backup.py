@@ -593,7 +593,9 @@ def refresh(config, log, unit=None, timer=None):
     try:
         source = archive_source(config) if photos else None
         if source is not None and not source.is_dir():
-            log('Weekly USB copy: not brought up to date yet, because the weekly photo copy has not made its folder.')
+            log(
+                'Weekly USB copy: not brought up to date yet, because the photo copy to the media drive has not made its folder.'
+            )
             return False
         cmd = command_line(
             config,

@@ -11,7 +11,7 @@ Have these ready:
 - **Your drives, plugged in and formatted** (ext4 is the safe choice). Setup never formats a drive.
   - A fast one for the apps, best an SSD. Setup calls it the apps drive. It needs at least **20 GB** free. **100 GB** or more is recommended.
   - A big one for your films and the backups, often a hard drive (HDD). Setup calls it the media drive. It needs at least **50 GB** free. **500 GB** or more is recommended.
-  - If you have one, a USB drive for the weekly USB copy: the USB backup drive. It must be a drive of its own, formatted ext4 or exFAT, with at least 16 GB.
+  - If you have one, a USB drive for the weekly USB copy: the USB backup drive. It must be a drive of its own, formatted ext4 or exFAT, with at least 18 GB.
   - One drive can also hold everything, even the system drive (the drive Linux runs from).
 - **Your phone**, with its app store working.
 - **About an hour**, and the server connected to the internet.
@@ -124,16 +124,16 @@ Setup first shows **everything connected to this server**, numbered. For each dr
 
 ```text
 Everything connected to this server:
-  1) WD SN770, 477 GB NVMe SSD - the system drive (the drive Linux runs from)
+  1) WD SN770, 512 GB NVMe SSD - the system drive (the drive Linux runs from)
        Can be the apps drive or the media drive.
        Details: nvme0n1
-  2) Samsung SSD 870, 466 GB SSD, named "apps" - ready to use
+  2) Samsung SSD 870, 500 GB SSD, named "apps" - ready to use
        Can be the apps drive, the media drive or the USB backup drive.
        Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full
-  3) WDC WD20EZRZ, 1.8 TB HDD, named "media" - has files: kept as they are
+  3) WDC WD20EZRZ, 2.0 TB HDD, named "media" - has files: kept as they are
        Can be the apps drive, the media drive or the USB backup drive.
        Details: sdb1 on sdb, ext4, UUID hdd-0001, open at /run/media/neko/media, about 40 % full, holds files
-  6) ST1000DM010, 932 GB HDD - can't be used: it has no filesystem yet
+  6) ST1000DM010, 1.0 TB HDD - can't be used: it has no filesystem yet
 ```
 
 Three things to know about this list:
@@ -154,7 +154,7 @@ Three things to know about this list:
 
 What setup tells you as you choose:
 
-- **Choosing changes nothing on a drive.** Setup says the choice back in words, for example `Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.`
+- **Choosing changes nothing on a drive.** Setup says the choice back in words, for example `Drive 2 (Samsung SSD 870, 500 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.`
 - **A drive that cannot have a role is still in the list, with the reason** ("not this one: it is too small ..."). In the terminal, choosing it anyway says why and asks again. In the window it cannot be chosen.
 - **The system drive can be chosen** (for a server with one drive). Setup then stores that part in a folder on it, and says what that means. If that drive fails, you lose Linux and your files together, and a full drive stops Linux too. On a server that takes snapshots of that drive (Linux on Btrfs with snapper, as CachyOS has it, or Timeshift in its Btrfs mode), it says that too. The snapshots would hold what NekoServer stores there. So files you delete later go on taking room until those snapshots are removed, and going back to a snapshot takes the apps and their files back to that day as well. A drive of its own has neither problem.
 - **Photos or music stored on the backups' drive**: setup tells you that their backup copy is then on the same drive. That protects against a mistake, not against losing that drive.

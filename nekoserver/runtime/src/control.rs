@@ -1241,6 +1241,9 @@ pub struct Service {
     shown_lights: Mutex<Value>,
     /// Lighting switched on in setup. When off, OpenRGB is never asked or changed.
     lighting: bool,
+    /// The program lighting needs that this Linux does not offer (its name), when that is why
+    /// lighting is off; None when setup switched it off.
+    lights_missing: Option<String>,
     /// Fan control switched on in setup. When off, no fan is ever taken over (any left
     /// over from before is handed back) and fan changes are refused.
     fans_on: bool,
@@ -1257,6 +1260,7 @@ pub struct Service {
 /// What setup switched on besides lighting.
 pub struct Options {
     pub fans: bool,
+    pub lights_missing: Option<String>,
     pub config: Option<PathBuf>,
     pub media: media_folders::Folders,
     pub storage: storage::Storage,
@@ -1269,6 +1273,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             fans: true,
+            lights_missing: None,
             config: None,
             media: media_folders::Folders::default(),
             storage: storage::Storage::default(),
@@ -1299,6 +1304,7 @@ impl Service {
             programs: Mutex::new(options.programs),
             shown_lights: Mutex::new(json!({"status": "not_running", "devices": []})),
             lighting,
+            lights_missing: options.lights_missing,
             fans_on: options.fans,
             config: options.config,
             actions: Arc::default(),
@@ -1308,6 +1314,9 @@ impl Service {
         })
     }
     fn lights_status(&self) -> Value {
+        if let Some(missing) = &self.lights_missing {
+            return json!({"status": "not_available", "missing": missing, "devices": []});
+        }
         if !self.lighting {
             return json!({"status": "disabled", "devices": []});
         }
@@ -1616,6 +1625,10 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             service.fans().cancel.store(true, Ordering::SeqCst);
             json!({"ok": true})
         }
+        "light" if service.lights_missing.is_some() => refuse(
+            "E42",
+            "This server's Linux doesn't offer the programs NekoServer needs to control RGB lighting.",
+        ),
         "light" if !service.lighting => refuse(
             "E42",
             "Lighting is switched off in setup. (The setting is \"rgb\": false.)",
@@ -3052,6 +3065,7 @@ pub fn run(a: &Args) -> Result<()> {
     fans_state.recovery = recovery;
     let options = Options {
         fans: fans_on,
+        lights_missing: a.0.get("lights-missing").cloned(),
         config: a
             .0
             .contains_key("config")
@@ -4716,6 +4730,32 @@ mod tests {
         assert!(!shows(&device(), &json!({"off": true})));
     }
 
+    /// Chosen in setup, on a Linux without OpenRGB (Debian): the page is told what is missing.
+    #[test]
+    fn lighting_this_linux_cannot_have_is_not_said_to_be_switched_off() {
+        let board = fans::tests::Board::new("lights-missing");
+        let (config, run_dir) = (board.0.join("config"), board.0.join("run"));
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&run_dir).unwrap();
+        let controller = Controller::new(fans::discover(&board.hwmon()), BTreeMap::new());
+        let s = Service::with(
+            Fans::new(controller, config.clone(), run_dir),
+            Lighting::new(json!({}), PathBuf::from("/nonexistent"), config),
+            Gate::new(None),
+            false,
+            Options {
+                lights_missing: Some("openrgb".into()),
+                ..Options::default()
+            },
+        );
+        let status = answer(&s, &json!({"op": "status"}));
+        assert_eq!(status["lights"]["status"], "not_available");
+        assert_eq!(status["lights"]["missing"], "openrgb");
+        let refused = answer(&s, &json!({"op": "light", "local": true, "device": "x"}));
+        assert_eq!(refused["error"], "E42");
+        let message = refused["message"].as_str().unwrap();
+        assert!(!message.contains("switched off"), "{message}");
+    }
     /// RGB switched off in setup: OpenRGB is never asked or changed, even when one is
     /// running (its own app with the SDK server on), and lighting changes are refused.
     #[test]

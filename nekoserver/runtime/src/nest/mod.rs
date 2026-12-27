@@ -309,7 +309,9 @@ pub fn now() -> u64 {
     common::now() as u64
 }
 
-/// A number of bytes in words: "1.4 GB".
+/// A number of bytes as a drive's box says it: "1.4 GB", "500 GB". The dashboard (`bytes`
+/// in app.js) and setup (`size_words` in translatable.py) round the same way: one drive has
+/// one size (tests/fixtures/sizes.json).
 pub fn size_words(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
@@ -320,6 +322,7 @@ pub fn size_words(bytes: u64) -> String {
     }
     match unit {
         0 => counted(bytes, &Forms::new("{count} byte", "{count} bytes"), &[]),
+        _ if value >= 100.0 => format!("{value:.0} {}", UNITS[unit]),
         _ => format!("{value:.1} {}", UNITS[unit]),
     }
 }
@@ -388,11 +391,11 @@ mod tests {
 
     #[test]
     fn sizes_in_words() {
-        assert_eq!(size_words(512), "512 bytes");
-        // One byte is not "1 bytes".
-        assert_eq!(size_words(1), "1 byte");
-        assert_eq!(size_words(0), "0 bytes");
-        assert_eq!(size_words(1_400_000_000), "1.4 GB");
-        assert_eq!(size_words(500_000_000_000), "500.0 GB");
+        // The table setup (tests/test_one_size.py) and the dashboard are checked with too.
+        let sizes: Vec<(u64, String)> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/sizes.json")).unwrap();
+        for (bytes, words) in sizes {
+            assert_eq!(size_words(bytes), words, "{bytes}");
+        }
     }
 }

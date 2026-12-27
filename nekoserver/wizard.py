@@ -26,6 +26,7 @@ import setup_gui
 import setup_progress
 import setup_stages
 from neko_common import (
+    JOB_NAMES,
     VERSION,
     atomic_json,
     dashboard_port,
@@ -53,8 +54,8 @@ STEPS = {
     'recovery_checkpoint': 'Recovery checkpoint',
     'media': 'Media apps',
     'photos': 'Immich (photos)',
-    'photo_preservation': 'Weekly photo copy to the media drive',
-    'photo_backup': 'Weekly USB copy',
+    'photo_preservation': JOB_NAMES['archive'],
+    'photo_backup': JOB_NAMES['external'],
     'nextcloud': 'Nextcloud (files)',
     'accounts': 'App accounts',
     'hardware_video': 'Video using the graphics chip',
@@ -69,10 +70,10 @@ STEPS = {
     'dashboard': 'Dashboard',
     'tv': 'Steam on your TV',
     'desktop': 'Desktop shortcuts',
-    'app_backup': 'Nightly app backup',
+    'app_backup': JOB_NAMES['applications'],
     'notifications': 'Phone alerts',
     'heartbeat': 'Outage warnings',
-    'host_backup': 'Server settings backup',
+    'host_backup': JOB_NAMES['host'],
     'maintenance': 'Weekly app updates and a monthly backup check',
     'backup_cards': 'Backup cards',
     'family_nest': 'Family Nest',
@@ -1473,16 +1474,16 @@ def done_said(job):
 def stopped_said(job):
     """Where a setup that did not finish stopped, and that Continue picks up there. A
     step left "running" was cut off mid-way (the PC restarted, setup was closed): said
-    so, and that nothing done is lost. A finished step whose result is gone is said too."""
+    so, and that nothing done is lost. A finished step that runs again is said too."""
     if not job.get('step'):
         return ['Setup was started here and stopped before it finished.']
     said = filled(CUT_OFF if job.get('cut') else STOPPED_AT, step=title(job['step']))
     lines = [' '.join([said, *done_said(job)])]
     import resume_checks
 
-    for gone, words in (job.get('gone') or {}).items():
-        kept = resume_checks.CHECKS.get(gone, (None, ''))[1]
-        lines.append(' '.join([filled(SET_UP_AGAIN, what=words), *([kept] if kept else [])]))
+    for step, (state, words) in (job.get('again') or {}).items():
+        kept = resume_checks.CHECKS.get(step, (None, ''))[1]
+        lines.append(' '.join([filled(CONTINUE_SETS_UP[state], what=words), *([kept] if kept else [])]))
     return lines
 
 
@@ -1492,7 +1493,8 @@ CUT_OFF = (
     'stay finished. Continue picks up there.'
 )
 STOPPED_AT = 'Setup stopped at {step}. Continue picks up there.'
-SET_UP_AGAIN = '{what}: Continue sets it up again.'
+# A finished step that runs again, by what the look found (resume_checks: gone or new).
+CONTINUE_SETS_UP = {'gone': '{what}: Continue sets it up again.', 'new': '{what}: Continue sets it up.'}
 
 
 def what_found(found):

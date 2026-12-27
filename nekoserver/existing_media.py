@@ -38,6 +38,7 @@ import placement
 import source_import
 from translatable import filled
 from neko_common import (
+    DATA_WORDS,
     EXTRA_MOUNTS,
     Fact,
     SHARED,
@@ -219,7 +220,7 @@ def own_on_drives(config):
             continue
         if place in extra_drives(config):
             top = storage_jobs.root_of(config, place)
-            found += [(str(top / f), f'your {storage_jobs.KIND_WORDS[kind]}') for f in storage_jobs.kind_folders(kind)]
+            found += [(str(top / f), f'your {DATA_WORDS[kind]}') for f in storage_jobs.kind_folders(kind)]
     said = {
         storage_jobs.OLD_NAME: 'an old copy the Drives page keeps after a move',
         storage_jobs.NEW_COPY: 'a copy a move on the Drives page is making',

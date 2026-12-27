@@ -12,18 +12,19 @@ import os
 import subprocess
 import time
 
-from neko_common import without_stop
+from neko_common import JOB_NAMES, without_stop
 from translatable import counted, filled, technical
 
-# (service, what it is, its job report in reports/jobs/), in the order they run. The
+APPS_PAUSE = '{backup} (the apps pause for a few minutes)'
+# (service, its name, its job report in reports/jobs/), in the order they run. The
 # health check comes first so a problem with an app is reported before its backup.
 JOBS = (
     ('nekoserver-media-health', 'App health check', None),
-    ('nekoserver-app-backup', 'App settings and databases (the apps pause for a few minutes)', 'applications'),
-    ('nekoserver-host-backup', 'Server settings backup', 'host'),
-    ('nekoserver-music-backup', 'Music library', 'music'),
-    ('nekoserver-immich-db-backup', 'Photos and the Immich database, to the media drive', 'database'),
-    ('nekoserver-photo-backup', 'Photos and files, to the USB backup drive', 'external'),
+    ('nekoserver-app-backup', filled(APPS_PAUSE, backup=JOB_NAMES['applications']), 'applications'),
+    ('nekoserver-host-backup', JOB_NAMES['host'], 'host'),
+    ('nekoserver-music-backup', JOB_NAMES['music'], 'music'),
+    ('nekoserver-immich-db-backup', JOB_NAMES['database'], 'database'),
+    ('nekoserver-photo-backup', JOB_NAMES['external'], 'external'),
 )
 
 

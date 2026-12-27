@@ -38,7 +38,7 @@ import backup_origin
 import nfs_exports
 import setup_progress
 from neko_restore import read_at_most
-from translatable import counted, filled, technical
+from translatable import counted, filled, size_words, technical
 from translatable import listed as listing  # this file's own listed() reads integrity sections
 from neko_common import typed_folder as typed_folder_named
 
@@ -321,14 +321,6 @@ def cloud_users(usb):
     return sorted(p.name for p in folder.iterdir() if (p / 'files').is_dir() and not p.is_symlink())
 
 
-def size_words(size):
-    """A number of bytes as people say it: "512 MB", "3.4 GB"."""
-    for unit, step in (('TB', 1 << 40), ('GB', 1 << 30)):
-        if size >= step:
-            return f'{size / step:.1f} {unit}'
-    return f'{round(size / (1 << 20))} MB' if size >= 1 << 20 else 'less than 1 MB'
-
-
 def standing_folder(path):
     """The nearest folder above `path` that exists: the drive a new folder will be on."""
     path = Path(path)
@@ -492,11 +484,11 @@ def original_date(name, folder, changed):
 KEPT_OFF = {
     'one': (
         "{count} file ({examples}) is not on this USB backup drive, because its filesystem (exFAT) can't store its "
-        "name. The media drive's weekly photo copy holds it: restore it from there."
+        "name. The photo copy on the media drive holds it: restore it from there."
     ),
     'other': (
         "{count} files (for example {examples}) are not on this USB backup drive, because its filesystem (exFAT) "
-        "can't store their names. The media drive's weekly photo copy holds them: restore them from there."
+        "can't store their names. The photo copy on the media drive holds them: restore them from there."
     ),
 }
 UNVERIFIED = {
@@ -1826,7 +1818,7 @@ def restore_photos(config, prompt, output):
     archive = media / config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
     with usb_if_free(config, output) as usb:
         places = {
-            'hdd': f'The media drive: the weekly photo copy in {archive}',
+            'hdd': f'The media drive: the photo copy in {archive}',
             'usb': f'The USB backup drive: the weekly USB copy in {usb}',
         }
         found = {'hdd': archive if archive.is_dir() else None, 'usb': usb}

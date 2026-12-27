@@ -270,7 +270,7 @@ class EmptyBackupTests(Server, unittest.TestCase):
         recovery_wizard.restore_photos(self.config, self.watching('0'), self.out.append)
         said = self.said()
         self.assertIn('The media drive holds no photo backup: there are no photos in ', said)
-        self.assertNotIn('The media drive: the weekly photo copy', said)
+        self.assertNotIn('The media drive: the photo copy', said)
         self.assertIn('The USB backup drive: the weekly USB copy', said)
 
     def test_the_look_stops_at_the_first_file(self):
@@ -314,7 +314,7 @@ class RestoreChoiceTests(Server, unittest.TestCase):
         places = [said.index(words) for words in order]
         self.assertEqual(places, sorted(places))
         # The backup is named by where it is, not only by "the HDD".
-        self.assertIn(f'  1. The media drive: the weekly photo copy in {self.media}/photos/archive', said)
+        self.assertIn(f'  1. The media drive: the photo copy in {self.media}/photos/archive', said)
 
     def test_only_the_newest_version_and_a_new_folder_are_what_is_offered_first(self):
         said = self.photos('1', '1', '1', 'yes')
@@ -399,10 +399,10 @@ class ReviewTests(Server, unittest.TestCase):
         restored = next((self.media / 'restored').iterdir())
         for line in (
             '  Restore:      Photos and videos (Immich)',
-            f'  From:         The media drive: the weekly photo copy in {self.media}/photos/archive',
+            f'  From:         The media drive: the photo copy in {self.media}/photos/archive',
             '  Which files:  everything this backup ever saved, also files you deleted or renamed, in the newest '
             'version of each (1 file)',
-            '  Size:         less than 1 MB (free space where it goes: ',
+            '  Size:         5 bytes (free space where it goes: ',
             f'  Into:         {restored} (a new folder)',
             f'  Overwritten:  nothing. Your Immich library ({self.root}/ssd/photos/immich-library) stays as it is.',
             '  Apps:         none is stopped. They keep running during the restore.',

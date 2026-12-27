@@ -426,7 +426,7 @@ class CollectTests(unittest.TestCase):
 class PutOffTests(unittest.TestCase):
     """Pressing "Test later" on the finishing page puts a test off and never erases the last
     real answer: a test that failed stays failed until a person says it worked, and one that
-    worked stays done (bug 925)."""
+    worked stays done."""
 
     setUp = CollectTests.setUp
     write = CollectTests.write
@@ -493,7 +493,7 @@ class PutOffTests(unittest.TestCase):
 
 class RestoreRowTests(unittest.TestCase):
     """The server's one Restore tried row is done only when every restore a person can try
-    on this server worked; otherwise it says how far it is and what is left (bug 928)."""
+    on this server worked; otherwise it says how far it is and what is left."""
 
     def restore(self, person):
         # The apps' and the host's backups only: two restores to try.
@@ -544,7 +544,7 @@ class RestoreRowTests(unittest.TestCase):
 class FailedAddressTests(unittest.TestCase):
     """A home or Tailscale address, or the app menu at home, that did not answer when setup's
     last checks opened it keeps the page from saying the installation is complete; one not
-    set up, or not opened, holds nothing up (bug 930)."""
+    set up, or not opened, holds nothing up."""
 
     def summary(self, reach, portal=None):
         apps = [

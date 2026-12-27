@@ -29,7 +29,7 @@ import linux_support
 import setup_progress
 import setup_stages
 import neko_common
-from neko_common import VERSION, atomic_json, find_program, settings_path
+from neko_common import JOB_NAMES, VERSION, atomic_json, find_program, settings_path
 from translatable import technical
 
 ROOT = Path(__file__).resolve().parent
@@ -173,7 +173,7 @@ def log_file():
 
 
 # The titles of steps that are not in wizard.STEPS (a step another one needs, run with it).
-UNLISTED_TITLES = {'music_backup': 'Music backup'}
+UNLISTED_TITLES = {'music_backup': JOB_NAMES['music']}
 
 
 def step_title(name):
