@@ -4,15 +4,6 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
-- **After the media drive or the USB backup drive is replaced, the Backups page no longer shows the old drive's results as if they were for the new one.** A backup that is not on the drive in use now says "No backup on this drive yet", with when the last one completed, and its file check says "Not checked yet" (found in a disaster drill: a new, empty drive showed "Passed" for every backup).
-- One alert says that the media drive was replaced, which backups are not on the new one, what is on the USB backup drive or in a family nest, and how to bring files back. The phone gets it too.
-- A restore test counts as tested only for backups made on the drive in use now.
-- Setup's finishing page no longer says "Initial backups completed" when the backups were made on a drive that was replaced since. It says that they were not made on this drive yet, and when the next one is due.
-- The Drives page says when the apps drive or the media drive is not connected, and what you can do.
-- The Drives page works while the media drive is missing. Before, the dashboard's control service waited for Docker, and Docker waits for the drive, so the page showed E21 until the drive was back.
-- When you choose a new drive in place of one that is gone, setup's review says that the files of the old drive are not on it and how to restore them, instead of "Your accounts, settings and files stay as they are."
-- Setup's finishing page says that Immich can't start until its photos are restored, instead of calling it still starting.
-
 ## v2.0.0-rc.14
 
 Every text a person sees is rewritten in plain, exact English, subtitles arrive by themselves, and the faults found on a slow computer, on a real second network and by the owner's outside review of rc.13 are fixed. Upgrading changes no file of yours. Many buttons and pages have new names; the guides use the new ones.
