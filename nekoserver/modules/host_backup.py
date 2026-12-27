@@ -66,6 +66,7 @@ PRIVATE = Path('/etc/nekoserver-backups/host.json')
 SETTINGS_BACKUPS = 'nightly settings backups'
 BACKUP_UNIT, BACKUP_TIMER = 'nekoserver-host-backup.service', 'nekoserver-host-backup.timer'
 RESUME_UNIT = 'nekoserver-host-resume.service'
+OWN_UNITS = str(SYSTEMD_UNITS / 'nekoserver-')  # how the path of each of NekoServer's services starts
 
 
 NO_SUCH_USER = (
@@ -245,6 +246,23 @@ def expected(config, target=None):
     """What the installed list should hold: the same answer for setup, refresh and the
     acceptance check (the account already backed up stays chosen)."""
     return guard(config, previous_user(target))
+
+
+def same_backup(saved, wanted):
+    """Whether two lists save the same places. NekoServer's own services do not count: some
+    are there only for a while (an upgrade's, a restart still owed), each setup run lists
+    the ones of that moment, and one that is gone is passed over at night."""
+
+    def places(value):
+        listed = value.get('host_backup', {})
+        kept = {
+            (row.get('path'), row.get('optional'), row.get('steam'))
+            for row in listed.get('sources', [])
+            if not str(row.get('path')).startswith(OWN_UNITS)
+        }
+        return {**value, 'host_backup': {**listed, 'sources': kept}}
+
+    return places(saved) == places(wanted)
 
 
 def refresh(config, log, target=None):
