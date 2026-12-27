@@ -17,6 +17,10 @@ import os
 import sys
 from pathlib import Path
 
+# The setup steps that use the home address (modules/): the apps' home addresses and the
+# shared folders.
+ADDRESS_STEPS = ('gateway_lan', 'samba')
+NOT_FOLLOWED = 'the home addresses or the shared folders are not set up yet'
 LOG_NAME = 'home-address-setup.log'
 BUSY = 2  # an upgrade or a drive move holds the operation lock (migrate.with_operation)
 
@@ -34,13 +38,27 @@ def setup_again(config, settings, log_file, out=print):
         migrate.setup_again(config, settings, log_file, out, said)
 
 
+def not_followed(config):
+    """A step that uses the home address did not work in setup's last run. Setup itself
+    counts a step that had failed before as no news (migrate.setup_again), so it says so here."""
+    import upgrade
+
+    states = upgrade.step_states(config)
+    return any(states.get(step) == 'failed' for step in ADDRESS_STEPS)
+
+
 def follow_the_move(config, settings_file, new, out=print, setup=None):
     """Setup run again so the apps follow the server to `new`. Returns the exit code."""
+    if config['gateway'].get('lan_ip') == new and not not_followed(config):
+        out(f'Home address: a later setup run finished for {new}; nothing is left to do')
+        return 0
     log = Path(config['data_mount']) / 'installer' / 'state' / LOG_NAME
     log.parent.mkdir(parents=True, exist_ok=True)
     try:
         # The settings kept with the release: what a change on the dashboard writes first.
         (setup or setup_again)(config, settings_file, log, out=out)
+        if not_followed(config):
+            raise RuntimeError(NOT_FOLLOWED)
     except RuntimeError as problem:
         out(f'Home address: setup did not finish ({problem}); tried again in an hour. Its log: {log}')
         return 1

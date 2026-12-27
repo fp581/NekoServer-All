@@ -136,7 +136,11 @@ fn due(cfg: &Value, seen: &Map<String, Value>, world: &World) -> Due {
     }
     let rows = (world.rows)().unwrap_or_else(|_| json!([]));
     if startup::lan(cfg, &rows).is_ok() {
-        return Due::Same;
+        return if owed(cfg, seen) {
+            wait_or_move(cfg["gateway"]["lan_ip"].as_str().unwrap_or(""), seen, world)
+        } else {
+            Due::Same
+        };
     }
     let found = candidates(&rows);
     if found.is_empty() {
@@ -146,12 +150,22 @@ fn due(cfg: &Value, seen: &Map<String, Value>, world: &World) -> Due {
     if seen.get("address").and_then(Value::as_str) != Some(new.as_str()) {
         return Due::Wait(new);
     }
-    if let Some(failed) = seen.get("failed_at").and_then(Value::as_f64) {
-        if (world.now)() - failed < TRY_AGAIN {
-            return Due::Wait(new);
-        }
+    wait_or_move(&new, seen, world)
+}
+
+/// Setup saves the new address before it moves the gateway to it, so after a run that did
+/// not work the saved address is this server's again while the apps have none: that run is
+/// still to be tried again.
+fn owed(cfg: &Value, seen: &Map<String, Value>) -> bool {
+    seen.contains_key("failed_at") && seen.get("address") == cfg["gateway"].get("lan_ip")
+}
+
+/// An address seen before: setup runs for it, an hour after a run that did not work.
+fn wait_or_move(new: &str, seen: &Map<String, Value>, world: &World) -> Due {
+    match seen.get("failed_at").and_then(Value::as_f64) {
+        Some(failed) if (world.now)() - failed < TRY_AGAIN => Due::Wait(new.to_string()),
+        _ => Due::Move(new.to_string()),
     }
-    Due::Move(new)
 }
 
 fn read_seen(path: &Path) -> Map<String, Value> {
@@ -244,10 +258,14 @@ fn look(cfg: &Value, world: &World, out: &mut dyn FnMut(String)) -> i32 {
             return 0;
         }
     };
-    out(format!(
-        "Home address: this server moved from {} to {new}; running setup again so the apps follow",
-        cfg["gateway"]["lan_ip"].as_str().unwrap_or("")
-    ));
+    out(if owed(cfg, &seen) {
+        format!("Home address: setup did not finish for {new} an hour ago; running it again")
+    } else {
+        format!(
+            "Home address: this server moved from {} to {new}; running setup again so the apps follow",
+            cfg["gateway"]["lan_ip"].as_str().unwrap_or("")
+        )
+    });
     match (world.follow)(&new) {
         0 => {
             write_seen(world.seen, json!({}));
@@ -408,6 +426,8 @@ mod tests {
         follows: RefCell<Vec<String>>,
         answer: Cell<i32>,
         seen: PathBuf,
+        /// The settings kept with the release.
+        saved: RefCell<Value>,
     }
     impl Pc {
         fn new(name: &str) -> (Pc, PathBuf) {
@@ -426,6 +446,7 @@ mod tests {
                 follows: RefCell::new(Vec::new()),
                 answer: Cell::new(0),
                 seen: dir.join("seen.json"),
+                saved: RefCell::new(saved()),
             };
             (pc, dir)
         }
@@ -463,7 +484,7 @@ mod tests {
                 follow: &follow,
                 seen: &self.seen,
             };
-            let code = look(&saved(), &world, &mut |line| said.push(line));
+            let code = look(&self.saved.borrow(), &world, &mut |line| said.push(line));
             (code, said)
         }
         fn here(&self) {
@@ -595,6 +616,29 @@ mod tests {
         assert_eq!(pc.follows.borrow().len(), 1);
         pc.now.set(1000.0 + TRY_AGAIN);
         pc.look();
+        assert_eq!(pc.follows.borrow().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_run_that_saved_the_address_and_then_failed_is_tried_again_too() {
+        // Setup saves the new address before it moves the gateway: the address then looks
+        // like this server's own, while the apps still have none.
+        let (pc, dir) = Pc::new("saved-then-failed");
+        pc.answer.set(1);
+        pc.look();
+        *pc.saved.borrow_mut() = json!({"data_mount": "/srv/x",
+            "gateway": {"lan_ip": "192.168.31.11", "lan_cidr": "192.168.31.0/24"}});
+        pc.now.set(1000.0 + 600.0);
+        assert_eq!(pc.look(), (0, vec![]));
+        assert_eq!(read_seen(&pc.seen)["failed_at"], 1000.0);
+        pc.now.set(1000.0 + TRY_AGAIN);
+        pc.answer.set(0);
+        let (code, said) = pc.look();
+        assert_eq!((code, pc.follows.borrow().len()), (0, 2));
+        assert!(said[0].contains("running it again"), "{said:?}");
+        // It worked: nothing is owed any more.
+        assert_eq!(pc.look(), (0, vec![]));
         assert_eq!(pc.follows.borrow().len(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }

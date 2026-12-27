@@ -50,6 +50,27 @@ class MoveTests(unittest.TestCase):
         self.assertIn('setup did not finish (setup ended with a failed step)', self.said[-1])
         self.assertIn(home_address.LOG_NAME, self.said[-1])
 
+    def steps(self, **statuses):
+        import json
+
+        state = Path(self.config['data_mount']) / 'installer/state/state.json'
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps({name: {'status': status} for name, status in statuses.items()}))
+
+    def test_addresses_that_did_not_follow_are_tried_again_though_the_step_had_failed_before(self):
+        # Setup's own verdict leaves out a step that had failed before it ran.
+        self.steps(gateway_lan='failed', samba='success')
+        self.assertEqual(self.move(), 1)
+        self.assertIn('the home addresses or the shared folders are not set up yet', self.said[-1])
+        self.assertIn('tried again in an hour', self.said[-1])
+
+    def test_nothing_runs_when_a_setup_since_then_finished_the_move(self):
+        self.config['gateway'] = {'lan_ip': '192.168.31.11', 'lan_cidr': '192.168.31.0/24'}
+        self.steps(gateway_lan='success', samba='success')
+        self.assertEqual((self.move(), self.setups), (0, []))
+        self.steps(gateway_lan='failed', samba='success')
+        self.assertEqual((self.move(), len(self.setups)), (1, 1))
+
     def test_an_upgrade_or_a_drive_move_at_work_is_waited_out(self):
         self.assertEqual(self.move(lock=lambda out, work: home_address.BUSY), home_address.BUSY)
         self.assertIn('looked at again afterwards', self.said[-1])
