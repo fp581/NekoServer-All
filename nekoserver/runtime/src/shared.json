@@ -417,6 +417,14 @@
       "tailnet": 8447
     }
   ],
+  "fan_programs": {
+    "_about": "Programs that set the fans of an Intel Mac. While one runs, the control service leaves those fans alone (runtime/src/fan_programs.rs). When a person lets NekoServer control a fan, the program is switched off and how it was is kept in \"record\" under /etc/nekoserver-control; the control service, or the uninstaller, puts it back like that. needs_manual: it sets a fan only while the fan is switched to manual, which it does when it starts.",
+    "record": "fan-programs.json",
+    "programs": [
+      { "name": "mbpfan", "unit": "mbpfan.service", "needs_manual": true },
+      { "name": "macfanctld", "unit": "macfanctld.service", "needs_manual": false }
+    ]
+  },
   "gateway_start": {
     "_about": "How long the home-network gateway's start check (startup.rs wait_for_lan) waits for this server's home-network address to appear before it refuses. After a power cut the PC is up before the router hands out addresses again; refused at once, the gateway used up its tries and the home addresses stayed down until someone started it. The gateway's unit (gateway_tools.unit) gives the check this long.",
     "address_wait_seconds": 240

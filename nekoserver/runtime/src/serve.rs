@@ -306,10 +306,16 @@ pub(crate) const CONTROL_WAIT: Duration = Duration::from_secs(15);
 /// one call after another (nest/library.rs lets a change take 120 s and waits up to 60 s
 /// for the one before it; the machine's status may take 20 s while Docker is slow). A
 /// shorter wait would say the control service is not running while the change goes on,
-/// and the new member's one-time password would be lost.
+/// and the new member's one-time password would be lost. "Let NekoServer control this
+/// fan" waits for another program to stop, and to start again when that didn't work.
 pub(crate) const NEST_WAIT: Duration = Duration::from_secs(190);
 fn wait_for(op: &str) -> Duration {
-    if op.starts_with("nest_library") || matches!(op, "nest_machine_sign_in" | "nest_state") {
+    if op.starts_with("nest_library")
+        || matches!(
+            op,
+            "nest_machine_sign_in" | "nest_state" | crate::control::TAKE_FAN_OVER
+        )
+    {
         NEST_WAIT
     } else {
         CONTROL_WAIT
@@ -522,7 +528,7 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     }
     // The fan cards: a group's id, name, outputs and removal, and the name given to an
     // output or a fan, each for its own request only (control.rs checks each one).
-    if op == "fan_group" {
+    if op == "fan_group" || op == crate::control::TAKE_FAN_OVER {
         copy_fields(&mut request, body, &["group", "name", "outputs", "delete"]);
     }
     if op == "fan_name" {
@@ -1047,6 +1053,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("detect-cancel", "detect_cancel"),
     ("fan-group", "fan_group"),
     ("fan-name", "fan_name"),
+    ("fan-take-over", crate::control::TAKE_FAN_OVER),
     ("app-restart", "app_restart"),
     ("update-now", "app_update_now"),
     ("update-run", "app_update_run"),

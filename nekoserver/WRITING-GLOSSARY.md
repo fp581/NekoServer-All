@@ -154,6 +154,16 @@ Each is a different fact; one never stands in for another. The dashboard's words
 | Docker not responding | Docker is stopped or gives no answer | Docker down |
 | Different drive detected; Drive not responding; Not connected; Not taking new files | Four states of a drive | |
 
+## Fans
+
+| Name | What it is | Replaces |
+| --- | --- | --- |
+| fan output | What sets the speed of one or more fans on a motherboard; on a Mac each fan is its own | |
+| Motherboard control | The mode in which the motherboard sets the fan | Motherboard, automatic |
+| Mac's own control | The same mode on an Intel Mac, where the Mac sets the fan | Motherboard control, on a Mac |
+| Let NekoServer control this fan | Switches off the program (mbpfan, macfanctld) that controls a Mac's fan, and sets the fan here | |
+| Speed only | Fans NekoServer reads and nothing on the page can set | |
+
 ## Pages of the dashboard
 
 Home · Ask Neko · Apps · Add apps · Backups · Hardware · Sensors · Fans & lights · Processes · Server health ·

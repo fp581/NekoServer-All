@@ -8,14 +8,16 @@
 //! `control --restore` gives every fan back to the motherboard (systemd runs it whenever
 //! the service ends, crash included); `control --set-pin` reads a new PIN from stdin.
 //!
-//! Three separate locks: fans, lighting and the PIN gate. Talking to OpenRGB (which can
-//! be slow, or hang until its timeout) only ever holds the lighting lock, so it can never
-//! delay a fan step or the emergency full-speed response.
+//! Four separate locks: fans, lighting, the PIN gate, and the other programs that control a
+//! Mac's fans. Talking to OpenRGB (which can be slow, or hang until its timeout) only ever
+//! holds the lighting lock, and talking to systemd about those programs only theirs, so
+//! neither can ever delay a fan step or the emergency full-speed response.
 use crate::{
     apps, assist,
     common::{self, Error, Result},
+    fan_programs::{FanPrograms, Refused},
     fans::{self, Controller, Setting},
-    media_folders, openrgb, storage,
+    mac_fan, media_folders, openrgb, storage,
     words::{counted, filled, listed, sentences, Forms, How, Technical},
     Args,
 };
@@ -792,6 +794,8 @@ pub struct Fans {
     groups: BTreeMap<String, FanGroup>,
     /// Names given to fans (speed sensors), by fan id.
     fan_names: BTreeMap<String, String>,
+    /// The program that controls this Mac's fans, for the page (FanPrograms::view).
+    program: Value,
 }
 /// Outputs that share one setting. Every member's own setting is the group's (with the
 /// member's own name and Detect fans' findings), so fan control and its safety rules
@@ -824,7 +828,7 @@ fn group_from(value: &Value) -> Option<FanGroup> {
         .filter_map(|o| o.as_str().map(str::to_string))
         .take(MAX_GROUP_OUTPUTS)
         .collect();
-    let mut setting = fans::setting_from(&value["setting"]).ok()?;
+    let mut setting = fans::setting_for(&outputs, &value["setting"]).ok()?;
     setting.name = String::new();
     setting.fans = vec![];
     (!name.is_empty() && !outputs.is_empty()).then_some(FanGroup {
@@ -855,6 +859,7 @@ impl Fans {
             run_dir,
             groups: BTreeMap::new(),
             fan_names: BTreeMap::new(),
+            program: Value::Null,
         }
     }
     /// The saved groups and fan names (only with fan control switched on: a group sets
@@ -924,12 +929,81 @@ impl Fans {
             .collect();
         json!({"inventory": fans::inventory_json(&self.controller.inventory),
             "settings": settings_json(&self.controller), "state": self.controller.status,
-            "groups": groups, "fan_names": self.fan_names,
+            "groups": groups, "fan_names": self.fan_names, "program": self.program,
             "detect": self.detect, "floor": fans::MIN_FLOOR, "recovery": self.recovery})
     }
-    /// A setting asked for, checked against this board (its curve's temperatures).
-    fn checked_setting(&self, value: &Value) -> std::result::Result<Setting, Value> {
-        let setting = fans::setting_from(value).map_err(|e| refuse("E42", e))?;
+    /// NekoServer sets, or has not given back yet, a fan of an Intel Mac.
+    fn sets_a_mac_fan(&self) -> bool {
+        let c = &self.controller;
+        c.originals.keys().any(|id| mac_fan::is_mac_fan(id))
+            || c.settings
+                .iter()
+                .any(|(id, s)| mac_fan::is_mac_fan(id) && s.mode != fans::Mode::Automatic)
+    }
+    /// A speed asked for a Mac's fan that another program controls, or will at the next
+    /// start: refused until the person has let NekoServer control it.
+    fn program_first(&self, request: &Value) -> Option<Value> {
+        let asks_a_mac_fan = asked_outputs(request).into_iter().any(mac_fan::is_mac_fan);
+        let sets_a_speed = request["setting"]["mode"] != "auto" && request["delete"] != true;
+        let in_the_way = match self.program["state"].as_str() {
+            Some("active") => true,
+            Some("at_start") => !self.sets_a_mac_fan(),
+            _ => false,
+        };
+        if !(asks_a_mac_fan && sets_a_speed && in_the_way) {
+            return None;
+        }
+        let known = |key: &str| self.program[key].as_str().unwrap_or("");
+        if self.program["can_stop"] != true {
+            return Some(cannot_stop(known("name"), known("unit")));
+        }
+        Some(refuse(
+            "E42",
+            &filled(
+                "{program} is set up to control this Mac's fans. Select \"Let NekoServer control this fan\" on the fan's card first.",
+                &[("program", &Technical(known("name")))],
+            ),
+        ))
+    }
+    /// The change asked for with "Let NekoServer control this fan", once no other program
+    /// is in the way: undone when a fan doesn't take the speed it is given.
+    fn change_and_check(&mut self, request: &Value) -> std::result::Result<Value, NotTaken> {
+        let before = (
+            self.controller.settings.clone(),
+            self.groups.clone(),
+            self.fan_names.clone(),
+        );
+        let answer = if request["outputs"].is_array() {
+            self.change_group(request)
+        } else {
+            self.change(request)
+        };
+        if answer["ok"] != true {
+            return Err(NotTaken::Refused(answer));
+        }
+        let taken = asked_outputs(request).iter().all(|id| {
+            self.controller
+                .status
+                .get(*id)
+                .is_some_and(|s| s["mode"] == "controlled")
+        });
+        if taken {
+            return Ok(answer);
+        }
+        (self.controller.settings, self.groups, self.fan_names) = before;
+        // A save that fails here is made good by the next one; the fan is given back now.
+        let _ = self.save();
+        self.controller.step();
+        Err(NotTaken::ByTheFan)
+    }
+    /// A setting asked for, checked against this board (its curve's temperatures) and
+    /// these outputs.
+    fn checked_setting<S: AsRef<str>>(
+        &self,
+        outputs: &[S],
+        value: &Value,
+    ) -> std::result::Result<Setting, Value> {
+        let setting = fans::setting_for(outputs, value).map_err(|e| refuse("E42", e))?;
         if let fans::Mode::Curve { sensors, .. } = &setting.mode {
             let temps = &self.controller.inventory.temps;
             if !sensors.iter().all(|s| temps.iter().any(|t| &t.id == s)) {
@@ -1015,7 +1089,7 @@ impl Fans {
         if outputs.len() > MAX_GROUP_OUTPUTS {
             return refuse("E42", "A group can have at most 16 fan outputs");
         }
-        let mut setting = match self.checked_setting(&request["setting"]) {
+        let mut setting = match self.checked_setting(&outputs, &request["setting"]) {
             Ok(s) => s,
             Err(refused) => return refused,
         };
@@ -1056,12 +1130,13 @@ impl Fans {
         );
         match request["kind"].as_str() {
             Some("output") if self.controller.inventory.outputs.iter().any(|o| o.id == id) => {
+                let min = fans::floor_of(&id);
                 self.controller
                     .settings
                     .entry(id)
                     .or_insert(Setting {
                         mode: fans::Mode::Automatic,
-                        min: fans::MIN_FLOOR,
+                        min,
                         name: String::new(),
                         fans: vec![],
                     })
@@ -1112,7 +1187,7 @@ impl Fans {
                 ),
             );
         }
-        let mut setting = match self.checked_setting(&request["setting"]) {
+        let mut setting = match self.checked_setting(&[id], &request["setting"]) {
             Ok(v) => v,
             Err(refused) => return refused,
         };
@@ -1141,11 +1216,27 @@ impl Fans {
     }
 }
 
-/// The running service: three locks, never held together.
+/// The outputs a request to set fans names: one, or a group's.
+fn asked_outputs(request: &Value) -> Vec<&str> {
+    let one = request["output"].as_str().into_iter();
+    let members = request["outputs"].as_array().into_iter().flatten();
+    one.chain(members.filter_map(Value::as_str)).collect()
+}
+/// Why a fan let to NekoServer did not follow it.
+enum NotTaken {
+    /// The change itself was refused, with this answer.
+    Refused(Value),
+    /// The fan did not take its speed.
+    ByTheFan,
+}
+
+/// The running service: four locks. Only `programs` is held while another (the fans') is
+/// taken, never the other way round.
 pub struct Service {
     pub fans: Mutex<Fans>,
     pub lights: Mutex<Lighting>,
     pub gate: Mutex<Gate>,
+    programs: Mutex<FanPrograms>,
     /// The last lighting answer, shown while OpenRGB is busy answering someone else.
     shown_lights: Mutex<Value>,
     /// Lighting switched on in setup. When off, OpenRGB is never asked or changed.
@@ -1169,6 +1260,8 @@ pub struct Options {
     pub config: Option<PathBuf>,
     pub media: media_folders::Folders,
     pub storage: storage::Storage,
+    /// The other programs that control a Mac's fans.
+    pub programs: FanPrograms,
 }
 /// The tests' starting point; the control service builds its Options in full.
 #[cfg(test)]
@@ -1179,6 +1272,10 @@ impl Default for Options {
             config: None,
             media: media_folders::Folders::default(),
             storage: storage::Storage::default(),
+            programs: FanPrograms::new(
+                Path::new("/nonexistent"),
+                Arc::new(|_| (-1, String::new())),
+            ),
         }
     }
 }
@@ -1199,6 +1296,7 @@ impl Service {
             fans: Mutex::new(fans),
             lights: Mutex::new(lights),
             gate: Mutex::new(gate),
+            programs: Mutex::new(options.programs),
             shown_lights: Mutex::new(json!({"status": "not_running", "devices": []})),
             lighting,
             fans_on: options.fans,
@@ -1230,6 +1328,85 @@ impl Service {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+    fn programs(&self) -> std::sync::MutexGuard<'_, FanPrograms> {
+        self.programs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    /// Look whether another program controls this Mac's fans, and put back one NekoServer
+    /// had switched off once NekoServer sets none of them any more (also after a crash
+    /// between the two, or with fan control switched off in setup).
+    pub(crate) fn look_after_programs(&self) {
+        let mut programs = self.programs();
+        let (here, wanted) = {
+            let f = self.fans();
+            (f.controller.inventory.has_mac_fan(), f.sets_a_mac_fan())
+        };
+        let held = programs.holds_any();
+        if !held && !(here && self.fans_on) {
+            return;
+        }
+        if held && !wanted {
+            programs.give_back();
+        } else {
+            programs.look();
+        }
+        self.tell_fans(&programs);
+    }
+    /// What is known of the other programs, to fan control and the page.
+    fn tell_fans(&self, programs: &FanPrograms) {
+        let mut f = self.fans();
+        f.controller.other_program = programs.verdict();
+        f.program = programs.view(f.sets_a_mac_fan());
+    }
+    /// "Let NekoServer control this fan": the program that controls it is stopped and kept
+    /// from starting, then the fan gets its setting. When either doesn't work, the program
+    /// is put back as it was.
+    fn take_fan_over(&self, request: &Value) -> Value {
+        let mut programs = self.programs();
+        if let Some(refused) = self.not_to_take(request) {
+            return refused;
+        }
+        let name = self.fans().program["name"].as_str().map(str::to_string);
+        let stopped = programs.stop();
+        self.tell_fans(&programs);
+        if let Err(why) = stopped {
+            return not_stopped(why);
+        }
+        let changed = self.fans().change_and_check(request);
+        let failed = match changed {
+            Ok(answer) => {
+                self.tell_fans(&programs);
+                return answer;
+            }
+            Err(failed) => failed,
+        };
+        let back = programs.give_back();
+        self.tell_fans(&programs);
+        match failed {
+            NotTaken::Refused(answer) => answer,
+            NotTaken::ByTheFan => refuse("E42", &fan_kept_away(name.as_deref(), back)),
+        }
+    }
+    /// Why a fan can't be let to NekoServer, before anything is changed.
+    fn not_to_take(&self, request: &Value) -> Option<Value> {
+        let f = self.fans();
+        let asked = asked_outputs(request);
+        if asked.is_empty() || !asked.iter().all(|id| mac_fan::is_mac_fan(id)) {
+            return Some(refuse("E42", FAN_NOT_FOUND));
+        }
+        if f.detecting.load(Ordering::SeqCst) {
+            return Some(refuse(
+                "E42",
+                "Fan detection is running. Wait until it has finished, then try again.",
+            ));
+        }
+        match f.checked_setting(&asked, &request["setting"]) {
+            Ok(s) if s.mode == fans::Mode::Automatic => Some(refuse("E42", NOT_SUPPORTED)),
+            Ok(_) => None,
+            Err(refused) => Some(refused),
+        }
+    }
     /// Stop a running detection and wait until it has handed every fan back.
     pub fn stop_detection(&self) {
         let worker = {
@@ -1241,6 +1418,86 @@ impl Service {
             let _ = w.join();
         }
     }
+}
+
+/// "Let NekoServer control this fan" (serve.rs lets it take longer than a fan change).
+pub(crate) const TAKE_FAN_OVER: &str = "fan_take_over";
+fn fan_control_off(service: &Service) -> Option<Value> {
+    (!service.fans_on).then(|| {
+        refuse(
+            "E42",
+            "Fan control is switched off in setup. (The setting is \"fan_control\": false.)",
+        )
+    })
+}
+/// A fan's or a group's setting. The program that controlled a Mac's fans before comes
+/// back once NekoServer sets none of them any more.
+fn set_fans(service: &Service, op: &str, request: &Value) -> Value {
+    let (answer, let_go) = {
+        let mut f = service.fans();
+        if let Some(refused) = f.program_first(request) {
+            return refused;
+        }
+        let set_one = f.sets_a_mac_fan();
+        let answer = if op == "fan" {
+            f.change(request)
+        } else {
+            f.change_group(request)
+        };
+        (answer, set_one && !f.sets_a_mac_fan())
+    };
+    if let_go {
+        service.look_after_programs();
+    }
+    answer
+}
+const FAN_NOT_FOUND: &str = "That fan output was not found. Reload the page and try again.";
+const NOT_SUPPORTED: &str = "This request is not supported. Reload the page and try again.";
+/// The command that switches a program off by hand.
+fn stop_command(unit: &str) -> Technical<String> {
+    Technical(format!("sudo systemctl disable --now {unit}"))
+}
+/// The answer about a program that NekoServer couldn't switch on again as it was.
+fn cannot_stop(name: &str, unit: &str) -> Value {
+    refuse(
+        "E42",
+        &filled(
+            "NekoServer can't switch {program} off. To do it yourself, run {command} on the server, then set the fan here.",
+            &[("program", &Technical(name)), ("command", &stop_command(unit))],
+        ),
+    )
+}
+/// Why the program that controls a fan could not be switched off, and what to do.
+fn not_stopped(why: Refused) -> Value {
+    match why {
+        Refused::NoAnswer => refuse(
+            "E42",
+            "NekoServer couldn't check which program controls this fan. Try again in a minute.",
+        ),
+        Refused::NotSaved => coded("E46"),
+        Refused::CannotStop(p) => cannot_stop(p.name, p.unit),
+        Refused::KeptRunning(p) => refuse(
+            "E42",
+            &filled(
+                "{program} didn't stop, so NekoServer left this fan to it. To stop it yourself, run {command} on the server.",
+                &[("program", &Technical(p.name)), ("command", &stop_command(p.unit))],
+            ),
+        ),
+    }
+}
+/// A fan that took no speed from NekoServer, and who controls it now: the `program` that
+/// did before, when there was one and it is `back`.
+fn fan_kept_away(program: Option<&str>, back: bool) -> String {
+    let Some(program) = program else {
+        return "The fan didn't accept a speed from NekoServer, so the Mac controls it again."
+            .to_string();
+    };
+    let sentence = if back {
+        "The fan didn't accept a speed from NekoServer, so {program} controls it again."
+    } else {
+        "The fan didn't accept a speed from NekoServer, so the Mac controls it. NekoServer couldn't start {program} again yet and keeps trying."
+    };
+    filled(sentence, &[("program", &Technical(program))])
 }
 
 /// One request from the web server (a JSON object; `local` is set by the web server).
@@ -1307,6 +1564,15 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         cfg["library"] = common::json(Path::new(crate::nest::fact("library_settings")), 64_000);
         return crate::nest::page::answer(&cfg, op, request);
     }
+    // Switching off another program is more than a fan change: it needs the PIN on the
+    // server too.
+    if op == TAKE_FAN_OVER {
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::FanProgram) {
+            return refused;
+        }
+        drop(gate);
+        return fan_control_off(service).unwrap_or_else(|| service.take_fan_over(request));
+    }
     if op.starts_with("app_") || op.starts_with("desktop_") {
         if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Apps) {
             return refused;
@@ -1328,16 +1594,13 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         };
     }
     drop(gate);
-    if ["fan", "fan_group", "fan_name", "detect", "detect_cancel"].contains(&op) && !service.fans_on
-    {
-        return refuse(
-            "E42",
-            "Fan control is switched off in setup. (The setting is \"fan_control\": false.)",
-        );
+    if ["fan", "fan_group", "fan_name", "detect", "detect_cancel"].contains(&op) {
+        if let Some(refused) = fan_control_off(service) {
+            return refused;
+        }
     }
     match op {
-        "fan" => service.fans().change(request),
-        "fan_group" => service.fans().change_group(request),
+        "fan" | "fan_group" => set_fans(service, op, request),
         "fan_name" => service.fans().change_name(request),
         "detect" => start_detect(service),
         "detect_cancel" => {
@@ -1496,6 +1759,7 @@ enum PinPage {
     Cards,
     Nest,
     Apps,
+    FanProgram,
 }
 /// Why a page that always needs the PIN refuses: no PIN chosen yet, or this browser not
 /// signed in.
@@ -1504,6 +1768,7 @@ fn pin_page_refused(gate: &mut Gate, request: &Value, page: PinPage) -> Option<V
         let words = match page {
             PinPage::Cards => "The Backup cards page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
             PinPage::Nest => "The Family Nest page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+            PinPage::FanProgram => "Letting NekoServer control this fan switches off another program, so it needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
             PinPage::Apps => "App controls need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
         };
         return Some(refuse("E43", words));
@@ -2380,13 +2645,14 @@ fn detect_finished(
     match result {
         Ok(found) => {
             for (output, fans_found) in &found {
+                let min = fans::floor_of(output);
                 let entry = f
                     .controller
                     .settings
                     .entry(output.clone())
                     .or_insert(Setting {
                         mode: fans::Mode::Automatic,
-                        min: fans::MIN_FLOOR,
+                        min,
                         name: String::new(),
                         fans: vec![],
                     });
@@ -2404,6 +2670,10 @@ fn detect_finished(
 }
 fn start_detect(service: &Arc<Service>) -> Value {
     let mut f = service.fans();
+    let total = f.controller.inventory.detectable().len();
+    if total == 0 {
+        return refuse("E42", "There is no fan output to test");
+    }
     if f.detecting.swap(true, Ordering::SeqCst) {
         return refuse("E42", "Fan detection is already running");
     }
@@ -2427,7 +2697,6 @@ fn start_detect(service: &Arc<Service>) -> Value {
         );
     }
     let inventory = f.controller.inventory.clone();
-    let total = inventory.outputs.len();
     f.detect = json!({"running": true, "done": 0, "total": total, "step": "Starting"});
     let (detecting, cancel) = (f.detecting.clone(), f.cancel.clone());
     // Its own journal: a crash mid-test still hands these fans back.
@@ -2463,12 +2732,12 @@ fn start_detect(service: &Arc<Service>) -> Value {
     json!({"ok": true})
 }
 
-fn load_settings(config: &Path) -> BTreeMap<String, Setting> {
+pub(crate) fn load_settings(config: &Path) -> BTreeMap<String, Setting> {
     common::json(&config.join("fans.json"), 1_000_000)["outputs"]
         .as_object()
         .map(|m| {
             m.iter()
-                .filter_map(|(k, v)| Some((k.clone(), fans::setting_from(v).ok()?)))
+                .filter_map(|(k, v)| Some((k.clone(), fans::setting_for(&[k], v).ok()?)))
                 .collect()
         })
         .unwrap_or_default()
@@ -2480,11 +2749,10 @@ pub fn restore(hwmon: &Path, saved: &Value) -> (usize, BTreeMap<String, fans::Or
     let mut restored = 0;
     let mut left = BTreeMap::new();
     for (id, original) in fans::originals_from(saved) {
-        match inventory.outputs.iter().find(|x| x.id == id) {
-            Some(out) if fans::restore_output(out, &original) => restored += 1,
-            _ => {
-                left.insert(id, original);
-            }
+        if fans::restore_in(&inventory, &id, &original) {
+            restored += 1;
+        } else {
+            left.insert(id, original);
         }
     }
     (restored, left)
@@ -2639,6 +2907,28 @@ fn retry_lights(service: Arc<Service>) {
     });
 }
 
+/// How often the other programs that control a Mac's fans are looked for.
+const PROGRAMS_EVERY: Duration = Duration::from_secs(10);
+/// On a thread of its own, so a slow answer from systemd never holds up a fan step. Until
+/// the first answer, a Mac's fans stay with the Mac. It is started once, and only when
+/// `needed`: a computer without a Mac's fan never has it. True once it runs.
+pub(crate) fn watch_programs(service: &Arc<Service>, watched: bool, needed: bool) -> bool {
+    if watched || !needed {
+        return watched;
+    }
+    let service = service.clone();
+    thread::spawn(move || {
+        while !STOP.load(Ordering::SeqCst) {
+            service.look_after_programs();
+            let looked = Instant::now();
+            while looked.elapsed() < PROGRAMS_EVERY && !STOP.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+    true
+}
+
 /// One step of fan control (outputs found again every minute, or when one moved).
 fn fan_step(service: &Service, hwmon: &Path, rediscovered: &mut Instant) {
     let mut f = service.fans();
@@ -2760,6 +3050,7 @@ pub fn run(a: &Args) -> Result<()> {
             .transpose()?,
         media: media_folders::Folders::default(),
         storage: storage::Storage::default(),
+        programs: FanPrograms::new(&config, Arc::new(|a| common::probe(a, 30))),
     };
     // An app restart cut off part-way (the service stopped by force, or the computer
     // restarted): its parts run again once no backup or update needs the apps stopped.
@@ -2779,8 +3070,13 @@ pub fn run(a: &Args) -> Result<()> {
     if lighting {
         retry_lights(service.clone());
     }
+    // A program switched off before is put back even when the Mac's fan is gone.
+    let held = service.programs().holds_any();
+    let mut watched = watch_programs(&service, false, held);
     let mut rediscovered = Instant::now();
     while !STOP.load(Ordering::SeqCst) {
+        let mac = service.fans().controller.inventory.has_mac_fan();
+        watched = watch_programs(&service, watched, mac);
         fan_step(&service, &hwmon, &mut rediscovered);
         for _ in 0..20 {
             if STOP.load(Ordering::SeqCst) {
@@ -3577,6 +3873,7 @@ mod tests {
                     board.0.join("storage-state"),
                     run,
                 ),
+                ..Options::default()
             },
         );
         let erase = json!({"op": "app_drive_use", "local": true, "disk": "ata-X_1", "serial": "1",
@@ -3662,6 +3959,7 @@ mod tests {
                     board.0.join("storage-state"),
                     Arc::new(|_: &[&str]| (3, String::new())),
                 ),
+                ..Options::default()
             },
         );
         let change = json!({"op": "app_media_change", "change": "look", "local": true});

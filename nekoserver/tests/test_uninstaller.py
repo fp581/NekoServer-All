@@ -936,6 +936,39 @@ class RemoveTests(unittest.TestCase):
         self.assertIn(['smbpasswd', '-x', 'neko'], calls)  # the account setup created
         self.assertFalse(self.exists('/etc/samba/nekoserver-accounts'))
 
+    def fan_programs(self, programs):
+        self.system.write(
+            uninstaller.FAN_PROGRAMS_BEFORE, json.dumps({'format': 'neko-fan-programs-v1', 'programs': programs})
+        )
+        self.plan = self.system.plan()
+
+    def test_the_program_that_set_a_macs_fans_is_put_back_as_it_was(self):
+        self.fan_programs({'mbpfan.service': {'enabled': True, 'active': True}})
+        self.assertIn(
+            "mbpfan, which controlled this Mac's fans before NekoServer, is put back as it was",
+            self.plan.groups['server']['notes'],
+        )
+        self.remove({'server'})
+        calls = self.system.calls
+        enable = calls.index(['systemctl', 'enable', 'mbpfan.service'])
+        # Only once the control service has stopped and given the fans back.
+        self.assertLess(calls.index(['systemctl', 'disable', '--now', 'nekoserver-control.service']), enable)
+        self.assertLess(enable, calls.index(['systemctl', 'start', 'mbpfan.service']))
+        self.assertFalse(self.exists(uninstaller.FAN_PROGRAMS_BEFORE))
+
+    def test_a_fan_program_that_was_only_running_is_only_started(self):
+        self.fan_programs({'mbpfan.service': {'enabled': False, 'active': True}})
+        self.remove({'server'})
+        self.assertNotIn(['systemctl', 'enable', 'mbpfan.service'], self.system.calls)
+        self.assertIn(['systemctl', 'start', 'mbpfan.service'], self.system.calls)
+
+    def test_no_program_is_touched_without_a_record_that_names_it(self):
+        for programs in ({}, {'sshd.service': {'enabled': True, 'active': True}}, ['mbpfan.service'], None):
+            self.fan_programs(programs)
+            self.assertEqual(self.plan.fan_programs, {}, programs)
+        self.system.write(uninstaller.FAN_PROGRAMS_BEFORE, 'not json')
+        self.assertEqual(self.system.plan().fan_programs, {})
+
     def test_a_samba_account_that_was_there_before_stays(self):
         """A Samba account setup reused (not created) is kept: shares of your own that use it
         would otherwise refuse you."""

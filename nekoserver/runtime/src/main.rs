@@ -12,6 +12,7 @@ mod control;
 mod download_vpn;
 mod drive_return;
 mod drives;
+mod fan_programs;
 mod fans;
 mod heartbeat;
 mod home_address;
@@ -21,6 +22,7 @@ mod ledger;
 mod live;
 #[cfg(test)]
 mod lying_drive;
+mod mac_fan;
 mod maintenance;
 mod media;
 mod media_folders;

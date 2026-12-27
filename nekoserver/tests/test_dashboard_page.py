@@ -682,7 +682,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual((rows[1]['own'], rows[1]['board']), ('Rear exhaust', 'Fan 2'))
 
     def test_a_fan_that_can_only_be_read_needs_no_driver_and_nothing_to_do(self):
-        """A MacBook's fan (applesmc): Linux reads it and offers no output to set it."""
+        """A laptop's fan, or a Mac's without a readable range: Linux reads it, nothing can set it."""
         fan = {'id': 'applesmc-fan1', 'chip': 'applesmc', 'label': 'Exhaust', 'value': 2000}
         none, one, both = (
             {'enabled': True, 'inventory': {'fans': fans, 'outputs': outputs, 'temps': []}}
@@ -697,6 +697,141 @@ class DashboardPageTests(unittest.TestCase):
         rows = page(('fanRows', {'fans': one}), ('fanRows', {'fans': both}))
         self.assertEqual(rows[0][0]['on'], 'NekoServer reads its speed only.')
         self.assertIn('Use Detect fans', rows[1][0]['on'])
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class MacFanTests(unittest.TestCase):
+    """The Fans page on an Intel Mac: the fan's own range, and another program that sets it."""
+
+    TAKE = 'Let NekoServer control this fan'
+
+    def control(self, live, program=None, setting=None, access=None):
+        """The control service's answer for one fan of a Mac."""
+        output = {
+            'id': 'applesmc@/x/pwm1',
+            'label': 'Exhaust',
+            'chip': 'applesmc',
+            'value': 95,
+            'rpm': {'min': 2000, 'max': 6200},
+            'fan': 'applesmc@/x/fan1',
+            'floor': 0,
+        }
+        return {
+            'access': access or {'local': True, 'unlocked': True, 'signed_in': True, 'pin_set': True},
+            'fans': {
+                'inventory': {
+                    'outputs': [output],
+                    'fans': [{'id': output['fan'], 'label': 'Exhaust', 'value': 5975}],
+                    'temps': [
+                        {'id': 'bat', 'chip': 'BAT0', 'value': 30},
+                        {'id': 'cpu', 'chip': 'coretemp', 'value': 60},
+                    ],
+                },
+                'settings': {output['id']: setting} if setting else {},
+                'state': {output['id']: live},
+                'groups': {},
+                'fan_names': {},
+                'program': program,
+            },
+        }
+
+    def mbpfan(self, state='active', can_stop=True):
+        return {'name': 'mbpfan', 'unit': 'mbpfan.service', 'state': state, 'can_stop': can_stop}
+
+    def test_a_macs_fan_is_said_as_the_macs_with_its_speed(self):
+        free, driven, stuck = page(
+            ('fanCard', self.control({'mode': 'auto'})),
+            ('fanCard', self.control({'mode': 'controlled', 'percent': 40}, None, {'mode': 'fixed', 'fixed': 40})),
+            ('fanCard', self.control({'mode': 'stuck', 'note': 'why'})),
+        )
+        self.assertEqual((free['title'], free['badge']), ('Exhaust', 'Mac’s own control'))
+        self.assertEqual(free['now'], 'Now 95% · Exhaust 5975 RPM')
+        self.assertEqual((free['note'], free['other'], free['controls']), ('', [], True))
+        self.assertEqual(driven['badge'], 'Controlled by NekoServer')
+        self.assertEqual((stuck['badge'], stuck['note']), ('Couldn’t return fan control to the Mac', 'why'))
+
+    def test_the_card_names_the_program_that_controls_the_fan(self):
+        active, at_start, returning, own_unit, checking = page(
+            ('fanCard', self.control({'mode': 'program'}, self.mbpfan())),
+            ('fanCard', self.control({'mode': 'auto'}, self.mbpfan('at_start'))),
+            ('fanCard', self.control({'mode': 'auto'}, self.mbpfan('returning', False))),
+            ('fanCard', self.control({'mode': 'program'}, self.mbpfan(can_stop=False))),
+            ('fanCard', self.control({'mode': 'auto', 'why': 'checking'})),
+        )
+        self.assertEqual(active['badge'], 'Controlled by mbpfan')
+        # One clear choice: no speed controls beside it.
+        self.assertEqual((active['offers'], active['controls']), ([self.TAKE], False))
+        self.assertEqual((at_start['badge'], at_start['offers']), ('Mac’s own control', [self.TAKE]))
+        self.assertIn('starts with the server', at_start['other'][0])
+        self.assertEqual((returning['offers'], returning['controls']), ([], True))
+        self.assertIn('keeps trying', returning['other'][0])
+        self.assertEqual(own_unit['offers'], [])
+        self.assertIn('sudo systemctl disable --now mbpfan.service', own_unit['other'][0])
+        self.assertIn('is checking', checking['other'][0])
+
+    def test_a_program_started_again_is_said_and_the_setting_stays_in_reach(self):
+        live = {'mode': 'auto', 'why': 'program_waits'}
+        (card,) = page(('fanCard', self.control(live, self.mbpfan(), {'mode': 'fixed', 'fixed': 40})))
+        self.assertIn(
+            'mbpfan is running, so NekoServer doesn’t set this fan. The Mac controls it for now.', card['other'][0]
+        )
+        self.assertIn('sudo systemctl restart mbpfan.service', card['other'][0])
+        # "Mac's own control" can still be chosen there, which puts mbpfan back.
+        self.assertEqual((card['offers'], card['controls']), ([self.TAKE], True))
+
+    def test_letting_nekoserver_control_the_fan_says_what_happens_and_sends_a_curve(self):
+        (done,) = page(('takeFanOver', self.control({'mode': 'program'}, self.mbpfan())))
+        self.assertEqual(done['title'], self.TAKE)
+        said = ' '.join(done['said'])
+        self.assertIn('stops mbpfan and keeps it from starting', said)
+        self.assertIn('puts mbpfan back as it was', said)
+        [[path, body]] = done['sent']
+        self.assertEqual(path, '/api/control/fan-take-over')
+        self.assertEqual(body['output'], 'applesmc@/x/pwm1')
+        self.assertEqual((body['setting']['mode'], body['setting']['sensors']), ('curve', ['cpu']))
+        self.assertEqual(body['setting']['min'], 0)
+        # A setting already on the card is the one that is used.
+        fixed = {'mode': 'fixed', 'fixed': 40}
+        (kept,) = page(('takeFanOver', self.control({'mode': 'program'}, self.mbpfan(), fixed)))
+        self.assertEqual((kept['sent'][0][1]['setting']['mode'], kept['sent'][0][1]['setting']['fixed']), ('fixed', 40))
+
+    def test_the_pin_is_asked_first_on_the_server_too(self):
+        access = {'local': True, 'unlocked': True, 'signed_in': False, 'pin_set': True}
+        (asked,) = page(('takeFanOver', self.control({'mode': 'program'}, self.mbpfan(), access=access)))
+        self.assertEqual((asked['title'], asked['sent']), ('Enter your dashboard PIN', []))
+        self.assertIn('Switching off mbpfan needs the PIN', ' '.join(asked['said']))
+
+    def test_a_speed_is_said_in_percent_and_rpm(self):
+        mac = {'min': 2000, 'max': 6200}
+        said = page(*[('speedText', {'range': mac, 'percent': p}) for p in (0, 40, 100)])
+        self.assertEqual(said, ['0% · 2000 RPM', '40% · 3680 RPM', '100% · 6200 RPM'])
+        self.assertEqual(page(('speedText', {'range': None, 'percent': 40})), ['40%'])
+
+    def test_a_group_with_a_motherboards_fan_keeps_its_floor(self):
+        mac, board = {'rpm': {'min': 1, 'max': 2}, 'floor': 0}, {'id': 'b'}
+        self.assertEqual(
+            page(('cardRange', [mac]), ('cardRange', [mac, mac]), ('cardRange', [mac, board]), ('cardRange', [])),
+            [
+                {'mac': True, 'floor': 0, 'rpm': mac['rpm']},
+                {'mac': True, 'floor': 0, 'rpm': None},
+                {'mac': False, 'floor': 20, 'rpm': None},
+                {'mac': False, 'floor': 20, 'rpm': None},
+            ],
+        )
+
+    def test_a_macs_fan_needs_no_detection(self):
+        (rows,) = page(('fanRows', self.control({'mode': 'auto'})))
+        self.assertEqual((rows[0]['name'], rows[0]['on']), ('Exhaust', ''))
+        # A second fan that has no output of its own is only read, and Detect fans won't find it.
+        control = self.control({'mode': 'auto'})
+        control['fans']['inventory']['fans'].append({'id': 'applesmc@/x/fan2', 'label': 'Left', 'value': 2000})
+        (rows,), said, only_read = (
+            page(('fanRows', control)),
+            page(('nothingToDetect', control['fans']))[0],
+            page(('fansOnlyRead', control['fans']))[0],
+        )
+        self.assertEqual(rows[1]['on'], 'NekoServer reads its speed only.')
+        self.assertEqual((said, only_read), (True, False))
 
 
 HDD_AWAY = 'The media drive is not connected, so this backup can’t run until it is connected again.'

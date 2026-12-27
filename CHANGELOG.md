@@ -65,6 +65,21 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 - Backup cards: after a check found damage, the card's inventory was refused and written again on every run. It is read again, and older ones are put right.
 - A Nextcloud user whose name has many non-English letters no longer makes card records nothing can read.
 
+### After a drive was replaced
+
+- **A backup result counts only for the drive in use now.** After the media drive was replaced by a new one, the Backups page went on showing "Passed" and "All files match" for the backups and the file check of the old drive. It now says that there is no backup on this drive yet and when the last one was made on the drive before, and a file check counts only for the copy it read.
+- One alert says that the drive was replaced, that the backups and files of the old drive are not on the new one, and how to restore.
+- A missing apps or media drive is named on the Drives page, and its alert comes before the alerts for what stopped with it.
+- The Drives page works while the media drive is missing: the program behind it no longer waits for that drive.
+- Setup says what is true after a drive was replaced by a new one: its review no longer says that your files stay as they are, and its last page no longer says that Immich is still starting or that the first backups are made.
+- The recovery menu does not offer an empty photo backup.
+
+### New: fans of Intel Macs
+
+- The Fans & lights page can now set the fans of Intel MacBooks and Macs, between the lowest and highest speed the Mac allows, shown in percent and RPM. "Mac's own control" leaves the fan to the Mac, which also takes it back whenever NekoServer stops.
+- When mbpfan or macfanctld controls a Mac's fan, its card says so. "Let NekoServer control this fan" (with the PIN) stops that program and keeps it from starting; it is put back as it was when you choose "Mac's own control" for every fan again, or remove NekoServer.
+- NekoServer never sets a fan nobody chose a setting for, on a Mac or any other computer.
+
 ### Setup and upgrades
 
 - Setup waits for a busy Jellyfin to finish adding its libraries, and asks again when GitHub does not give a plugin's list. Streaming could be left not set up before.
