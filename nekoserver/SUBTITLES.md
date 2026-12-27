@@ -16,9 +16,10 @@ dashboard's **Media folders** page, and that are played where they are, are not 
 without Jellyfin there is none either: NekoServer never adds Jellyfin, or Bazarr, to a server that does not
 have Jellyfin.
 
-Jellyfin is told not to download subtitles for the films and shows libraries that Bazarr looks after, so the
-two never fetch the same subtitle twice. When Bazarr came with an upgrade, Jellyfin is told the next time you
-run setup.
+Jellyfin downloads subtitles itself only when you added a subtitle plugin to it and chose languages for a
+library. Setup switches that off for the films and shows libraries that Bazarr looks after. An upgrade leaves
+it as it is until you next run setup yourself. Both can stay on: each looks only for a subtitle that is
+missing, and takes the one the other saved.
 
 ## Which languages
 

@@ -27,6 +27,10 @@ recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps
 Both kinds of job then run `lab/real_setup.py monthly`: the monthly check started by its own
 unit (`nekoserver-maintenance.service`, its clock set to the night by a drop-in for that run),
 which must pass with every app set up in its snapshot and each app's restore test passed.
+Two of these jobs, from v1.2.10 and v2.0.0-rc.13, first try the upgrade with a release whose
+last step fails (`lab/dashboard_upgrade.py --fail-late`), with a settings backup cut off before
+it: `lab/real_setup.py way_back` then wants the older release back by its own setup, every saved
+login accepted, Bazarr stopped and a true message, before the upgrade is tried again.
 Its **Setup for real (photos, files and music)** job (`real-home`) is a fresh install, at a
 terminal, of a person who chose Photos (Immich), Personal files (Nextcloud) and Music
 (Navidrome, without finding and downloading) on one disk; `lab/real_home.py` says what it
@@ -472,7 +476,9 @@ back (`show_hidden`). Tests:
 `test_putting_the_release_back_is_checked_before_it_is_called_done` (tests/test_upgrade.py:632),
 `test_the_old_release_guard_lets_the_way_back_run_its_setup` (tests/test_upgrade.py:403),
 `test_a_copy_hidden_by_a_cut_off_way_back_gets_its_name_back_when_the_record_is_closed` (tests/test_upgrade.py:772),
-`test_this_release_finishes_an_earlier_releases_update` (tests/test_finish_update.py:87).
+`test_this_release_finishes_an_earlier_releases_update` (tests/test_finish_update.py:87),
+`test_every_older_release_reads_the_logins_this_one_saves` (tests/test_older_releases.py: the
+published releases' own code, from their tags, asked about the files this one writes).
 
 **S07 Passwords never appear in public reports or logs.** Every reason written to
 `reports/` or shown on the dashboard goes through `sanitize` (`runtime/src/common.rs:883`),
