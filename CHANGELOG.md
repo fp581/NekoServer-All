@@ -102,7 +102,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 
 ### Setup and upgrades
 
-- **If an upgrade to this release fails, the release before comes back with all your logins.** This is now tested with every change, by making an upgrade fail on a real server.
+- **If an upgrade to this release fails, the release before comes back with all your logins.** The automatic tests now make an upgrade from 1.2.10 and one from 2.0.0-rc.13 fail near the end, and check that each comes back.
 - **An upgrade no longer fails because a nightly backup had been cut off before it.** Setup waited 5 or 20 minutes for a job that was itself waiting for the upgrade.
 - After a failed upgrade, the message gives a command you can paste as it is. The alert goes away as soon as setup has put things right, not at the next restart.
 - Setup waits for a busy Jellyfin to finish adding its libraries, and asks again when GitHub does not give a plugin's list. Streaming could be left not set up before.
