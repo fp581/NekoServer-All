@@ -80,6 +80,11 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 - Setup says what is true after a drive was replaced by a new one: its review no longer says that your files stay as they are, and its last page no longer says that Immich is still starting or that the first backups are made.
 - The recovery menu does not offer an empty photo backup.
 
+### Removing NekoServer
+
+- **The removal no longer says "Removal complete." when a drive with files you chose to delete was not connected.** It names the drive, says that NekoServer's files are still on it, and says what to do: connect it and run the removal again, or erase it before you give it away. The plan says so too, instead of "nothing of this is on this server".
+- The end names the folders the recovery menu made, such as the restored list of app passwords in /root, so you can delete them when you no longer need them.
+
 ### New: fans of Intel Macs
 
 - The Fans & lights page can now set the fans of Intel MacBooks and Macs, between the lowest and highest speed the Mac allows, shown in percent and RPM. "Mac's own control" leaves the fan to the Mac, which also takes it back whenever NekoServer stops.
