@@ -71,12 +71,10 @@ def options(config):
             '"public_url" under "nextcloud" in my-config.json must be an address such as https://cloud.example.com, with '
             'nothing after the name (a port may follow). Setup stops until it is fixed.'
         )
-    if not isinstance(opts.get('admin_user', 'admin'), str) or not re.fullmatch(
-        r'[A-Za-z][A-Za-z0-9_-]{0,31}', opts.get('admin_user', 'admin')
-    ):
+    if not administrator_name_ok(opts.get('admin_user', 'admin')):
         raise RuntimeError(
-            '"admin_user" under "nextcloud" in my-config.json must start with a letter and have at most 32 letters, digits, '
-            '_ or -. Setup stops until it is fixed.'
+            '"admin_user" under "nextcloud" in my-config.json must be the name of a Nextcloud account: at most 64 letters, '
+            "digits, spaces and _ . @ ' -, not starting with -. Setup stops until it is fixed."
         )
     return opts
 
@@ -150,6 +148,57 @@ def adopt_admin(opts, owned, chosen, persist, log):
         "Nextcloud: my-config.json did not name the administrator of the Nextcloud on the apps drive. Setup put that name "
         'in it.'
     )
+    return True
+
+
+def real_administrator(named, login, listed):
+    """The account that takes the place of `named`, the settings' administrator: the one
+    `login` signs in to, spelled as Nextcloud lists it, when Nextcloud does not have `named`;
+    else None. Nextcloud reads names without regard to capital letters."""
+    accounts = {name.casefold(): name for name in listed}
+    return None if named.casefold() in accounts else accounts.get(login.casefold())
+
+
+ADMIN_TAKEN_OVER = (
+    "Nextcloud: NekoServer's settings named an administrator this Nextcloud does not have ({before}), as after its "
+    'accounts were brought back from a backup. Setup put the name of your saved login in them: {now}.'
+)
+ADMIN_NOT_CHECKED = (
+    "Nextcloud: setup could not check that the administrator in NekoServer's settings is one Nextcloud has. Nothing was "
+    'changed, and the next setup run checks again.'
+)
+
+
+def take_real_administrator(ctx):
+    """The settings' administrator is one setup made up for this server, and the Nextcloud on
+    it has other accounts (its database brought back from a backup by hand, RECOVERY.md):
+    the name of the saved login, just verified as an administrator's (account_setup.py), goes
+    into the settings Nextcloud was installed with and into my-config.json. Nextcloud is
+    asked only when the two names differ, and nothing is changed in it. True when the name
+    was taken over."""
+    config = ctx.config
+    opts = options(config)
+    login = account_store.get(config, 'nextcloud', verified=True)
+    folder = Path(config['data_mount']) / 'compose/nextcloud'
+    manifest, managed = folder / 'compose.yaml', folder / 'managed.json'
+    named = opts.get('admin_user', 'admin')
+    if not login or login['username'] == named or not managed.is_file():
+        return False
+    try:
+        listed = listed_accounts(compose_base(manifest, folder / '.env'))
+    except RuntimeError:
+        ctx.log(ADMIN_NOT_CHECKED)
+        return False
+    real = real_administrator(named, login['username'], listed)
+    if real is None or not administrator_name_ok(real):
+        return False
+    # The installed settings first: a run cut off in between is finished by adopt_admin, for
+    # a name setup made up.
+    owned = json.loads(safe_path(managed).read_text())
+    atomic_json(managed, {**owned, 'settings': {**settings_of(owned), 'admin_user': real}})
+    opts['admin_user'] = real
+    ctx.persist_config()
+    ctx.log(filled(ADMIN_TAKEN_OVER, before=technical(named), now=as_given(real)))
     return True
 
 
@@ -242,6 +291,13 @@ ACCOUNT_NAME = re.compile(r"[a-zA-Z0-9 _.@'-]+")
 
 def valid_account(name):
     return bool(ACCOUNT_NAME.fullmatch(name)) and name.strip() == name and name not in ('.', '..')
+
+
+def administrator_name_ok(name):
+    """A name the settings may give as Nextcloud's administrator: any an account can have (the
+    real one can be an earlier server's, take_real_administrator), at most the 64 characters
+    Nextcloud's database keeps, and never one occ would read as an option."""
+    return isinstance(name, str) and len(name) <= 64 and not name.startswith('-') and valid_account(name)
 
 
 # Said when Nextcloud can't be asked for its accounts: nothing is guessed, and the note
@@ -498,7 +554,9 @@ def settings_of(owned):
     }
 
 
-def model(config, image):
+def model(config, image, first_admin=None):
+    """Nextcloud's Compose definition. `first_admin`: the administrator an installed one was
+    made with (first_administrator), when it is not the one the settings name now."""
     opts = options(config)
     root = Path(config['data_mount']) / 'appdata/nextcloud'
     files = cloud_files(config)
@@ -509,7 +567,7 @@ def model(config, image):
         'POSTGRES_USER': 'nextcloud',
         'POSTGRES_PASSWORD': '${DB_PASSWORD}',
         'REDIS_HOST': 'redis',
-        'NEXTCLOUD_ADMIN_USER': opts.get('admin_user', 'admin'),
+        'NEXTCLOUD_ADMIN_USER': first_admin or opts.get('admin_user', 'admin'),
         'NEXTCLOUD_ADMIN_PASSWORD': '${ADMIN_PASSWORD}',
         'NEXTCLOUD_TRUSTED_DOMAINS': ' '.join(opts.get('trusted_hosts', ['localhost', '127.0.0.1'])),
         'NEXTCLOUD_UPDATE': '1',
@@ -573,6 +631,14 @@ def model(config, image):
     for service in services.values():
         service['security_opt'] = ['no-new-privileges=true']
     return {'services': services}
+
+
+def first_administrator(owned):
+    """The administrator's name in an installed container's environment. Nextcloud's image
+    reads it only to install a new Nextcloud, so it stays when the settings take over
+    another name: Docker would make the container again for nothing."""
+    app = owned['model'].get('services', {}).get('nextcloud', {})
+    return app.get('environment', {}).get('NEXTCLOUD_ADMIN_USER')
 
 
 def quote_env(value):
@@ -843,11 +909,12 @@ def brought_up_to_date(ctx, owned, image, files):
             "setup again. (Setup sets Nextcloud's address and trusted hosts itself, and the administrator's name cannot "
             'change after the installation.)'
         )
-    if json.loads(manifest.read_text()) != model(config, image) or owned['model'] != model(config, image):
+    wanted = model(config, image, first_administrator(owned))
+    if json.loads(manifest.read_text()) != wanted or owned['model'] != wanted:
         # Same settings, another definition: this release changed how Nextcloud is run
         # (a container option, say). compose up applies it to the running containers.
-        atomic_json(managed, {**owned, 'model': model(config, image), 'settings': settings(config, image)})
-        atomic_write(manifest, json.dumps(model(config, image), indent=2) + '\n', 0o600)
+        atomic_json(managed, {**owned, 'model': wanted, 'settings': settings(config, image)})
+        atomic_write(manifest, json.dumps(wanted, indent=2) + '\n', 0o600)
         ctx.log('Nextcloud: brought up to date with this NekoServer release. Your settings stay the same.')
 
 

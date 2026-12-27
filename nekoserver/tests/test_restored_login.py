@@ -4,8 +4,10 @@ saved login (account_store.mark_restored), the old login is asked for first, and
 makes or changes an account."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import json
 import secrets
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -167,6 +169,128 @@ class RestoredTests(unittest.TestCase):
                 asked, advice, _, name = self.asked_with(listed, allow_create=False)
                 self.assertEqual((asked, name), (['login_retry'], 'typed'))
                 self.assertIn('type the login', advice)
+
+
+class RealAdministratorTests(unittest.TestCase):
+    """Everything was lost, and Nextcloud's old database put back by hand: the settings name
+    the administrator the new setup made up, and Nextcloud has only the old accounts. The
+    monthly check's test file, among others, follows the settings."""
+
+    MADE_UP = 'neko_ca69ea7c1642'
+    IMAGE = 'nextcloud:33-apache'
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.config = {
+            'data_mount': folder.name,
+            'media_mount': folder.name + '/media',
+            'accounts': {'enabled': True},
+            'nextcloud': {'enabled': True, 'image': self.IMAGE, 'admin_user': self.MADE_UP},
+        }
+        compose = Path(folder.name) / 'compose/nextcloud'
+        compose.mkdir(parents=True)
+        self.manifest, self.managed = compose / 'compose.yaml', compose / 'managed.json'
+        model = nextcloud.model(self.config, self.IMAGE)
+        self.manifest.write_text(json.dumps(model))
+        self.managed.write_text(
+            json.dumps({'image': self.IMAGE, 'model': model, 'settings': nextcloud.settings(self.config, self.IMAGE)})
+        )
+        self.said, self.saved, self.asked = [], [], []
+        self.ctx = SimpleNamespace(
+            config=self.config,
+            apply=True,
+            log=self.said.append,
+            persist_config=lambda: self.saved.append(self.named()),
+        )
+
+    def named(self):
+        return self.config['nextcloud']['admin_user']
+
+    def installed(self):
+        return json.loads(self.managed.read_text())['settings']['admin_user']
+
+    def take(self, login, listed, state='verified'):
+        entry = {'username': login, 'password': OLD, 'state': state, 'allow_create': False}
+
+        def accounts_of(base):
+            self.asked.append(base)
+            if isinstance(listed, Exception):
+                raise listed
+            return listed
+
+        with (
+            mock.patch.object(account_store, 'load', return_value={'apps': {'nextcloud': entry}}),
+            mock.patch.object(nextcloud, 'listed_accounts', accounts_of),
+        ):
+            return nextcloud.take_real_administrator(self.ctx)
+
+    def test_the_name_of_the_working_login_replaces_one_nextcloud_does_not_have(self):
+        for login, real in (('ana', 'ana'), ('mary.smith', 'mary.smith'), ('ana', 'Ana')):
+            with self.subTest(login=login, real=real):
+                self.config['nextcloud']['admin_user'] = self.MADE_UP
+                self.assertTrue(self.take(login, ['bob', real]))
+                self.assertEqual((self.named(), self.installed(), self.saved[-1]), (real, real, real))
+                self.assertIn(f'the name of your saved login in them: {real}', self.said[-1])
+                # A name with a dot is one the settings take, so the next setup run goes on.
+                nextcloud.options(self.config)
+
+    def test_nothing_changes_unless_nextcloud_has_the_one_and_not_the_other(self):
+        for login, listed, state in (
+            ('ana', ['ana', self.MADE_UP], 'verified'),  # both are there: the settings' own is right
+            ('ana', ['ana', self.MADE_UP.upper()], 'verified'),
+            ('ana', ['bob'], 'verified'),
+            ('ana', ['ana'], 'needs_setup'),  # a login that does not work proves nothing
+            ('-ana', ['-ana'], 'verified'),  # occ would read it as an option
+        ):
+            with self.subTest(login=login, listed=listed, state=state):
+                self.assertFalse(self.take(login, listed, state))
+        self.assertEqual((self.named(), self.installed()), (self.MADE_UP, self.MADE_UP))
+        self.assertEqual((self.saved, self.said), ([], []))
+
+    def test_nextcloud_is_asked_only_when_the_names_differ(self):
+        self.assertFalse(self.take(self.MADE_UP, ['ana']))
+        self.assertEqual(self.asked, [])
+
+    def test_a_nextcloud_that_does_not_answer_leaves_it_for_the_next_run(self):
+        self.assertFalse(self.take('ana', RuntimeError('no answer')))
+        self.assertEqual((self.named(), self.installed()), (self.MADE_UP, self.MADE_UP))
+        self.assertEqual(self.said, [nextcloud.ADMIN_NOT_CHECKED])
+
+    def test_the_next_setup_run_goes_on_and_leaves_the_container_as_it_is(self):
+        self.take('ana', ['ana'])
+        before = self.manifest.read_text()
+        owned = json.loads(self.managed.read_text())
+        nextcloud.brought_up_to_date(self.ctx, owned, self.IMAGE, (self.manifest, self.managed))
+        self.assertEqual(self.manifest.read_text(), before)
+        self.assertEqual(self.installed(), 'ana')
+
+    def test_a_new_release_still_reaches_the_container_with_its_first_administrator(self):
+        self.take('ana', ['ana'])
+        owned = json.loads(self.managed.read_text())
+        owned['model']['services']['redis'].pop('restart')  # as an earlier release had it
+        nextcloud.brought_up_to_date(self.ctx, owned, self.IMAGE, (self.manifest, self.managed))
+        services = json.loads(self.manifest.read_text())['services']
+        self.assertEqual(services['redis']['restart'], 'unless-stopped')
+        self.assertEqual(services['nextcloud']['environment']['NEXTCLOUD_ADMIN_USER'], self.MADE_UP)
+
+    def test_the_accounts_step_does_it_once_the_login_works(self):
+        for pending, done in (([], 1), (['nextcloud'], 0), (['immich'], 1)):
+            with (
+                self.subTest(pending=pending),
+                mock.patch.multiple(
+                    accounts,
+                    verify_storage=mock.DEFAULT,
+                    lock=mock.MagicMock(),
+                    finish_pending=mock.Mock(return_value=pending),
+                    where_saved=mock.Mock(return_value=[]),
+                ),
+                mock.patch.object(account_store, 'selected', return_value=['immich', 'nextcloud']),
+                mock.patch.object(account_setup, 'provision', return_value=pending),
+                mock.patch.object(nextcloud, 'take_real_administrator') as take,
+            ):
+                accounts.run(self.ctx)
+            self.assertEqual(take.call_count, done)
 
 
 if __name__ == '__main__':
