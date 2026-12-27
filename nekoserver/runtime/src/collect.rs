@@ -49,7 +49,12 @@ fn integrity(data: &Path, ok: bool, away: Option<&str>, cfg: &Value) -> Value {
         // repair menu lists them).
         // When every copy was last compared with its checksum: a quick run (size and
         // dates) proves nothing about copies already there. None when no full check is recorded.
-        let full_at = s["full_at"].as_f64().filter(|t| t.is_finite() && *t > 0.0);
+        let full_at = s["full_at"]
+            .as_f64()
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .filter(|t| {
+                id != "archive" || backup_here::archive_checked_here(cfg, *t, away.is_none())
+            });
         rows.push(json!({"id": id, "name": name, "at": s["at"], "full_at": full_at,
             "check": if s["check"] == "quick" { "quick" } else if s["check"] == "full" { "full" } else { "unknown" },
             "unverified": s["unverified"].as_u64().unwrap_or(0),
@@ -11180,6 +11185,35 @@ mod replaced_drive_tests {
         assert_eq!(shown["elsewhere"], false, "{shown}");
         assert_eq!(shown["damaged"], 0, "{shown}");
         assert!(shown["full_at"].is_null(), "{shown}");
+        let _ = fs::remove_dir_all(root);
+    }
+    /// The drill, later that day: four new backups had passed on the new drive, and the photo
+    /// copy still showed the old drive's full check, which rc.13's quick runs had kept.
+    #[test]
+    fn a_full_check_of_the_old_drive_is_never_shown_after_new_backups() {
+        let (root, cfg) = server("replaced-full-check", "new-uuid");
+        let now = common::now();
+        let lists = root
+            .join("media/photos/archive")
+            .join(crate::inventory::FOLDER);
+        fs::create_dir_all(&lists).unwrap();
+        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let note = json!({"at": stamp});
+        fs::write(lists.join(crate::inventory::LAST_RUN), note.to_string()).unwrap();
+        let shown = |full_at: f64| {
+            let section = json!({"at": now, "check": "quick", "full_at": full_at, "counts": {}});
+            let all = json!({"format": "neko-integrity-v1", "sections": {"archive": section}});
+            fs::write(root.join("data/reports/integrity.json"), all.to_string()).unwrap();
+            integrity(&root.join("data"), true, None, &cfg)[0].clone()
+        };
+        let old = shown(now - 50_400.0);
+        assert!(old["full_at"].is_null(), "{old}");
+        assert_eq!(
+            (&old["elsewhere"], &old["at"]),
+            (&json!(false), &json!(now))
+        );
+        // A check made since the new archive began counts.
+        assert_eq!(shown(now + 5.0)["full_at"], json!(now + 5.0));
         let _ = fs::remove_dir_all(root);
     }
     fn status(replaced: bool, earlier: &[&str]) -> Value {

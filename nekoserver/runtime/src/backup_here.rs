@@ -236,6 +236,14 @@ pub(crate) fn archive_is_the_checked_one(cfg: &Value, section: &Value, look: boo
     !(look && media_named(cfg))
         || newest_copy(cfg, "archive").is_some_and(|made| made + LONGEST_RUN >= checked)
 }
+/// Whether the full check of `at` read the photo archive on the drive now: its folder was there
+/// already (`look` as for `earlier`). A quick run of 2.0.0-rc.14 or earlier kept the date of a
+/// check made on the drive before. An archive moved here is a new folder: not checked here yet.
+pub(crate) fn archive_checked_here(cfg: &Value, at: f64, look: bool) -> bool {
+    let media = Path::new(cfg["media_mount"].as_str().unwrap_or(""));
+    !(look && media_named(cfg))
+        || crate::backup::archive_birth(&archive_folder(cfg, media)).is_none_or(|made| made <= at)
+}
 /// `immich-<UTC stamp>.sql`.
 fn dump_made(name: &str) -> Option<f64> {
     crate::backup::is_dump("immich", name).then(|| crate::backup::dump_time(name))

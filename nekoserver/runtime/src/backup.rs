@@ -1541,7 +1541,7 @@ impl ArchiveRun {
 /// When the HDD archive folder was made (the filesystem's birth time), as seconds since
 /// the epoch: no record of this archive can be older. None where the filesystem keeps
 /// no birth time.
-fn archive_birth(source: &Path) -> Option<f64> {
+pub(crate) fn archive_birth(source: &Path) -> Option<f64> {
     fs::metadata(source)
         .ok()?
         .created()
