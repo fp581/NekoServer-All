@@ -18,12 +18,12 @@ Exit code: 0 when the server runs the new release, 1 when it was put back, 2 whe
 needs you (the old upgrade's own codes)."""
 
 import argparse
-import io
 import json
+import os
 import re
 import subprocess
 import sys
-import tarfile
+import tempfile
 from pathlib import Path
 
 
@@ -48,14 +48,14 @@ def installed_release():
     return Path(found[1])
 
 
-def packed(version):
-    """The checked-out commit as GitHub's tag download is: a .tar.gz with one top folder."""
-    return subprocess.run(
-        ['git', 'archive', '--format=tar.gz', f'--prefix=NekoServer-All-{version}/', 'HEAD'],
-        cwd=HERE.parent,
-        capture_output=True,
-        check=True,
-    ).stdout
+def git(*args, **options):
+    """What a git command says about the repository of this folder."""
+    return subprocess.run(['git', *args], cwd=HERE.parent, capture_output=True, check=True, **options).stdout
+
+
+def packed(version, tree='HEAD'):
+    """The checked-out commit (or `tree`) as GitHub's tag download is: a .tar.gz with one top folder."""
+    return git('archive', '--format=tar.gz', f'--prefix=NekoServer-All-{version}/', tree)
 
 
 # --fail-late: setup's last step in the offered release does its whole work, then fails, so
@@ -72,20 +72,15 @@ def run(context):
 """
 
 
-def failing_late(package):
-    """The packed release with FAILS_LATE added to its last step; nothing else differs."""
-    changed = io.BytesIO()
-    with (
-        tarfile.open(fileobj=io.BytesIO(package)) as old,
-        tarfile.open(fileobj=changed, mode='w:gz', format=tarfile.PAX_FORMAT) as new,
-    ):
-        for member in old:
-            content = old.extractfile(member).read() if member.isfile() else b''
-            if member.name.endswith('/' + LAST_STEP):
-                content += FAILS_LATE
-                member.size = len(content)
-            new.addfile(member, io.BytesIO(content))
-    return changed.getvalue()
+def failing_late():
+    """The checked-out commit's files with FAILS_LATE added to its last step, as a git tree:
+    nothing else differs, and neither the folder nor its branch is changed."""
+    step = git('hash-object', '-w', '--stdin', input=git('show', f'HEAD:{LAST_STEP}') + FAILS_LATE).decode().strip()
+    with tempfile.TemporaryDirectory() as own:
+        index = {**os.environ, 'GIT_INDEX_FILE': str(Path(own) / 'index')}
+        git('read-tree', 'HEAD', env=index)
+        git('update-index', '--cacheinfo', f'100644,{step},{LAST_STEP}', env=index)
+        return git('write-tree', env=index).decode().strip()
 
 
 def main():
@@ -95,7 +90,7 @@ def main():
     old = installed_release()
     version = new_version()
     tag = 'v' + version
-    payload = failing_late(packed(version)) if asked.fail_late else packed(version)
+    payload = packed(version, failing_late() if asked.fail_late else 'HEAD')
     print(f'Upgrading from {old.name} to {tag}, as the dashboard does ({len(payload) // 1024} KB packed)', flush=True)
 
     # The old release's own code, as its upgrade service runs it (never this folder's).

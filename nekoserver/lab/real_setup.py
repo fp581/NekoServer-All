@@ -93,6 +93,12 @@ def check(condition, text, saw=None):
         print(f'FAIL: {text}' + (f'\n   saw: {saw}' if saw is not None else ''), flush=True)
 
 
+def finished():
+    """The last line of a run, and its exit code: 1 when a check failed."""
+    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
+    return 1 if FAILED else 0
+
+
 def prowlarr(key, path):
     request = urllib.request.Request(PROWLARR + '/api/v1' + path, headers={'X-Api-Key': key})
     with urllib.request.urlopen(request, timeout=60) as answer:
@@ -269,8 +275,7 @@ def check_server():
     indexers = sources_added(key)
     if 'Torrentio' in indexers and not torrentio_silent():
         torrentio_finds(key, indexers['Torrentio'])
-    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
-    return 1 if FAILED else 0
+    return finished()
 
 
 # The monthly check's unit, and a drop-in that sets its clock to the night for this run:
@@ -367,8 +372,7 @@ def monthly_check():
         except (OSError, ValueError, KeyError, TypeError) as exc:
             row = {'error': str(exc)}
         check(row.get('result') == 'pass', "the app check finds Bazarr reaching Sonarr and Radarr", row)
-    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
-    return 1 if FAILED else 0
+    return finished()
 
 
 # What a settings backup cut off by a power cut leaves (runtime host_snapshot.rs): its record
@@ -427,8 +431,7 @@ def way_back():
     steps_finished(data, allowed=LEFT_BY_OLDER)
     logins_work(config)
     bazarr_gone()
-    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
-    return 1 if FAILED else 0
+    return finished()
 
 
 if __name__ == '__main__':

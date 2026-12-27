@@ -25,8 +25,8 @@ import secrets
 import subprocess
 import sys
 
-from real_home import finished, settings
-from real_setup import HERE, check, json_under
+from real_home import settings
+from real_setup import HERE, check, finished, json_under
 
 CONTAINER = 'neko-nextcloud-nextcloud-1'
 # The administrator of the server before. The dot: a name Nextcloud takes and setup never makes.

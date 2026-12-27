@@ -28,20 +28,27 @@ class InstalledReleaseTests(unittest.TestCase):
 
 class FailingLateTests(unittest.TestCase):
     def test_only_the_last_step_changes_and_it_fails_after_its_work(self):
-        step = b"done = []\n\n\ndef run(context):\n    done.append(context)\n"
-        files = {'x/' + lab.LAST_STEP: step, 'x/nekoserver/other.py': b'same\n'}
-        packed = io.BytesIO()
-        with tarfile.open(fileobj=packed, mode='w:gz') as package:
+        files = {
+            lab.LAST_STEP: b'done = []\n\n\ndef run(context):\n    done.append(context)\n',
+            'nekoserver/other.py': b'same\n',
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(lab, 'HERE', Path(tmp) / 'nekoserver'):
             for name, content in files.items():
-                member = tarfile.TarInfo(name)
-                member.size = len(content)
-                package.addfile(member, io.BytesIO(content))
-        with tarfile.open(fileobj=io.BytesIO(lab.failing_late(packed.getvalue()))) as changed:
-            after = {member.name: changed.extractfile(member).read() for member in changed}
-        self.assertEqual(after['x/nekoserver/other.py'], b'same\n')
-        with tempfile.TemporaryDirectory() as tmp:
+                file = Path(tmp) / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(content)
+            lab.git('init', '--quiet')
+            lab.git('add', '.')
+            lab.git(
+                '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--no-gpg-sign', '-m', 't'
+            )
+            package = lab.packed('1', lab.failing_late())
+            self.assertEqual(lab.git('status', '--porcelain'), b'')
+            with tarfile.open(fileobj=io.BytesIO(package)) as offered:
+                after = {m.name: offered.extractfile(m).read() for m in offered if m.isfile()}
+            self.assertEqual(after['NekoServer-All-1/nekoserver/other.py'], b'same\n')
             file = Path(tmp) / 'step.py'
-            file.write_bytes(after['x/' + lab.LAST_STEP])
+            file.write_bytes(after['NekoServer-All-1/' + lab.LAST_STEP])
             step_spec = importlib.util.spec_from_file_location('failing_step', file)
             module = importlib.util.module_from_spec(step_spec)
             step_spec.loader.exec_module(module)

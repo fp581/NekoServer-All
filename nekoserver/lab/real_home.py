@@ -48,7 +48,7 @@ import urllib.parse
 import urllib.request
 
 import real_setup
-from real_setup import HERE, SETTINGS, check
+from real_setup import HERE, SETTINGS, check, finished
 
 # The groups chosen on setup's first page: Photos and Music, Movies and shows not, and
 # Music without "Also find and download new ones" (Navidrome alone). Nextcloud is on
@@ -204,11 +204,6 @@ def check_server():
     listener = music_client.check(config)
     check(listener.get('status') == 'pass', "navidrome: the listener's login works (the music step's check)", listener)
     return finished()
-
-
-def finished():
-    print('\nAll passed.' if not real_setup.FAILED else '\nFailed: ' + '; '.join(real_setup.FAILED))
-    return 1 if real_setup.FAILED else 0
 
 
 def make_playlist(config, name):
