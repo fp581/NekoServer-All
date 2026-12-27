@@ -16,6 +16,7 @@ For words, the first entry that matches is the one shown, so the order below mat
 a reason has two kinds of words in it (a site not reached because the connection timed
 out is "could not reach a site")."""
 
+import os
 import re
 from types import MappingProxyType
 
@@ -130,6 +131,18 @@ FIXES = (
         ),
     },
     {
+        'id': 'server_slow',
+        'matches': (),
+        'title': 'The server was too slow to finish this in time',
+        'steps': (
+            'Most often the server was busy with something else, or short of memory. Close programs you do not need '
+            'on it, and wait a few minutes.',
+            'NekoServer needs 8 GB of memory or more. To see how much this server has, open a second terminal '
+            '(Ctrl+Alt+T) and run:  free -h  . If it has less, add memory or choose fewer apps.',
+            RETRY,
+        ),
+    },
+    {
         'id': 'tailscale_certificate',
         'matches': (),
         'title': "Tailscale is still getting this server's HTTPS certificate",
@@ -171,12 +184,37 @@ OLD_OWN_WORDS = MappingProxyType(
             r'External drive missing',  # the Rust backup's USB_MISSING (backup.rs) up to 2.0.0-rc.14
             r'The USB backup drive you chose at setup is not connected',  # the same since: still words only
         ),
-        'download_timeout': (r'did not finish within \d+ (seconds|minutes)',),
+        'download_timeout': (
+            r'^(docker .*\bpull|apt-get|dnf|zypper|pacman|Installing)\b.* did not finish within \d+ (seconds|minutes)',
+        ),
+        'server_slow': (r'did not finish within \d+ (seconds|minutes)',),  # any other command
         'tailscale_certificate': (r'Tailscale has not got the HTTPS certificate',),  # gateway_tools.https_problem
     }
 )
 OLD_NOT_BEFORE = 'allows the next one after'  # gateway_tools.rate_limit_why
 OLD_OWN_CODE = 'unexpected problem in its own code'  # installer.code_error_reason
+
+
+# The commands that download, by program: the arguments that make a run of it a download. A
+# package manager's trial run (`apt-get -s install`) downloads nothing.
+DOWNLOADS = MappingProxyType(
+    {
+        'docker': frozenset(('pull', '--pull')),
+        'apt-get': frozenset(('update', 'install')),
+        'dnf': frozenset(('install', 'repoquery')),
+        'zypper': frozenset(('install', 'search')),
+        'pacman': frozenset(('-S',)),
+    }
+)
+TRIAL_RUN = '-s'
+
+
+def timeout_id(command):
+    """The kind of a command that did not finish in time, by the command itself
+    (subprocess.TimeoutExpired.cmd): a download that was slow, or a slow server."""
+    program, *arguments = [str(word) for word in command] if isinstance(command, (list, tuple)) else [str(command)]
+    downloads = DOWNLOADS.get(os.path.basename(program), frozenset()) & set(arguments)
+    return 'download_timeout' if downloads and TRIAL_RUN not in arguments else 'server_slow'
 
 
 class KnownFailure(RuntimeError):

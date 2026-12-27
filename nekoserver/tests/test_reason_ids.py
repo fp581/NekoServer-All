@@ -82,9 +82,33 @@ class RecordedIdTests(unittest.TestCase):
         self.assertIn("can't work before the time named", lines(card)['Is it safe to try again'])
         self.assertEqual(card['fix']['id'], 'tailscale_certificate')
 
-    def test_a_command_that_ran_too_long_is_a_download_timeout(self):
-        record = failed('docker', subprocess.TimeoutExpired(['docker', 'compose', 'pull'], 1800))
-        self.assertEqual(record['reason_id'], 'download_timeout')
+    def test_a_download_that_ran_too_long_is_a_download_timeout(self):
+        for argv in (
+            ['docker', '--host', 'unix:///var/run/docker.sock', 'compose', 'pull', '--quiet'],
+            ['docker', 'compose', 'up', '-d', '--pull', 'missing'],
+            ['/usr/bin/apt-get', '-o', 'DPkg::Lock::Timeout=600', 'update'],
+            ['dnf', 'install', '-y', 'samba'],
+            ['zypper', '--non-interactive', 'install', 'samba'],
+            ['pacman', '-S', '--needed', '--noconfirm', 'samba'],
+        ):
+            with self.subTest(argv):
+                record = failed('docker', subprocess.TimeoutExpired(argv, 1800))
+                self.assertEqual(record['reason_id'], 'download_timeout')
+
+    def test_any_other_command_that_ran_too_long_gets_the_advice_for_a_slow_server(self):
+        for argv in (
+            ['systemctl', 'enable', '--now', 'nekoserver-dashboard.service'],
+            ['docker', 'compose', 'up', '-d'],
+            ['apt-get', '-s', 'install', 'samba'],  # only tried out: nothing is downloaded
+            ['pacman', '-Q', 'samba'],
+            'update-grub',
+        ):
+            with self.subTest(argv):
+                record = failed('dashboard', subprocess.TimeoutExpired(argv, 60))
+                self.assertEqual(record['reason_id'], 'server_slow')
+                steps = ' '.join(known_fixes.fix_of(record)['steps'])
+                self.assertIn('short of memory', steps)
+                self.assertNotIn('download', steps)
 
     def test_an_unknown_id_on_file_is_not_trusted(self):
         record = {'status': 'failed', 'reason': 'Docker is not running', 'reason_id': 'rm -rf'}
@@ -165,6 +189,11 @@ class OldRecordTests(unittest.TestCase):
             ('The drive with ID 1a2b is not connected. Plug it in', 'drive_missing'),
             ('Docker is not running', 'docker_down'),
             ('Installing samba did not finish within 15 minutes', 'download_timeout'),
+            ('docker compose pull did not finish within 1800 seconds', 'download_timeout'),
+            (
+                'systemctl enable --now nekoserver-dashboard.service did not finish within 60 seconds',
+                'server_slow',
+            ),
             ("Could not reach download.docker.com (Docker's site) (timed out).", 'no_internet'),
         ):
             with self.subTest(reason):

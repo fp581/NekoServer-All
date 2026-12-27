@@ -71,6 +71,10 @@ REASONS = {
         'curl: (28) Operation timed out after 300001 milliseconds with 0 out of 0 bytes received',
         'error pulling image configuration: read tcp 10.0.2.15:41234->104.16.1.1:443: read: connection reset by peer',
     ),
+    'server_slow': (
+        'systemctl enable --now nekoserver-dashboard.service did not finish within 60 seconds',
+        'its file scan did not finish within 30 minutes',
+    ),
     'tailscale_certificate': (
         'Tailscale has not got the HTTPS certificate for neko.tail1234.ts.net yet, so the app addresses on the phone '
         "do not open. Let's Encrypt gives a machine name at most 5 certificates a week; it allows the next one after "
