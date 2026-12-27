@@ -87,8 +87,8 @@ fn stale(nightly: &Path, guard: &Path, report: &Path, now: f64) -> Result<Option
         counted(
             days as u64,
             &Forms::new(
-                "The newest nightly app backup is from {day} ({count} day ago), so the app settings on the USB drive are that old too. The nightly app backup hasn't completed since then",
-                "The newest nightly app backup is from {day} ({count} days ago), so the app settings on the USB drive are that old too. The nightly app backup hasn't completed since then",
+                "The newest nightly app backup is from {day} ({count} day ago), so the app settings on the USB backup drive are that old too. The nightly app backup hasn't completed since then",
+                "The newest nightly app backup is from {day} ({count} days ago), so the app settings on the USB backup drive are that old too. The nightly app backup hasn't completed since then",
             ),
             &[("day", &day(&name))],
         )
@@ -113,7 +113,7 @@ fn copy_newest_with(
         println!(
             "{}",
             filled(
-                "USB copy: the app settings of {day} are already on the USB drive.",
+                "USB copy: the app settings of {day} are already on the USB backup drive.",
                 &[("day", &day(&name))]
             )
         );
@@ -148,7 +148,7 @@ fn copy_newest_with(
     }
     if free < size + SPARE {
         return Ok(Some(filled(
-            "The app settings did not fit on the USB drive. They need {needed}, and {free} is free. Your photos and other backups were copied first. Use a bigger USB drive, or make room on this one, and the next weekly copy takes the app settings too",
+            "The app settings did not fit on the USB backup drive. They need {needed}, and {free} is free. Your photos and other backups were copied first. Use a bigger USB drive, or make room on this one, and the next weekly copy takes the app settings too",
             &[
                 ("needed", &size_said(size + SPARE)),
                 ("free", &size_said(free)),
@@ -168,7 +168,7 @@ fn copy_newest_with(
         let _ = fs::remove_dir_all(&partial);
         if removed_first {
             let said = filled(
-                "{error}. The earlier copy was deleted to make room, so the USB drive holds no app settings now",
+                "{error}. The earlier copy was deleted to make room, so the USB backup drive holds no app settings now",
                 &[("error", &e)],
             );
             return Err(Error::new(&said));
@@ -179,7 +179,7 @@ fn copy_newest_with(
     // Only now that the new copy is in place and checked: the one before it goes.
     remove(&may_go(&folder, previous(&folder, &name, key_dir)?))?;
     println!("{}", filled(
-        "USB copy: the encrypted app settings of {day} are on the USB drive. To open them, choose \"App settings, from a nightly backup\" in the recovery menu and type the backup password.",
+        "USB copy: the encrypted app settings of {day} are on the USB backup drive. To open them, choose \"App settings, from a nightly backup\" in the recovery menu and type the backup password.",
         &[("day", &day(&name))],
     ));
     Ok(None)
@@ -300,7 +300,7 @@ fn remove(copies: &[std::path::PathBuf]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) const NO_KEY: &str = "The app settings were not copied to the USB drive, because there is no backup password yet to protect them. They hold the apps' keys. Run setup again to choose a password: sudo bash install.sh";
+pub(crate) const NO_KEY: &str = "The app settings were not copied to the USB backup drive, because there is no backup password yet to protect them. They hold the apps' keys. Run setup again to choose a password: sudo bash install.sh";
 
 /// A size in plain words.
 pub(crate) fn size_said(bytes: u128) -> String {
@@ -398,7 +398,7 @@ fn seal(snapshot: &Path, name: &str, into: &Path, key_dir: &Path, scratch: &Path
         // Read back from the drive and decrypted: the bytes that were archived.
         if decrypted_digest(&into.join(ARCHIVE), &pass_file)? != archived {
             return Err(Error::new(
-                "The copy of the app settings on the USB drive didn't match when it was read back, so it was deleted. The drive or its cable may be failing",
+                "The copy of the app settings on the USB backup drive didn't match when it was read back, so it was deleted. The drive or its cable may be failing",
             ));
         }
         let nightly = common::json(&snapshot.join("manifest.json"), 128_000_000);
@@ -491,7 +491,7 @@ fn encrypt(snapshot: &Path, output: &Path, pass_file: &Path) -> Result<String> {
     streamed?;
     if !archived.success() || !encrypted.success() {
         return Err(Error::new(
-            "NekoServer couldn't write the copy of the app settings to the USB drive",
+            "NekoServer couldn't write the copy of the app settings to the USB backup drive",
         ));
     }
     fs::File::open(output)?.sync_all()?;
@@ -882,7 +882,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(
-            said.starts_with("The app settings did not fit on the USB drive. They need "),
+            said.starts_with("The app settings did not fit on the USB backup drive. They need "),
             "{said}"
         );
         assert!(said.contains("3 MB is free"), "{said}");

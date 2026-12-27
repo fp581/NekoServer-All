@@ -943,7 +943,7 @@ pub fn offered(cfg: &Value, status: &Value, data: &Path) -> Vec<(String, String)
 /// (the_guides_say_what_neko_is_told).
 pub const GUIDES: &[&str] = &[
     "A photo or video deleted by mistake: first look in Immich's Trash (in the menu of the app or the website), which keeps it for 30 days; Restore puts it back. Older than that, or emptied from the Trash: in a terminal on the server, sudo bash install.sh --recover, then 1. Restore something from a backup, then Photos and videos (Immich) (RECOVERY.md).",
-    "A Nextcloud file deleted by mistake: first look in Nextcloud's Deleted files (in Files, at the bottom left); older: plug in the USB drive, then the recovery menu as above, Nextcloud files (RECOVERY.md).",
+    "A Nextcloud file deleted by mistake: first look in Nextcloud's Deleted files (in Files, at the bottom left); older: plug in the USB backup drive, then the recovery menu as above, Nextcloud files (RECOVERY.md).",
     "Films, shows and music are not backed up: one deleted is found again in Radarr (films), Sonarr (shows) or Lidarr (music), or copied again from where it came from.",
     "Someone else in the family gets a login of their own in each app, never yours: in Immich, Administration, Users, Create user; in Nextcloud, your picture at the top right, then Accounts; in Jellyfin, Dashboard, Users, + with administrator off (for a child, Parental control) (README.md, \"Someone else in the family\").",
     "The apps update automatically one night a week; the dashboard's Updates page, App updates, has Update now. NekoServer itself: the Updates page, NekoServer upgrade, Upgrade NekoServer (with the PIN); or in a terminal in the NekoServer-All/nekoserver folder: git pull, then sudo bash install.sh (README.md, \"Updating to a newer release\").",
@@ -2247,7 +2247,7 @@ pub(crate) mod tests {
         let status = json!({"backups": [
             {"name": "Photo archive", "status": "pass", "last_success": now - 3.0 * 86_400.0,
              "timer": {"next_run_at": now + 4.0 * 86_400.0}},
-            {"name": "USB copy (photos and files)", "status": "fail", "reason": "Plug it in", "last_success": null,
+            {"name": "Weekly USB copy", "status": "fail", "reason": "Plug it in", "last_success": null,
              "timer": {"next_run_at": now + 5.0 * 3600.0}},
             {"name": "Host and user snapshot", "status": "pass", "last_success": now + 7200.0}]});
         let s = readings(&status, now);
@@ -2258,7 +2258,9 @@ pub(crate) mod tests {
             "{s}"
         );
         assert!(
-            s.contains("Backup USB copy (photos and files): failed (Plug it in); no success yet, next run in 5 hours"),
+            s.contains(
+                "Backup Weekly USB copy: failed (Plug it in); no success yet, next run in 5 hours"
+            ),
             "{s}"
         );
         // Stamped by a clock that was ahead: no age is made up for it.
@@ -2650,10 +2652,7 @@ pub(crate) mod tests {
         std::fs::write(&lock, "").unwrap();
         assert_eq!(job_blocked(&lock, &|_| false), None);
         let busy = job_blocked(&lock, &|unit| unit == "nekoserver-photo-backup.service");
-        assert_eq!(
-            busy.as_deref(),
-            Some("USB copy (photos and files) is running now.")
-        );
+        assert_eq!(busy.as_deref(), Some("Weekly USB copy is running now."));
         let held_open = std::fs::File::open(&lock).unwrap();
         use std::os::unix::io::AsRawFd;
         assert_eq!(

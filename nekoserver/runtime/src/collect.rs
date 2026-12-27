@@ -92,7 +92,7 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
     ),
     (
         "external",
-        "USB copy (photos and files)",
+        "Weekly USB copy",
         "nekoserver-photo-backup",
         864000.0,
     ),
@@ -1436,19 +1436,19 @@ pub(crate) const STARTUP: &[(&str, &str)] = &[
     ),
     (
         "nekoserver-maintenance-resume.service",
-        "Finish a monthly update that stopped half way",
+        "Finish an app update or monthly check that stopped half way",
     ),
     ("nekoserver-app-backup.timer", "Nightly app backup"),
     ("nekoserver-host-backup.timer", "Nightly host backup"),
     ("nekoserver-music-backup.timer", "Music backup"),
-    ("nekoserver-photo-backup.timer", "USB photo backup"),
+    ("nekoserver-photo-backup.timer", "Weekly USB copy"),
     ("nekoserver-maintenance.timer", "Monthly check"),
     ("nekoserver-updates.timer", "Weekly app updates"),
     ("nekoserver-update-check.timer", "Daily update check"),
     ("nekoserver-media-health.timer", "App health checks"),
     ("nekoserver-favourite-shows.timer", "Favourite shows"),
-    ("nekoserver-heartbeat.timer", "Outside heartbeat"),
-    ("nekoserver-notifications.timer", "Phone notifications"),
+    ("nekoserver-heartbeat.timer", "Outage warnings"),
+    ("nekoserver-notifications.timer", "Phone alerts"),
 ];
 /// Services that run all the time once started (not one-shot resume services or
 /// timers): "inactive" means they are down, not finished.
@@ -1579,7 +1579,7 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
                     .unwrap_or("")
                     .is_empty() =>
         {
-            Some("Off, because no removable drive was chosen for the offline backup")
+            Some("Off, as you chose: no USB backup drive is set up")
         }
         "system_updates" if !wanted(cfg, Kind::Security) => {
             Some("Off, because the weekly security updates are turned off in setup. The setting is \"security_updates\": false")
@@ -2459,7 +2459,7 @@ fn failure_reason(saved: &Value) -> String {
 /// Said after a USB copy that stopped because the drive is full. Making room by deleting
 /// copies on it does not help (the next run copies them again, and a Nextcloud file whose
 /// only copy it was is then lost): a bigger drive does.
-pub(crate) const USB_FULL: &str = "The USB drive is full. Don't delete anything on it to make room. The next copy would put it back, and the USB drive holds the only copy of older Nextcloud files. Use a bigger USB drive instead, and keep this one as an older copy. STORAGE.md says how, under \"Another USB drive\".";
+pub(crate) const USB_FULL: &str = "The USB backup drive is full. Don't delete anything on it to make room. The next copy would put it back, and the USB drive holds the only copy of older Nextcloud files. Use a bigger USB drive instead, and keep this one as an older copy. STORAGE.md says how, under \"Another USB drive\".";
 /// The weekly USB copy found its drive not plugged in. The USB drive is the one meant to
 /// be taken away, so this asks the person to plug it in: a warning, not an urgent failure
 /// that would wake the phone every night while the drive stays away.
@@ -2516,15 +2516,15 @@ fn partial_reason(missing: &Value) -> String {
         (
             names,
             Forms::new(
-                "{count} has a name the USB drive can't store.",
-                "{count} have names the USB drive can't store.",
+                "{count} has a name the USB backup drive can't store.",
+                "{count} have names the USB backup drive can't store.",
             ),
         ),
         (
             no_room,
             Forms::new(
-                "{count} is too big for the space left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
-                "{count} are too big for the space left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
+                "{count} is too big for the space left on the USB backup drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
+                "{count} are too big for the space left on the USB backup drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
             ),
         ),
     ];
@@ -2845,11 +2845,11 @@ fn scope(cfg: &Value) -> &str {
 }
 fn manual(key: &str) -> Option<&'static str> {
     match key {
-        "host_restore" => Some("Host and user restore rehearsal"),
-        "outage_delivery" => Some("Independent outage alert"),
+        "host_restore" => Some("Restore test of the server settings and user files"),
+        "outage_delivery" => Some("Outage warnings"),
         "server_idle" => Some("Server idle and drive policy"),
-        "notification_delivery" => Some("Phone notification delivery"),
-        "app_restore" => Some("Media application restore rehearsal"),
+        "notification_delivery" => Some("Phone alert delivery"),
+        "app_restore" => Some("Restore test of the app settings"),
         "missing_drive" => Some("Missing-drive protection"),
         "media_workflow" => Some("Media workflow"),
         "music_playback" => Some("Music streaming"),
@@ -4127,8 +4127,8 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             "heartbeat:delivery".into(),
             "warning",
-            "Your server can't reach the outside monitor".into(),
-            "Its check-ins to your outside monitor fail or have stopped, so the monitor can't warn you if your server goes down. Check the network connection and the monitor's ping address.",
+            "Your server can't reach the outside service".into(),
+            "Its check-ins with the outside service for outage warnings fail or have stopped, so that service can't warn you if your server goes down. Check the network connection and the check-in address.",
         );
     }
 }
@@ -4611,7 +4611,7 @@ fn job_alert(out: &mut Alerts, s: &Value, j: &Value) {
 /// drive not plugged in, or (an app update) undone.
 fn job_state_title(j: &Value, away: bool) -> &'static str {
     if away {
-        return "{job}: the USB drive was not plugged in";
+        return "{job}: the USB backup drive was not connected";
     }
     if j["rolled_back"] == true {
         return "{job}: an update was undone, and the app runs as before";
@@ -4703,7 +4703,7 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             "media-stale".into(),
             "warning",
-            "App checks are out of date".into(),
+            "App health checks are out of date".into(),
             "They haven't run for a while, so the dashboard can't tell whether the apps work. Server health → Health checks shows why. If this continues, run setup again in the NekoServer folder, which also sets up the checks again: sudo bash install.sh",
         );
     }
@@ -7814,11 +7814,11 @@ mod os_tests {
     #[test]
     fn a_missing_usb_drive_is_shown_whole() {
         let saved =
-            json!({"stage": "checking the USB drive", "reason": crate::backup::USB_MISSING});
+            json!({"stage": "checking the USB backup drive", "reason": crate::backup::USB_MISSING});
         assert_eq!(
             failure_reason(&saved),
             format!(
-                "It failed at this step: checking the USB drive. Reason: {}",
+                "It failed at this step: checking the USB backup drive. Reason: {}",
                 crate::backup::USB_MISSING
             )
         );
@@ -7883,7 +7883,7 @@ mod os_tests {
         let usb_said = |reason: &str, id: Option<&str>| {
             // As the weekly copy records a failure (backup.rs settled_report); releases up
             // to rc.14 saved no reason_id.
-            let mut saved = json!({"status": "fail", "stage": "checking the USB drive", "reason": common::sanitize(reason), "started_at": 900.0});
+            let mut saved = json!({"status": "fail", "stage": "checking the USB backup drive", "reason": common::sanitize(reason), "started_at": 900.0});
             if let Some(id) = id {
                 saved["reason_id"] = json!(id);
             }
@@ -7910,19 +7910,19 @@ mod os_tests {
         assert_eq!(away["level"], "warning");
         assert_eq!(
             away["title"],
-            "USB copy (photos and files): the USB drive was not plugged in"
+            "Weekly USB copy: the USB backup drive was not connected"
         );
         assert!(text(&away["detail"]).contains("Plug it in"), "{away}");
         let other = usb("External filesystem mismatch");
         assert_eq!(other["level"], "critical");
-        assert_eq!(other["title"], "USB copy (photos and files) failed");
+        assert_eq!(other["title"], "Weekly USB copy failed");
         let _ = fs::remove_dir_all(&data);
     }
     #[test]
     fn failed_job_says_why_and_where() {
         assert_eq!(
-            failure_reason(&json!({"stage":"copying photos and videos to the USB drive","reason":"Storage operation failed: mount exited with 32 (wrong fs type)"})),
-            "It failed at this step: copying photos and videos to the USB drive. Reason: Storage operation failed: mount exited with 32 (wrong fs type)."
+            failure_reason(&json!({"stage":"copying photos and videos to the USB backup drive","reason":"Storage operation failed: mount exited with 32 (wrong fs type)"})),
+            "It failed at this step: copying photos and videos to the USB backup drive. Reason: Storage operation failed: mount exited with 32 (wrong fs type)."
         );
         assert_eq!(
             failure_reason(&json!({})),
@@ -8058,7 +8058,7 @@ mod os_tests {
     #[test]
     fn a_full_usb_drive_says_to_use_a_bigger_one() {
         let full = failure_reason(
-            &json!({"stage": "copying photos and videos to the USB drive",
+            &json!({"stage": "copying photos and videos to the USB backup drive",
             "reason": "cp exited with 1 (No space left on device)"}),
         );
         let said = with_full_usb_advice("external", full.clone());
@@ -8104,7 +8104,7 @@ mod os_tests {
     fn app_settings_left_off_the_usb_drive_are_said_on_the_page() {
         let said = crate::usb_app_settings::NO_KEY.to_string();
         let report = crate::backup::incomplete(None, None, None, None, Some(said.clone())).unwrap();
-        assert_eq!(report["reason"], "The USB backup is incomplete");
+        assert_eq!(report["reason"], "The weekly USB copy is incomplete");
         assert_eq!(partial_reason(&report), said);
     }
     /// What a backup left out is never cut mid-word at 300 characters (the Nextcloud
@@ -8123,12 +8123,12 @@ mod os_tests {
         // The monthly run lists what it left for later as sentences; each is shown, not only
         // "Not everything was copied. The backup's report says what.".
         let reason = partial_reason(&json!([
-            "The copies on the USB drive were not checked. The drive is full",
+            "The copies on the USB backup drive were not checked. The drive is full",
             "Immich's new release couldn't be checked"
         ]));
         assert_eq!(
             reason,
-            "The copies on the USB drive were not checked. The drive is full. Immich's new release couldn't be checked."
+            "The copies on the USB backup drive were not checked. The drive is full. Immich's new release couldn't be checked."
         );
         let many: Vec<String> = (1..=7).map(|n| format!("Part {n}")).collect();
         assert!(
@@ -8931,12 +8931,12 @@ mod user_panel_tests {
     #[test]
     fn long_reasons_are_cut_at_a_sentence_and_keep_the_repair_advice() {
         let full = format!("Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", crate::backup::settle_advice());
-        let saved = json!({"stage": "checking every copy on the USB drive by checksum",
+        let saved = json!({"stage": "checking every copy on the USB backup drive by checksum",
             "reason": common::sanitize(&full)});
         // The report keeps at most 300 characters, cut at a sentence or word.
         assert!(text(&saved["reason"]).chars().count() <= 300);
         let shown = failure_reason(&saved);
-        assert_eq!(shown, format!("It failed at this step: checking every copy on the USB drive by checksum. Reason: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
+        assert_eq!(shown, format!("It failed at this step: checking every copy on the USB backup drive by checksum. Reason: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
         assert!(crate::backup::settle_advice().starts_with(crate::backup::SETTLE_START));
         // Without the advice: the last whole sentence, or the last whole word and "…".
         let words = "word ".repeat(70);
@@ -9310,7 +9310,7 @@ mod round_two_tests {
         assert!(said.starts_with("2 files were not copied"), "{said}");
         assert!(
             said.contains(
-                "not copied. 2 are too big for the space left on the USB drive. Use a bigger USB drive"
+                "not copied. 2 are too big for the space left on the USB backup drive. Use a bigger USB drive"
             ),
             "{said}"
         );

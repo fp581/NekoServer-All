@@ -3550,13 +3550,13 @@ pub(crate) fn media_ready(
         ))
     };
     if report["services"].as_object().is_none_or(|v| v.is_empty()) {
-        return Err(not_ready("The app connection checks found no app"));
+        return Err(not_ready("The app health checks found no app"));
     }
     let (mut person, mut blocking) = (vec![], vec![]);
     for group in ["services", "integrations", "readiness"] {
         let Some(rows) = report[group].as_object() else {
             return Err(not_ready(&filled(
-                "The app connection checks gave no results for \"{group}\"",
+                "The app health checks gave no results for \"{group}\"",
                 &[("group", &Technical(group))],
             )));
         };
@@ -3586,7 +3586,7 @@ pub(crate) fn media_ready(
     }
     if !blocking.is_empty() {
         return Err(not_ready(&filled(
-            "These app connection checks did not pass: {checks}",
+            "These app health checks did not pass: {checks}",
             &[("checks", &Technical(listed(&blocking, How::And)))],
         )));
     }
@@ -3641,7 +3641,7 @@ fn integrations(
         // 2: a row failed, 3: a row needs setup; the report names them either way.
         if ![0, 2, 3].contains(&code) {
             return Err(Error::new(&filled(
-                "The connections between your media apps couldn't be checked: the app connection checks stopped with code {code}",
+                "The connections between your media apps couldn't be checked: the app health checks stopped with code {code}",
                 &[("code", &code)],
             )));
         }
@@ -4468,7 +4468,7 @@ fn check_copies(cfgpath: &Path, cfg: &Value) -> Result<Vec<String>> {
         // A backup folder on the NAS (NFS) has no disk to see plugged in: it is tried,
         // and a NAS that is off is said like a drive that would not mount.
         if common::is_nfs_identity(uuid) || Path::new("/dev/disk/by-uuid").join(uuid).exists() {
-            common::stage("checking that every copy on the USB drive is intact");
+            common::stage("checking that every copy on the USB backup drive is intact");
             if let Err(e) = backup::monthly_usb_check(&options) {
                 if usb_damage(&e) {
                     return Err(e);
@@ -4476,16 +4476,16 @@ fn check_copies(cfgpath: &Path, cfg: &Value) -> Result<Vec<String>> {
                 // A full drive, one that would not mount, another filesystem: no damage
                 // found, so the snapshot and updates go on, and the result says so.
                 println!("{}", filled(
-                    "NekoServer couldn't check the copies on the USB drive this month: {error}. The monthly check continues without them.",
+                    "NekoServer couldn't check the copies on the USB backup drive this month: {error}. The monthly check continues without them.",
                     &[("error", &e)],
                 ));
                 notes.push(filled(
-                    "The copies on the USB drive were not checked. {error}",
+                    "The copies on the USB backup drive were not checked. {error}",
                     &[("error", &e)],
                 ));
             }
         } else {
-            println!("The USB drive is not connected, so its copies are not checked this month. They are checked when the drive is connected during a monthly check.");
+            println!("The USB backup drive is not connected, so its copies are not checked this month. They are checked when the drive is connected during a monthly check.");
         }
     }
     Ok(notes)
@@ -5711,7 +5711,7 @@ fn both_locks<U, R>(
         drop(wait_backups()?);
     }
     Err(Error::new(
-        "The app updates were not started, because another NekoServer task kept the backups or the USB drive busy. They run at their next time",
+        "The app updates were not started, because another NekoServer task kept the backups or the USB backup drive busy. They run at their next time",
     ))
 }
 /// The backups' shared lock, as the monthly run takes it: setup holding it for half an

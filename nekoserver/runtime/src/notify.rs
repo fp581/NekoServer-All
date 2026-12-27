@@ -50,7 +50,7 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         }
         "memory-pressure" => "Your server is low on memory.",
         "temperature" => "Your server's processor is too hot.",
-        "media-stale" => "App checks are out of date.",
+        "media-stale" => "App health checks are out of date.",
         "media-failure" => "An app failed its check.",
         "subtitles:unreached" => {
             "Bazarr can't reach Sonarr or Radarr, so no new subtitles are found."
@@ -61,7 +61,9 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         "tailscale:login" => "Phone access needs a Tailscale sign-in.",
         "tailscale:off" => "Phone access is off: Tailscale is switched off.",
         "tailscale:expiry" => "Your server's Tailscale sign-in expires soon.",
-        "heartbeat:delivery" => "Your server can't reach the outside monitor.",
+        "heartbeat:delivery" => {
+            "Your server can't reach the outside service that sends outage warnings."
+        }
         "nest:machine:nest" | "nest:machine:library" => {
             "A Family Nest Tailscale machine needs signing in."
         }
@@ -1964,7 +1966,7 @@ mod split_tests {
             "NekoServer health update\n\
              Still needs attention: Your server is low on memory. Open Processes.\n\
              Fixed: Your server's processor is too hot.\n\
-             Urgent: App checks are out of date. Open Server health."
+             Urgent: App health checks are out of date. Open Server health."
         );
     }
 }

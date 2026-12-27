@@ -1122,7 +1122,7 @@ pub(crate) fn once_started<T>(
             println!(
                 "{}",
                 filled(
-                    "App connection checks: an app was started moments ago and is not ready yet ({error}). NekoServer checks again every 5 seconds, for up to {wait}.",
+                    "App health checks: an app was started moments ago and is not ready yet ({error}). NekoServer checks again every 5 seconds, for up to {wait}.",
                     &[("error", &e), ("wait", &counted(wait.div_ceil(60), &common::MINUTES, &[]))],
                 )
             );
@@ -1151,7 +1151,7 @@ pub fn run(a: &Args) -> Result<()> {
     let output = common::safe(&a.path("output")?)?;
     if output != data.join("reports/media/latest.json") {
         return Err(Error::new(
-            "The report of the app connection checks can be saved only in its own place",
+            "The report of the app health checks can be saved only in its own place",
         ));
     }
     // A maintenance run's check (before its snapshot and before it commits) waits for
