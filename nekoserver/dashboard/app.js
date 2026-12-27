@@ -6838,11 +6838,25 @@ const PRESETS = {
     ]
   }
 };
+/* Who controls a fan when NekoServer doesn't: the motherboard, or on an Intel Mac the Mac
+ * itself (an output with its own range in RPM, `rpm`). One name each, on the mode's button
+ * and the card's badge. */
+const BOARD_CONTROL = 'Motherboard control';
+const MAC_CONTROL = 'Mac’s own control';
 const FAN_MODES = [
-  ['auto', 'Motherboard control'],
+  ['auto', BOARD_CONTROL],
   ['curve', 'Automatic by temperature'],
   ['fixed', 'Fixed speed']
 ];
+// The lowest speed (%) of a motherboard's fan (fans.rs MIN_FLOOR); a Mac's output says its own.
+const FAN_FLOOR = 20;
+/* The page's words about all fans, as index.html has them, on a Mac. */
+const MAC_FAN_WORDS = {
+  'fan-intro': 'Choose how to control each fan: Automatic by temperature, Fixed speed or Mac’s own control.',
+  'fan-limits':
+    'Safety limits: every fan goes to full speed after five minutes above 95 °C, at once at 105 °C or near a sensor’s own limit, and if its temperature can’t be read. 0% is the lowest speed the Mac allows for the fan, and NekoServer never sets it lower. If NekoServer stops, the Mac controls the fans again.'
+};
+const TAKE_FAN_OVER = 'Let NekoServer control this fan';
 // The most temperatures one curve follows (fans.rs MAX_SENSORS).
 const MAX_CURVE_SENSORS = 4;
 const cooling = { outputsKey: '', fansKey: '', lightsKey: '', outputs: new Map(), lights: new Map() };
@@ -7349,6 +7363,7 @@ function fanNames() {
 function outputName(out, setting) {
   return (
     text(setting?.name) ||
+    (out.rpm && text(out.label)) ||
     filled('Output {number} · {chip}', {
       number: technical(text(out.label).replace(/^pwm/, '')),
       chip: technical(text(out.chip))
@@ -7398,7 +7413,7 @@ function curveTemperature(sensors, temps) {
 /* A setting as the card edits it. Which fans an output drives is not part of it: only
  * Detect fans finds that out, and a save never sends it (an old copy would undo what a
  * detection run meanwhile found). */
-function draftFrom(setting, temps) {
+function draftFrom(setting, temps, floor = FAN_FLOOR) {
   const s = object(setting);
   return {
     mode: firstOf(
@@ -7408,11 +7423,11 @@ function draftFrom(setting, temps) {
       ],
       'auto'
     ),
-    fixed: numeric(s.fixed) ? Math.max(20, s.fixed) : 60, // never below the 20 % floor
+    fixed: numeric(s.fixed) ? Math.max(floor, s.fixed) : 60, // never below the floor
     sensors: curveSensors(s, temps),
     hysteresis: savedHysteresis(s),
     points: list(s.points).length ? s.points.map(p => [...p]) : PRESETS.balanced.points.map(p => [...p]),
-    min: numeric(s.min) ? s.min : 20,
+    min: numeric(s.min) ? s.min : floor,
     name: text(s.name)
   };
 }
@@ -7430,36 +7445,44 @@ function settingFrom(draft) {
   }
   return setting;
 }
-function rangeField(label, min, max, value, onInput, unit = '%') {
+const percentWords = value => value + '%';
+/* A speed as the card says it: in percent, and for a fan with a known range in RPM too. */
+function speedWords(range) {
+  return range
+    ? value => joined([percentWords(value), rpm(Math.round(range.min + ((range.max - range.min) * value) / 100))])
+    : percentWords;
+}
+function rangeField(label, min, max, value, onInput, say = percentWords) {
   const wrap = el('label', 'field range'),
     input = el('input'),
-    shown = el('output', '', value + unit);
+    shown = el('output', '', say(value));
   Object.assign(input, { type: 'range', min, max, step: 1, value });
   input.addEventListener('input', () => {
-    shown.textContent = input.value + unit;
+    shown.textContent = say(Number(input.value));
     onInput(Number(input.value));
   });
-  wrap.dataset.unit = unit;
+  wrap.say = say;
   const head = el('span', 'range-head', label);
   head.append(shown);
   wrap.append(head, input);
   return wrap;
 }
-// The lowest fixed speed the control service would actually run: 20 % or "Never slower than".
-function fixedFloor(draft) {
-  return Math.max(20, Number(draft.min) || 20);
+// The lowest fixed speed the control service would actually run: the fan's floor or "Never
+// slower than".
+function fixedFloor(draft, floor = FAN_FLOOR) {
+  return Math.max(floor, Number(draft.min) || floor);
 }
 // "Never slower than" raised: the Speed slider starts there too, and a fixed speed below it
 // moves up with it (the control service would run the fan that fast anyway).
-function raiseFixed(field, draft) {
-  const floor = fixedFloor(draft),
+function raiseFixed(field, draft, lowest = FAN_FLOOR) {
+  const floor = fixedFloor(draft, lowest),
     input = field.querySelector('input'),
     shown = field.querySelector('output');
   input.min = floor;
   if (draft.fixed < floor) {
     draft.fixed = floor;
     input.value = floor;
-    shown.textContent = floor + '%';
+    shown.textContent = (field.say || percentWords)(floor);
   }
 }
 function modeChips(card) {
@@ -7467,7 +7490,7 @@ function modeChips(card) {
   chips.setAttribute('role', 'group');
   chips.setAttribute('aria-label', 'How this fan is controlled');
   for (const [mode, label] of FAN_MODES) {
-    const b = button(label, () => {
+    const b = button(mode === 'auto' && card.mac ? MAC_CONTROL : label, () => {
       card.draft.mode = mode;
       card.edited();
     });
@@ -7860,14 +7883,32 @@ function renameDialog(kind, id, current, fallback) {
 }
 
 /* ---------- a card: one output, or one group ---------- */
+/* The outputs a card sets: its own, or its group's. */
+function cardOutputs(target, fans) {
+  const ids = target.kind === 'group' ? values(fans.groups?.[target.id]?.outputs) : [target.id];
+  return list(fans.inventory?.outputs).filter(o => ids.includes(o.id));
+}
+/* What the card must know of them: whether they are a Mac's, the lowest speed all of them
+ * take, and the range in RPM (of one output; a group's fans can each have another). */
+function cardRange(outs) {
+  const mac = outs.length > 0 && outs.every(o => o.rpm);
+  return {
+    mac,
+    floor: outs.length ? Math.max(...outs.map(o => (numeric(o.floor) ? o.floor : FAN_FLOOR))) : FAN_FLOOR,
+    rpm: mac && outs.length === 1 ? outs[0].rpm : null
+  };
+}
 function outputCard(target, c) {
   const fans = object(c.fans),
     temps = list(fans.inventory?.temps),
-    isGroup = target.kind === 'group';
+    isGroup = target.kind === 'group',
+    range = cardRange(cardOutputs(target, fans));
   const card = {
     id: target.id,
     target,
-    draft: draftFrom(savedSetting(target, fans), temps),
+    mac: range.mac,
+    floor: range.floor,
+    draft: draftFrom(savedSetting(target, fans), temps, range.floor),
     dirty: false,
     saving: false,
     version: 0,
@@ -7879,21 +7920,24 @@ function outputCard(target, c) {
     badgeNode = el('span', 'badge neutral'),
     now = el('p', 'fan-now'),
     note = el('p', 'hint'),
+    other = el('div', 'fan-other-program'),
     members = el('div', 'group-members');
   const head = el('div', 'card-heading');
   head.append(title, badgeNode);
   const chips = modeChips(card);
-  // The control service never runs a fan below 20 % (fans.rs MIN_FLOOR) or below "Never
+  // The control service never runs a fan below its floor (fans.rs floor_of) or below "Never
   // slower than", so neither does the Speed slider: it shows the speed the fan really gets.
+  const say = speedWords(range.rpm);
   const fixed = rangeField(
     'Speed',
-    fixedFloor(card.draft),
+    fixedFloor(card.draft, card.floor),
     100,
-    Math.max(card.draft.fixed, fixedFloor(card.draft)),
+    Math.max(card.draft.fixed, fixedFloor(card.draft, card.floor)),
     v => {
       card.draft.fixed = v;
       card.touch();
-    }
+    },
+    say
   );
   const curve = el('div', 'curve-box');
   card.editor = curveEditor(
@@ -7913,17 +7957,24 @@ function outputCard(target, c) {
       card.draft.hysteresis = v;
       card.touch();
     },
-    ' °C'
+    value => value + ' °C'
   );
   curve.append(sensors, card.editor.svg, point, presetRow(card), hysteresis);
-  const minimum = rangeField('Never slower than', 20, 100, card.draft.min, v => {
-    card.draft.min = v;
-    raiseFixed(fixed, card.draft);
-    card.touch();
-  });
+  const minimum = rangeField(
+    'Never slower than',
+    card.floor,
+    100,
+    card.draft.min,
+    v => {
+      card.draft.min = v;
+      raiseFixed(fixed, card.draft, card.floor);
+      card.touch();
+    },
+    say
+  );
   const save = button('Save setting', () => saveOutput(card), 'button small');
   const undo = button('Undo changes', () => {
-    card.draft = draftFrom(card.acknowledged, temps);
+    card.draft = draftFrom(card.acknowledged, temps, card.floor);
     card.dirty = false;
     card.editor.selected = -1;
     card.rebuild();
@@ -7943,11 +7994,13 @@ function outputCard(target, c) {
     el('summary', '', isGroup ? 'Rename this group' : 'Name this output'),
     nameField(card, isGroup ? 'Group name' : 'Name (optional)', isGroup ? 'e.g. Case fans' : 'e.g. CPU fan')
   );
-  card.root.append(head, now, note);
+  card.root.append(head, now, note, other);
   if (isGroup) {
     card.root.append(members);
   }
-  card.root.append(chips, fixed, curve, minimum, naming, actions);
+  const controls = el('div', 'fan-controls');
+  controls.append(chips, fixed, curve, minimum, naming, actions);
+  card.root.append(controls);
   card.refreshButtons = () => {
     const allowed = canChange();
     save.disabled = !card.dirty || card.saving || !allowed;
@@ -7957,7 +8010,7 @@ function outputCard(target, c) {
     )) {
       n.disabled = !allowed;
     }
-    for (const b of [...extra, ...members.querySelectorAll('button')]) {
+    for (const b of [...extra, ...members.querySelectorAll('button'), ...other.querySelectorAll('button')]) {
       b.disabled = !allowed || card.saving;
     }
     point.show();
@@ -7976,7 +8029,7 @@ function outputCard(target, c) {
       [hysteresis, card.draft.hysteresis]
     ]) {
       field.querySelector('input').value = value;
-      field.querySelector('output').textContent = value + field.dataset.unit;
+      field.querySelector('output').textContent = field.say(value);
     }
     naming.querySelector('input').value = card.draft.name;
     sensors.render();
@@ -7993,30 +8046,171 @@ function outputCard(target, c) {
     card.touch();
     card.rebuild();
   };
-  card.update = data => updateOutput(card, data, { title, badgeNode, now, note, members });
+  card.update = data => updateOutput(card, data, { title, badgeNode, now, note, members, other, controls });
   card.rebuild();
   card.update(c);
   return card;
 }
 const OUTPUT_STATES = {
   controlled: ['running', 'Controlled by NekoServer'],
-  auto: ['neutral', 'Motherboard control'],
+  auto: ['neutral', BOARD_CONTROL],
   stuck: ['warning', 'Couldn’t return fan control to the motherboard']
 };
+const MAC_OUTPUT_STATES = {
+  controlled: OUTPUT_STATES.controlled,
+  auto: ['neutral', MAC_CONTROL],
+  stuck: ['warning', 'Couldn’t return fan control to the Mac']
+};
+/* A card's badge: its look and words, for the state `mode` of its outputs. */
+function outputBadge(mode, mac, program) {
+  if (mode === 'program') {
+    return ['neutral', filled('Controlled by {program}', { program: technical(text(program?.name)) })];
+  }
+  const states = mac ? MAC_OUTPUT_STATES : OUTPUT_STATES;
+  return states[mode] || states.auto;
+}
 /* A group's badge: the most serious of its outputs' states. */
 function groupState(modes) {
-  return ['stuck', 'controlled', 'auto'].find(m => modes.includes(m)) || 'auto';
+  return ['stuck', 'controlled', 'program', 'auto'].find(m => modes.includes(m)) || 'auto';
 }
-function linkedFans(setting, inventory) {
-  const ids = values(setting?.fans);
+/* The fans an output drives: the one it is known to (a Mac's), or those Detect fans found. */
+function linkedFans(out, setting, inventory) {
+  const ids = out.fan ? [out.fan] : values(setting?.fans);
   return list(inventory.fans).filter(f => ids.includes(f.id));
+}
+/* Another program and a Mac's fan (state.control.fans.program): what the card says of it,
+ * and whether it offers to let NekoServer control the fan. Null when it says nothing. */
+function otherProgram(live, program, mac) {
+  const state = text(program?.state);
+  if (!mac) {
+    return null;
+  }
+  if (!state) {
+    return live.why === 'checking'
+      ? { words: 'NekoServer is checking whether another program controls this fan.', offer: false }
+      : null;
+  }
+  const named = {
+    program: technical(text(program.name)),
+    restart: technical('sudo systemctl restart ' + text(program.unit)),
+    stop: technical('sudo systemctl disable --now ' + text(program.unit))
+  };
+  if (state === 'returning') {
+    return {
+      words: filled(
+        'The Mac controls this fan. NekoServer couldn’t start {program} again yet and keeps trying.',
+        named
+      ),
+      offer: false
+    };
+  }
+  if (!program.can_stop) {
+    return {
+      words: filled(
+        '{program} controls this fan, and NekoServer can’t switch it off on this server. To set the fan here, run {stop} on the server.',
+        named
+      ),
+      offer: false
+    };
+  }
+  if (state === 'at_start') {
+    return { words: filled('{program} starts with the server and then controls this fan.', named), offer: true };
+  }
+  if (live.why === 'program_waits') {
+    return {
+      words: filled(
+        '{program} was started again, so NekoServer stopped setting this fan and the Mac controls it. For {program} to control it, run {restart} on the server.',
+        named
+      ),
+      offer: true
+    };
+  }
+  return { words: filled('NekoServer doesn’t set this fan while {program} is running.', named), offer: true };
+}
+/* The setting a fan gets when NekoServer takes it over: the one on its card, or the curve a
+ * new card starts with, following the processor's temperature where there is one. */
+function takeOverDraft(draft, temps) {
+  if (draft.mode !== 'auto') {
+    return draft;
+  }
+  const processor = temps.find(t => t.chip === 'coretemp' && numeric(t.value));
+  return { ...draft, mode: 'curve', sensors: processor ? [processor.id] : draft.sensors };
+}
+function takeOverDialog(card) {
+  const fans = object(state.control?.fans),
+    program = object(fans.program),
+    named = { program: technical(text(program.name)) };
+  if (!state.control?.access?.signed_in && state.control?.access?.pin_set) {
+    unlockDialog(
+      () => takeOverDialog(card),
+      'FANS',
+      filled('Switching off {program} needs the PIN you chose during setup.', named)
+    );
+    return;
+  }
+  const draft = takeOverDraft(card.draft, list(fans.inventory?.temps));
+  const [, body] = saveRequest(card.target, fans, draft);
+  const go = button(
+    TAKE_FAN_OVER,
+    async () => {
+      go.disabled = true;
+      const ok = await change('fan-take-over', body);
+      $('dialog').close();
+      if (ok) {
+        card.savedAt = Date.now();
+        card.dirty = false;
+        toast('NekoServer controls this fan now.');
+      }
+    },
+    'button'
+  );
+  openDialog('FANS', TAKE_FAN_OVER, [
+    el(
+      'p',
+      '',
+      filled('NekoServer stops {program} and keeps it from starting, so that two programs never set one fan.', named)
+    ),
+    el(
+      'p',
+      '',
+      card.draft.mode === 'auto'
+        ? 'The fan then follows the temperature with the Balanced curve, which you can change on its card.'
+        : 'The fan then follows the setting on its card.'
+    ),
+    el(
+      'p',
+      '',
+      filled(
+        'To undo this, choose “{mode}” for every fan here. NekoServer then puts {program} back as it was before.',
+        { ...named, mode: MAC_CONTROL }
+      )
+    ),
+    go
+  ]);
+}
+/* The card's part about another program. While that program controls a fan NekoServer has
+ * no setting for, it is the card's one choice: the speed controls are left out. */
+function updateOtherProgram(card, lives, fans, parts) {
+  const live = lives.find(l => l.why) || object(lives[0]);
+  const said = otherProgram(live, fans.program, card.mac);
+  const key = JSON.stringify(said);
+  if (parts.other.dataset.key !== key) {
+    parts.other.dataset.key = key;
+    parts.other.replaceChildren(
+      ...(said ? [hint(said.words)] : []),
+      ...(said?.offer ? [button(TAKE_FAN_OVER, () => takeOverDialog(card), 'button small')] : [])
+    );
+  }
+  const inTheWay = !!said && fans.program?.state !== 'returning';
+  const set = ['curve', 'fixed'].includes(object(card.acknowledged).mode);
+  parts.controls.hidden = inTheWay && !set;
 }
 function memberLine(out, fans, inventory, names) {
   const saved = fans.settings?.[out.id],
     live = object(fans.state?.[out.id]);
   return joined([
     pct(firstOf([[numeric(live.percent), live.percent]], out.value)),
-    ...linkedFans(saved, inventory).map(f =>
+    ...linkedFans(out, saved, inventory).map(f =>
       filled('{fan} {speed}', { fan: asGiven(fanName(f, names)), speed: rpm(f.value) })
     )
   ]);
@@ -8026,7 +8220,13 @@ function updateOutput(card, c, parts) {
     inventory = object(fans.inventory),
     names = object(fans.fan_names),
     saved = savedSetting(card.target, fans);
-  adoptSaved(card, draftFrom(saved, list(inventory.temps)), saved);
+  adoptSaved(card, draftFrom(saved, list(inventory.temps), card.floor), saved);
+  updateOtherProgram(
+    card,
+    cardOutputs(card.target, fans).map(o => object(fans.state?.[o.id])),
+    fans,
+    parts
+  );
   if (card.target.kind === 'group') {
     updateGroupCard(card, fans, inventory, names, parts);
   } else {
@@ -8056,7 +8256,7 @@ function updateGroupCard(card, fans, inventory, names, parts) {
       .map(id => list(inventory.outputs).find(o => o.id === id))
       .filter(Boolean);
   parts.title.textContent = text(g.name, 'Fan group');
-  const [look, label] = OUTPUT_STATES[groupState(outs.map(o => object(fans.state?.[o.id]).mode))];
+  const [look, label] = outputBadge(groupState(outs.map(o => object(fans.state?.[o.id]).mode)), card.mac, fans.program);
   parts.badgeNode.className = 'badge ' + look;
   parts.badgeNode.textContent = label;
   parts.now.textContent = counted(outs.length, {
@@ -8064,7 +8264,7 @@ function updateGroupCard(card, fans, inventory, names, parts) {
     other: '{count} fan outputs share this setting'
   });
   const notes = [...new Set(outs.map(o => text(object(fans.state?.[o.id]).note)).filter(Boolean))];
-  const unknown = outs.some(o => !linkedFans(fans.settings?.[o.id], inventory).length);
+  const unknown = outs.some(o => !linkedFans(o, fans.settings?.[o.id], inventory).length);
   parts.note.textContent =
     notes.join(' ') ||
     (unknown ? 'NekoServer doesn’t know yet which fans some outputs drive. Use Detect fans to find out.' : '');
@@ -8095,10 +8295,10 @@ function updateOutputCard(card, fans, inventory, names, parts, saved) {
   const out = list(inventory.outputs).find(o => o.id === card.id) || {};
   const live = object(fans.state?.[card.id]);
   parts.title.textContent = outputName(out, saved);
-  const [look, label] = OUTPUT_STATES[live.mode] || OUTPUT_STATES.auto;
+  const [look, label] = outputBadge(live.mode, card.mac, fans.program);
   parts.badgeNode.className = 'badge ' + look;
   parts.badgeNode.textContent = label;
-  const linked = linkedFans(saved, inventory);
+  const linked = linkedFans(out, saved, inventory);
   parts.now.textContent = filled('Now {reading}', { reading: memberLine(out, fans, inventory, names) });
   parts.note.textContent = text(
     live.note,
@@ -8140,7 +8340,10 @@ function detectRow(fans) {
     );
     return [row];
   }
-  const parts = [button('Detect fans', startDetect, 'button small')];
+  // Which fan each of a Mac's outputs drives is known, so there is nothing to detect.
+  const outputs = list(fans.inventory?.outputs),
+    known = outputs.length > 0 && outputs.every(o => o.fan);
+  const parts = known ? [] : [button('Detect fans', startDetect, 'button small')];
   // A group needs two outputs that are in no group yet.
   if (groupableOutputs(fans).length >= 2) {
     const make = button('New group', () => groupDialog(), 'button small secondary');
@@ -8194,7 +8397,9 @@ function renderOutputs(c) {
     '#' +
     list(fans.inventory?.temps)
       .map(t => t.id)
-      .join('|');
+      .join('|') +
+    '#' +
+    JSON.stringify(list(fans.inventory?.outputs).map(o => o.rpm ?? null)); // a Mac's fan's range
   if (key !== cooling.outputsKey) {
     cooling.outputsKey = key;
     cooling.outputs = new Map(targets.map(t => [t.kind + ':' + t.id, outputCard(t, c)]));
@@ -8220,6 +8425,7 @@ function fanRows(c) {
     inventory = object(fans.inventory),
     names = object(fans.fan_names);
   return list(inventory.fans).map(f => {
+    const own = list(inventory.outputs).some(o => o.fan === f.id);
     const output = list(inventory.outputs).find(o => values(fans.settings?.[o.id]?.fans).includes(f.id));
     return {
       id: f.id,
@@ -8227,9 +8433,13 @@ function fanRows(c) {
       own: text(names[f.id]),
       board: fanName(f, {}),
       speed: rpm(f.value),
-      on: output
-        ? filled('On {output}', { output: asGiven(outputName(output, fans.settings?.[output.id])) })
-        : 'Not linked to an output yet. Use Detect fans to find it.'
+      on: firstOf(
+        [
+          [own, ''], // a Mac's fan has a card of its own
+          [output, filled('On {output}', { output: asGiven(outputName(object(output), fans.settings?.[output?.id])) })]
+        ],
+        'Not linked to an output yet. Use Detect fans to find it.'
+      )
     };
   });
 }
@@ -8476,6 +8686,12 @@ function renderLights(c) {
 function renderCooling() {
   const c = state.control;
   setBadge('fan-state', ...outputsBadge(c));
+  const onMac = cardRange(list(c?.fans?.inventory?.outputs)).mac;
+  if (onMac) {
+    for (const [id, words] of Object.entries(MAC_FAN_WORDS)) {
+      $(id).textContent = words;
+    }
+  }
   if (!c) {
     const waiting = state.controlError ? codeLine(state.controlError) : 'Looking for fans and lights…';
     put('fan-outputs', [empty(waiting)]);
@@ -8490,7 +8706,9 @@ function renderCooling() {
     put('fan-outputs', [
       empty(
         filled(
-          'Fan control is switched off in setup, so the motherboard runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: {setting}.)',
+          onMac
+            ? 'Fan control is switched off in setup, so the Mac runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: {setting}.)'
+            : 'Fan control is switched off in setup, so the motherboard runs every fan. To set curves here, switch it on in setup and run setup again. (Setting: {setting}.)',
           { setting: technical(FAN_CONTROL_OFF) }
         )
       )

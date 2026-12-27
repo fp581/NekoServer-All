@@ -322,7 +322,7 @@
           <header class="section-head with-cat" data-cat="cooling">
             <div>
               <h2>Fan control</h2>
-              <p>
+              <p id="fan-intro">
                 Choose how to control each fan output: Automatic by temperature, Fixed speed or Motherboard control.
               </p>
             </div>
@@ -332,7 +332,7 @@
           <div id="fan-detect" class="fan-detect"></div>
           <div id="fan-outputs" class="card-grid fans-grid"></div>
           <div id="fan-loose"></div>
-          <p class="section-note">
+          <p class="section-note" id="fan-limits">
             Safety limits: every fan goes to full speed after five minutes above 95 °C, at once at 105 °C or near a
             sensor’s own limit, and if its temperature can’t be read. While NekoServer controls a fan, it never runs
             below 20%. If NekoServer stops, the motherboard controls the fans again.
