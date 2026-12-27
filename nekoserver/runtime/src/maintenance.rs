@@ -4754,7 +4754,7 @@ pub(crate) struct Candidate {
     pub(crate) anytime: bool,
 }
 /// The snapshot folder of each kind of run, on the HDD.
-const MONTHLY_FOLDER: &str = "backups/monthly";
+pub(crate) const MONTHLY_FOLDER: &str = "backups/monthly";
 pub(crate) const UPDATE_FOLDER: &str = "backups/updates";
 fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> {
     mounts(cfgpath, cfg, false)?;

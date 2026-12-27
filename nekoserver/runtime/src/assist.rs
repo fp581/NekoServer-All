@@ -644,7 +644,13 @@ fn backup_times(row: &Value, now: f64) -> String {
             }
         )),
         Some(_) => {}
-        None => said.push("no success yet".to_string()),
+        None => said.push(match row["earlier"]["at"].as_f64() {
+            Some(t) if t <= now + AHEAD_SECONDS => format!(
+                "the last one, {} ago, is not on the drive in use now",
+                ago(now - t)
+            ),
+            _ => "no success yet".to_string(),
+        }),
     }
     if let Some(t) = row["timer"]["next_run_at"].as_f64().filter(|t| *t > now) {
         said.push(format!("next run in {}", ago(t - now)));

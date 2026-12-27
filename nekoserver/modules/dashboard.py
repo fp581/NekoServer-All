@@ -893,6 +893,13 @@ COLLECTOR_MAINTENANCE = {
 }
 
 
+def own_archive_folder(cfg):
+    """{'archive_dir': the photo archive's folder} when the settings name one of their own: the
+    page looks there for the photo copies (runtime backup_here.rs). Else nothing."""
+    folder = cfg.get('photos', {}).get('archive_dir', native_runtime.ARCHIVE_DIR)
+    return {} if folder == native_runtime.ARCHIVE_DIR else {'archive_dir': folder}
+
+
 def collector_settings(cfg, smart, interval=60, not_here=None):
     """What the dashboard collector reads, including the fingerprint of the settings an
     acceptance report must match. `not_here`: the parts of setup's first page this PC
@@ -930,6 +937,7 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
     }
     if cfg.get('photos', {}).get('external_backup_wanted') is False:
         clean['photos']['external_backup_wanted'] = False  # the weekly copy left out by choice
+    clean['photos'].update(own_archive_folder(cfg))
     # Whether the nightly music backup runs, by the rule its schedule is made by: the page would
     # call it off from the switch alone while music on a drive of its own, or a folder of the
     # person's, is copied each night.

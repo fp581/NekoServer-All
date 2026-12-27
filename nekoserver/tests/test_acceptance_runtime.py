@@ -144,6 +144,25 @@ class MonthlyJobCheckTests(unittest.TestCase):
             self.assertFalse(native_runtime.maintenance_ok(True, job, loaded, config, health))
 
 
+class ReplacedDriveTests(unittest.TestCase):
+    def test_a_monthly_check_whose_snapshot_is_on_another_drive_is_not_passed(self):
+        """The media drive was replaced: the report still says "pass", for a snapshot that is
+        not on the new drive (collect.rs job_row "earlier")."""
+        now = 2_000_000.0
+        for earlier, status in ((None, 'pass'), ({'at': now - 60, 'replaced': True}, 'needs_setup')):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(acceptance, 'service', return_value=True):
+                jobs = Path(tmp) / 'reports/jobs'
+                jobs.mkdir(parents=True)
+                (jobs / 'maintenance.json').write_text(json.dumps({'status': 'pass', 'last_success': now - 60}))
+                rows = {}
+                check = mock.Mock(config={'data_mount': tmp}, now=now, drives=True)
+                check.states_now.return_value = ({'backups': [{'id': 'maintenance', 'earlier': earlier}]}, None)
+                check.judged.side_effect = lambda id, name, status, good, bad: rows.update({id: (status, bad)})
+                acceptance.maintenance_rows(check)
+            self.assertEqual(rows['maintenance:rehearsal'][0], status)
+            self.assertEqual('snapshot is not on the drive' in rows['maintenance:rehearsal'][1], status != 'pass')
+
+
 class DriveCheckTests(unittest.TestCase):
     def test_no_backup_report_is_read_past_a_refused_drive(self):
         """An SSD whose identity is refused has its backup reports neither read nor passed."""

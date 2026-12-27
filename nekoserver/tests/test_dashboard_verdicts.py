@@ -67,6 +67,51 @@ class ChecksumVerdictTests(unittest.TestCase):
             + f'\nconst row = {json.dumps(row)};\nconsole.log(JSON.stringify([filesIntact([row]), integrityResult(row).label]));'
         )
 
+    def test_a_copy_on_another_drive_is_not_checked_yet(self):
+        row = {'id': 'archive', 'at': None, 'full_at': None, 'damaged': 0, 'unverified': 0, 'elsewhere': True}
+        self.assertEqual(self.verdicts(row), [['unknown', 'Not checked yet'], 'Not checked yet'])
+
+    def test_a_backup_that_is_not_on_the_drive_in_use_is_never_shown_as_completed(self):
+        """The media drive was replaced: the collector says the last backup is elsewhere, and the
+        card, the tile and Getting started say it, never "Completed" nor "Not run yet"."""
+        timer = {'installed': True, 'active': True, 'known': True, 'next_run_at': time.time() + 3600}
+        job = {'id': 'host', 'name': 'Server settings backup', 'status': 'unknown', 'last_success': None}
+        job |= {'timer': timer, 'earlier': {'at': 5, 'replaced': True}}
+        code = (
+            pieces(
+                (
+                    'numeric',
+                    'text',
+                    'object',
+                    'list',
+                    'NOT_RUN_YET',
+                    'NOT_ON_THIS_DRIVE',
+                    'WORST_FIRST',
+                    'COPIES_NOTHING',
+                ),
+                ('LABELS',),
+                ('firstOf', 'joined', 'backupElsewhere', 'jobLabel', 'lastElsewhere', 'lastCompleted', 'firstRun')
+                + ('noCopyYet', 'copyJobs', 'jobStanding', 'backupScheduleOff', 'onDemand', 'copyJobListed')
+                + ('backupsVerdict', 'backupTroubles', 'quietBackups', 'scheduleOffWords'),
+            )
+            + '\n'
+            + APP[APP.index('const JOB_STANDINGS = [') : APP.index('function jobStanding(')]
+            + f'\nconst job = {json.dumps(job)};\n'
+            + 'console.log(JSON.stringify([jobLabel(job), lastCompleted(job), firstRun(job), noCopyYet([job]), '
+            + "backupsVerdict([job, job]), lastCompleted({ ...job, earlier: { at: 5, replaced: false } })]));"
+        )
+        self.assertEqual(
+            run(code),
+            [
+                'No backup on this drive yet',
+                'The last completed backup was 5, on a drive that is no longer in use.',
+                False,
+                False,
+                ['warning', '2 backups are not on the drive in use yet'],
+                'The last completed backup was 5, but it is not on this drive.',
+            ],
+        )
+
     def test_a_quick_run_alone_is_not_shown_as_matching(self):
         now = time.time()
         row = {

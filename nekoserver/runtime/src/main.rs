@@ -3,6 +3,7 @@ mod apps;
 mod array_health;
 mod assist;
 mod backup;
+mod backup_here;
 mod cards;
 mod cardset;
 mod collect;

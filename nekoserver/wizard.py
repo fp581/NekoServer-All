@@ -7,6 +7,7 @@ shows a finishing screen. Running it again continues where it stopped.
 
 import argparse
 import builtins
+import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -1008,6 +1009,7 @@ REASONS = {
     'empty_library': 'your library is empty. Add a video or a song you own, then test it',
     'you_said_it_did_not_work': "you said it didn't work",
     'has_not_run_yet': "this backup hasn't run yet",
+    'not_on_this_drive': 'the drive holds no backup from this task yet',
     'did_not_finish': "the last run didn't finish",
     'left_something_out': 'the last run left something out',
     'no_backup_set_up': 'no backup is set up',
@@ -1120,8 +1122,24 @@ def backup_states(summary):
 BACKUP_WORDS = {'done': 'its last run completed', 'not_tested': "it hasn't run yet"}
 
 
+# A backup whose last copy is not on the drive in use now (finish_states.drive_facts).
+NOT_ON_THIS_DRIVE = 'not made on this drive yet'
+NOT_ON_THIS_DRIVE_NEXT = 'not made on this drive yet; the next one is due on {when}'
+
+
+def not_on_this_drive_said(found):
+    """That a backup is still to be made on this drive, with when it runs next when known."""
+    at = found.get('next_run')
+    if not isinstance(at, (int, float)):
+        return NOT_ON_THIS_DRIVE
+    when = dt.datetime.fromtimestamp(at).strftime('%Y-%m-%d %H:%M')
+    return filled(NOT_ON_THIS_DRIVE_NEXT, when=when)
+
+
 def backup_said(found):
     """A backup's state in words: its last run, or that it has not run yet."""
+    if found.get('reason') == 'not_on_this_drive':
+        return not_on_this_drive_said(found)
     return BACKUP_WORDS.get(found.get('state')) or state_said(found)
 
 
@@ -1155,6 +1173,8 @@ def restore_said(found):
 
 def state_said(found):
     """One state in words, with its reason when it has one."""
+    if found.get('reason') == 'not_on_this_drive':
+        return not_on_this_drive_said(found)
     if found.get('reason') in WHOLE_STATES:
         return WHOLE_STATES[found['reason']]
     word = STATE_WORDS.get(found.get('state'), 'unknown')

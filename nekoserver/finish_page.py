@@ -194,7 +194,7 @@ RUN_SETUP_AGAIN = (
 )
 # What is left that runs or waits without the person (no action of theirs is needed): the
 # finishing page lists it apart from what the person must do (pending_split).
-RUNS_BY_ITSELF = ('step_waits_for_another', 'still_starting', 'running_now', 'has_not_run_yet')
+RUNS_BY_ITSELF = ('step_waits_for_another', 'still_starting', 'running_now', 'has_not_run_yet', 'not_on_this_drive')
 
 
 def step_todo(do, why, has_button):

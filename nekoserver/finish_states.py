@@ -318,12 +318,16 @@ def backup_rows(facts):
         elif state != 'success':
             made = row(FAILED, 'step_did_not_finish', do='retry_step', step=step)
         else:
-            made = backup_run(facts['jobs'].get(report), report)
+            made = backup_run(facts['jobs'].get(report), report, facts.get('elsewhere') or {})
         found.append({'id': report, 'step': step, **made})
     return found
 
 
-def backup_run(status, report):
+def backup_run(status, report, elsewhere):
+    if report in elsewhere and status in ('pass', 'partial', None):
+        # Its last run's copy is not on the drive in use now (drive_facts): owed again.
+        made = row(NOT_TESTED, 'not_on_this_drive', do='run_backup', backup=report)
+        return {**made, 'next_run': elsewhere[report]}
     if status == 'pass':
         return row(DONE)
     if status == 'running':
@@ -387,6 +391,8 @@ def restore_rows(facts):
             continue
         # The checklist keeps a restore test under its own name (acceptance.restore_tests).
         word = said(facts, test, test)
+        if word == SEEN and test in facts.get('untested_here', ()):
+            word = None  # what it opened is not on the drive in use now (drive_facts)
         if word == SEEN:
             tried_it = row(DONE)
         elif word == NOT_WORKING:
@@ -662,6 +668,21 @@ def job_statuses(data):
     return found
 
 
+def drive_facts(config, ask=None):
+    """What the runtime knows of the backups' drive (collect.rs job_states), so this page and
+    the dashboard judge alike: 'elsewhere', the backups whose last copy is not on the drive in
+    use now ({report: when it runs next, or None}), and 'untested_here', the restore tests
+    whose backup is not on it. Both empty when the runtime can't be asked."""
+    import acceptance
+
+    states = (ask or acceptance.job_states)(config)[0] or {}
+    jobs = [job for job in states.get('backups') or [] if isinstance(job.get('earlier'), dict)]
+    return {
+        'elsewhere': {job['id']: (job.get('timer') or {}).get('next_run_at') for job in jobs},
+        'untested_here': [test for test in states.get('untested_here') or [] if isinstance(test, str)],
+    }
+
+
 def checklist_rows(data):
     """The acceptance checklist's tests a person recorded as passed or failed, as saved."""
     report = read_object(below(data, 'reports', 'acceptance', 'latest.json'))
@@ -893,6 +914,7 @@ def collect(config, plan, read=None, since=None):
         'browser': browser_report(data, since),
         'library': asked('library', dict),
         'jobs': job_statuses(data),
+        **asked('drive', lambda: drive_facts(config)),
         **answers(data),
     }
 

@@ -569,12 +569,19 @@ def shared_folders(config):
     return found
 
 
+# The photo archive's folder on the media drive, unless the settings name another.
+ARCHIVE_DIR = 'photos/archive'
+
+
 def storage_config(config):
     """The drives as the runtime's jobs read them, with where each app keeps its files."""
     found = {k: config[k] for k in ('data_mount', 'media_mount', 'storage')}
     if config.get('locations'):
         found['locations'] = config['locations']
     found['paths'] = saved_paths(config)
+    folder = config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
+    if folder != ARCHIVE_DIR:
+        found['photos'] = {'archive_dir': folder}  # where a job looks for its last photo copies
     from neko_common import made_folders
 
     made = made_folders(config)
