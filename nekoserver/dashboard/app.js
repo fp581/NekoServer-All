@@ -6854,7 +6854,7 @@ const FAN_FLOOR = 20;
 const MAC_FAN_WORDS = {
   'fan-intro': 'Choose how to control each fan: Automatic by temperature, Fixed speed or Mac’s own control.',
   'fan-limits':
-    'Safety limits: every fan goes to full speed after five minutes above 95 °C, at once at 105 °C or near a sensor’s own limit, and if its temperature can’t be read. 0% is the lowest speed the Mac allows for the fan, and NekoServer never sets it lower. If NekoServer stops, the Mac controls the fans again.'
+    'Safety limits: every fan goes to full speed after five minutes above 95 °C, at once at 105 °C or near a sensor’s own limit, and if its temperature can’t be read. 0% is the lowest speed the Mac allows for the fan, and NekoServer never sets it lower. Your setting is saved on the server and works with this page closed. If NekoServer stops, the Mac controls the fans again.'
 };
 const TAKE_FAN_OVER = 'Let NekoServer control this fan';
 // The most temperatures one curve follows (fans.rs MAX_SENSORS).

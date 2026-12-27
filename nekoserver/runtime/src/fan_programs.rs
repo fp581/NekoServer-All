@@ -691,6 +691,8 @@ mod tests {
         s.take();
         s.mac.set(&s.mac.switch(1), "2"); // ExecStopPost gave it back
         s.restart(true);
+        // From the settings on the computer alone: no page asked for it.
+        assert_eq!(s.mac.fan(1), ("1".into(), "4100".into()));
         assert_eq!(s.mode(), "controlled");
         assert_eq!(s.systemd().state(MBPFAN), ("inactive", "disabled"));
         s.mac.set(&s.mac.switch(1), "2");
