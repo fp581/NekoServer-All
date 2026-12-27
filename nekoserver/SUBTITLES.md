@@ -17,7 +17,8 @@ without Jellyfin there is none either: NekoServer never adds Jellyfin, or Bazarr
 have Jellyfin.
 
 Jellyfin is told not to download subtitles for the films and shows libraries that Bazarr looks after, so the
-two never fetch the same subtitle twice.
+two never fetch the same subtitle twice. When Bazarr came with an upgrade, Jellyfin is told the next time you
+run setup.
 
 ## Which languages
 
