@@ -80,6 +80,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 - **A backup result counts only for the drive in use now.** After the media drive was replaced by a new one, the Backups page went on showing "Passed" and "All files match" for the backups and the file check of the old drive. It now says that there is no backup on this drive yet and when the last one was made on the drive before, and a file check counts only for the copy it read.
 - One alert says that the drive was replaced, that the backups and files of the old drive are not on the new one, and how to restore.
 - **After you replace the media drive, the photo copy's file check says "Not checked yet" until a full check has run on the new drive.** A full check now records which drive it read.
+- A restore test you made on the old drive no longer counts as passed for the new one. Test again once the new drive has its first backup.
 - **Backups made by 2.0.0-rc.12 or earlier are kept after you replace the apps drive or install Linux again**, as the recovery guide says. The ready-built program that releases carry could not tell how old a drive's files are, so the normal clean-up could delete those backups. The automatic tests now also run on that build.
 - A missing apps or media drive is named on the Drives page, and its alert comes before the alerts for what stopped with it.
 - The Drives page works while the media drive is missing: the program behind it no longer waits for that drive.

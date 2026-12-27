@@ -162,6 +162,28 @@ pub(crate) fn starts_on_this_drive(
     row["drive"] = json!(drive);
     row
 }
+/// `row`, the report of a run of `job` that ended, with when this drive first held a backup of
+/// it noted beside the "earlier" one ("here_since"): the first run that left a copy here.
+pub(crate) fn ended_on_this_drive(mut row: Value, cfg: &Value, job: &str, look: bool) -> Value {
+    let noted = !row["earlier"].is_object() || !row["earlier"]["here_since"].is_null();
+    let ran = row["status"] == "pass" || row["status"] == "partial";
+    if !noted && ran && (look || job == USB) && earlier(cfg, job, &row, look).is_none() {
+        row["earlier"]["here_since"] = row["finished_at"].clone();
+    }
+    row
+}
+/// From when on a restore test speaks for the backups of the job whose report is `saved`, when
+/// its drive was replaced: one that worked before this drive held a backup opened one that is
+/// not on it. `now` while it holds none (`gone`, or no run completed since the change); None
+/// when no earlier drive is known.
+pub(crate) fn tests_count_from(saved: &Value, gone: bool, now: f64) -> Option<f64> {
+    let before = &saved["earlier"];
+    let here_since = moment(&before["here_since"]);
+    if gone || (before.is_object() && here_since.is_none() && saved["last_success"].is_null()) {
+        return Some(now);
+    }
+    here_since.or_else(|| moment(&before["at"]))
+}
 /// The backups' drive is the one the settings name, connected where they say.
 pub(crate) fn connected(cfg: &Value) -> bool {
     let key = backups_key(cfg);
@@ -242,7 +264,7 @@ pub(crate) fn archive_drive(cfg: &Value) -> Option<&str> {
 }
 /// Whether the full check of `at` that the file check result `section` tells of read the
 /// photo archive on the drive now (`look` as for `earlier`). It counts only for the drive it
-/// names. One that names none (2.0.0-rc.14 or earlier, whose quick runs also kept the date of
+/// names. One that names none (2.0.0-rc.13 or earlier, whose quick runs also kept the date of
 /// a check of the drive before) counts when the archive's folder was there already.
 ///
 /// When Linux does not know when that folder was made, it does not count: a check the drive
@@ -361,6 +383,48 @@ mod tests {
         assert!(!counts(json!({"drive": "old"})));
         // The drive is away: nothing is judged that the result itself does not say.
         assert!(archive_checked_here(&cfg, &json!({}), 5e8, false));
+    }
+    /// The first run that leaves a copy here is noted once; a restore test counts from then on.
+    #[test]
+    fn restore_tests_count_from_the_first_backup_on_the_drive() {
+        let root = crate::testkit::temp_dir().join(format!("neko-tests-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cfg = settings(&root, "new");
+        let old = json!({"status": "pass", "last_success": 1000.0, "drive": "old"});
+        let ended = |mut row: Value, status: &str, at: f64| {
+            row["status"] = json!(status);
+            row["finished_at"] = json!(at);
+            if status == "pass" {
+                row["last_success"] = json!(at);
+            }
+            ended_on_this_drive(row, &cfg, "host", true)
+        };
+        let from = |saved: &Value| {
+            let gone = earlier(&cfg, "host", saved, true).is_some();
+            tests_count_from(saved, gone, 9000.0)
+        };
+        assert_eq!(from(&old), Some(9000.0), "no run on the new drive yet");
+        let failed = ended(begin(&cfg, &old, 2000.0), "fail", 2001.0);
+        assert_eq!(from(&failed), Some(9000.0));
+        let empty = ended(begin(&cfg, &failed, 2500.0), "partial", 2501.0);
+        assert_eq!(from(&empty), Some(9000.0), "done in part, no copy made");
+        // The drive is away: what is known of its reports still stands.
+        assert_eq!(tests_count_from(&empty, false, 9000.0), Some(9000.0));
+        fs::create_dir_all(root.join("media/backups/host-user/snapshot-3000000000-1")).unwrap();
+        let first = ended(begin(&cfg, &empty, 3000.0), "pass", 3001.0);
+        assert_eq!(from(&first), Some(3001.0));
+        let next = ended(begin(&cfg, &first, 4000.0), "pass", 4001.0);
+        assert_eq!(from(&next), Some(3001.0), "noted once");
+        // Another new drive: the count begins again.
+        fs::remove_dir_all(root.join("media/backups")).unwrap();
+        let again = begin(&settings(&root, "newest"), &next, 5000.0);
+        assert_eq!(from(&again), Some(9000.0));
+        // No change of drive is known: every test counts.
+        assert_eq!(
+            tests_count_from(&json!({"last_success": 5.0}), false, 9.0),
+            None
+        );
+        let _ = fs::remove_dir_all(root);
     }
     /// A run done in part with no copy at all is not said to have an earlier backup.
     #[test]

@@ -3825,7 +3825,9 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let result =
         backup_drives_take_writes(cfg, READS_ONLY.get().copied()).and_then(|()| operation());
     row["finished_at"] = json!(common::now());
-    let mut row = settled_report(row, &old, &result, keeps);
+    let row = settled_report(row, &old, &result, keeps);
+    let look = backup_here::connected(&settings);
+    let mut row = backup_here::ended_on_this_drive(row, &settings, name, look);
     // The backups from before the drive was replaced that this run kept, for the
     // dashboard (origin.rs); a run that gave way keeps the report before it whole.
     if let (Some(held), false) = (origin::taken(), row.is_null()) {

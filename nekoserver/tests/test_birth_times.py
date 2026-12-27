@@ -1,7 +1,7 @@
 """The runtime asks for a file's birth time only through common::born. Rust's own
 `Metadata::created()` answers "not available" in the static musl build that a release carries,
 while it works in a build on this PC: a rule that rests on it passes here and does nothing on
-a server (2.0.0-rc.14 showed the old drive's file check as the new drive's)."""
+a server (a drive-replacement test showed the old drive's file check as the new drive's)."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
