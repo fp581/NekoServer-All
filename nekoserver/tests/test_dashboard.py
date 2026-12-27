@@ -623,7 +623,15 @@ class FanAndLightControlTests(unittest.TestCase):
             control,
         )
         self.assertIn('ExecStopPost=' + str(self.code / 'nekoserver-runtime') + ' control --restore\n', control)
-        self.assertIn('Restart=always', control)
+        # systemd runs ExecStopPost after SIGKILL and the out-of-memory killer too, with the
+        # record the service wrote in /run (kept between its runs); then the service starts
+        # again, however often it was killed. Nothing left of it may outlive that.
+        self.assertIn('Restart=always\nRestartSec=3\n', control)
+        self.assertIn('StartLimitIntervalSec=0\n', control)
+        self.assertIn('RuntimeDirectoryPreserve=yes\n', control)
+        self.assertNotIn('KillMode', control)
+        # Another program that sets a Mac's fans is stopped through systemd: no right more.
+        self.assertIn('NoNewPrivileges=yes', control)
         self.assertIn('TimeoutStopSec=600', control)
         self.assertIn('Group=' + dashboard.CONTROL_GROUP, control)
         self.assertNotIn('ProtectKernelTunables', control)  # fan outputs live in /sys

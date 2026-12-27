@@ -179,15 +179,15 @@ class AppIssueTests(unittest.TestCase):
 class FanSliderTests(unittest.TestCase):
     def test_a_fixed_speed_is_never_shown_below_the_floor(self):
         code = pieces(
-            consts=('numeric', 'list', 'values', 'object', 'text', 'MAX_CURVE_SENSORS'),
+            consts=('numeric', 'list', 'values', 'object', 'text', 'MAX_CURVE_SENSORS', 'FAN_FLOOR'),
             objects=('PRESETS',),
             functions=('firstOf', 'clamp', 'curveSensors', 'savedHysteresis', 'draftFrom'),
         )
         result = run(code + "\nconsole.log(JSON.stringify(draftFrom({mode: 'fixed', fixed: 5}, []).fixed));")
         self.assertEqual(result, 20)
-        # The slider starts at 20 % or "Never slower than", whichever is higher
+        # The slider starts at the fan's floor or "Never slower than", whichever is higher
         # (test_dashboard_page checks fixedFloor and raiseFixed themselves).
-        self.assertIn("rangeField(\n    'Speed',\n    fixedFloor(card.draft),\n    100,", APP)
+        self.assertIn("rangeField(\n    'Speed',\n    fixedFloor(card.draft, card.floor),\n    100,", APP)
 
 
 if __name__ == '__main__':

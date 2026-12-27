@@ -101,6 +101,8 @@ const CALLS = new Set([
   'groupState',
   'fanRows',
   'groupableOutputs',
+  'cardRange',
+  'speedText',
   // Family Nest: the folder a file brought back goes into.
   'withoutTrailingSlashes',
   // The Updates page's System tab: which system updates NekoServer installs by itself.
@@ -191,6 +193,9 @@ const DETAILED = new Set([
   'processCells',
   // A fan curve's preset buttons.
   'fanPresets',
+  // A Mac's fan: its card, and letting NekoServer control it.
+  'fanCard',
+  'takeFanOver',
   // The Media folders page's backup question: what it says for a share, then a new folder.
   'mediaBackupSaid',
   // Another call's keys and parts, in place of its words.
@@ -277,7 +282,12 @@ const ASK_PAGE = [
   'renderAttention',
   'processRow',
   'mediaBackupField',
-  'presetRow'
+  'presetRow',
+  // A Mac's fan beside another program (fanCard and takeFanOver below).
+  'speedWords',
+  'updateOutputCard',
+  'updateOtherProgram',
+  'takeOverDialog'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -516,6 +526,8 @@ const SPECIAL = {
   releaseNotes: argument => app.releaseNotes(argument.app, argument.version),
   // The apps Home offers (this stand-in page is the server's own, 127.0.0.1).
   shownApps: argument => app.shownApps(app.validStatus(argument), true).map(a => a.id),
+  // A speed as a fan's card says it, for a fan with this range in RPM.
+  speedText: argument => app.speedWords(argument.range)(argument.percent),
   raiseFixed: argument => {
     // A stand-in Speed slider: what raiseFixed leaves in it and in the draft.
     const input = { min: 20, value: argument.fixed },
@@ -1732,7 +1744,11 @@ SPECIAL.homeSays = ({ s, issues, live, liveError }) => {
   app.renderHome();
   app.renderAttention();
   const at = id => globalThis.document.getElementById(id);
-  return { badge: !at('overall').hidden, alerts: !at('attention-panel').hidden, temperature: shown(at('glance').children[2]) };
+  return {
+    badge: !at('overall').hidden,
+    alerts: !at('attention-panel').hidden,
+    temperature: shown(at('glance').children[2])
+  };
 };
 /* The words of a warning's card on Server health (argument: [its guide, its state, old readings]). */
 SPECIAL.monitorCard = ([guide, value, old]) => {
@@ -1779,6 +1795,57 @@ SPECIAL.fanPresets = () => {
       return card.draft.points;
     })
   };
+};
+
+/* A fan output's card as the page fills it from the control service's answer (`control`):
+   its badge, its lines, the button it offers, and whether its speed controls are there. */
+function fanCardOf(control) {
+  const fans = control.fans;
+  const [out] = fans.inventory.outputs;
+  return {
+    id: out.id,
+    target: { kind: 'output', id: out.id },
+    ...app.cardRange([out]),
+    acknowledged: fans.settings[out.id],
+    draft: app.draftFrom(fans.settings[out.id], fans.inventory.temps, app.cardRange([out]).floor)
+  };
+}
+SPECIAL.fanCard = control => {
+  keptPage();
+  const { fans } = control,
+    card = fanCardOf(control);
+  const part = () => document.createElement('div');
+  const parts = { title: part(), badgeNode: part(), now: part(), note: part(), other: part(), controls: part() };
+  app.updateOutputCard(card, fans, fans.inventory, {}, parts, card.acknowledged);
+  app.updateOtherProgram(card, [fans.state[card.id]], fans, parts);
+  return {
+    title: parts.title.textContent,
+    badge: parts.badgeNode.textContent,
+    now: parts.now.textContent,
+    note: parts.note.textContent,
+    other: parts.other.children.filter(n => n.tag !== 'button').map(n => n.textContent),
+    offers: parts.other.children.filter(n => n.tag === 'button').map(n => n.textContent),
+    controls: !parts.controls.hidden
+  };
+};
+/* "Let NekoServer control this fan" pressed on the card and in its dialog: the dialog's
+   heading and words, and what is sent. */
+SPECIAL.takeFanOver = async control => {
+  const byId = keptPage();
+  app.loading.control = new Promise(() => {});
+  app.loadingNext.control = Promise.resolve();
+  app.state.control = control;
+  const sent = server(() => ({ ok: true }));
+  app.takeOverDialog(fanCardOf(control));
+  const content = byId('dialog-content');
+  const said = content.children.filter(n => n.tag === 'p').map(n => n.textContent);
+  const go = find(content, n => n.tag === 'button' && n.textContent === 'Let NekoServer control this fan');
+  await go?.clicked();
+  await settle();
+  delete app.loading.control;
+  delete app.loadingNext.control;
+  app.state.control = null;
+  return { title: byId('dialog-title').textContent, said, sent };
 };
 
 SPECIAL.mediaBackupSaid = asked => {
