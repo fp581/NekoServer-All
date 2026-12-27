@@ -537,8 +537,22 @@ class FanAndLightControlTests(unittest.TestCase):
             self.assertFalse(dashboard.prepare_control(self.code, definitions, True, logs.append))
         install.assert_not_called()
         self.assertEqual(set(definitions), {dashboard.CONTROL})
-        self.assertIn(' --no-lights ', definitions[dashboard.CONTROL])
+        self.assertIn(' --no-lights --lights-missing systemd-socket-proxyd ', definitions[dashboard.CONTROL])
         self.assertIn('systemd-socket-proxyd', logs[0])
+        # A Linux that offers no OpenRGB (Debian): the page is told so, not "switched off in setup".
+        definitions = dashboard.control_units(self.code, True)
+        with (
+            mock.patch.object(dashboard, 'control_group'),
+            mock.patch.object(dashboard, 'socket_proxyd', return_value=Path('/p')),
+            mock.patch.object(dashboard, 'install_openrgb', return_value=False),
+        ):
+            self.assertFalse(dashboard.prepare_control(self.code, definitions, True, logs.append))
+        self.assertIn(' --no-lights --lights-missing openrgb ', definitions[dashboard.CONTROL])
+        # Switched off in setup, nothing is missing.
+        definitions = dashboard.control_units(self.code, False)
+        with mock.patch.object(dashboard, 'control_group'):
+            self.assertFalse(dashboard.prepare_control(self.code, definitions, False, logs.append))
+        self.assertNotIn('--lights-missing', definitions[dashboard.CONTROL])
         # With the proxy there, lighting stays on.
         definitions = dashboard.control_units(self.code, True)
         with (

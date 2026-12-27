@@ -8707,23 +8707,43 @@ const LIGHT_STATES = {
     'None found',
     'OpenRGB is running but found no lights. Memory and motherboard lights may need the server to restart once after setup (see Help, “Lights don’t change”).'
   ],
-  disabled: [
-    'neutral',
-    'Off',
-    filled('RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: {setting}.)', {
-      setting: technical(RGB_OFF)
-    })
-  ],
   not_running: [
     'warning',
     'OpenRGB not running',
     'OpenRGB is not running, so you can’t change the lights. Help shows the command to check it.'
   ]
 };
+/* What this server's Linux doesn't offer (lights.missing), when that is why there is no
+ * lighting: the program's name in Linux, and what the panel says. */
+const LIGHTS_MISSING = {
+  openrgb:
+    'RGB lighting is switched on in setup, but this server’s Linux doesn’t offer OpenRGB, the program that controls the lights. So there is nothing to set here.',
+  'systemd-socket-proxyd':
+    'RGB lighting is switched on in setup, but this server’s Linux doesn’t have {program}, which NekoServer needs to keep other programs away from the lights. So there is nothing to set here.'
+};
+/* The lights' panel: the look and label of its badge, and what it says with no lights in it. */
+function lightState(c) {
+  const lights = object(c.lights);
+  if (lights.status === 'not_available') {
+    const said = LIGHTS_MISSING[lights.missing] || LIGHTS_MISSING.openrgb;
+    return ['neutral', 'Not available', filled(said, { program: technical(lights.missing) })];
+  }
+  if (lights.status === 'disabled') {
+    // Lighting needs fan control: with that switched off, it is the setting to change.
+    const setting = technical(c.fans?.enabled === false ? FAN_CONTROL_OFF : RGB_OFF);
+    return [
+      'neutral',
+      'Off',
+      filled('RGB lighting is switched off in setup, so NekoServer leaves your lights alone. (Setting: {setting}.)', {
+        setting
+      })
+    ];
+  }
+  return LIGHT_STATES[lights.status] || LIGHT_STATES.not_running;
+}
 function renderLights(c) {
-  const lights = object(c.lights),
-    devices = list(lights.devices);
-  const [look, label, message] = LIGHT_STATES[lights.status] || LIGHT_STATES.not_running;
+  const devices = list(object(c.lights).devices);
+  const [look, label, message] = lightState(c);
   setBadge('light-state', look, label || counted(devices.length, { one: '{count} device', other: '{count} devices' }));
   $('light-all').hidden = devices.length < 2;
   const key = devices.map(d => d.key).join('|');
