@@ -95,7 +95,7 @@ class EndTests(unittest.TestCase):
             mock.patch.object(uninstaller.shutil, 'which', return_value='/usr/bin/x'),
             mock.patch.object(uninstaller, 'call', self.call),
             mock.patch.object(uninstaller, 'remove', removed),
-            mock.patch.object(uninstaller, 'find_settings', lambda: (self.settings_after, 'the settings')),
+            mock.patch.object(uninstaller, 'find_settings', return_value=(self.settings_after, 'the settings')),
             mock.patch('builtins.input', ask),
             mock.patch('builtins.print', lambda *a, sep=' ', **k: shown.extend(sep.join(map(str, a)).splitlines())),
         ):
