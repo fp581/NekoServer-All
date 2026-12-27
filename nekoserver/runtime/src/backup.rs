@@ -909,6 +909,8 @@ const DISAGREE: Forms = Forms::new(
     "{copy}: {count} file is different on the media drive and the USB backup drive, and no saved checksum shows which copy is right. NekoServer left both as they are: {files}",
     "{copy}: {count} files are different on the media drive and the USB backup drive, and no saved checksum shows which copies are right. NekoServer left them all as they are: {files}",
 );
+/// The photo archive's part of `reports/integrity.json`.
+pub(crate) const ARCHIVE_SECTION: &str = "archive";
 /// Save one tree's check results in `reports/integrity.json` (read by the dashboard and
 /// by the recovery menu's repair option). Lists are capped; counts are exact.
 ///
@@ -917,12 +919,13 @@ const DISAGREE: Forms = Forms::new(
 /// files already listed and adds its own: otherwise the next weekly run would make damage
 /// found by the monthly check look repaired. The repair tool clears the files it fixed.
 /// `full_at` says when every copy was last compared; the dashboard trusts only that.
-pub fn save_integrity(data: &Path, section: &str, report: &Integrity, check: Check) -> Result<()> {
-    save_integrity_on(data, section, report, check, "")
-}
-/// `save_integrity` for a copy on the drive with UUID `drive` (the USB drive): what an
-/// earlier check found on another drive is never carried over to this one, so a new USB
-/// drive does not inherit the old drive's full check or its date.
+///
+/// `drive`: the UUID of the drive the copy is on ("" when the settings name none). For a USB
+/// drive's copy, what an earlier check found on another drive is never carried over to this
+/// one, so a new USB drive does not inherit the old drive's full check or its date. The photo
+/// archive (ARCHIVE_SECTION) keeps what was found, as an archive moved to another drive keeps
+/// its damaged files, and "drive" stays the one its last full check read, so that check is
+/// not taken for this drive's (backup_here::archive_checked_here).
 pub fn save_integrity_on(
     data: &Path,
     section: &str,
@@ -941,7 +944,8 @@ pub fn save_integrity_on(
     // or a replaced USB drive would show a full check it never had.
     // The photo archive goes by when it began: a new drive's archive began later.
     let began_later = |began: f64| previous["at"].as_f64().is_some_and(|at| began > at);
-    let another = if drive.is_empty() {
+    let archive = section == ARCHIVE_SECTION;
+    let another = if archive || drive.is_empty() {
         report.began.is_some_and(began_later)
     } else {
         previous["drive"].as_str() != Some(drive)
@@ -979,7 +983,9 @@ pub fn save_integrity_on(
         "repaired": report.repaired,
         "counts": counts,
     });
-    if !drive.is_empty() {
+    if archive && !full {
+        entry["drive"] = previous["drive"].clone();
+    } else if !drive.is_empty() {
         entry["drive"] = json!(drive);
     }
     for (key, rows) in lists {
@@ -987,6 +993,11 @@ pub fn save_integrity_on(
     }
     all["sections"][section] = entry;
     common::atomic_json(&path, &all)
+}
+/// `save_integrity_on` with no drive named, as before drive ids were recorded.
+#[cfg(test)]
+pub fn save_integrity(data: &Path, section: &str, report: &Integrity, check: Check) -> Result<()> {
+    save_integrity_on(data, section, report, check, "")
 }
 /// What a quick run keeps of `key`: the files an earlier check listed, then the ones it
 /// found itself, with their count (an earlier count can exceed its capped list).
@@ -5276,22 +5287,38 @@ fn retired_dumps(
 }
 /// New Immich originals copied to the HDD archive, the copies checked as `check` says.
 /// Ok(Some(why)) when the run's list of files could not be written (incomplete).
-/// `library`: Immich's photos, where setup put them (common::photo_library).
+/// `library`: Immich's photos, where setup put them (common::photo_library). `drive`: the
+/// UUID of the drive the archive is on, for a full check ("" when the settings name none).
 fn archive_step(
     data: &Path,
     library: &Path,
     archive: &Path,
     min_age: u64,
     check: Check,
+    drive: &str,
 ) -> Result<Option<String>> {
     common::stage("copying new photos and videos to the media drive");
     let (_, checks) = archive_checked(library, archive, true, min_age, check)?;
-    archive_result(data, &checks, check)
+    archive_result(data, &checks, check, drive)
+}
+/// `archive_step` as the weekly runs do it: size and dates compared, no copy read again.
+fn quick_archive_step(
+    data: &Path,
+    library: &Path,
+    archive: &Path,
+    min_age: u64,
+) -> Result<Option<String>> {
+    archive_step(data, library, archive, min_age, Check::Quick, "")
 }
 /// Save what the archive's checks found; damage fails the step (after it was saved).
-/// Ok(Some(why)) when its list of files could not be written.
-fn archive_result(data: &Path, checks: &Integrity, check: Check) -> Result<Option<String>> {
-    save_integrity(data, "archive", checks, check)?;
+/// Ok(Some(why)) when its list of files could not be written. `drive`: as for `archive_step`.
+fn archive_result(
+    data: &Path,
+    checks: &Integrity,
+    check: Check,
+    drive: &str,
+) -> Result<Option<String>> {
+    save_integrity_on(data, ARCHIVE_SECTION, checks, check, drive)?;
     if let Some(problem) = checks.problem(ARCHIVE_COPY) {
         return Err(Error::new(&problem));
     }
@@ -5657,7 +5684,7 @@ fn paused_backup(
             all.merge(checks);
             checks = all;
         }
-        archive_result(data, &checks, Check::Quick)
+        archive_result(data, &checks, Check::Quick, "")
     });
     (common::first_error(archived, resumed), dumped)
 }
@@ -5678,13 +5705,15 @@ pub fn monthly_archive_check(
     )?;
     guard(cfg, data, media)?;
     let _drives = (common::expect_drive(media)?, common::expect_drive(data)?);
-    let library = common::photo_library(&common::json(cfg, 64000))?;
+    let settings = common::json(cfg, 64000);
+    let library = common::photo_library(&settings)?;
     let listed = archive_step(
         data,
         &library,
         &media.join(common::relative(archive_dir)?),
         min_age,
         Check::Full,
+        backup_here::archive_drive(&settings).unwrap_or(""),
     )?;
     println!("Photo backup: every copy on the media drive was compared with its checksum.");
     Ok(listed)
@@ -5825,15 +5854,14 @@ pub fn preservation(a: &Args) -> Result<()> {
         let library = common::photo_library(&common::json(&cfg, 64000))?;
         // Every copy is compared by checksum only in the monthly run (monthly_archive_check).
         if !a.flag("db-backup") {
-            return archive_step(&data, &library, &archive, min_age, Check::Quick)
-                .map(listed_outcome);
+            return quick_archive_step(&data, &library, &archive, min_age).map(listed_outcome);
         }
         // An update cut off while it installed (or rolled back) may have left
         // Immich's database half-migrated: not saved as the newest copy, and Immich
         // not paused (its way back starts it). The photos are copied anyway: they
         // are never rolled back.
         if let Err(e) = no_unfinished_update() {
-            archive_step(&data, &library, &archive, min_age, Check::Quick)?;
+            quick_archive_step(&data, &library, &archive, min_age)?;
             return Err(e);
         }
         let (archived, dumped) = paused_backup(
@@ -8404,15 +8432,6 @@ mod tests {
         assert!(copy_tree(&hdd, &usb, true, Check::Quick).is_err());
         let _ = fs::remove_dir_all(root);
     }
-    #[test]
-    fn a_symlink_in_a_backup_tree_is_reported_not_skipped() {
-        let root = scratch("enumerate");
-        write(&root.join("hdd/upload/a.jpg"), b"a");
-        std::os::unix::fs::symlink("/etc", root.join("hdd/upload/escape")).unwrap();
-        let error = tree_files(&root.join("hdd")).unwrap_err().to_string();
-        assert!(error.contains("symlink"), "{error}");
-        let _ = fs::remove_dir_all(root);
-    }
     /// The archive moved to a bigger drive with its records: a new folder, younger than
     /// all of them. A file it loses there is still missing, never taken for the USB drive's own.
     #[test]
@@ -8436,6 +8455,15 @@ mod tests {
         let (_, report) = mirror(&bigger, &usb, true, Check::Quick).unwrap();
         assert_eq!(report.missing, ["upload/u/a.jpg"], "{report:?}");
         assert_eq!(report.usb_only, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_symlink_in_a_backup_tree_is_reported_not_skipped() {
+        let root = scratch("enumerate");
+        write(&root.join("hdd/upload/a.jpg"), b"a");
+        std::os::unix::fs::symlink("/etc", root.join("hdd/upload/escape")).unwrap();
+        let error = tree_files(&root.join("hdd")).unwrap_err().to_string();
+        assert!(error.contains("symlink"), "{error}");
         let _ = fs::remove_dir_all(root);
     }
     #[test]
@@ -10339,7 +10367,7 @@ mod tests {
         assert!(report.too_long[0].ends_with("/a.jpg"));
         let data = root.join("ssd");
         fs::create_dir_all(&data).unwrap();
-        let said = archive_result(&data, &report, Check::Quick)
+        let said = archive_result(&data, &report, Check::Quick, "")
             .unwrap()
             .unwrap();
         assert!(
@@ -11653,7 +11681,7 @@ mod tests {
         assert!(listed_outcome(None).partial.is_none());
         let data = root.join("ssd");
         assert_eq!(
-            archive_result(&data, &made.integrity, Check::Quick)
+            archive_result(&data, &made.integrity, Check::Quick, "")
                 .unwrap()
                 .as_deref(),
             Some(why.as_str())
