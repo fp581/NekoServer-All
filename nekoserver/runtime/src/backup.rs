@@ -1,5 +1,6 @@
 use crate::ledger::{self, Ledger, Recorded, LEDGER};
 use crate::{
+    backup_here,
     common::{self, Error, ErrorKind, Result},
     inventory::{self, Inventory},
     origin,
@@ -822,6 +823,9 @@ pub struct Integrity {
     pub too_long: Vec<String>,
     /// Left out because the USB drive has too little room left for them.
     pub no_room: Vec<String>,
+    /// When this photo archive began (its folder made, or its oldest record, whichever is
+    /// older): what a check found before then was found on another drive's archive.
+    pub began: Option<f64>,
 }
 impl Integrity {
     /// Text for a failed job when a copy is damaged, with how to settle it; None when
@@ -935,7 +939,14 @@ pub fn save_integrity_on(
     // A previous entry counts only when it is this drive's own: one from another drive, or
     // one written before drive ids were recorded (so it may be any drive's), is left out,
     // or a replaced USB drive would show a full check it never had.
-    if !drive.is_empty() && previous["drive"].as_str() != Some(drive) {
+    // The photo archive goes by when it began: a new drive's archive began later.
+    let began_later = |began: f64| previous["at"].as_f64().is_some_and(|at| began > at);
+    let another = if drive.is_empty() {
+        report.began.is_some_and(began_later)
+    } else {
+        previous["drive"].as_str() != Some(drive)
+    };
+    if another {
         previous = Value::Null;
     }
     let full = check == Check::Full;
@@ -1238,6 +1249,7 @@ fn archive_with(
     let begun = apply.then(|| begin_run(&archive)).flatten();
     let report = Integrity {
         list_problem: begun,
+        began: archive_began(&archive, &ledger),
         ..Default::default()
     };
     let quarantine = quarantine_folder(&archive);
@@ -1529,7 +1541,7 @@ impl ArchiveRun {
 /// When the HDD archive folder was made (the filesystem's birth time), as seconds since
 /// the epoch: no record of this archive can be older. None where the filesystem keeps
 /// no birth time.
-fn archive_birth(source: &Path) -> Option<f64> {
+pub(crate) fn archive_birth(source: &Path) -> Option<f64> {
     fs::metadata(source)
         .ok()?
         .created()
@@ -1537,6 +1549,15 @@ fn archive_birth(source: &Path) -> Option<f64> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs_f64())
+}
+/// When the photo archive at `archive` began: its folder made, or its oldest record. An
+/// archive moved to another drive is a new folder that keeps its records.
+fn archive_began(archive: &Path, ledger: &Ledger) -> Option<f64> {
+    let records = ledger.entries().map(|(_, entry)| entry.verified_at);
+    archive_birth(archive)
+        .into_iter()
+        .chain(records)
+        .reduce(f64::min)
 }
 /// How a ledger entry says its file is the USB drive's alone (a dated version added there
 /// by `histories_apart`): never taken back into the HDD archive's ledger, which would
@@ -3221,7 +3242,7 @@ fn copied_making_room(
     }
 }
 /// When a database copy was made, from its name (0 when the name cannot say).
-fn dump_time(name: &str) -> f64 {
+pub(crate) fn dump_time(name: &str) -> f64 {
     let stamp = name.split_once('-').map_or("", |(_, rest)| rest);
     chrono::NaiveDateTime::parse_from_str(stamp.get(..15).unwrap_or(""), "%Y%m%dT%H%M%S")
         .map(|t| t.and_utc().timestamp() as f64)
@@ -3245,7 +3266,7 @@ fn believable_dumps(mut dumps: Vec<String>, now: f64) -> (Vec<String>, Vec<Strin
 }
 /// `<app>-<UTC stamp>.sql`: a weekly database copy of that app (Immich, Nextcloud; the
 /// stamp sorts by time).
-fn is_dump(app: &str, name: &str) -> bool {
+pub(crate) fn is_dump(app: &str, name: &str) -> bool {
     name.strip_prefix(app)
         .and_then(|rest| rest.strip_prefix('-'))
         .is_some_and(|rest| {
@@ -3804,7 +3825,10 @@ fn execute_keeping<F: FnOnce() -> Result<Outcome>>(
     let path = data.join(format!("reports/jobs/{name}.json"));
     let old = common::json(&path, common::REPORT_LIMIT);
     let now = common::now();
-    let mut row = running_row(name, now, &old);
+    let settings = common::json(cfg, 64000);
+    let look = backup_here::connected(&settings);
+    let row = running_row(name, now, &old);
+    let mut row = backup_here::starts_on_this_drive(row, &settings, name, &old, look);
     common::atomic_json(&path, &row)?;
     // After the report says "running", so a drive that takes no writes is the job's reason.
     let result =
@@ -4489,7 +4513,7 @@ pub(crate) fn subvolume_of(source: &str) -> &str {
 }
 /// What the drive under `key` in the settings is called in a message: the SSD, the HDD,
 /// the USB backup drive, or an extra drive named as the dashboard names it ("Extra drive d3").
-fn drive_called(key: &str) -> String {
+pub(crate) fn drive_called(key: &str) -> String {
     match key {
         "data_ssd" => "apps drive".to_string(),
         "media_hdd" => "media drive".to_string(),
@@ -6195,6 +6219,7 @@ impl UsbRun {
                 "The settings of the USB backup drive are not valid",
             ));
         }
+        backup_here::usb_is(&uuid);
         let media = common::mount_path(a.get("media-root")?)?;
         let inside_media = |key: &str, refused: &str| -> Result<Option<PathBuf>> {
             match a.value(key, "").as_str() {

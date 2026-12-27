@@ -1276,6 +1276,10 @@ def maintenance_rows(check):
         and type(report.get('last_success')) in (int, float)
         and 0 <= now - report['last_success'] <= 35 * 86400
     )
+    # The drive in use now holds no snapshot from it: the last one is on another drive.
+    states = check.states_now()[0] if good else None
+    jobs = (states or {}).get('backups') or []
+    elsewhere = any(job['id'] == 'maintenance' and isinstance(job.get('earlier'), dict) for job in jobs)
     check.judged(
         'maintenance:timer',
         'Schedule of the monthly check',
@@ -1286,9 +1290,12 @@ def maintenance_rows(check):
     check.judged(
         'maintenance:rehearsal',
         'Latest monthly check',
-        verdict(good, report.get('status') == 'fail'),
+        verdict(good and not elsewhere, report.get('status') == 'fail'),
         'The latest monthly check passed, with its test of bringing files back.',
-        'No monthly check has passed in the last 35 days. It runs in the night of the 1st, and the dashboard says why one '
+        'The latest monthly check passed, but its snapshot is not on the drive for your backups. The next one runs in '
+        'the night of the 1st.'
+        if elsewhere
+        else 'No monthly check has passed in the last 35 days. It runs in the night of the 1st, and the dashboard says why one '
         'failed.',
     )
 

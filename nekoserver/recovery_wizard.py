@@ -1774,6 +1774,41 @@ def usb_if_free(config, output):
         yield usb
 
 
+# A photo backup's folder that is there with no photo in it (a new drive, say): said, and not
+# offered as a place to restore from.
+NO_PHOTOS_IN = {
+    'hdd': 'The media drive holds no photo backup: there are no photos in {folder}.',
+    'usb': 'The USB backup drive holds no photo backup: there are no photos in {folder}.',
+}
+LOOKED_IN = 5000  # folders looked in for a first file, at most
+
+
+def holds_a_file(folders):
+    """One of these folders holds a file, in it or below. It stops at the first one found; a tree
+    of more than LOOKED_IN folders without a file in them is taken to hold some."""
+    left = [Path(folder) for folder in folders]
+    for _ in range(LOOKED_IN):
+        if not left:
+            return False
+        try:
+            with os.scandir(left.pop()) as entries:
+                for entry in entries:
+                    if entry.is_file(follow_symlinks=False):
+                        return True
+                    if entry.is_dir(follow_symlinks=False):
+                        left.append(Path(entry.path))
+        except (NotADirectoryError, FileNotFoundError):
+            continue
+        except OSError:
+            return True  # one that can't be read is not called empty
+    return True
+
+
+def holds_photos(base):
+    """A photo backup at `base` holds a photo: under the folders a restore takes them from."""
+    return holds_a_file(base / name for name in ('upload', 'library', REPLACED))
+
+
 def restore_photos(config, prompt, output):
     media = Path(config['media_mount'])
     archive = media / config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
@@ -1782,9 +1817,13 @@ def restore_photos(config, prompt, output):
             'hdd': f'The media drive: the weekly photo copy in {archive}',
             'usb': f'The USB backup drive: the weekly USB copy in {usb}',
         }
-        sources = [('hdd', places['hdd'])] if archive.is_dir() else []
-        if usb and ((usb / 'upload').is_dir() or (usb / 'library').is_dir()):
-            sources.append(('usb', places['usb']))
+        found = {'hdd': archive if archive.is_dir() else None, 'usb': usb}
+        sources = []
+        for name, folder in found.items():
+            if folder and holds_photos(folder):
+                sources.append((name, places[name]))
+            elif folder:
+                output(filled(NO_PHOTOS_IN[name], folder=technical(folder)))
         if not sources:
             output(
                 'No photo backup was found on the media drive or the USB backup drive. Is the USB backup drive plugged in?'

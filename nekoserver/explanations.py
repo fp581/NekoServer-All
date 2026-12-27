@@ -4,7 +4,7 @@ the optional parts a person can switch on or off before setup starts.
 The step titles themselves live in wizard.STEPS (the terminal shows them too); this
 module adds the one-line explanation under each."""
 
-from translatable import filled
+from translatable import filled, technical
 
 # What each step does, in one line a person who never ran a server can follow.
 STEP_EXPLANATIONS = {
@@ -530,7 +530,7 @@ def review(config):
         sections.append(('Extras', extras))
     if left_out:
         sections.append(('Left out', [filled(LEFT_OUT, app=title) for title in left_out]))
-    sections += kept_or_made(again)
+    sections += kept_or_made(again, drives_changed(config))
     sections.append(('Setup stops to ask you', asked))
     return sections
 
@@ -580,8 +580,36 @@ def backup_chosen_ahead():
 
 # What the review says is always set up and what happens next: a first install's words,
 # or those of a server set up already (an update).
-UPDATE_HAPPENS = 'This takes a few minutes, longer when new app versions need downloading. Your accounts, settings and files stay as they are.'
+UPDATE_HAPPENS = 'This takes a few minutes, longer when new app versions need downloading.'
+UPDATE_KEEPS = 'Your accounts, settings and files stay as they are.'
 FIRST_HAPPENS = 'Setup takes about an hour. It installs the apps, makes an account in each one and connects them.'
+
+
+RECOVER_COMMAND = 'sudo bash install.sh --recover'
+# Said instead of UPDATE_KEEPS when the storage page chose another drive for a role that had one:
+# setup never copies between drives, so what was on the old one is not on it.
+NEW_DRIVE_HAPPENS = {
+    'data_ssd': (
+        'The apps drive is a different one now, and setup copies nothing to it from the old one: the apps start with new '
+        'accounts and settings. To restore the old ones after setup, open the recovery menu:  {command}'
+    ),
+    'media_hdd': (
+        'The media drive is a different one now, and setup copies nothing to it from the old one. Files and backups that '
+        'were on the old drive are not on this one. To restore what was backed up, open the recovery menu after setup:  '
+        '{command}'
+    ),
+}
+OTHER_DRIVES_KEEP = 'What is on your other drives stays as it is.'
+
+
+def drives_changed(config):
+    """The roles (data_ssd, media_hdd) that had a drive in these settings and got another one on
+    the storage page of this run."""
+    import drive_table
+
+    saved = _section(config, 'storage')
+    had = {key: _section(saved, key).get('uuid') for key in NEW_DRIVE_HAPPENS}
+    return [key for key, uuid in had.items() if uuid and drive_table.ROLES_ASKED.get(key, uuid) != uuid]
 
 
 def left_out_titles(now):
@@ -593,15 +621,21 @@ def left_out_titles(now):
     ]
 
 
-def kept_or_made(again):
-    """The review's "Always set up" and "What happens next" sections."""
+def kept_or_made(again, changed=()):
+    """The review's "Always set up" and "What happens next" sections. `changed`: the roles that
+    got another drive (drives_changed)."""
     always = list(ALWAYS)
     if again:
         always[0] = 'The dashboard, with the PIN it has'
-    happens = UPDATE_HAPPENS if again else FIRST_HAPPENS
+    happens = [UPDATE_HAPPENS if again else FIRST_HAPPENS]
+    if changed:
+        happens += [filled(NEW_DRIVE_HAPPENS[key], command=technical(RECOVER_COMMAND)) for key in changed]
+        happens.append(OTHER_DRIVES_KEEP)
+    elif again:
+        happens.append(UPDATE_KEEPS)
     return [
         ('Always set up', always),
-        ('What happens next', [happens, 'Setup never formats a drive and never deletes your files.']),
+        ('What happens next', [*happens, 'Setup never formats a drive and never deletes your files.']),
     ]
 
 

@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import finish_states  # noqa: E402
+import finish_page  # noqa: E402
+import wizard  # noqa: E402
 from finish_states import ATTENTION, DONE, FAILED, LATER, NOT_TESTED, NOT_WORKING, PENDING, READY, SEEN, WAITING  # noqa: E402
 
 TEMPLATE = json.loads((ROOT / 'config.json').read_text())
@@ -301,6 +303,55 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(by_id['nextcloud']['url'].startswith('http://127.0.0.1:'))
         self.assertNotIn(PLANTED, json.dumps(found))
         self.assertNotIn(PLANTED, json.dumps(finish_states.summary(found)))
+
+    def test_immich_waiting_for_its_photos_is_never_called_still_starting(self):
+        """A new media drive: Immich starts over and over until its photos are restored, and the
+        page said "still starting, look again in a minute"."""
+        found = facts(containers={'immich': ('running', 'starting')}, waits_for_files=['immich'])
+        judged = finish_states.summary(found)
+        self.assertEqual(states_of(judged, 'immich', ['installed'])['installed'], WAITING)
+        self.assertNotIn('installed:immich', [item['id'] for item in judged['attention']])
+        item = next(item for item in judged['pending'] if item['id'] == 'installed:immich')
+        self.assertEqual(item['reason'], 'waits_for_its_photos')
+        self.assertEqual(wizard.state_said(item), "waiting (it can't start until its photos are restored)")
+        self.assertIn('sudo bash install.sh --recover', finish_page.TODO_SAID[item['action']['do']])
+        self.assertNotIn(item['reason'], finish_page.RUNS_BY_ITSELF)
+        # Without that, a container still starting is said as before.
+        judged = finish_states.summary(facts(containers={'immich': ('running', 'starting')}))
+        item = next(item for item in judged['pending'] if item['id'] == 'installed:immich')
+        self.assertEqual(item['reason'], 'still_starting')
+
+    def test_a_backup_that_is_not_on_the_drive_in_use_is_owed_again(self):
+        """The media drive was replaced by an empty one: the reports still say "pass", for copies
+        that are not on it. The runtime says which (collect.rs job_states)."""
+        for report in ('applications', 'host'):
+            self.write(('reports', 'jobs', report + '.json'), {'status': 'pass'})
+        steps = {'app_backup': {'status': 'success'}, 'host_backup': {'status': 'success'}}
+        self.write(('installer', 'state', 'state.json'), steps)
+        finish_states.record_test(self.config, 'app_restore', SEEN)
+        states = {
+            'backups': [
+                {'id': 'applications', 'earlier': {'at': 5, 'replaced': True}, 'timer': {'next_run_at': 1.8e9}},
+                {'id': 'host', 'timer': {}},
+            ],
+            'untested_here': ['app_restore'],
+        }
+        read = {**self.read, 'drive': lambda config, apps: finish_states.drive_facts(config, lambda _: (states, None))}
+        judged = finish_states.summary(finish_states.collect(self.config, PLAN, read))
+        made = {row['id']: row for row in judged['backups']}
+        self.assertEqual(made['applications']['state'], NOT_TESTED)
+        self.assertEqual(made['applications']['reason'], 'not_on_this_drive')
+        self.assertEqual(made['host']['state'], DONE)
+        self.assertEqual(judged['restores'][0], {'id': 'app_restore', **judged['restores'][0], 'state': NOT_TESTED})
+        labels = dict(wizard.backup_states(judged))
+        self.assertNotIn(wizard.BACKUPS_DONE, labels)
+        said = wizard.backup_said(made['applications'])
+        self.assertRegex(said, r'^not made on this drive yet; the next one is due on 2027-01-1\d \d\d:\d\d$')
+        self.assertEqual(wizard.backup_said({**made['applications'], 'next_run': None}), 'not made on this drive yet')
+        # The runtime could not be asked: the reports are all there is.
+        self.assertEqual(
+            finish_states.drive_facts(self.config, lambda _: (None, 'why')), {'elsewhere': {}, 'untested_here': []}
+        )
 
     def test_a_yes_in_the_tv_step_counts_as_tried(self):
         """The TV step asks the person to try Steam, the controller, picture and sound and

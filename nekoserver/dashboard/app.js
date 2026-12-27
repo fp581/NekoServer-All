@@ -874,7 +874,7 @@ const ALERT_GUIDES = [
   [id => id.startsWith('integrity:'), 'integrity'],
   [id => id.startsWith('smart:'), 'health'],
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
-  [id => id.startsWith('job:') || id === 'backup-key', 'backup'],
+  [id => id.startsWith('job:') || ['backup-key', 'backups:not-on-drive'].includes(id), 'backup'],
   [id => id.startsWith('startup:'), 'startup'],
   [id => id.startsWith('download-vpn:'), 'vpn'],
   [id => id === 'jellyfin:streaming-key', 'streaming'],
@@ -1113,6 +1113,12 @@ function driveIssues(s, add) {
   }
 }
 const NOT_RUN_YET = 'Not run yet';
+const NOT_ON_THIS_DRIVE = 'No backup on this drive yet';
+/* The job's last completed backup is not on the drive in use now (collect.rs job_row
+ * "earlier"): that drive was replaced, or its copies are gone. */
+function backupElsewhere(job) {
+  return !!job.earlier && typeof job.earlier === 'object';
+}
 /* How a job's last run ended. One that ran is "Completed": "Passed" is for a check or a
  * restore test, and a finished backup is neither. A monthly update put back as it was (the
  * apps work on their previous version) is "done in part", said as what happened. */
@@ -1121,6 +1127,7 @@ function jobLabel(job) {
     [
       [job.rolled_back === true, 'Update undone'],
       [job.status === 'pass', 'Completed'],
+      [job.status === 'unknown' && backupElsewhere(job), NOT_ON_THIS_DRIVE],
       // No result to show: never run yet, or how the last run ended is not known.
       [job.status === 'unknown', numeric(job.last_success) ? LABELS.ambiguous : NOT_RUN_YET]
     ],
@@ -1184,6 +1191,7 @@ function firstRun(job) {
     !numeric(job.last_success) &&
     job.status === 'unknown' &&
     !job.blocked &&
+    !backupElsewhere(job) &&
     !COPIES_NOTHING.has(job.id)
   );
 }
@@ -1430,7 +1438,7 @@ function heroStatus() {
 /* No backup has made a copy yet: a new server. Once one has, the others still to run are
  * no longer "first backups", and the tile does not say "First run". */
 function noCopyYet(jobs) {
-  return !jobs.some(j => numeric(j.last_success));
+  return !jobs.some(j => numeric(j.last_success) || backupElsewhere(j));
 }
 /* The jobs that make copies and are in use: a backup you switched off, and the jobs that
  * copy nothing (the update night, the daily check, the upgrade), say nothing about
@@ -1447,6 +1455,7 @@ const JOB_STANDINGS = [
   ['attention', j => ['fail', 'partial', 'stale'].includes(j.status)],
   ['running', j => j.status === 'running'],
   ['fine', j => j.status === 'pass'],
+  ['elsewhere', j => j.status === 'unknown' && backupElsewhere(j)],
   ['first', firstRun]
 ];
 function jobStanding(job) {
@@ -1483,9 +1492,10 @@ function backupTroubles(jobs) {
   const failed = howMany('failed'),
     attention = failed + howMany('attention'),
     blocked = howMany('blocked'),
+    elsewhere = howMany('elsewhere'),
     running = howMany('running');
   const off = jobs.filter((_, i) => standing[i] === 'off');
-  const alone = attention + blocked + off.length + howMany('incomplete') === 0;
+  const alone = attention + blocked + elsewhere + off.length + howMany('incomplete') === 0;
   return [
     [
       attention && attention === failed,
@@ -1503,6 +1513,14 @@ function backupTroubles(jobs) {
       counted(blocked, {
         one: '{count} backup can’t run: a drive is not connected',
         other: '{count} backups can’t run: a drive is not connected'
+      })
+    ],
+    [
+      elsewhere,
+      'warning',
+      counted(elsewhere, {
+        one: '{count} backup is not on the drive in use yet',
+        other: '{count} backups are not on the drive in use yet'
       })
     ],
     [off.length, 'warning', scheduleOffWords(off)],
@@ -2419,6 +2437,9 @@ function issuePlace(id) {
   if (id === 'backups:old-kept') {
     return ['backups', 'old-backups', 'Open the Backups page'];
   }
+  if (id === 'backups:not-on-drive') {
+    return ['backups', '', 'Open the Backups page'];
+  }
   if (kind !== 'nest') {
     return null;
   }
@@ -3295,8 +3316,24 @@ function backupCard(job, fresh) {
   );
   return card;
 }
+/* The last completed backup, when it is not on the drive in use now. */
+function lastElsewhere(earlier) {
+  const { at, replaced } = earlier;
+  if (!numeric(at) || at <= 0) {
+    return 'No backup on this drive has completed yet.';
+  }
+  return filled(
+    replaced === true
+      ? 'The last completed backup was {when}, on a drive that is no longer in use.'
+      : 'The last completed backup was {when}, but it is not on this drive.',
+    { when: ago(at) }
+  );
+}
 /* When this job last completed: a backup, or a task that copies nothing (the checks). */
 function lastCompleted(job) {
+  if (backupElsewhere(job)) {
+    return lastElsewhere(job.earlier);
+  }
   const when = { when: ago(job.last_success) },
     run = COPIES_NOTHING.has(job.id);
   if (!numeric(job.last_success) || job.last_success <= 0) {
@@ -3357,6 +3394,10 @@ const FILE_CHECK_RESULTS = {
 function integrityResult(check, monthlyAt) {
   return FILE_CHECK_RESULTS[fileCheckStanding(check)](check, usbCheckWhen(check, monthlyAt));
 }
+/* A copy the drive in use now holds no checked files of: the earlier results were another
+ * drive's (collect.rs made_on_this_drive), so there is no date to show. */
+const CHECKED_ELSEWHERE =
+  'No file check has run on this drive yet. The earlier results were for a copy that is not on it.';
 function integrityRow(check, fresh, monthlyAt) {
   const row = el('div', 'row'),
     body = el('div'),
@@ -3369,11 +3410,13 @@ function integrityRow(check, fresh, monthlyAt) {
     el(
       'p',
       '',
-      filled('{result} Last full check: {checked}. Last backup: {backed_up}.', {
-        result: result.words,
-        checked: ago(check.full_at),
-        backed_up: ago(check.at)
-      }) + repaired
+      check.elsewhere === true
+        ? CHECKED_ELSEWHERE
+        : filled('{result} Last full check: {checked}. Last backup: {backed_up}.', {
+            result: result.words,
+            checked: ago(check.full_at),
+            backed_up: ago(check.at)
+          }) + repaired
     )
   );
   if (integrityBad(check)) {
@@ -12506,6 +12549,26 @@ function awayDriveCard(row, busy) {
   }
   return card;
 }
+/* The apps drive and the media drive, when one is not mounted as it should be, by the
+ * collector's reading (never a disk of the list below: a new disk is not that drive). */
+function mainDrivesAway(s) {
+  return list(s.storage).filter(d => ['data_ssd', 'media_hdd'].includes(d.id) && d.status !== 'mounted');
+}
+const MAIN_DRIVE_AWAY = filled(
+  'Connect this drive, and NekoServer uses it as before. If it is broken or you no longer have it, connect a new drive and choose it in setup. To do that, run {command} on the server. A new drive doesn’t hold the files of the old one. The recovery menu restores what was backed up.',
+  { command: technical(SETUP_COMMAND) }
+);
+/* What the page says of it, and what the person can do: [badge level, badge words, words]. */
+function mainDriveAwayWords(drive) {
+  const other = drive.status === 'missing' ? null : DRIVE_AWAY_ALERTS[drive.status];
+  return [...driveState(drive), other ? other[1] : MAIN_DRIVE_AWAY];
+}
+function mainDriveAwayCard(drive) {
+  const card = el('article', 'card drive-disk'),
+    [level, state, said] = mainDriveAwayWords(drive);
+  card.append(cardHeading(text(drive.name, 'Drive'), badge(level, state)), el('p', '', said));
+  return card;
+}
 /* What can be done with a disk, from the root tool's last look (never worked out here). */
 function diskActions(d, row, busy) {
   const nodes = [],
@@ -13383,7 +13446,11 @@ function renderDrives() {
   const look = signed && DRIVES.answer?.look ? driveLook() : null;
   const job = storageJob(),
     busy = jobWorking();
-  const nodes = drivesTop(signed, look, job);
+  const nodes = drivesTop(signed, look, job),
+    missing = mainDrivesAway(s);
+  if (missing.length) {
+    nodes.push(drivesGrid(missing, mainDriveAwayCard, 'Drives your server needs', ''));
+  }
   const mirrors = list(s.arrays).filter(a => ['degraded', 'rebuilding'].includes(a.status));
   if (signed && mirrors.length) {
     nodes.push(drivesGrid(mirrors, a => mirrorCard(a, look || {}, busy), 'A mirror lost a drive', ''));

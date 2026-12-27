@@ -6,7 +6,11 @@ use crate::{
     Args,
 };
 use serde_json::Value;
-use std::{net::Ipv4Addr, time::Duration};
+use std::{
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 fn private(ip: u32) -> bool {
     ip >> 24 == 10 || ip >> 20 == 0xac1 || ip >> 16 == 0xc0a8
 }
@@ -354,6 +358,49 @@ pub fn run(a: &Args, gateway: bool) -> Result<()> {
         copies(&cfg)?;
     }
     Ok(())
+}
+/// How long the control service's start waits for its drives (seconds): a drive that is
+/// connected may still be spinning up or being checked; one that is not connected gets
+/// only the time Linux needs to find it. modules/dashboard.py CONTROL_START_SECONDS is longer.
+const LONGEST_WAIT: u64 = 75;
+const NOT_FOUND_WAIT: u64 = 15;
+/// Before the control service opens the drives' folders it may write in: waits until the
+/// apps drive and the media drive are mounted, for a limited time. Never a failure: with a
+/// drive missing the service starts without it, for the Drives page is needed then.
+pub fn await_drives(cfg: &Value) {
+    let drives: Vec<(PathBuf, PathBuf)> =
+        [("data_mount", "data_ssd"), ("media_mount", "media_hdd")]
+            .iter()
+            .filter_map(|(mount, key)| {
+                let folder = common::unlooked_mount_path(cfg[mount].as_str()?).ok()?;
+                let uuid = cfg["storage"][key]["uuid"].as_str()?;
+                Some((folder, Path::new("/dev/disk/by-uuid").join(uuid)))
+            })
+            .collect();
+    let began = Instant::now();
+    while drives.iter().any(|(folder, device)| {
+        let mounted = common::mount_table_entry(folder).is_some();
+        still_coming(mounted, device.exists(), began.elapsed().as_secs())
+    }) {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+/// A drive not `mounted` after `waited` seconds may still come: longer while its device is
+/// connected (`found`).
+fn still_coming(mounted: bool, found: bool, waited: u64) -> bool {
+    !mounted && waited < if found { LONGEST_WAIT } else { NOT_FOUND_WAIT }
+}
+#[cfg(test)]
+mod await_drives_tests {
+    #[test]
+    fn a_start_waits_for_a_drive_that_is_coming_and_never_for_one_that_is_away() {
+        use super::{await_drives, still_coming};
+        assert!(!still_coming(true, true, 0));
+        assert!(still_coming(false, false, 14) && !still_coming(false, false, 15));
+        assert!(still_coming(false, true, 60) && !still_coming(false, true, 75));
+        // Settings that name no drives: no wait at all.
+        await_drives(&serde_json::json!({}));
+    }
 }
 #[cfg(test)]
 mod tests {

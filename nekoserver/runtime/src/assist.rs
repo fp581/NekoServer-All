@@ -644,7 +644,13 @@ fn backup_times(row: &Value, now: f64) -> String {
             }
         )),
         Some(_) => {}
-        None => said.push("no success yet".to_string()),
+        None => said.push(match row["earlier"]["at"].as_f64() {
+            Some(t) if t <= now + AHEAD_SECONDS => format!(
+                "the last one, {} ago, is not on the drive in use now",
+                ago(now - t)
+            ),
+            _ => "no success yet".to_string(),
+        }),
     }
     if let Some(t) = row["timer"]["next_run_at"].as_f64().filter(|t| *t > now) {
         said.push(format!("next run in {}", ago(t - now)));
@@ -2332,9 +2338,17 @@ pub(crate) mod tests {
                 fail("database", "Immich database"), fail("archive", "Photo archive")]});
         status["alerts"] = collect::alerts(&status);
         assert!(status["alerts"].as_array().unwrap().len() >= 10);
-        assert_eq!(
-            status["alerts"][0]["level"], "warning",
-            "the collector's own order"
+        let levels: Vec<&Value> = status["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["level"])
+            .collect();
+        assert!(
+            levels
+                .windows(2)
+                .any(|w| w[0] == "warning" && w[1] == "critical"),
+            "the collector's own order is not by urgency"
         );
         let s = summary(&status, now);
         let attention: Vec<&str> = s.lines().filter(|l| l.starts_with("Alert:")).collect();

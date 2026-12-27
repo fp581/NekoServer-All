@@ -1,10 +1,12 @@
 [Unit]
 Description=NekoServer fan, light and app control
-After=systemd-modules-load.service docker.service nekoserver-openrgb.service nekoserver-openrgb-proxy.socket
+After=systemd-modules-load.service nekoserver-openrgb.service nekoserver-openrgb-proxy.socket
 Wants=nekoserver-openrgb.service nekoserver-openrgb-proxy.socket
 StartLimitIntervalSec=0
 [Service]
 Type=simple
+ExecStartPre=/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.14/nekoserver-runtime control --await-drives --config /etc/nekoserver-dashboard/config.json
+TimeoutStartSec=120
 ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.14/nekoserver-runtime control --config /etc/nekoserver-dashboard/config.json
 ExecStopPost=/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.14/nekoserver-runtime control --restore
 TimeoutStopSec=600

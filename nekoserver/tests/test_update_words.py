@@ -36,7 +36,7 @@ class UpdateWordsTests(unittest.TestCase):
         self.assertIn('Apps on this server', update)
         self.assertNotIn('Apps to install', update)
         self.assertIn('The dashboard, with the PIN it has', update['Always set up'])
-        self.assertIn('Your accounts, settings and files stay as they are.', update['What happens next'][0])
+        self.assertIn('Your accounts, settings and files stay as they are.', update['What happens next'])
 
     def test_the_update_welcome_is_short_and_says_no_app_changes_before_the_approval(self):
         import wizard

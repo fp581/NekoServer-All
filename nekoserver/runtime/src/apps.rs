@@ -504,12 +504,18 @@ pub fn finish_if_free<L>(
 }
 /// At start: finish cut-off restarts in the background, trying every 30 s until a
 /// backup or update that is running (or unfinished) is over, and while containers do
-/// not start yet (Docker still starting them at boot), for up to an hour of tries.
+/// not start yet (Docker still starting them at boot), for up to an hour of tries once
+/// Docker runs.
 pub fn finish_restarts_when_free(config: PathBuf, dir: PathBuf) {
     thread::spawn(move || {
         let mut tries = 0;
         while tries < 120 {
             let take = || {
+                // Docker may start long after this service, or not at all while a drive it
+                // needs is away: such a time is no try.
+                if !crate::assist::unit_active("docker.service") {
+                    return None;
+                }
                 if unfinished_job(&journals()).is_some() {
                     return None;
                 }

@@ -611,6 +611,22 @@ class FanAndLightControlTests(unittest.TestCase):
         with mock.patch.object(dashboard, 'main_pid', return_value=None):
             self.assertTrue(dashboard.openrgb_private(sleep=lambda _: None))  # not running: nothing to tell
 
+    def test_the_control_service_starts_with_the_media_drive_missing(self):
+        """Docker waits for its drives, and what waits for Docker waits with it: in the drill the
+        Drives page could not reach the control service until the drive was replaced (E21)."""
+        for lighting in (True, False):
+            control = dashboard.control_units(self.code, lighting, data=Path('/srv/n'))[dashboard.CONTROL]
+            head = control[: control.index('[Service]')]
+            for word in ('docker', '.mount', 'RequiresMountsFor', 'BindsTo'):
+                self.assertNotIn(word, head)
+            # Its folders on the drives are opened as it starts: a limited wait for them first.
+            wait = f'ExecStartPre={self.code / "nekoserver-runtime"} control --await-drives --config '
+            self.assertLess(control.index(wait), control.index('ExecStart='))
+        startup = (ROOT / 'runtime/src/startup.rs').read_text()
+        longest = int(re.search(r'const LONGEST_WAIT: u64 = (\d+);', startup).group(1))
+        self.assertLess(longest, dashboard.CONTROL_START_SECONDS)
+        self.assertIn(f'TimeoutStartSec={dashboard.CONTROL_START_SECONDS}\n', control)
+
     def test_only_the_control_service_runs_as_root_and_it_always_gives_fans_back(self):
         units = dashboard.control_units(self.code, True, data=Path('/srv/n'))
         control = units[dashboard.CONTROL]

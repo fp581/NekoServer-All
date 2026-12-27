@@ -4933,6 +4933,28 @@ def guarded(job, work, *given):
         return 1
 
 
+DOCKER_WAIT = 300  # seconds a drive job waits for a Docker that is still starting
+
+
+def docker_starting():
+    """systemd has Docker's start still under way or queued (it may be waiting for a drive)."""
+    try:
+        shown = run(['systemctl', 'show', 'docker.service', '--property=ActiveState,Job'], timeout=30)
+    except (OSError, RuntimeError):
+        return False
+    found = dict(line.split('=', 1) for line in shown.splitlines() if '=' in line)
+    return found.get('ActiveState') == 'activating' or found.get('Job', '0') not in ('', '0')
+
+
+def docker_settled(starting=None, sleep=time.sleep, clock=time.monotonic):
+    """Waits, for a limited time, until Docker has started or its start has failed: a job
+    asked for right after the server started stops and starts the apps through it."""
+    starting = starting or docker_starting
+    until = clock() + DOCKER_WAIT
+    while starting() and clock() < until:
+        sleep(2)
+
+
 def requested(request, config, settings_files, state=None, folder=None, out=print):
     """One request, start to end. look only reads; every other job holds the operation lock."""
     job = Job(request, config, settings_files, state, folder, out)
@@ -6245,6 +6267,8 @@ def main(argv=None):
         path = request_path(given.request)
         request = read_request(path)
         try:
+            if request['job'] != 'look':
+                docker_settled()
             return run_request(request, config, given.config)
         finally:
             request_done(path, request)

@@ -1,8 +1,9 @@
 /// Every monitored app (shared.json); notify.rs names an alert for each (checked by a test).
 pub(crate) use crate::common::APPS;
 use crate::{
+    backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
-    words::{counted, filled, listed, sentences, Forms, How, Technical},
+    words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
 };
 use regex::Regex;
@@ -20,10 +21,10 @@ pub(crate) const CHECKS: [(&str, &str); 3] = [
 ];
 /// What the last checksum checks of each backup tree found. `away` names the drive that
 /// is missing (None while both are there): the HDD archive can't be checked or kept up to
-/// date without the HDD, so its row says so instead of an old "matches". A USB copy's
-/// results are shown only when they were made on the USB drive the settings name now
-/// (`usb`): a new drive has had no check of its own yet.
-fn integrity(data: &Path, ok: bool, away: Option<&str>, usb: &str) -> Value {
+/// date without the HDD, so its row says so instead of an old "matches". A copy's results
+/// are shown only when they were made on the copy the drive in use now holds
+/// (made_on_this_drive): a new drive's row says that its copy was not checked yet.
+fn integrity(data: &Path, ok: bool, away: Option<&str>, cfg: &Value) -> Value {
     let all = if ok {
         common::json(&data.join("reports/integrity.json"), 20_000_000)
     } else {
@@ -31,9 +32,16 @@ fn integrity(data: &Path, ok: bool, away: Option<&str>, usb: &str) -> Value {
     };
     let mut rows = vec![];
     for (id, name) in CHECKS {
-        let s = &all["sections"][id];
-        if !s.is_object() || !made_on_this_drive(id, s, usb) {
+        let mut s = &all["sections"][id];
+        if !s.is_object() {
             continue;
+        }
+        let elsewhere = !made_on_this_drive(id, s, cfg, away.is_none());
+        if elsewhere {
+            if id != "archive" && text(&cfg["photos"]["external_backup_uuid"]).is_empty() {
+                continue; // no USB drive is set up: there is no copy to speak of
+            }
+            s = &Value::Null;
         }
         let count = |key: &str| s["counts"][key].as_u64().unwrap_or(0);
         // Counts only: the status file can be read by every account on the server, so the
@@ -41,13 +49,18 @@ fn integrity(data: &Path, ok: bool, away: Option<&str>, usb: &str) -> Value {
         // repair menu lists them).
         // When every copy was last compared with its checksum: a quick run (size and
         // dates) proves nothing about copies already there. None when no full check is recorded.
-        let full_at = s["full_at"].as_f64().filter(|t| t.is_finite() && *t > 0.0);
+        let full_at = s["full_at"]
+            .as_f64()
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .filter(|t| {
+                id != "archive" || backup_here::archive_checked_here(cfg, *t, away.is_none())
+            });
         rows.push(json!({"id": id, "name": name, "at": s["at"], "full_at": full_at,
             "check": if s["check"] == "quick" { "quick" } else if s["check"] == "full" { "full" } else { "unknown" },
             "unverified": s["unverified"].as_u64().unwrap_or(0),
             "repaired": s["repaired"].as_u64().unwrap_or(0),
             "damaged": count("damaged"), "both_damaged": count("both_damaged"), "disagree": count("disagree"),
-            "missing": count("missing")}));
+            "missing": count("missing"), "elsewhere": elsewhere}));
         if id == "archive" {
             if let (Some(row), Some(drive)) = (rows.last_mut(), away) {
                 row["blocked"] = json!(format!(
@@ -61,14 +74,18 @@ fn integrity(data: &Path, ok: bool, away: Option<&str>, usb: &str) -> Value {
 /// A tree's check result belongs to the drive the settings name now. A USB copy's
 /// result counts only when it names that drive: one without a drive id was written
 /// before ids were kept and may be any drive's (save_integrity_on keeps the same rule),
-/// so a replaced drive never shows the old one's full check. With no USB drive set, and
-/// for the HDD archive, only a result that names another drive is left out.
-fn made_on_this_drive(id: &str, s: &Value, usb: &str) -> bool {
-    let drive = s["drive"].as_str();
-    if id.starts_with("usb_") && !usb.is_empty() {
-        return drive == Some(usb);
+/// so a replaced drive never shows the old one's full check. With no USB drive set, only a
+/// result that names another drive is left out. The photo archive's counts while that
+/// archive is there (`look`: its drive is connected).
+fn made_on_this_drive(id: &str, s: &Value, cfg: &Value, look: bool) -> bool {
+    if id == "archive" {
+        return backup_here::archive_is_the_checked_one(cfg, s, look);
     }
-    drive.is_none_or(|drive| drive == usb)
+    let drive = s["drive"].as_str();
+    match text(&cfg["photos"]["external_backup_uuid"]) {
+        "" => drive.is_none(),
+        usb => drive == Some(usb),
+    }
 }
 /// Every monitored job; notify.rs names an alert for each (checked by a test).
 pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
@@ -1608,6 +1625,10 @@ fn restore_tests(cfg: &Value, key: &str) -> Value {
     };
     json!(tests)
 }
+/// The acceptance checklist as last saved (acceptance.py), and what the person said about
+/// the finishing page's tests (finish_states.py), on the apps drive.
+const CHECKLIST: &str = "reports/acceptance/latest.json";
+const PERSON_TESTS: &str = "reports/setup/person-tests.json";
 /// The restore tests a person can try (finish_states.RESTORES).
 const RESTORE_TESTS: [&str; 5] = [
     "app_restore",
@@ -1662,6 +1683,36 @@ fn restore_said(checklist: &Value, person: &Value) -> Value {
         said[test] = json!(word);
     }
     said
+}
+/// When restore test `test` was last answered, on the finishing page or in the checklist.
+fn tested_at(checklist: &Value, person: &Value, test: &str) -> Option<f64> {
+    let recorded = checklist["manual"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["id"] == test)
+        .filter_map(|row| row["confirmed_at"].as_f64());
+    recorded
+        .chain(person["tests"][test]["at"].as_f64())
+        .reduce(f64::max)
+}
+/// The restore tests that opened a backup which is not on the drive in use now: answered
+/// before the last one a job the test stands for made elsewhere (`job_row`'s
+/// "earlier_until"). That it worked says nothing of the backups made since; an answer that it
+/// failed stays, until one works. `at`: when a test was answered.
+fn untested_here(jobs: &[Value], at: &dyn Fn(&str) -> Option<f64>) -> Vec<&'static str> {
+    let gone = |job: &Value, test: &str| {
+        let until = job["earlier_until"].as_f64();
+        until.is_some_and(|until| at(test).unwrap_or(0.0) < until)
+    };
+    let holds = |job: &Value, test: &str| {
+        let tests = job["restore"].as_array();
+        tests.is_some_and(|tests| tests.iter().any(|t| t == test))
+    };
+    RESTORE_TESTS
+        .into_iter()
+        .filter(|test| jobs.iter().any(|job| holds(job, test) && gone(job, test)))
+        .collect()
 }
 /// systemd's answers about the jobs, a few questions for each of them: one that it is too
 /// busy to answer must not keep every other reading from the page.
@@ -1757,7 +1808,9 @@ fn backups(cfg: &Value, now: f64, ok: bool, away: Option<&str>) -> Value {
 /// (origin.rs), as the backup jobs last found them (their reports' "old_backups"), but
 /// those the owner has since let go. For the Backups page, its alert, and the "Old
 /// backups may go" button, which sends back each kind's `origins`: exactly those shown.
-fn old_backups(cfg: &Value, ok: bool) -> Value {
+/// `look`: the backups' drive is there, so those of a drive that was replaced since are
+/// known not to be on it.
+fn old_backups(cfg: &Value, ok: bool, look: bool) -> Value {
     let data = Path::new(text(&cfg["data_mount"]));
     let mut kinds = serde_json::Map::new();
     let (mut count, mut bytes) = (0u64, 0u64);
@@ -1767,6 +1820,11 @@ fn old_backups(cfg: &Value, ok: bool) -> Value {
         .flatten();
     for report in reports.filter(|_| ok) {
         let saved = common::json(&report.path(), common::REPORT_LIMIT);
+        let job = report.path().with_extension("");
+        let job = job.file_name().unwrap_or_default().to_string_lossy();
+        if backup_here::earlier(cfg, &job, &saved, look).is_some() {
+            continue;
+        }
         for (kind, folders) in saved["old_backups"].as_object().into_iter().flatten() {
             let released =
                 common::json(&crate::origin::record(data, kind), 1_000_000)["released"].clone();
@@ -1837,7 +1895,7 @@ fn job_row(
     away: Option<&str>,
     (key, name, unit, base_max): (&'static str, &'static str, &'static str, f64),
 ) -> Value {
-    let job = JobSeen::read(cfg, (now, ok), (key, unit, base_max));
+    let job = JobSeen::read(cfg, (now, ok, away.is_none()), (key, unit, base_max));
     if let Some(why) = retired(cfg, key) {
         return json!({"id":key,"name":name,"status":"disabled","last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":why,"restore":[]});
     }
@@ -1918,13 +1976,17 @@ struct JobSeen {
     start: Value,
     timer: Value,
     stale: bool,
+    /// Its last completed backup, when it is not on the drive in use now, and that drive's
+    /// name in a sentence ("media drive").
+    earlier: Option<(Earlier, String)>,
 }
 impl JobSeen {
     /// Job `key` with its own unit and limit (`base_max`, seconds), its report read when
-    /// the app SSD is mounted (`ok`).
+    /// the app SSD is mounted (`ok`), and its copy looked for when the backups' drive is
+    /// there (`look`).
     fn read(
         cfg: &Value,
-        (now, ok): (f64, bool),
+        (now, ok, look): (f64, bool, bool),
         (key, unit, base_max): (&'static str, &'static str, f64),
     ) -> JobSeen {
         let weekly =
@@ -1955,6 +2017,10 @@ impl JobSeen {
         } else {
             unit.to_string()
         };
+        let earlier = backup_here::earlier(cfg, key, &saved, look);
+        if let Some(earlier) = &earlier {
+            not_on_this_drive(&mut saved, earlier);
+        }
         // An update undone after the apps did not start well: the backup was made and the
         // apps are back as they were, so only the update is still to come (done in part).
         let undone = undone(key, &saved);
@@ -1979,11 +2045,14 @@ impl JobSeen {
             // A run done in part ran too (the settings backup with Steam open, say): the
             // job is not overdue, and its own reason stays on the card.
             let partial = common::shown_time(&saved["last_partial"], now).as_f64();
-            let ran = [success.as_f64(), partial]
+            let before = earlier.as_ref().and_then(|earlier| earlier.at);
+            let ran = [success.as_f64(), partial, before]
                 .into_iter()
                 .flatten()
                 .reduce(f64::max);
-            job_overdue(weekly, ran, installed, &timer, now, max)
+            // The drive's one alert speaks for these until their first run on it.
+            !(earlier.is_some() && SAID_BY_THE_DRIVE.contains(&key))
+                && job_overdue(weekly, ran, installed, &timer, now, max)
         };
         JobSeen {
             key,
@@ -1994,6 +2063,13 @@ impl JobSeen {
             start,
             timer,
             stale,
+            earlier: earlier.map(|earlier| {
+                let drive = match key {
+                    backup_here::USB => "usb",
+                    _ => backup_here::backups_key(cfg),
+                };
+                (earlier, crate::backup::drive_called(drive))
+            }),
         }
     }
     /// Its status on the page and why, if anything is wrong.
@@ -2015,11 +2091,14 @@ impl JobSeen {
             schedule_stopped(
                 &self.timer,
                 self.timer["known"] == true && scheduled(self.key),
-                !self.success.is_null(),
+                !self.success.is_null() || self.earlier.is_some(),
             )
         };
         let state = if stopped.is_some() { "stale" } else { state };
         let reason = unrun.or(stopped).or_else(|| {
+            if let (Some((_, drive)), "unknown" | "running") = (&self.earlier, status) {
+                return Some(no_backup_here(self.key, drive, self.stale));
+            }
             job_reason(
                 self.key,
                 &self.saved,
@@ -2048,6 +2127,44 @@ impl JobSeen {
         if let Some(drive) = away {
             row["blocked"] = json!(blocked_words(key, drive));
         }
+        if let Some((earlier, _)) = &self.earlier {
+            row["earlier"] = json!({"at": earlier.at, "replaced": earlier.replaced});
+        }
+        // When the last backup that is not on this drive was made, also once a run has
+        // completed here (untested_here).
+        let known = self.earlier.as_ref().map(|(earlier, _)| json!(earlier.at));
+        let until = known.unwrap_or_else(|| self.saved["earlier"]["at"].clone());
+        if !until.is_null() {
+            row["earlier_until"] = until;
+        }
+    }
+}
+/// The backups whose missing copies the alert of a replaced drive names
+/// (replaced_drive_alert), until each has run on it. The monthly snapshot is not waited
+/// for (it would keep that alert for up to a month), nor is the USB copy, on a drive of its
+/// own: both are overdue at their usual time.
+const SAID_BY_THE_DRIVE: [&str; 5] = ["archive", "database", "applications", "host", "music"];
+/// A report whose last completed backup is not on the drive in use now (`earlier`): it says
+/// nothing of a copy here. How its last run failed or stopped still stands.
+fn not_on_this_drive(saved: &mut Value, earlier: &Earlier) {
+    saved["last_success"] = Value::Null;
+    if saved["status"] == "pass" || (saved["status"] == "partial" && earlier.replaced) {
+        saved["status"] = json!("unknown");
+        saved["last_partial"] = Value::Null;
+    }
+}
+/// What a job says while the drive its copies go to (`drive`, its name) holds none from it.
+fn no_backup_here(key: &str, drive: &str, stale: bool) -> String {
+    let sentence = if stale {
+        "The {drive} holds no backup from this task yet, and its next one is overdue."
+    } else {
+        "The {drive} holds no backup from this task yet. Its next run makes one."
+    };
+    let said = filled(sentence, &[("drive", &drive)]);
+    if stale {
+        overdue_reason(key, &said)
+    } else {
+        said
     }
 }
 /// A system updates report written before the computer last started (at `booted`): the
@@ -3489,6 +3606,7 @@ fn backup_place(cfg: &Value) -> Value {
     json!({
         "same_drive": common::roles_share_one_filesystem(cfg),
         "offline": !text(&cfg["photos"]["external_backup_uuid"]).is_empty(),
+        "drive": backup_here::backups_key(cfg),
     })
 }
 /// This PC's time zone changed since setup wrote the schedules in its zone (the settings'
@@ -3578,15 +3696,18 @@ fn cards_reminder(s: &Value) -> Option<(&'static str, String, String)> {
 }
 pub(crate) fn alerts(s: &Value) -> Value {
     let mut out = Alerts::default();
-    setup_alerts(&mut out, s);
-    delivery_alerts(&mut out, s);
-    tailscale_alerts(&mut out, s);
-    startup_alerts(&mut out, s);
+    // The drives first: a drive that is away is the cause of much that follows, and the
+    // page keeps this order among alerts that are as urgent.
     // Apps stopped on purpose while a drive is missing are named in that drive's alert,
     // not raised one by one (each with advice that can't help): one alert to act on.
     let held_rows = held_apps(s);
     let held = names_of(&held_rows);
     let named = drive_alerts(&mut out, s, &held);
+    replaced_drive_alert(&mut out, s);
+    setup_alerts(&mut out, s);
+    delivery_alerts(&mut out, s);
+    tailscale_alerts(&mut out, s);
+    startup_alerts(&mut out, s);
     nas_target_alerts(&mut out, s);
     for a in s["arrays"].as_array().into_iter().flatten() {
         array_alert(&mut out, a);
@@ -4241,6 +4362,32 @@ fn tailscale_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// The services that are down because a drive they need is away (shared.json "writers":
+/// each stops with its drives and starts again with them): said in that drive's alert, not
+/// each on its own. Samba also needs the drives its shares are on; the others only the apps
+/// drive and the media drive.
+fn stopped_with_a_drive(s: &Value) -> Vec<&Value> {
+    let away: Vec<&str> = s["storage"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| ["missing", "wrong_drive"].contains(&text(&d["status"])))
+        .map(|d| text(&d["id"]))
+        .collect();
+    let main = away.iter().any(|id| ["data_ssd", "media_hdd"].contains(id));
+    let writers = common::shared_list(&["writers"]);
+    let needs_it = |unit: &str| {
+        writers.contains(&unit)
+            && (main || !away.is_empty() && crate::host_snapshot::SAMBA_UNITS.contains(&unit))
+    };
+    s["startup"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|u| ["inactive", "failed"].contains(&text(&u["active"])))
+        .filter(|u| needs_it(text(&u["unit"])))
+        .collect()
+}
 /// The services that must start with the computer.
 fn startup_alerts(out: &mut Alerts, s: &Value) {
     // The apps that are down with Docker (apps_without_docker): its alert names them.
@@ -4257,6 +4404,7 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         .into_iter()
         .flatten()
         .any(|j| j["id"] == "host" && j["status"] == "running");
+    let with_drive = stopped_with_a_drive(s);
     for unit in s["startup"].as_array().into_iter().flatten() {
         // Schedules can be off on purpose (the backup cards show those); the
         // services everything else depends on must start with the computer.
@@ -4266,7 +4414,9 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         let docker_apps = docker_down.then(|| docker_down_advice(&without_docker, "start"));
         // Enabled is not the same as healthy: a failed service is reported either way
         // (a finished one-shot, such as a resume service, is "inactive", not failed).
-        if unit["active"] == "failed" {
+        if with_drive.contains(&unit) {
+            // Its drive's alert says so (drive_alerts).
+        } else if unit["active"] == "failed" {
             out.add(
                 format!("startup:{name}:failed"),
                 if core { "critical" } else { "warning" },
@@ -4310,15 +4460,25 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
 /// Each drive's alerts; true once a drive's alert named the apps that are `held`.
 fn drive_alerts(out: &mut Alerts, s: &Value, held: &[&str]) -> bool {
     let mut named = false;
+    let mut services: Vec<&str> = stopped_with_a_drive(s)
+        .iter()
+        .map(|unit| text(&unit["name"]))
+        .collect();
     for d in s["storage"].as_array().into_iter().flatten() {
-        let stopped =
-            if d["status"] != "mounted" && text(&d["id"]) != "os" && !named && !held.is_empty() {
-                named = true;
-                held
-            } else {
-                &[]
-            };
-        drive_state_alert(out, d, stopped, &running_on(s, d));
+        let away = d["status"] != "mounted" && text(&d["id"]) != "os";
+        let stopped = if away && !named && !held.is_empty() {
+            named = true;
+            held
+        } else {
+            &[]
+        };
+        // Said once, by the first drive that is away.
+        let down = if away && d["status"] != UNANSWERED {
+            std::mem::take(&mut services)
+        } else {
+            vec![]
+        };
+        drive_state_alert(out, d, (stopped, &down), &running_on(s, d));
         drive_health_alert(out, d);
     }
     named
@@ -4339,15 +4499,21 @@ fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
 const NOT_ANSWERING: &str = "The drive is connected, but it didn't respond when NekoServer checked its free space. Files on it may be out of reach until it responds. Wait a minute. If this continues, check the drive's cable and power or, for a drive on a network storage box, that the box is on.";
 const GONE_FOR_GOOD: &str = "If you no longer have this drive, first press Disconnect folder for each of its folders on the Media folders page. Then press Stop using this drive on the Drives page.";
 /// A drive that is away, has errors, waits, turned read-only or is filling up.
-/// `stopped`: the apps held while it is away, when its alert names them; `running`: the
-/// ones with files there that still run, "" for none.
-fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &[&str], running: &[&str]) {
+/// `stopped`: the apps held while it is away, when its alert names them, and `services` that
+/// are down with it; `running`: the apps with files there that still run, "" for none.
+fn drive_state_alert(
+    out: &mut Alerts,
+    d: &Value,
+    (stopped, services): (&[&str], &[&str]),
+    running: &[&str],
+) {
     let id = text(&d["id"]);
     let name = text(&d["name"]);
     let named: &crate::words::Named = &[
         ("name", &name),
         ("apps", &listed(running, How::And)),
         ("choice", &check_drive_choice()),
+        ("services", &listed(services, How::And)),
     ];
     if d["status"] == UNANSWERED {
         // Connected, but its space check got no answer: never said as not connected.
@@ -4369,6 +4535,12 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &[&str], running: &[&
         if !running.is_empty() {
             detail.push(filled(
                 "These apps can't reach their files until it is connected again, and restart once it is: {apps}.",
+                named,
+            ));
+        }
+        if !services.is_empty() {
+            detail.push(filled(
+                "These parts of your server are also stopped until then: {services}.",
                 named,
             ));
         }
@@ -4857,6 +5029,110 @@ fn old_backup_alerts(out: &mut Alerts, s: &Value) {
         ),
     );
 }
+/// The alert of a backups' drive that no longer holds the backups made before.
+pub(crate) const REPLACED_DRIVE: &str = "backups:not-on-drive";
+/// The drive the backups are on was replaced, or lost them: told once, with what is not on
+/// it, what is known to be held elsewhere, and what to do. It goes once each backup of
+/// SAID_BY_THE_DRIVE has run on the drive. Nothing is called lost: the old drive may still
+/// be there, and only what is not on this one is known.
+fn replaced_drive_alert(out: &mut Alerts, s: &Value) {
+    let rows = || s["backups"].as_array().into_iter().flatten();
+    let missing: Vec<&Value> = rows()
+        .filter(|j| j["earlier"].is_object() && j["id"] != backup_here::USB)
+        .collect();
+    if !missing
+        .iter()
+        .any(|j| SAID_BY_THE_DRIVE.contains(&text(&j["id"])))
+    {
+        return;
+    }
+    let on = s["backup_place"]["drive"].as_str().unwrap_or("media_hdd");
+    let drive = s["storage"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|d| d["id"] == on);
+    let replaced = missing.iter().any(|j| j["earlier"]["replaced"] == true);
+    let names = listed(missing.iter().map(|j| text(&j["name"])), How::And);
+    let named: &crate::words::Named = &[
+        ("drive", &drive.map_or("Media drive", |d| text(&d["name"]))),
+        ("backups", &names),
+        ("command", &Technical("sudo bash install.sh --recover")),
+    ];
+    let mut detail = vec![if replaced {
+        "The new drive holds no copy from these backups yet: {backups}. Films, photos and other files from the old drive are on it only if they were copied there."
+    } else {
+        "These backups completed before, but the drive holds no copy from them now: {backups}."
+    }];
+    if drive.is_some_and(|d| d["photos"] == true) {
+        detail.push("Immich keeps its photos on this drive too. If Immich doesn't start, restore its photos first.");
+    }
+    let mut said: Vec<String> = detail.iter().map(|part| filled(part, named)).collect();
+    said.extend(held_elsewhere(s));
+    said.push(filled(
+        "If you still have the old drive, keep it as it is. To bring files back, open the recovery menu on your server: {command}. New backups start by themselves at their next scheduled time.",
+        named,
+    ));
+    out.add(
+        REPLACED_DRIVE.into(),
+        "critical",
+        filled(
+            if replaced {
+                "{drive} was replaced, and the earlier backups are not on it"
+            } else {
+                "{drive} no longer holds the earlier backups"
+            },
+            named,
+        ),
+        &said.join(" "),
+    );
+}
+/// The backups of this home known to be on another drive or server, a sentence each: the
+/// weekly USB copy and each Family Nest, by their last completed one.
+fn held_elsewhere(s: &Value) -> Vec<String> {
+    let day = |at: f64| {
+        chrono::DateTime::from_timestamp(at as i64, 0)
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            })
+            .unwrap_or_default()
+    };
+    let rows = |list: &Value| list.as_array().cloned().unwrap_or_default();
+    let usb = rows(&s["backups"])
+        .into_iter()
+        .filter(|j| j["id"] == backup_here::USB)
+        .filter_map(|j| j["last_success"].as_f64())
+        .map(|at| {
+            filled(
+                "The weekly USB copy from {day} is on the USB backup drive.",
+                &[("day", &day(at))],
+            )
+        });
+    let nests = rows(&s["nest"]["backups"]);
+    let nests = nests.iter().filter_map(|nest| {
+        let at = nest["last_success"].as_f64()?;
+        let from = nest["from"].as_str().filter(|from| !from.is_empty());
+        Some(match from {
+            Some(from) => filled(
+                "The family nest of {from} has this home's backup from {day}.",
+                &[("from", &Given(from)), ("day", &day(at))],
+            ),
+            None => filled(
+                "Family Nest has this home's backup from {day}.",
+                &[("day", &day(at))],
+            ),
+        })
+    });
+    let found: Vec<String> = usb.chain(nests).collect();
+    if found.is_empty() {
+        return vec![
+            "NekoServer knows of no completed weekly USB copy or Family Nest backup.".to_string(),
+        ];
+    }
+    found
+}
 fn vpn_alerts(out: &mut Alerts, s: &Value) {
     let stopped = s["applications"].as_array().into_iter().flatten().any(|a| {
         a["id"] == "qbittorrent"
@@ -5141,8 +5417,18 @@ pub fn job_states(a: &Args) -> Result<()> {
         || !matches!((&data, &media), (Some(a), Some(b)) if a == b);
     let ok = data.is_some() && apart;
     let media_ok = media.is_some() && apart;
+    let backups = backups(&cfg, now, ok, away_drive(ok, media_ok));
+    let saved = |report: &str| match ok {
+        true => common::json(&Path::new(text(&cfg["data_mount"])).join(report), 2_000_000),
+        false => empty(),
+    };
+    let (checklist, person) = (saved(CHECKLIST), saved(PERSON_TESTS));
+    let rows = backups.as_array().map_or(&[][..], Vec::as_slice);
+    // The finishing page's restore tests go by the same rule as the dashboard's.
+    let untested = untested_here(rows, &|test| tested_at(&checklist, &person, test));
     let states = json!({
-        "backups": backups(&cfg, now, ok, away_drive(ok, media_ok)),
+        "backups": backups,
+        "untested_here": untested,
         "heartbeat": heartbeat(&cfg, now),
         "notifications": notification_status(now),
     });
@@ -5217,12 +5503,17 @@ pub fn run(a: &Args) -> Result<()> {
         .flatten()
         .any(|a| a["state"] == "unknown");
     let silent_since = docker_silent_since(silent, &previous, &cpu, now);
-    let checklist = ssd_report("reports/acceptance/latest.json", 2_000_000);
-    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups(&cfg,now,ok,away),"old_backups":old_backups(&cfg,ok),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&checklist,&cfg,now)});
-    result["restore_said"] = restore_said(
-        &checklist,
-        &ssd_report("reports/setup/person-tests.json", 200_000),
-    );
+    let checklist = ssd_report(CHECKLIST, 2_000_000);
+    let person = ssd_report(PERSON_TESTS, 200_000);
+    let backups = backups(&cfg, now, ok, away);
+    let mut result = json!({"format":"neko-dashboard-v1","version":VERSION,"generated_at":now,"metrics":host,"history":history,"storage":disks,"applications":apps,"backups":backups,"old_backups":old_backups(&cfg,ok,media_ok),"media":media(report.as_ref()),"recovery":recovery(&cfg,ok,media_ok),"heartbeat":heartbeat(&cfg,now),"acceptance":acceptance(&checklist,&cfg,now)});
+    result["restore_said"] = restore_said(&checklist, &person);
+    let rows = result["backups"].as_array().map_or(&[][..], Vec::as_slice);
+    for test in untested_here(rows, &|test| tested_at(&checklist, &person, test)) {
+        if result["restore_said"][test] == "seen" {
+            result["restore_said"][test] = Value::Null;
+        }
+    }
     result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
     result["setup"] = setup_unfinished(&ssd_report("reports/setup-unfinished.json", 200_000));
@@ -5313,7 +5604,7 @@ pub fn run(a: &Args) -> Result<()> {
     } else {
         json!([])
     };
-    result["integrity"] = integrity(data, ok, away, text(&cfg["photos"]["external_backup_uuid"]));
+    result["integrity"] = integrity(data, ok, away, &cfg);
     if let Some(cards) = crate::cards::status::reading(&cfg, data, ok) {
         result["cards"] = cards; // backup cards switched on
     }
@@ -6469,7 +6760,7 @@ mod old_backups_tests {
         let _ = fs::remove_dir_all(&data);
         fs::create_dir_all(data.join("reports/jobs")).unwrap();
         let cfg = json!({"data_mount": data});
-        assert_eq!(old_backups(&cfg, true)["count"], 0);
+        assert_eq!(old_backups(&cfg, true, true)["count"], 0);
         let old = "a".repeat(32);
         let report = json!({"status": "pass", "old_backups": {
             "apps": {"/mnt/hdd/backups/media-applications": {"count": 3, "bytes": 3_000_000_000u64, "origins": [old]}},
@@ -6479,7 +6770,7 @@ mod old_backups_tests {
             report.to_string(),
         )
         .unwrap();
-        let seen = old_backups(&cfg, true);
+        let seen = old_backups(&cfg, true, true);
         assert_eq!(
             (seen["count"].as_u64(), seen["bytes"].as_u64()),
             (Some(4), Some(4_000_000_000))
@@ -6498,11 +6789,11 @@ mod old_backups_tests {
         assert_eq!(out.0.len(), 1);
         assert!(text(&out.0[0]["detail"]).contains("Delete old backups"));
         // While the SSD is away nothing is read.
-        assert_eq!(old_backups(&cfg, false)["count"], 0);
+        assert_eq!(old_backups(&cfg, false, false)["count"], 0);
         crate::origin::release(&data, "apps", std::slice::from_ref(&old)).unwrap();
-        assert_eq!(old_backups(&cfg, true)["count"], 1);
+        assert_eq!(old_backups(&cfg, true, true)["count"], 1);
         crate::origin::release(&data, "nextcloud", &[old]).unwrap();
-        assert_eq!(old_backups(&cfg, true)["count"], 0);
+        assert_eq!(old_backups(&cfg, true, true)["count"], 0);
         let _ = fs::remove_dir_all(data);
     }
 }
@@ -7864,7 +8155,7 @@ mod os_tests {
             crate::backup::Check::Full,
         )
         .unwrap();
-        let rows = integrity(&data, true, None, "");
+        let rows = integrity(&data, true, None, &json!({}));
         assert_eq!(rows.as_array().unwrap().len(), 2);
         let usb = rows
             .as_array()
@@ -7979,7 +8270,7 @@ mod os_tests {
         fs::write(data.join("reports/jobs/host.json"), saved.to_string()).unwrap();
         let mut job = JobSeen::read(
             &cfg,
-            (now, true),
+            (now, true, true),
             ("host", "nekoserver-host-backup", 172800.0),
         );
         assert!(!job.stale);
@@ -8400,7 +8691,7 @@ mod integrity_tests {
         write_old(&library.join("upload/u/b.jpg"), b"photo b");
         let (_, quick) = archive_checked(&library, &hdd, true, 60, Check::Quick).unwrap();
         save_integrity(&data, "archive", &quick, Check::Quick).unwrap();
-        let row = &integrity(&data, true, None, "")[0];
+        let row = &integrity(&data, true, None, &json!({}))[0];
         assert!(
             row["full_at"].is_null(),
             "a quick run is not a full check: {row}"
@@ -8410,12 +8701,12 @@ mod integrity_tests {
         fs::write(hdd.join("upload/u/b.jpg"), b"photo ?").unwrap();
         let (_, full) = archive_checked(&library, &hdd, true, 60, Check::Full).unwrap();
         save_integrity(&data, "archive", &full, Check::Full).unwrap();
-        let found = integrity(&data, true, None, "")[0].clone();
+        let found = integrity(&data, true, None, &json!({}))[0].clone();
         assert_eq!(found["damaged"], 1, "{found}");
         let full_at = found["full_at"].as_f64().unwrap();
         let (_, quick) = archive_checked(&library, &hdd, true, 60, Check::Quick).unwrap();
         save_integrity(&data, "archive", &quick, Check::Quick).unwrap();
-        let after = integrity(&data, true, None, "")[0].clone();
+        let after = integrity(&data, true, None, &json!({}))[0].clone();
         assert_eq!(after["damaged"], 1, "{after}");
         // The status file is readable by every account: counts, never the file names.
         assert!(after.get("files").is_none(), "{after}");
@@ -8435,7 +8726,7 @@ mod integrity_tests {
         fs::write(hdd.join("upload/u/b.jpg"), b"photo b").unwrap();
         let (_, full) = archive_checked(&library, &hdd, true, 60, Check::Full).unwrap();
         save_integrity(&data, "archive", &full, Check::Full).unwrap();
-        assert_eq!(integrity(&data, true, None, "")[0]["damaged"], 0);
+        assert_eq!(integrity(&data, true, None, &json!({}))[0]["damaged"], 0);
         let _ = fs::remove_dir_all(root);
     }
 }
@@ -8755,11 +9046,20 @@ mod user_panel_tests {
         let clean = crate::backup::Integrity::default();
         use crate::backup::{save_integrity_on, Check};
         save_integrity_on(&data, "usb_photos", &clean, Check::Full, "old-uuid").unwrap();
-        let shown = |usb: &str| integrity(&data, true, None, usb);
+        let shown = |usb: &str| {
+            integrity(
+                &data,
+                true,
+                None,
+                &json!({"photos": {"external_backup_uuid": usb}}),
+            )
+        };
         assert_eq!(shown("old-uuid")[0]["id"], "usb_photos");
         assert!(shown("old-uuid")[0]["full_at"].is_number());
         // A new drive in the settings: the old drive's check is not shown as its own.
-        assert_eq!(shown("new-uuid"), json!([]));
+        let row = shown("new-uuid")[0].clone();
+        assert_eq!(row["elsewhere"], true, "{row}");
+        assert!(row["full_at"].is_null() && row["at"].is_null(), "{row}");
         // Its first (quick) copy carries no full check over from the old drive.
         save_integrity_on(&data, "usb_photos", &clean, Check::Quick, "new-uuid").unwrap();
         let row = shown("new-uuid")[0].clone();
@@ -8779,7 +9079,8 @@ mod user_panel_tests {
         // The read side: until the new drive's own copy rewrites the entry, the legacy one
         // is not shown for it; with no USB drive set it still is.
         common::atomic_json(&path, &all).unwrap();
-        assert_eq!(shown("third-uuid"), json!([]));
+        assert_eq!(shown("third-uuid")[0]["elsewhere"], true);
+        assert_eq!(shown("third-uuid")[0]["damaged"], 0);
         assert_eq!(shown("")[0]["full_at"], json!(1_700_000_000.0));
         save_integrity_on(&data, "usb_photos", &clean, Check::Quick, "third-uuid").unwrap();
         let row = shown("third-uuid")[0].clone();
@@ -9068,7 +9369,7 @@ mod user_panel_tests {
             )
             .unwrap();
         }
-        let rows = integrity(&data, true, Some("media drive"), "");
+        let rows = integrity(&data, true, Some("media drive"), &json!({}));
         let blocked = |id: &str| {
             rows.as_array()
                 .unwrap()
@@ -9085,7 +9386,7 @@ mod user_panel_tests {
             blocked("usb_photos").is_null(),
             "the USB copy is on its own drive"
         );
-        assert!(integrity(&data, true, None, "")[0]["blocked"].is_null());
+        assert!(integrity(&data, true, None, &json!({}))[0]["blocked"].is_null());
         let _ = fs::remove_dir_all(data);
     }
     /// A weekly app update (or Update now) whose app did not start is undone, and the page
@@ -9898,6 +10199,10 @@ mod behaviour_pins {
         assert_eq!(digest, PINNED_WORDS, "{words}");
     }
     const PINNED_IDS: &[&str] = &[
+        "mount:media",
+        "space:data",
+        "smart:data",
+        "mount:nas",
         "timezone:changed",
         "backup:same-drive",
         "setup:apps",
@@ -9909,10 +10214,6 @@ mod behaviour_pins {
         "startup:docker.service:failed",
         "startup:docker.service",
         "startup:nekoserver-archive.timer:failed",
-        "mount:media",
-        "space:data",
-        "smart:data",
-        "mount:nas",
         "nas:iqn.2026-01.nas:media",
         "array-lost:md0",
         "array-rebuild:md0",
@@ -9932,13 +10233,13 @@ mod behaviour_pins {
         "media-failure",
     ];
     const PINNED_LEVELS: &[&str] = &[
-        "warning", "warning", "warning", "warning", "warning", "warning", "warning", "warning",
-        "critical", "warning", "warning", "critical", "critical", "warning", "critical",
-        "critical", "critical", "warning", "warning", "critical", "warning", "critical",
-        "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
-        "warning", "warning",
+        "critical", "critical", "warning", "critical", "warning", "warning", "warning", "warning",
+        "warning", "warning", "warning", "warning", "critical", "warning", "warning", "critical",
+        "critical", "warning", "warning", "critical", "warning", "critical", "critical",
+        "critical", "critical", "warning", "warning", "warning", "critical", "warning", "warning",
+        "warning",
     ];
-    const PINNED_WORDS: &str = "32ff333663d6edb4fae248c24a653b1e7498760b6fb69534a168f1ff35eed352";
+    const PINNED_WORDS: &str = "16a392c38146b422133dcfe2f5aa6de211831646c6e55afe76ae1f89191cbb3a";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
@@ -10324,7 +10625,7 @@ mod split_tests {
     fn filesystem_errors_are_said_from_the_first_one() {
         let said = |id: &str, errors: u64| {
             let d = json!({"id":id,"name":"Apps drive","status":"mounted","fs_errors":errors});
-            alerts(|out| drive_state_alert(out, &d, &[], &[]))
+            alerts(|out| drive_state_alert(out, &d, (&[], &[]), &[]))
                 .into_iter()
                 .any(|(_, title)| title.ends_with("has file system errors"))
         };
@@ -10380,7 +10681,7 @@ mod split_tests {
             {"id": "navidrome", "name": "Navidrome", "state": "running"}]});
         assert_eq!(running_on(&s, &d), ["Jellyfin", "Immich"]);
         let mut out = Alerts(Vec::new());
-        drive_state_alert(&mut out, &d, &[], &["Jellyfin", "Immich"]);
+        drive_state_alert(&mut out, &d, (&[], &[]), &["Jellyfin", "Immich"]);
         // An Extra drive that is away says how to let it go for good; the media drive,
         // and a drive that is the wrong one, do not (there is nothing to stop using).
         assert!(text(&out.0[0]["detail"]).ends_with(GONE_FOR_GOOD));
@@ -10389,7 +10690,7 @@ mod split_tests {
             json!({"id": "d3", "name": "Extra drive d3", "status": "wrong_drive"}),
         ] {
             let mut said = Alerts(vec![]);
-            drive_state_alert(&mut said, &other, &[], &[]);
+            drive_state_alert(&mut said, &other, (&[], &[]), &[]);
             assert!(!text(&said.0[0]["detail"]).contains("no longer have this drive"));
         }
         let said = text(&out.0[0]["detail"]).to_string();
@@ -10753,5 +11054,358 @@ mod split_tests {
         for id in ids {
             assert!(crate::notify::label_of(id).is_some(), "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod replaced_drive_tests {
+    use super::*;
+    const NIGHTLY: [&str; 5] = ["archive", "database", "applications", "host", "maintenance"];
+    /// An apps drive with reports of last night's runs, and a media drive of UUID `drive`.
+    fn server(name: &str, drive: &str) -> (PathBuf, Value) {
+        let root = crate::testkit::temp_dir().join(format!("neko-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data/reports/jobs")).unwrap();
+        fs::create_dir_all(root.join("media/photos/archive")).unwrap();
+        let cfg = json!({"data_mount": root.join("data"), "media_mount": root.join("media"),
+            "storage": {"data_ssd": {"uuid": "ssd-1"}, "media_hdd": {"uuid": drive}},
+            "photos": {"deploy_immich": true, "external_backup_uuid": "usb-1"},
+            "media_apps": {"photos": true, "movies": true}, "media": {"services": ["jellyfin"]}});
+        (root, cfg)
+    }
+    fn report(root: &Path, job: &str, row: Value) {
+        let path = root.join(format!("data/reports/jobs/{job}.json"));
+        fs::write(path, row.to_string()).unwrap();
+    }
+    fn passed(root: &Path, job: &str, at: f64) {
+        let row = json!({"job": job, "status": "pass", "started_at": at - 60.0, "finished_at": at,
+            "last_success": at});
+        report(root, job, row);
+    }
+    fn row(cfg: &Value, now: f64, job: &str) -> Value {
+        let all = backups(cfg, now, true, None);
+        let found = all.as_array().unwrap().iter().find(|r| r["id"] == job);
+        found.unwrap().clone()
+    }
+    /// The disaster drill: the media drive was replaced by an empty one, and the reports of
+    /// the old drive's backups (rc.13 writes no drive in them) still said "pass".
+    #[test]
+    fn a_backup_that_is_not_on_the_drive_is_never_shown_as_completed() {
+        let (root, cfg) = server("replaced-old-reports", "new-uuid");
+        let now = common::now();
+        for job in NIGHTLY {
+            passed(&root, job, now - 50_400.0);
+            let row = row(&cfg, now, job);
+            assert_ne!(row["status"], "pass", "{row}");
+            assert!(row["last_success"].is_null(), "{row}");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+    /// A job's row while its schedule runs (a test's server has no timers).
+    fn scheduled_row(cfg: &Value, now: f64, job: &str) -> (String, String) {
+        let of = JOBS.iter().find(|(id, ..)| *id == job).unwrap();
+        let mut seen = JobSeen::read(cfg, (now, true, true), (of.0, of.2, of.3));
+        seen.timer = json!({"known": true, "installed": true, "active": true});
+        let (state, reason) = seen.verdict(now);
+        (state.to_string(), reason.unwrap_or_default())
+    }
+    #[test]
+    fn a_job_says_that_the_drive_holds_no_backup_from_it_yet() {
+        let (root, cfg) = server("replaced-words", "new-uuid");
+        let now = common::now();
+        passed(&root, "host", now - 50_400.0);
+        let (state, reason) = scheduled_row(&cfg, now, "host");
+        assert_eq!(state, "unknown");
+        assert_eq!(
+            reason,
+            "The media drive holds no backup from this task yet. Its next run makes one."
+        );
+        assert_eq!(
+            row(&cfg, now, "host")["earlier"],
+            json!({"at": now - 50_400.0, "replaced": false})
+        );
+        // While the drive's own alert speaks, a job is not called overdue as well.
+        passed(&root, "host", now - 20.0 * 86_400.0);
+        assert_eq!(scheduled_row(&cfg, now, "host").0, "unknown");
+        // The monthly check has no part in that alert: it is overdue at its usual time.
+        passed(&root, "maintenance", now - 60.0 * 86_400.0);
+        let (state, reason) = scheduled_row(&cfg, now, "maintenance");
+        assert_eq!(state, "stale");
+        assert!(reason.contains("its next one is overdue"), "{reason}");
+        // The media drive away: nothing is known of it, and the row waits for it.
+        let away = backups(&cfg, now, true, Some("media drive"));
+        let host = away.as_array().unwrap().iter().find(|r| r["id"] == "host");
+        assert!(host.unwrap()["earlier"].is_null() && host.unwrap()["blocked"].is_string());
+        let _ = fs::remove_dir_all(root);
+    }
+    /// A copy that is there keeps its result: made by an older release, or brought along to
+    /// a bigger drive (another UUID than the report names).
+    #[test]
+    fn a_backup_that_is_on_the_drive_keeps_its_result() {
+        let (root, cfg) = server("replaced-copied", "new-uuid");
+        let now = common::now();
+        let micros = ((now - 50_500.0) * 1e6) as u64;
+        let stamp = chrono::DateTime::from_timestamp(now as i64 - 50_500, 0).unwrap();
+        let stamp = stamp.format("%Y%m%dT%H%M%SZ").to_string();
+        for copy in [
+            format!("backups/immich-database/immich-{stamp}.sql"),
+            format!("backups/media-applications/snapshot-{micros}-7"),
+            format!("backups/host-user/snapshot-{micros}-7"),
+            format!("backups/monthly/{micros}-7"),
+        ] {
+            fs::create_dir_all(root.join("media").join(copy)).unwrap();
+        }
+        let lists = root
+            .join("media/photos/archive")
+            .join(crate::inventory::FOLDER);
+        fs::create_dir_all(&lists).unwrap();
+        let note = json!({"at": stamp});
+        fs::write(lists.join(crate::inventory::LAST_RUN), note.to_string()).unwrap();
+        for job in NIGHTLY {
+            passed(&root, job, now - 50_400.0);
+            let kept = row(&cfg, now, job);
+            assert!(kept["earlier"].is_null(), "{kept}");
+            assert_eq!(kept["last_success"], json!(now - 50_400.0), "{kept}");
+        }
+        // Another server's old copies on the drive are not last night's.
+        passed(&root, "host", now + 0.0);
+        fs::rename(
+            root.join(format!("media/backups/host-user/snapshot-{micros}-7")),
+            root.join("media/backups/host-user/snapshot-1500000000000000-7"),
+        )
+        .unwrap();
+        assert!(row(&cfg, now, "host")["earlier"].is_object());
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_weekly_copy_belongs_to_the_usb_drive_it_was_made_on() {
+        let (root, mut cfg) = server("replaced-usb", "hdd");
+        let now = common::now();
+        let copied = |drive: Value| {
+            let row = json!({"status": "pass", "started_at": now - 90.0, "finished_at": now - 60.0,
+                "last_success": now - 60.0, "drive": drive});
+            report(&root, "external", row);
+        };
+        copied(json!("usb-1"));
+        assert_eq!(
+            row(&cfg, now, "external")["last_success"],
+            json!(now - 60.0)
+        );
+        cfg["photos"]["external_backup_uuid"] = json!("usb-2");
+        let other = row(&cfg, now, "external");
+        assert_eq!(
+            other["earlier"],
+            json!({"at": now - 60.0, "replaced": true})
+        );
+        assert!(other["last_success"].is_null());
+        // A report of 2.0.0-rc.14 or earlier names no drive: its file checks do.
+        copied(Value::Null);
+        assert!(row(&cfg, now, "external")["earlier"].is_null(), "not known");
+        let checks = json!({"format": "neko-integrity-v1",
+            "sections": {"usb_photos": {"at": now, "drive": "usb-1"}}});
+        fs::write(root.join("data/reports/integrity.json"), checks.to_string()).unwrap();
+        assert!(row(&cfg, now, "external")["earlier"].is_object());
+        cfg["photos"]["external_backup_uuid"] = json!("usb-1");
+        assert!(row(&cfg, now, "external")["earlier"].is_null());
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_file_check_belongs_to_the_archive_it_was_made_on() {
+        let (root, cfg) = server("replaced-archive", "new-uuid");
+        let data = root.join("data");
+        let old = crate::backup::Integrity {
+            damaged: vec!["upload/a.jpg".into()],
+            ..Default::default()
+        };
+        use crate::backup::{archive_checked, save_integrity, Check};
+        save_integrity(&data, "archive", &old, Check::Full).unwrap();
+        let shown = integrity(&data, true, None, &cfg)[0].clone();
+        assert_eq!(shown["elsewhere"], true, "{shown}");
+        assert_eq!(shown["damaged"], 0);
+        assert!(shown["full_at"].is_null() && shown["at"].is_null());
+        // The new archive's first run takes nothing over from the old drive's result.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::remove_dir(root.join("media/photos/archive")).unwrap();
+        let photo = root.join("library/upload/a.jpg");
+        fs::create_dir_all(photo.parent().unwrap()).unwrap();
+        fs::write(&photo, b"photo").unwrap();
+        crate::testkit::set_times(&photo, 1_000_000_000);
+        let archive = root.join("media/photos/archive");
+        let (_, quick) =
+            archive_checked(&root.join("library"), &archive, true, 60, Check::Quick).unwrap();
+        save_integrity(&data, "archive", &quick, Check::Quick).unwrap();
+        let shown = integrity(&data, true, None, &cfg)[0].clone();
+        assert_eq!(shown["elsewhere"], false, "{shown}");
+        assert_eq!(shown["damaged"], 0, "{shown}");
+        assert!(shown["full_at"].is_null(), "{shown}");
+        let _ = fs::remove_dir_all(root);
+    }
+    /// The drill, later that day: four new backups had passed on the new drive, and the photo
+    /// copy still showed the old drive's full check, which rc.13's quick runs had kept.
+    #[test]
+    fn a_full_check_of_the_old_drive_is_never_shown_after_new_backups() {
+        let (root, cfg) = server("replaced-full-check", "new-uuid");
+        let now = common::now();
+        let lists = root
+            .join("media/photos/archive")
+            .join(crate::inventory::FOLDER);
+        fs::create_dir_all(&lists).unwrap();
+        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let note = json!({"at": stamp});
+        fs::write(lists.join(crate::inventory::LAST_RUN), note.to_string()).unwrap();
+        let shown = |full_at: f64| {
+            let section = json!({"at": now, "check": "quick", "full_at": full_at, "counts": {}});
+            let all = json!({"format": "neko-integrity-v1", "sections": {"archive": section}});
+            fs::write(root.join("data/reports/integrity.json"), all.to_string()).unwrap();
+            integrity(&root.join("data"), true, None, &cfg)[0].clone()
+        };
+        let old = shown(now - 50_400.0);
+        assert!(old["full_at"].is_null(), "{old}");
+        assert_eq!(
+            (&old["elsewhere"], &old["at"]),
+            (&json!(false), &json!(now))
+        );
+        // A check made since the new archive began counts.
+        assert_eq!(shown(now + 5.0)["full_at"], json!(now + 5.0));
+        let _ = fs::remove_dir_all(root);
+    }
+    fn status(replaced: bool, earlier: &[&str]) -> Value {
+        let jobs: Vec<Value> = JOBS
+            .iter()
+            .map(|(id, name, ..)| {
+                if earlier.contains(id) {
+                    json!({"id": id, "name": name, "status": "unknown", "last_success": null,
+                        "earlier": {"at": 1_797_000_000.0, "replaced": replaced}})
+                } else {
+                    json!({"id": id, "name": name, "status": "pass", "last_success": 1_797_000_000.0})
+                }
+            })
+            .collect();
+        json!({"backups": jobs, "backup_place": {"drive": "media_hdd", "offline": true},
+            "storage": [{"id": "media_hdd", "name": "Media drive", "status": "mounted", "photos": true}]})
+    }
+    fn alert(s: &Value) -> Option<Value> {
+        let all = alerts(s);
+        let mut found = all.as_array().unwrap().iter();
+        found.find(|a| a["id"] == REPLACED_DRIVE).cloned()
+    }
+    #[test]
+    fn a_replaced_media_drive_is_told_once_with_what_is_held_elsewhere() {
+        let mut s = status(true, &["archive", "database", "maintenance"]);
+        assert_eq!(alerts(&s).as_array().unwrap().len(), 1, "{}", alerts(&s));
+        let told = alert(&s).unwrap();
+        assert_eq!(told["level"], "critical");
+        assert_eq!(
+            told["title"],
+            "Media drive was replaced, and the earlier backups are not on it"
+        );
+        let detail = text(&told["detail"]);
+        for part in [
+            "yet: Photo archive, Immich database and Monthly check and snapshot. ",
+            "The weekly USB copy from 2026-12-1",
+            "sudo bash install.sh --recover",
+            "If Immich doesn't start, restore its photos first.",
+        ] {
+            assert!(detail.contains(part), "{part}: {detail}");
+        }
+        assert!(!detail.contains("lost"), "{detail}");
+        // Nothing known elsewhere is said as that; a nest is named.
+        s["backups"][3]["last_success"] = Value::Null;
+        let detail = alert(&s).unwrap()["detail"].clone();
+        assert!(text(&detail).contains("knows of no completed weekly USB copy"));
+        s["nest"] = json!({"backups": [{"id": "a", "from": "Gran", "state": "completed",
+            "last_success": 1_797_000_000}]});
+        let detail = alert(&s).unwrap()["detail"].clone();
+        assert!(
+            text(&detail).contains("The family nest of Gran has this home's backup from 2026-12-")
+        );
+        // The same drive without its backups: not called replaced.
+        let told = alert(&status(false, &["host"])).unwrap();
+        assert_eq!(
+            told["title"],
+            "Media drive no longer holds the earlier backups"
+        );
+        // Only the monthly snapshot or the USB copy is still to come: no alert of the drive.
+        assert_eq!(alert(&status(true, &["maintenance", "external"])), None);
+    }
+    #[test]
+    fn a_restore_test_counts_only_for_a_backup_that_is_still_there() {
+        let jobs = |archive: Value| {
+            let mut row = archive;
+            row["restore"] = json!(["independent_restore"]);
+            vec![row, json!({"id": "host", "restore": ["host_restore"]})]
+        };
+        let gone = |jobs: &[Value]| untested_here(jobs, &|_| Some(100.0));
+        assert!(gone(&jobs(json!({}))).is_empty());
+        assert_eq!(
+            gone(&jobs(json!({"earlier_until": 200.0}))),
+            ["independent_restore"]
+        );
+        // Tried since (from the USB drive, say): it counts.
+        assert!(gone(&jobs(json!({"earlier_until": 50.0}))).is_empty());
+        let checklist = json!({"manual": [{"id": "app_restore", "confirmed_at": 7.0}]});
+        let person = json!({"tests": {"app_restore": {"at": 9.0}}});
+        assert_eq!(tested_at(&checklist, &person, "app_restore"), Some(9.0));
+        assert_eq!(tested_at(&checklist, &person, "host_restore"), None);
+    }
+}
+
+#[cfg(test)]
+mod missing_drive_tests {
+    use super::*;
+    fn drill(media: &str) -> Value {
+        json!({
+            "storage": [{"id": "os", "name": "System drive", "status": "mounted"},
+                {"id": "data_ssd", "name": "Apps drive", "status": "mounted"},
+                {"id": "media_hdd", "name": "Media drive", "status": media}],
+            "startup": [
+                {"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": "inactive"},
+                {"unit": "tailscaled.service", "name": "Phone access (Tailscale)", "enabled": true, "active": "failed"},
+                {"unit": "smbd.service", "name": "Shared folders (Samba)", "enabled": true, "active": "inactive"},
+                {"unit": "nekoserver-gateway-lan.service", "name": "Home network gateway (HTTPS)",
+                 "enabled": true, "active": "failed"}],
+            "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": DOCKER_DOWN}]})
+    }
+    /// The drill: with the media drive out, Home led with "Shared folders (Samba) is not
+    /// running", and the drive, its cause, came after it and the gateway.
+    #[test]
+    fn a_missing_drive_is_told_first_and_what_stopped_with_it_in_its_alert() {
+        let shown = alerts(&drill("missing"));
+        let ids: Vec<&str> = shown
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| text(&a["id"]))
+            .collect();
+        assert_eq!(
+            ids,
+            ["mount:media_hdd", "startup:tailscaled.service:failed"]
+        );
+        let detail = text(&shown[0]["detail"]);
+        assert!(
+            detail.contains("so nothing is saved in its place: Jellyfin."),
+            "{detail}"
+        );
+        assert!(
+            detail.ends_with("These parts of your server are also stopped until then: Apps (Docker), Shared folders (Samba) and Home network gateway (HTTPS)."),
+            "{detail}"
+        );
+    }
+    #[test]
+    fn with_every_drive_there_a_stopped_service_has_its_own_alert() {
+        let shown = alerts(&drill("mounted"));
+        let has = |id: &str| shown.as_array().unwrap().iter().any(|a| a["id"] == id);
+        for unit in ["docker", "smbd", "nekoserver-gateway-lan"] {
+            assert!(has(&format!("startup:{unit}.service:failed")), "{shown}");
+        }
+        // An Extra drive away stops the shares on it, not Docker nor the gateway.
+        let mut s = drill("mounted");
+        let rows = s["storage"].as_array_mut().unwrap();
+        rows.push(json!({"id": "d3", "name": "Extra drive d3", "status": "missing"}));
+        let folded: Vec<&str> = stopped_with_a_drive(&s)
+            .iter()
+            .map(|u| text(&u["unit"]))
+            .collect();
+        assert_eq!(folded, ["smbd.service"]);
     }
 }

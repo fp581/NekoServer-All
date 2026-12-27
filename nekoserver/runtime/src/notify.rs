@@ -86,6 +86,9 @@ fn fixed_label(id: &str) -> Option<&'static str> {
             "Your server's time zone changed: backups may now pause your apps during the day."
         }
         "backup:same-drive" => "Your backups are on the same drive as your files.",
+        crate::collect::REPLACED_DRIVE => {
+            "The drive for your backups doesn't hold the earlier ones."
+        }
         _ => return None,
     })
 }
@@ -126,8 +129,8 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
         "backup" => match key {
             "archive" => "Photo archive backup",
             "database" => "Immich database backup",
-            "external" => "External photo backup",
-            "applications" => "Media apps backup",
+            "external" => "Weekly USB copy",
+            "applications" => "Nightly app backup",
             "host" => "Server settings backup",
             "music" => "Music library backup",
             "maintenance" => "Monthly check and snapshot",
@@ -552,6 +555,9 @@ fn retired(s: &Value) -> BTreeSet<String> {
             .filter(|r| r["status"] == "disabled")
             .filter_map(|r| r["id"].as_str().map(|id| format!("backup:{id}"))),
     );
+    // New backups were made on the replaced drive: the earlier ones are still not on it, so
+    // nothing was "fixed".
+    out.insert(crate::collect::REPLACED_DRIVE.into());
     // Backup cards switched off: their job and their reminder are gone with them.
     if fresh_without_cards(s) {
         out.insert("backup:cards".into());
@@ -878,6 +884,7 @@ fn go_to(id: &str) -> &'static str {
         "temperature" => return "Open Fans & lights.",
         "media-stale" | "media-failure" => return "Open Server health.",
         "backup:same-drive" => return "Open Backups.",
+        crate::collect::REPLACED_DRIVE => return "Open Alerts to see what to do.",
         crate::collect::CARDS_QUIET => return "Open Backup cards.",
         _ => {}
     }
@@ -1180,6 +1187,14 @@ mod tests {
                 label(&format!("major-update:{app}")).is_some(),
                 "major-update:{app}"
             );
+        }
+        // The names the Backups page and the glossary use.
+        for (job, name) in [
+            ("external", "Weekly USB copy: "),
+            ("applications", "Nightly app backup: "),
+        ] {
+            let said = label(&format!("backup:{job}")).unwrap();
+            assert!(said.starts_with(name), "{said}");
         }
         assert_eq!(
             label("backup:maintenance").unwrap(),

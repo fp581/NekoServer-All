@@ -18,6 +18,31 @@ import storage_jobs  # noqa: E402
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class DrivesPageTests(unittest.TestCase):
+    def test_a_missing_media_drive_is_named_with_what_to_do(self):
+        """In the drill the page showed only the new disk, "Not in use", and never that the
+        media drive was missing."""
+        rows = [
+            {'id': 'os', 'name': 'System drive', 'status': 'mounted'},
+            {'id': 'data_ssd', 'name': 'Apps drive', 'status': 'mounted'},
+            {'id': 'media_hdd', 'name': 'Media drive', 'status': 'missing'},
+            {'id': 'd3', 'name': 'Extra drive d3', 'status': 'missing'},  # has its own card and button
+        ]
+        away, missing, wrong, silent = page(
+            ('mainDrivesAway', {'storage': rows}),
+            ('mainDriveAwayWords', rows[2]),
+            ('mainDriveAwayWords', {**rows[2], 'status': 'wrong_drive'}),
+            ('mainDriveAwayWords', {**rows[2], 'status': 'unavailable'}),
+        )
+        self.assertEqual([row['name'] for row in away], ['Media drive'])
+        self.assertEqual(missing[:2], ['fail', 'Not connected'])
+        self.assertIn('choose it in setup', missing[2])
+        self.assertIn('sudo bash install.sh', missing[2])
+        self.assertEqual((wrong[1], silent[1]), ('Different drive detected', 'Drive not responding'))
+        self.assertIn('Another drive is connected in its place', wrong[2])
+        source = (ROOT / 'dashboard/app.js').read_text()
+        drawn = source[source.index('function renderDrives()') :]
+        self.assertIn('mainDrivesAway(s)', drawn[: drawn.index('\n}\n')])
+
     def test_the_last_job_is_said_in_its_own_words_for_every_end(self):
         said = page(
             ('driveOutcome', {'working': True, 'step_words': 'Copying your photos while the apps keep running'}),

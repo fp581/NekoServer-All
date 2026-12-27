@@ -260,6 +260,31 @@ class HddAwayTests(Server, unittest.TestCase):
         self.assertNotIn('Your server cannot open the media drive', self.said())
 
 
+class EmptyBackupTests(Server, unittest.TestCase):
+    """A new media drive has the archive's folder and no photo in it: said, never offered."""
+
+    def test_an_empty_photo_archive_is_not_a_place_to_restore_from(self):
+        self.usb(self.root / 'usb')
+        (self.root / 'hdd/photos/archive/upload/u1').mkdir(parents=True)
+        self.write('usb/upload/u1/a.jpg', b'photo')
+        recovery_wizard.restore_photos(self.config, self.watching('0'), self.out.append)
+        said = self.said()
+        self.assertIn('The media drive holds no photo backup: there are no photos in ', said)
+        self.assertNotIn('The media drive: the weekly photo copy', said)
+        self.assertIn('The USB backup drive: the weekly USB copy', said)
+
+    def test_the_look_stops_at_the_first_file(self):
+        folder = self.root / 'tree'
+        (folder / 'a/b').mkdir(parents=True)
+        self.assertFalse(recovery_wizard.holds_a_file([folder, self.root / 'not there']))
+        self.write('tree/a/b/photo.jpg', b'photo')
+        self.assertTrue(recovery_wizard.holds_a_file([folder]))
+        with mock.patch.object(recovery_wizard.os, 'scandir', side_effect=OSError(5, 'Input/output error')):
+            self.assertTrue(recovery_wizard.holds_a_file([folder]))
+        with mock.patch.object(recovery_wizard, 'LOOKED_IN', 1):  # more folders than are looked in
+            self.assertTrue(recovery_wizard.holds_a_file([folder]))
+
+
 class RestoreChoiceTests(Server, unittest.TestCase):
     """Everything is chosen before anything is written, with the careful choice first."""
 
