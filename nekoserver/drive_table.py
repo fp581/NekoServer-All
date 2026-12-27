@@ -968,18 +968,22 @@ def recommended(table, config):
     The media and backups get the biggest drive of their own that can hold them (one inside
     this server before a USB drive, and either before one on a NAS); the apps get an SSD among the
     others inside this server, the biggest, else another drive inside it, else the disk Linux runs
-    from, and a USB drive only when that cannot hold them (apps_drive); the offline backup gets
-    a USB drive that is neither. With three drives that is the classic three-drive layout.
+    from, and a USB drive only when that cannot hold them (apps_drive). Whatever the sizes, the
+    apps are not put on a hard disk beside an SSD that can hold them (apps_off_a_hard_disk). The
+    offline backup gets a USB drive that is neither. With three drives that is the classic three-drive layout.
     The disk Linux runs from is recommended only where no drive of its own can have the role
     (for the apps: none inside this server); with one
     drive of its own, both are on it, unless that drive is a hard disk and Linux runs from
     an SSD with room for the apps: the apps then stay on the SSD (apps_beside_media). A
     role that has its drive already keeps it, and that drive is offered for no other."""
     chosen = has_role_already(table, config)
+    both_open = chosen['data_ssd'] is None and chosen['media_hdd'] is None
     if chosen['media_hdd'] is None:
         chosen['media_hdd'] = best_for(table, 'media_hdd', config, chosen, in_this_pc_first)
     if chosen['data_ssd'] is None:
         chosen['data_ssd'] = apps_drive(table, config, chosen)
+        if both_open:
+            chosen.update(apps_off_a_hard_disk(chosen['data_ssd'], chosen['media_hdd'], config))
         # No other drive of its own: both on that one drive, before the disk Linux runs from.
         chosen['data_ssd'] = apps_beside_media(chosen['data_ssd'], chosen['media_hdd'], config)
     # The apps' drive chosen, and no other drive of its own for the backups: that one, before the system disk.
@@ -1010,6 +1014,21 @@ def apps_drive(table, config, chosen):
         return min(inside, key=ssd_first)
     system = next((row for row in table if row['system'] and not verdict(row, 'data_ssd', config)), None)
     return system or best_for(table, 'data_ssd', config, chosen, ssd_first)
+
+
+def apps_off_a_hard_disk(apps, media, config):
+    """{role: drive} once the media, which choose first, have taken an SSD at least as big as
+    the hard disk and left that to the apps: the two change places when each can hold the
+    other's files, else both go on the SSD when it has room for both. The databases of the
+    apps need the SSD (apps_beside_media says why); films play as well from a hard disk."""
+    found = {'data_ssd': apps, 'media_hdd': media}
+    if not (of_its_own(apps) and of_its_own(media)):
+        return found
+    if apps['kind'] != 'hdd' or media['kind'] not in SOLID_STATE or verdict(media, 'data_ssd', config):
+        return found
+    if not verdict(apps, 'media_hdd', config):
+        return {'data_ssd': media, 'media_hdd': apps}
+    return found if shared_verdict(media) else {**found, 'data_ssd': media}
 
 
 def apps_beside_media(apps, media, config):
