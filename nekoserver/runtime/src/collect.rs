@@ -3696,16 +3696,18 @@ fn cards_reminder(s: &Value) -> Option<(&'static str, String, String)> {
 }
 pub(crate) fn alerts(s: &Value) -> Value {
     let mut out = Alerts::default();
-    setup_alerts(&mut out, s);
-    delivery_alerts(&mut out, s);
-    tailscale_alerts(&mut out, s);
-    startup_alerts(&mut out, s);
+    // The drives first: a drive that is away is the cause of much that follows, and the
+    // page keeps this order among alerts that are as urgent.
     // Apps stopped on purpose while a drive is missing are named in that drive's alert,
     // not raised one by one (each with advice that can't help): one alert to act on.
     let held_rows = held_apps(s);
     let held = names_of(&held_rows);
     let named = drive_alerts(&mut out, s, &held);
     replaced_drive_alert(&mut out, s);
+    setup_alerts(&mut out, s);
+    delivery_alerts(&mut out, s);
+    tailscale_alerts(&mut out, s);
+    startup_alerts(&mut out, s);
     nas_target_alerts(&mut out, s);
     for a in s["arrays"].as_array().into_iter().flatten() {
         array_alert(&mut out, a);
@@ -4360,6 +4362,32 @@ fn tailscale_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// The services that are down because a drive they need is away (shared.json "writers":
+/// each stops with its drives and starts again with them): said in that drive's alert, not
+/// each on its own. Samba also needs the drives its shares are on; the others only the apps
+/// drive and the media drive.
+fn stopped_with_a_drive(s: &Value) -> Vec<&Value> {
+    let away: Vec<&str> = s["storage"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| ["missing", "wrong_drive"].contains(&text(&d["status"])))
+        .map(|d| text(&d["id"]))
+        .collect();
+    let main = away.iter().any(|id| ["data_ssd", "media_hdd"].contains(id));
+    let writers = common::shared_list(&["writers"]);
+    let needs_it = |unit: &str| {
+        writers.contains(&unit)
+            && (main || !away.is_empty() && crate::host_snapshot::SAMBA_UNITS.contains(&unit))
+    };
+    s["startup"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|u| ["inactive", "failed"].contains(&text(&u["active"])))
+        .filter(|u| needs_it(text(&u["unit"])))
+        .collect()
+}
 /// The services that must start with the computer.
 fn startup_alerts(out: &mut Alerts, s: &Value) {
     // The apps that are down with Docker (apps_without_docker): its alert names them.
@@ -4376,6 +4404,7 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         .into_iter()
         .flatten()
         .any(|j| j["id"] == "host" && j["status"] == "running");
+    let with_drive = stopped_with_a_drive(s);
     for unit in s["startup"].as_array().into_iter().flatten() {
         // Schedules can be off on purpose (the backup cards show those); the
         // services everything else depends on must start with the computer.
@@ -4385,7 +4414,9 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
         let docker_apps = docker_down.then(|| docker_down_advice(&without_docker, "start"));
         // Enabled is not the same as healthy: a failed service is reported either way
         // (a finished one-shot, such as a resume service, is "inactive", not failed).
-        if unit["active"] == "failed" {
+        if with_drive.contains(&unit) {
+            // Its drive's alert says so (drive_alerts).
+        } else if unit["active"] == "failed" {
             out.add(
                 format!("startup:{name}:failed"),
                 if core { "critical" } else { "warning" },
@@ -4429,15 +4460,25 @@ fn startup_alerts(out: &mut Alerts, s: &Value) {
 /// Each drive's alerts; true once a drive's alert named the apps that are `held`.
 fn drive_alerts(out: &mut Alerts, s: &Value, held: &[&str]) -> bool {
     let mut named = false;
+    let mut services: Vec<&str> = stopped_with_a_drive(s)
+        .iter()
+        .map(|unit| text(&unit["name"]))
+        .collect();
     for d in s["storage"].as_array().into_iter().flatten() {
-        let stopped =
-            if d["status"] != "mounted" && text(&d["id"]) != "os" && !named && !held.is_empty() {
-                named = true;
-                held
-            } else {
-                &[]
-            };
-        drive_state_alert(out, d, stopped, &running_on(s, d));
+        let away = d["status"] != "mounted" && text(&d["id"]) != "os";
+        let stopped = if away && !named && !held.is_empty() {
+            named = true;
+            held
+        } else {
+            &[]
+        };
+        // Said once, by the first drive that is away.
+        let down = if away && d["status"] != UNANSWERED {
+            std::mem::take(&mut services)
+        } else {
+            vec![]
+        };
+        drive_state_alert(out, d, (stopped, &down), &running_on(s, d));
         drive_health_alert(out, d);
     }
     named
@@ -4458,15 +4499,21 @@ fn running_on<'a>(s: &'a Value, d: &Value) -> Vec<&'a str> {
 const NOT_ANSWERING: &str = "The drive is connected, but it didn't respond when NekoServer checked its free space. Files on it may be out of reach until it responds. Wait a minute. If this continues, check the drive's cable and power or, for a drive on a network storage box, that the box is on.";
 const GONE_FOR_GOOD: &str = "If you no longer have this drive, first press Disconnect folder for each of its folders on the Media folders page. Then press Stop using this drive on the Drives page.";
 /// A drive that is away, has errors, waits, turned read-only or is filling up.
-/// `stopped`: the apps held while it is away, when its alert names them; `running`: the
-/// ones with files there that still run, "" for none.
-fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &[&str], running: &[&str]) {
+/// `stopped`: the apps held while it is away, when its alert names them, and `services` that
+/// are down with it; `running`: the apps with files there that still run, "" for none.
+fn drive_state_alert(
+    out: &mut Alerts,
+    d: &Value,
+    (stopped, services): (&[&str], &[&str]),
+    running: &[&str],
+) {
     let id = text(&d["id"]);
     let name = text(&d["name"]);
     let named: &crate::words::Named = &[
         ("name", &name),
         ("apps", &listed(running, How::And)),
         ("choice", &check_drive_choice()),
+        ("services", &listed(services, How::And)),
     ];
     if d["status"] == UNANSWERED {
         // Connected, but its space check got no answer: never said as not connected.
@@ -4488,6 +4535,12 @@ fn drive_state_alert(out: &mut Alerts, d: &Value, stopped: &[&str], running: &[&
         if !running.is_empty() {
             detail.push(filled(
                 "These apps can't reach their files until it is connected again, and restart once it is: {apps}.",
+                named,
+            ));
+        }
+        if !services.is_empty() {
+            detail.push(filled(
+                "These parts of your server are also stopped until then: {services}.",
                 named,
             ));
         }
@@ -10146,6 +10199,10 @@ mod behaviour_pins {
         assert_eq!(digest, PINNED_WORDS, "{words}");
     }
     const PINNED_IDS: &[&str] = &[
+        "mount:media",
+        "space:data",
+        "smart:data",
+        "mount:nas",
         "timezone:changed",
         "backup:same-drive",
         "setup:apps",
@@ -10157,10 +10214,6 @@ mod behaviour_pins {
         "startup:docker.service:failed",
         "startup:docker.service",
         "startup:nekoserver-archive.timer:failed",
-        "mount:media",
-        "space:data",
-        "smart:data",
-        "mount:nas",
         "nas:iqn.2026-01.nas:media",
         "array-lost:md0",
         "array-rebuild:md0",
@@ -10180,13 +10233,13 @@ mod behaviour_pins {
         "media-failure",
     ];
     const PINNED_LEVELS: &[&str] = &[
-        "warning", "warning", "warning", "warning", "warning", "warning", "warning", "warning",
-        "critical", "warning", "warning", "critical", "critical", "warning", "critical",
-        "critical", "critical", "warning", "warning", "critical", "warning", "critical",
-        "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
-        "warning", "warning",
+        "critical", "critical", "warning", "critical", "warning", "warning", "warning", "warning",
+        "warning", "warning", "warning", "warning", "critical", "warning", "warning", "critical",
+        "critical", "warning", "warning", "critical", "warning", "critical", "critical",
+        "critical", "critical", "warning", "warning", "warning", "critical", "warning", "warning",
+        "warning",
     ];
-    const PINNED_WORDS: &str = "32ff333663d6edb4fae248c24a653b1e7498760b6fb69534a168f1ff35eed352";
+    const PINNED_WORDS: &str = "16a392c38146b422133dcfe2f5aa6de211831646c6e55afe76ae1f89191cbb3a";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]
@@ -10572,7 +10625,7 @@ mod split_tests {
     fn filesystem_errors_are_said_from_the_first_one() {
         let said = |id: &str, errors: u64| {
             let d = json!({"id":id,"name":"Apps drive","status":"mounted","fs_errors":errors});
-            alerts(|out| drive_state_alert(out, &d, &[], &[]))
+            alerts(|out| drive_state_alert(out, &d, (&[], &[]), &[]))
                 .into_iter()
                 .any(|(_, title)| title.ends_with("has file system errors"))
         };
@@ -10628,7 +10681,7 @@ mod split_tests {
             {"id": "navidrome", "name": "Navidrome", "state": "running"}]});
         assert_eq!(running_on(&s, &d), ["Jellyfin", "Immich"]);
         let mut out = Alerts(Vec::new());
-        drive_state_alert(&mut out, &d, &[], &["Jellyfin", "Immich"]);
+        drive_state_alert(&mut out, &d, (&[], &[]), &["Jellyfin", "Immich"]);
         // An Extra drive that is away says how to let it go for good; the media drive,
         // and a drive that is the wrong one, do not (there is nothing to stop using).
         assert!(text(&out.0[0]["detail"]).ends_with(GONE_FOR_GOOD));
@@ -10637,7 +10690,7 @@ mod split_tests {
             json!({"id": "d3", "name": "Extra drive d3", "status": "wrong_drive"}),
         ] {
             let mut said = Alerts(vec![]);
-            drive_state_alert(&mut said, &other, &[], &[]);
+            drive_state_alert(&mut said, &other, (&[], &[]), &[]);
             assert!(!text(&said.0[0]["detail"]).contains("no longer have this drive"));
         }
         let said = text(&out.0[0]["detail"]).to_string();
@@ -11294,5 +11347,65 @@ mod replaced_drive_tests {
         let person = json!({"tests": {"app_restore": {"at": 9.0}}});
         assert_eq!(tested_at(&checklist, &person, "app_restore"), Some(9.0));
         assert_eq!(tested_at(&checklist, &person, "host_restore"), None);
+    }
+}
+
+#[cfg(test)]
+mod missing_drive_tests {
+    use super::*;
+    fn drill(media: &str) -> Value {
+        json!({
+            "storage": [{"id": "os", "name": "System drive", "status": "mounted"},
+                {"id": "data_ssd", "name": "Apps drive", "status": "mounted"},
+                {"id": "media_hdd", "name": "Media drive", "status": media}],
+            "startup": [
+                {"unit": "docker.service", "name": "Apps (Docker)", "enabled": true, "active": "inactive"},
+                {"unit": "tailscaled.service", "name": "Phone access (Tailscale)", "enabled": true, "active": "failed"},
+                {"unit": "smbd.service", "name": "Shared folders (Samba)", "enabled": true, "active": "inactive"},
+                {"unit": "nekoserver-gateway-lan.service", "name": "Home network gateway (HTTPS)",
+                 "enabled": true, "active": "failed"}],
+            "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": DOCKER_DOWN}]})
+    }
+    /// The drill: with the media drive out, Home led with "Shared folders (Samba) is not
+    /// running", and the drive, its cause, came after it and the gateway.
+    #[test]
+    fn a_missing_drive_is_told_first_and_what_stopped_with_it_in_its_alert() {
+        let shown = alerts(&drill("missing"));
+        let ids: Vec<&str> = shown
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| text(&a["id"]))
+            .collect();
+        assert_eq!(
+            ids,
+            ["mount:media_hdd", "startup:tailscaled.service:failed"]
+        );
+        let detail = text(&shown[0]["detail"]);
+        assert!(
+            detail.contains("so nothing is saved in its place: Jellyfin."),
+            "{detail}"
+        );
+        assert!(
+            detail.ends_with("These parts of your server are also stopped until then: Apps (Docker), Shared folders (Samba) and Home network gateway (HTTPS)."),
+            "{detail}"
+        );
+    }
+    #[test]
+    fn with_every_drive_there_a_stopped_service_has_its_own_alert() {
+        let shown = alerts(&drill("mounted"));
+        let has = |id: &str| shown.as_array().unwrap().iter().any(|a| a["id"] == id);
+        for unit in ["docker", "smbd", "nekoserver-gateway-lan"] {
+            assert!(has(&format!("startup:{unit}.service:failed")), "{shown}");
+        }
+        // An Extra drive away stops the shares on it, not Docker nor the gateway.
+        let mut s = drill("mounted");
+        let rows = s["storage"].as_array_mut().unwrap();
+        rows.push(json!({"id": "d3", "name": "Extra drive d3", "status": "missing"}));
+        let folded: Vec<&str> = stopped_with_a_drive(&s)
+            .iter()
+            .map(|u| text(&u["unit"]))
+            .collect();
+        assert_eq!(folded, ["smbd.service"]);
     }
 }
