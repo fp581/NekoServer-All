@@ -48,9 +48,9 @@ def check(config):
         'Nextcloud does not answer, is in maintenance mode, or has an upgrade of its own to finish. Open it to see which, or '
         'run setup again.',
     )
-    if rows[-1]['status'] != 'pass':
-        # Its own word that it is not ready, as another container's health check says it: a
-        # busy server's Nextcloud can be a few minutes late (acceptance.may_settle).
+    if rows[0]['status'] == 'pass' != rows[-1]['status']:
+        # Its containers run as setup made them, and it is not ready: as another app's health
+        # check would say. A busy server's Nextcloud can be a few minutes late (may_settle).
         rows[-1]['unhealthy'] = True
     return rows
 
