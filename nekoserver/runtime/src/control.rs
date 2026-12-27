@@ -950,15 +950,20 @@ impl Fans {
             Some("at_start") => !self.sets_a_mac_fan(),
             _ => false,
         };
-        (asks_a_mac_fan && sets_a_speed && in_the_way).then(|| {
-            refuse(
-                "E42",
-                &filled(
-                    "{program} is set up to control this Mac's fans. Select \"Let NekoServer control this fan\" on the fan's card first.",
-                    &[("program", &Technical(self.program["name"].as_str().unwrap_or("")))],
-                ),
-            )
-        })
+        if !(asks_a_mac_fan && sets_a_speed && in_the_way) {
+            return None;
+        }
+        let known = |key: &str| self.program[key].as_str().unwrap_or("");
+        if self.program["can_stop"] != true {
+            return Some(cannot_stop(known("name"), known("unit")));
+        }
+        Some(refuse(
+            "E42",
+            &filled(
+                "{program} is set up to control this Mac's fans. Select \"Let NekoServer control this fan\" on the fan's card first.",
+                &[("program", &Technical(known("name")))],
+            ),
+        ))
     }
     /// The change asked for with "Let NekoServer control this fan", once no other program
     /// is in the way: undone when a fan doesn't take the speed it is given.
@@ -1448,27 +1453,34 @@ fn set_fans(service: &Service, op: &str, request: &Value) -> Value {
 }
 const FAN_NOT_FOUND: &str = "That fan output was not found. Reload the page and try again.";
 const NOT_SUPPORTED: &str = "This request is not supported. Reload the page and try again.";
+/// The command that switches a program off by hand.
+fn stop_command(unit: &str) -> Technical<String> {
+    Technical(format!("sudo systemctl disable --now {unit}"))
+}
+/// The answer about a program that NekoServer couldn't switch on again as it was.
+fn cannot_stop(name: &str, unit: &str) -> Value {
+    refuse(
+        "E42",
+        &filled(
+            "NekoServer can't switch {program} off on this server. To do it yourself, run {command} on the server, then set the fan here.",
+            &[("program", &Technical(name)), ("command", &stop_command(unit))],
+        ),
+    )
+}
 /// Why the program that controls a fan could not be switched off, and what to do.
 fn not_stopped(why: Refused) -> Value {
-    let command = |unit: &str| Technical(format!("sudo systemctl disable --now {unit}"));
     match why {
         Refused::NoAnswer => refuse(
             "E42",
             "NekoServer couldn't check which program controls this fan. Try again in a minute.",
         ),
         Refused::NotSaved => coded("E46"),
-        Refused::CannotStop(p) => refuse(
-            "E42",
-            &filled(
-                "NekoServer can't switch {program} off on this server. To do it yourself, run {command} on the server, then set the fan here.",
-                &[("program", &Technical(p.name)), ("command", &command(p.unit))],
-            ),
-        ),
+        Refused::CannotStop(p) => cannot_stop(p.name, p.unit),
         Refused::KeptRunning(p) => refuse(
             "E42",
             &filled(
                 "{program} didn't stop, so NekoServer left this fan to it. To stop it yourself, run {command} on the server.",
-                &[("program", &Technical(p.name)), ("command", &command(p.unit))],
+                &[("program", &Technical(p.name)), ("command", &stop_command(p.unit))],
             ),
         ),
     }

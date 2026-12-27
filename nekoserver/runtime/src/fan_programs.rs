@@ -585,6 +585,11 @@ mod tests {
             let words = said["message"].as_str().unwrap();
             let command = format!("sudo systemctl disable --now {MACFANCTLD}");
             assert!(words.contains(&command), "{said}");
+            assert_eq!(
+                s.ask("fan", fixed(50)),
+                said,
+                "an ordinary save says the same"
+            );
             assert!(s.systemd().asked.is_empty());
             assert!(!s.record().exists());
         }
