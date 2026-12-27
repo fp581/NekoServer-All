@@ -62,3 +62,7 @@ ecf6974312de10f9265ddac4895000d71ebbc8fb:nekoserver-v0.18.0/tests/https_proxy_fi
 ecf6974312de10f9265ddac4895000d71ebbc8fb:nekoserver-v0.18.0/tests/test_media_monitor.py:generic-api-key:20
 # A made-up wrong unlock token in the test that asks every route without the PIN (the owner approved this entry on 2026-12-19; the test now builds it from a repeated digit).
 55fbb6378a61ffe09f6ea551a74671278b0412c7:nekoserver/runtime/src/serve.rs:generic-api-key:2671
+# made-up value planted in a Rust test module (reviewed 2026-12-27; the test now builds it from two letters)
+fe3338c73ecac08b0f82a2e6be6783933408ed9b:nekoserver/runtime/src/media.rs:generic-api-key:1260
+# made-up value in a test (reviewed 2026-12-27; the test now builds it from two letters)
+e8c2c84bb25a2eef1dd24354e299f3320a135d74:nekoserver/tests/test_subtitles.py:generic-api-key:30
