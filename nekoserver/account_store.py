@@ -53,6 +53,12 @@ APPS = {
 # (assist.rs known_secrets) reads the same file to keep each login out of what its model sees.
 STORE = PurePosixPath(SHARED['secrets']['accounts'])
 CREDENTIALS = STORE.name
+# The apps newer than the oldest release an upgrade can start from (real-apps.yml, `from`).
+# When an upgrade fails, the release before is put back by its own setup, and that one
+# refuses the whole store when it lists an app it does not know. So these logins are kept
+# in a file of their own beside it, which no such release opens; load and save alone know.
+NEWER_APPS = frozenset({'bazarr'})
+NEWER_LOGINS = PurePosixPath(SHARED['secrets']['newer_accounts']).name
 EMAIL_LOGINS = {'immich', 'seerr'}
 STATES = {'planned', 'started', 'verified', 'needs_setup'}
 # Secrets of the server itself, chosen on the accounts page with the app logins:
@@ -267,6 +273,15 @@ def load(config):
                 'files, and look at them before you run setup again.'
             )
         return {'format': 1, 'mode': 'per-app', 'apps': {}}
+    value = read_store(path)
+    newer = root / NEWER_LOGINS
+    if newer.exists():
+        value['apps'].update(read_store(newer)['apps'])
+    return value
+
+
+def read_store(path):
+    """One file of saved logins, private and checked entry by entry."""
     private(path)
     if path.stat().st_size > 128_000:
         raise RuntimeError('The file of saved app logins is larger than setup expects, so setup did not read it.')
@@ -328,14 +343,14 @@ def save(config, value):
         private(root, directory=True)
     else:
         ensure_directory(root, 0o700)
-    for name in (CREDENTIALS, 'APP-CREDENTIALS.txt'):
+    for name in (CREDENTIALS, NEWER_LOGINS, 'APP-CREDENTIALS.txt'):
         if (root / name).exists():
             private(root / name)
         safe_path(root / name)
     # A login another run saved since `value` was read (an app added on the dashboard, an
     # upgrade, while account-setup.py waits on a question) is kept, not written over.
     value['apps'] = {**load(config)['apps'], **value['apps']}
-    atomic_json(root / CREDENTIALS, value)
+    write_stores(root, value)
     lines = [*LIST_HEADER, '']
     for app in APPS:
         if app not in value['apps']:
@@ -355,6 +370,16 @@ def save(config, value):
         if secret:
             lines.extend([f'=== {OTHERS[key]} ===', f'Secret: {secret}', ''])
     atomic_write(root / 'APP-CREDENTIALS.txt', '\n'.join(lines) + '\n', 0o600)
+
+
+def write_stores(root, value):
+    """The logins in their two files (NEWER_APPS). The store first: without it, the other
+    file alone reads as an incomplete list (load)."""
+    newer = {app: entry for app, entry in value['apps'].items() if app in NEWER_APPS}
+    others = {app: entry for app, entry in value['apps'].items() if app not in NEWER_APPS}
+    atomic_json(root / CREDENTIALS, {**value, 'apps': others})
+    if newer:
+        atomic_json(root / NEWER_LOGINS, {'format': 1, 'mode': value['mode'], 'apps': newer})
 
 
 def get(config, app, verified=False):
@@ -497,14 +522,15 @@ def kept_elsewhere(config, app):
 # Where the recovery menu unpacks a list of app passwords ("The list of app passwords"):
 # a new folder of root's, /root/nekoserver-passwords-<time>.
 RESTORED = Path('/root')
-RESTORED_GLOB = 'nekoserver-passwords-*/secrets/accounts/credentials.json'
+RESTORED_LISTS = 'nekoserver-passwords-*'
 
 
 def restored_login(app, root=RESTORED):
     """The login `app` had in the newest list of app passwords the recovery menu restored
     (root's own and private), as (username, password); None without one."""
+    store = STORE.with_name(NEWER_LOGINS) if app in NEWER_APPS else STORE
     try:
-        lists = sorted(root.glob(RESTORED_GLOB), key=lambda p: p.stat().st_mtime, reverse=True)
+        lists = sorted(root.glob(f'{RESTORED_LISTS}/{store}'), key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
         return None
     for path in lists:

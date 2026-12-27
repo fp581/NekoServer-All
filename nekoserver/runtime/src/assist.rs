@@ -321,19 +321,21 @@ fn known_secrets_with(cfg: &Value, data: &Path, private: &[&Path]) -> Vec<String
     for folder in common::shared_list(&["secrets", "folders"]) {
         saved_secrets(&data.join(folder), SECRETS_DEPTH, &mut found);
     }
-    // The logins' store names its secrets by what they are for, not by a name that says
+    // The logins' stores name their secrets by what they are for, not by a name that says
     // secret: each app's login, and every one of the server's own secrets beside them
     // (the dashboard PIN, the shared folders' password, and any added there later).
-    let logins = common::json(&data.join(common::shared("secrets", "accounts")), 128_000);
-    for entry in logins["apps"].as_object().into_iter().flatten() {
-        for key in ["password", "username"] {
-            if let Some(v) = entry.1[key].as_str() {
-                found.push(v.to_string());
+    for store in ["accounts", "newer_accounts"] {
+        let logins = common::json(&data.join(common::shared("secrets", store)), 128_000);
+        for entry in logins["apps"].as_object().into_iter().flatten() {
+            for key in ["password", "username"] {
+                if let Some(v) = entry.1[key].as_str() {
+                    found.push(v.to_string());
+                }
             }
         }
+        let others = logins["others"].as_object().into_iter().flatten();
+        found.extend(others.filter_map(|(_, v)| v.as_str()).map(str::to_string));
     }
-    let others = logins["others"].as_object().into_iter().flatten();
-    found.extend(others.filter_map(|(_, v)| v.as_str()).map(str::to_string));
     for env in std::fs::read_dir(data.join("compose"))
         .into_iter()
         .flatten()
@@ -2132,6 +2134,11 @@ pub(crate) mod tests {
                            "added_later": "QuietMeadowLane"}})
             .to_string(),
         );
+        let newer = json!({"username": "neko_ef34gh", "state": "verified", "allow_create": false});
+        write(
+            common::shared("secrets", "newer_accounts"),
+            &json!({"format": 1, "mode": "per-app", "apps": {"bazarr": newer}}).to_string(),
+        );
         write(&in_folder("download_vpn", "user"), "vpnuser-kestrel\n");
         write(&in_folder("download_vpn", "password"), "OrchidValley-pw\n");
         write(
@@ -2158,6 +2165,7 @@ pub(crate) mod tests {
         let missed: Vec<&str> = [
             ("an app's password", "Pw-from-the-store"),
             ("an app's login", "neko_ab12cd"),
+            ("a newer app's login", "neko_ef34gh"),
             ("the dashboard PIN", "48151623"),
             ("the shared folders' password", "LemonTreeHarbour"),
             ("a server secret added later", "QuietMeadowLane"),
