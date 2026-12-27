@@ -279,7 +279,9 @@ impl FanPrograms {
 mod tests {
     use super::*;
     use crate::{
-        control::{answer, pin_record, restore, Fans, Gate, Lighting, Options, Service},
+        control::{
+            answer, pin_record, restore, watch_programs, Fans, Gate, Lighting, Options, Service,
+        },
         fans::{discover, tests::Board, Controller},
         mac_fan::tests::{Linux, Mac, BOTH},
         openrgb,
@@ -299,6 +301,8 @@ mod tests {
         /// (LoadState, ActiveState, UnitFileState) by unit; not there: not installed.
         units: BTreeMap<String, (String, String, String)>,
         asked: Vec<String>,
+        /// Every question, those that change nothing included.
+        questions: usize,
         silent: bool,
         wont_stop: bool,
         wont_start: bool,
@@ -314,6 +318,7 @@ mod tests {
         }
         fn run(&mut self, args: &[&str]) -> (i32, String) {
             assert_eq!(args[0], "systemctl");
+            self.questions += 1;
             if self.silent {
                 return (-1, String::new());
             }
@@ -405,7 +410,11 @@ mod tests {
         json!({"mode": "fixed", "fixed": percent})
     }
     fn start(mac: &Mac, systemd: &Arc<Mutex<Systemd>>, fans_on: bool) -> Arc<Service> {
-        let (config, run_dir) = (mac.root.join("config"), mac.root.join("run"));
+        start_at(&mac.root, systemd, fans_on)
+    }
+    /// The control service of the computer whose stand-in /sys is in `root`.
+    fn start_at(root: &Path, systemd: &Arc<Mutex<Systemd>>, fans_on: bool) -> Arc<Service> {
+        let (config, run_dir) = (root.join("config"), root.join("run"));
         fs::create_dir_all(&config).unwrap();
         fs::create_dir_all(&run_dir).unwrap();
         let systemd = systemd.clone();
@@ -416,7 +425,7 @@ mod tests {
         };
         let service = Service::with(
             Fans::new(
-                Controller::new(discover(&mac.hwmon()), settings),
+                Controller::new(discover(&root.join("hwmon")), settings),
                 config.clone(),
                 run_dir,
             ),
@@ -444,6 +453,99 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    /// Every file in `folder` gets an old date, so that any write shows, also of the same value.
+    fn age(folder: &Path) {
+        for file in fs::read_dir(folder).unwrap().flatten() {
+            if file.file_type().unwrap().is_file() {
+                let file = fs::File::options().write(true).open(file.path()).unwrap();
+                file.set_modified(std::time::UNIX_EPOCH).unwrap();
+            }
+        }
+    }
+    fn written(folder: &Path) -> Vec<String> {
+        fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .filter(|f| f.file_type().unwrap().is_file())
+            .filter(|f| f.metadata().unwrap().modified().unwrap() != std::time::UNIX_EPOCH)
+            .map(|f| f.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// The first start of a release that can set a Mac's fan (an upgrade, fan control on in
+    /// setup): nobody has chosen anything for the fan, so not one of its files is written,
+    /// however hot it gets, and no other program is stopped or disabled. Asking without the
+    /// PIN changes nothing either.
+    #[test]
+    fn a_fan_nobody_has_chosen_a_setting_for_is_never_touched() {
+        let programs: [(&str, &str); 3] =
+            [("", ""), ("active", "enabled"), ("inactive", "enabled")];
+        for linux in BOTH {
+            for (active, file) in programs {
+                let mac = Mac::new("untouched", linux, 2);
+                let mut systemd = Systemd::default();
+                if !active.is_empty() {
+                    systemd.has(MBPFAN, active, file);
+                    mac.set(&mac.switch(1), "1"); // as mbpfan leaves it while it runs
+                }
+                let systemd = Arc::new(Mutex::new(systemd));
+                // The settings an earlier release kept: none for a Mac's fan.
+                fs::create_dir_all(mac.root.join("config")).unwrap();
+                let kept =
+                    json!({"format": "neko-fans-v1", "outputs": {}, "groups": {}, "fan_names": {}});
+                common::atomic_json(&mac.root.join("config/fans.json"), &kept).unwrap();
+                age(&mac.files());
+
+                let service = start(&mac, &systemd, true);
+                for celsius in [45, 80, 106, 45] {
+                    mac.heat(celsius);
+                    service.look_after_programs();
+                    service.fans().controller.step();
+                }
+                let output = mac.output(1);
+                for op in ["fan_take_over", "detect"] {
+                    let request =
+                        json!({"op": op, "local": true, "output": output, "setting": fixed(50)});
+                    assert_eq!(answer(&service, &request)["ok"], false, "{op}");
+                }
+                service.fans().controller.release_all();
+
+                let case = format!("{linux:?}, mbpfan {active} {file}");
+                assert_eq!(written(&mac.files()), [""; 0], "{case}");
+                assert!(systemd.lock().unwrap().asked.is_empty(), "{case}");
+                assert!(
+                    !mac.root.join("config").join(record_name()).exists(),
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    /// A computer that is not a Mac: the watching thread never starts, systemd is asked
+    /// nothing, no record is written, and a newly seen output is not touched.
+    #[test]
+    fn on_a_computer_that_is_not_a_mac_nothing_of_this_runs() {
+        let board = Board::new("not-a-mac");
+        let systemd = Arc::new(Mutex::new(Systemd::default()));
+        let chip = board.hwmon().join("hwmon1");
+        age(&chip);
+        let service = start_at(&board.0, &systemd, true);
+        let mac = service.fans().controller.inventory.has_mac_fan();
+        assert!(!mac && !watch_programs(&service, false, mac));
+        assert_eq!(systemd.lock().unwrap().questions, 0);
+        service.fans().controller.step();
+        assert_eq!(written(&chip), [""; 0]);
+        let output = service.fans().controller.inventory.outputs[0].id.clone();
+        let set = |mode: Value| {
+            let request = json!({"op": "fan", "local": true, "output": output, "setting": mode});
+            assert_eq!(answer(&service, &request)["ok"], true);
+        };
+        set(fixed(60));
+        set(json!({"mode": "auto"}));
+        assert_eq!(systemd.lock().unwrap().questions, 0);
+        assert!(!board.0.join("config").join(record_name()).exists());
     }
 
     /// The whole way: mbpfan has the fan, the person lets NekoServer have it, and gives it

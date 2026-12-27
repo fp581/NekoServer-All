@@ -2910,8 +2910,13 @@ fn retry_lights(service: Arc<Service>) {
 /// How often the other programs that control a Mac's fans are looked for.
 const PROGRAMS_EVERY: Duration = Duration::from_secs(10);
 /// On a thread of its own, so a slow answer from systemd never holds up a fan step. Until
-/// the first answer, a Mac's fans stay with the Mac.
-fn watch_programs(service: Arc<Service>) {
+/// the first answer, a Mac's fans stay with the Mac. It is started once, and only when
+/// `needed`: a computer without a Mac's fan never has it. True once it runs.
+pub(crate) fn watch_programs(service: &Arc<Service>, watched: bool, needed: bool) -> bool {
+    if watched || !needed {
+        return watched;
+    }
+    let service = service.clone();
     thread::spawn(move || {
         while !STOP.load(Ordering::SeqCst) {
             service.look_after_programs();
@@ -2921,6 +2926,7 @@ fn watch_programs(service: Arc<Service>) {
             }
         }
     });
+    true
 }
 
 /// One step of fan control (outputs found again every minute, or when one moved).
@@ -3060,9 +3066,13 @@ pub fn run(a: &Args) -> Result<()> {
     if lighting {
         retry_lights(service.clone());
     }
-    watch_programs(service.clone());
+    // A program switched off before is put back even when the Mac's fan is gone.
+    let held = service.programs().holds_any();
+    let mut watched = watch_programs(&service, false, held);
     let mut rediscovered = Instant::now();
     while !STOP.load(Ordering::SeqCst) {
+        let mac = service.fans().controller.inventory.has_mac_fan();
+        watched = watch_programs(&service, watched, mac);
         fan_step(&service, &hwmon, &mut rediscovered);
         for _ in 0..20 {
             if STOP.load(Ordering::SeqCst) {

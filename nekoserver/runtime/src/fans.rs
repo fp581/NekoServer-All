@@ -1331,6 +1331,66 @@ pub mod tests {
         assert_eq!(b.get("pwm1"), "255", "within 3 °C of critical");
     }
 
+    /// What a motherboard's outputs and the record of them hold after each step, exactly as
+    /// before the fans of Macs came (the answers were made by that code).
+    #[test]
+    fn a_motherboards_files_are_written_as_they_always_were() {
+        let b = Board::new("as-always");
+        let journal = b.0.join("originals.json");
+        let inv = discover(&b.hwmon());
+        let (one, two) = (inv.outputs[0].id.clone(), inv.outputs[1].id.clone());
+        let fixed = setting_from(&json!({"mode": "fixed", "fixed": 33})).unwrap();
+        let settings = BTreeMap::from([(one, fixed), (two, curve(&inv.temps[0].id))]);
+        let mut c = Controller::new(inv, settings).with_journal(journal.clone());
+        let mut seen = vec![];
+        let mut see = |b: &Board| {
+            let files = ["pwm1_enable", "pwm1", "pwm2_enable", "pwm2"].map(|f| b.get(f));
+            seen.push(files.join(" "));
+        };
+        for celsius in ["45000", "20000", "71300", "106000", "50000", "-128000"] {
+            b.set("temp1_input", celsius);
+            c.step();
+            see(&b);
+        }
+        b.set("pwm1_enable", "5"); // as after sleep
+        b.set("temp1_input", "45000");
+        c.step();
+        see(&b);
+        let root = b.0.display().to_string();
+        let record = fs::read_to_string(&journal).unwrap().replace(&root, "");
+        assert!(c.release_all());
+        see(&b);
+        detect(&mut c, |_, _| {
+            see(&b);
+            true
+        })
+        .unwrap();
+        see(&b);
+        assert_eq!(seen, AS_ALWAYS);
+        assert_eq!(record, RECORD_AS_ALWAYS);
+    }
+    const AS_ALWAYS: [&str; 14] = [
+        "1 84 1 102",
+        "1 84 1 89",
+        "1 84 1 211",
+        "1 255 1 255",
+        "1 242 1 242",
+        "1 255 1 255",
+        "1 242 1 242",
+        "5 242 5 242",
+        "1 255 1 255",
+        "1 89 1 255",
+        "1 255 1 255",
+        "1 255 1 89",
+        "1 255 1 255",
+        "5 255 5 255",
+    ];
+    const RECORD_AS_ALWAYS: &str = concat!(
+        r#"{"nct6798@/devices/nct/pwm1":{"enable":"5","pwm":"128"},"#,
+        r#""nct6798@/devices/nct/pwm2":{"enable":"5","pwm":"128"}}"#,
+        "\n"
+    );
+
     /// A curve can follow the hottest of several temperatures; if any of them
     /// can't be read, the fan runs at full speed (the unreadable one may be the hot one).
     #[test]
