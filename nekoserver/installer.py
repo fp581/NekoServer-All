@@ -671,7 +671,7 @@ def selected_steps(args, config, previous, modules, lost=()):
 def looked_again(args, config, previous, modules):
     """{step: the line that says so} for the finished steps that "Continue unfinished
     setup" (--retry-failed) or "Retry this step" would skip, but whose result is not there
-    any more (resume_checks). Every other run runs its steps anyway: nothing is looked at."""
+    any more, or not all there yet (resume_checks). Every other run runs its steps anyway: nothing is looked at."""
     if getattr(args, 'retry_step', None) in modules:
         steps = resume_checks.needs(args.retry_step, modules)
     elif args.retry_failed and not (args.profile or args.module):
@@ -679,7 +679,7 @@ def looked_again(args, config, previous, modules):
     else:
         return {}
     found = resume_checks.looked(config, previous, [name for name in modules if name in steps])
-    return {step: resume_checks.said(step, words) for step, words in resume_checks.gone(found).items()}
+    return {step: resume_checks.said(step, *result) for step, result in resume_checks.to_set_up(found).items()}
 
 
 def read_only_plan(args, plan, modules, added):

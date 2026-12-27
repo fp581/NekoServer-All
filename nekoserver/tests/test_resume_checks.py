@@ -23,12 +23,20 @@ import installer  # noqa: E402
 import resume_checks  # noqa: E402
 import wizard  # noqa: E402
 
-OK, GONE, UNKNOWN = resume_checks.OK, resume_checks.GONE, resume_checks.UNKNOWN
+OK, GONE, NEW, UNKNOWN = resume_checks.OK, resume_checks.GONE, resume_checks.NEW, resume_checks.UNKNOWN
 CONFIG = {
     'data_mount': '/srv/nekoserver',
     'media_mount': '/mnt/nekoserver-media',
     'storage': {'data_ssd': {'uuid': 'aaaa', 'fstype': 'ext4'}, 'media_hdd': {'uuid': 'bbbb', 'fstype': 'ext4'}},
 }
+
+
+def set_up_before(data, *apps):
+    """What setup leaves of an app on the apps drive: its Compose file."""
+    for app in apps:
+        folder = Path(data) / 'compose' / app
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'compose.yaml').touch()
 
 
 def mountinfo(tmp, *folders):
@@ -89,7 +97,7 @@ class TheTable(unittest.TestCase):
                 state, words = resume_checks.drives(CONFIG, None)
         self.assertEqual(state, GONE)
         self.assertEqual(
-            resume_checks.said('storage', words),
+            resume_checks.said('storage', state, words),
             'The drive for the media files and the backups was set up before, but it is not connected at '
             '/mnt/nekoserver-media now: setting it up again. Nothing on your drives is erased.',
         )
@@ -106,7 +114,9 @@ class TheTable(unittest.TestCase):
                 self.assertEqual(resume_checks.engine({}, None)[0], answer)
 
     def test_the_apps_of_a_step(self):
-        config = {'media': {'services': ['jellyfin', 'sonarr']}}
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = {'data_mount': str(tmp), 'media': {'services': ['jellyfin', 'sonarr']}}
+        set_up_before(tmp, 'jellyfin', 'sonarr')
         cases = [
             ({'jellyfin': ('running', 'healthy'), 'sonarr': ('running', 'not_defined')}, OK),
             ({'jellyfin': ('exited', 'unknown'), 'sonarr': ('running', 'not_defined')}, GONE),
@@ -121,11 +131,32 @@ class TheTable(unittest.TestCase):
             ):
                 self.assertEqual(resume_checks.containers_of('media')(config, Looks(containers))[0], answer)
 
+    def test_an_app_this_release_adds_is_new_and_was_not_set_up_before(self):
+        # An upgrade from a release without Bazarr: its step finished then, for the other apps.
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = {'data_mount': str(tmp)}
+        set_up_before(tmp, 'jellyfin')
+        look = resume_checks.containers_of('media')
+        running = {'jellyfin': ('running', 'healthy')}
+        with mock.patch('finish_states.chosen_apps', return_value=[{'id': 'bazarr'}, {'id': 'jellyfin'}]):
+            added = look(config, Looks(running))
+            both = look(config, Looks({}))
+            set_up_before(tmp, 'bazarr')
+            lost = look(config, Looks(running))
+        self.assertEqual(added, (NEW, 'Bazarr is new on this server'))
+        self.assertEqual(
+            resume_checks.said('media', *added),
+            'Bazarr is new on this server: setting it up now. Your library and settings stay as they are.',
+        )
+        # An app that was there and stopped is the more important one to say.
+        self.assertEqual(both, (GONE, 'Jellyfin was set up before, but it is not running now'))
+        self.assertEqual(lost, (GONE, 'Bazarr was set up before, but it is not running now'))
+
     def test_an_app_that_stopped_is_said_as_the_person_knows_it(self):
         with mock.patch('finish_states.chosen_apps', return_value=[{'id': 'jellyfin'}]):
             state, words = resume_checks.containers_of('media')({}, Looks({'jellyfin': ('exited', 'unknown')}))
         self.assertEqual(state, GONE)
-        line = resume_checks.said('media', words)
+        line = resume_checks.said('media', state, words)
         self.assertEqual(
             line,
             'Jellyfin was set up before, but it is not running now: setting it up again. '
@@ -220,7 +251,7 @@ class TheTable(unittest.TestCase):
         states = {'media': {'status': 'success'}, 'docker': {'status': 'success'}, 'photos': {'status': 'failed'}}
         found = resume_checks.looked({}, states, ['docker', 'media', 'photos', 'system'], checks)
         self.assertEqual(found, {'docker': (OK, 'running'), 'media': (UNKNOWN, 'the look stopped (KeyError)')})
-        self.assertEqual(resume_checks.gone(found), {})
+        self.assertEqual(resume_checks.to_set_up(found), {})
 
     def test_what_needs_a_lost_step(self):
         modules = {
@@ -398,6 +429,21 @@ class TheFoundPage(unittest.TestCase):
                 'checked just now.',
                 words + ': Continue sets it up again. Your apps and their settings stay as they are.',
             ],
+        )
+
+    def test_an_app_this_release_adds_is_said_as_new(self):
+        states = {
+            'system': 'success',
+            'storage': 'success',
+            'docker': 'success',
+            'media': 'success',
+            'onboarding': 'failed',
+        }
+        job = install_state.judge(self.seen(states, {'media': (NEW, 'Bazarr is new on this server')}))['job']
+        self.assertEqual(job['step'], 'media')
+        self.assertEqual(
+            wizard.stopped_said(job)[1],
+            'Bazarr is new on this server: Continue sets it up. Your library and settings stay as they are.',
         )
 
     def test_checked_is_said_only_of_what_was_looked_at(self):

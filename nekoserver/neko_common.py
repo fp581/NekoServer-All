@@ -2896,15 +2896,17 @@ def navidrome_login(config):
 def media_apps_installed(config):
     """The media apps this server already has, Immich among them: those whose Compose
     file is on the SSD. None on a new server (or before the SSD is mounted)."""
+    return [app for app in (*MEDIA_APPS, 'immich') if app_installed(config, app)]
+
+
+def app_installed(config, app):
+    """Whether setup has set up `app` on this server: its Compose file is on the apps drive,
+    whether the app runs now or not (collect.rs app_state goes by the same file)."""
     data = os.path.realpath(mount_path(config['data_mount']))
-    found = []
-    for app in (*MEDIA_APPS, 'immich'):
-        # The SSD's path comes from the settings file: a file is looked at only once it
-        # is proved to lie on the SSD with every link followed.
-        manifest = os.path.realpath(os.path.join(data, 'compose', app, 'compose.yaml'))
-        if manifest.startswith(data + os.sep) and os.path.isfile(manifest):
-            found.append(app)
-    return found
+    # The SSD's path comes from the settings file: a file is looked at only once it
+    # is proved to lie on the SSD with every link followed.
+    manifest = os.path.realpath(os.path.join(data, 'compose', app, 'compose.yaml'))
+    return manifest.startswith(data + os.sep) and os.path.isfile(manifest)
 
 
 # The steps that are only about the media apps: with them left out each one sets nothing

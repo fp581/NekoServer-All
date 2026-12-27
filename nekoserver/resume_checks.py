@@ -5,11 +5,13 @@ longer mounted, would go unnoticed until the finishing page.
 
 `CHECKS` is the one table: for each step with a quick look, what it looks at. Every
 look only reads (a command that shows, a file, a sign-in that changes nothing), gives up
-within seconds, and ends in one of three answers:
+within seconds, and ends in one of four answers:
 
     ok       still there
     gone     not there any more: the step is set up again (its run() is the one every
              normal setup run calls, so running it again is safe)
+    new      it was never here: the step finished before this release added it (an app,
+             say), so the step runs again to set it up
     unknown  could not look (a tool missing, not run as root, no answer in time). Never
              a reason to redo work or to mark a step failed: the saved result stands.
 
@@ -25,7 +27,9 @@ import subprocess
 import time
 from pathlib import Path
 
-OK, GONE, UNKNOWN = 'ok', 'gone', 'unknown'
+from translatable import counted, filled, listed
+
+OK, GONE, NEW, UNKNOWN = 'ok', 'gone', 'new', 'unknown'
 
 MOUNTS = Path('/proc/self/mountinfo')  # every folder something is mounted on, as Linux has it
 ESCAPED = re.compile(r'\\([0-7]{3})')  # a space in a folder's name is written \040 there
@@ -119,12 +123,16 @@ def engine(config, looks):
     return GONE, 'The program that runs your apps (Docker) was set up before, but it is not running now'
 
 
+# The apps a step adds that this server never had, by their number.
+NEW_APPS = {'one': '{apps} is new on this server', 'other': '{apps} are new on this server'}
+
+
 def containers_of(step):
     """The look for a step that starts apps: each of its apps' containers runs."""
 
     def look(config, looks):
         import finish_states
-        from neko_common import APPS
+        from neko_common import APPS, app_installed
 
         apps = [app['id'] for app in finish_states.chosen_apps(config) if finish_states.step_of(app['id']) == step]
         if not apps:
@@ -132,12 +140,17 @@ def containers_of(step):
         found = looks.containers()
         if found is None:
             return UNKNOWN, 'Docker did not answer (or setup is not run as root)'
+        added = []
         for app in apps:
             state = found.get(app, ('missing', 'unknown'))[0]
             if state in ('unknown', 'ambiguous'):
                 return UNKNOWN, f'the state of {APPS[app][0]} could not be read'
-            if state != 'running':
+            if state == 'missing' and not app_installed(config, app):
+                added.append(APPS[app][0])
+            elif state != 'running':
                 return GONE, f'{APPS[app][0]} was set up before, but it is not running now'
+        if added:
+            return NEW, counted(len(added), NEW_APPS, apps=listed(added))
         return OK, 'its apps are running'
 
     return look
@@ -295,7 +308,7 @@ def status_of(record):
 
 
 def looked(config, states, steps, checks=None):
-    """{step: (ok | gone | unknown, words)} for each of `steps` whose last run finished and
+    """{step: (ok | gone | new | unknown, words)} for each of `steps` whose last run finished and
     that has a look. A look that breaks is "could not check": it changes nothing."""
     checks = CHECKS if checks is None else checks
     looks = Looks(config)
@@ -310,15 +323,20 @@ def looked(config, states, steps, checks=None):
     return found
 
 
-def gone(found):
-    """{step: words} of the steps whose result is not there any more."""
-    return {step: words for step, (state, words) in found.items() if state == GONE}
+def to_set_up(found):
+    """{step: (gone | new, words)} of the steps that run again: what they made is not there
+    any more, or this release adds to it."""
+    return {step: (state, words) for step, (state, words) in found.items() if state in (GONE, NEW)}
 
 
-def said(step, words, checks=None):
-    """The one line said about a step set up again: what was found, and what is kept."""
+# What setup does with a step that runs again, by what the look found ({what}: its words).
+SETTING_UP = {GONE: '{what}: setting it up again.', NEW: '{what}: setting it up now.'}
+
+
+def said(step, state, words, checks=None):
+    """The one line said about a step that runs again: what was found, and what is kept."""
     kept = (CHECKS if checks is None else checks).get(step, (None, NOTHING_LOST))[1]
-    return f'{words}: setting it up again. {kept}'
+    return f'{filled(SETTING_UP[state], what=words)} {kept}'
 
 
 def needs(name, modules):
