@@ -11,7 +11,17 @@ from pathlib import Path
 
 import native_runtime
 from modules import app_backup, host_backup
-from neko_common import JOB_NAMES, VERSION, safe_path, atomic_write, atomic_json, held_lock_reason, plain_folder
+from neko_common import (
+    JOB_NAMES,
+    RECOVERY,
+    VERSION,
+    safe_path,
+    atomic_write,
+    atomic_json,
+    held_lock_reason,
+    json_object,
+    plain_folder,
+)
 from neko_common import mounted_here
 from translatable import filled
 
@@ -226,17 +236,26 @@ def keep_previous(saved, config, log=print, now=None):
     log(f'The copy of your settings on the apps drive is brought up to date. The one from before is at {previous}.')
 
 
-# The nightly backups that stop something while they copy it: each one's name, the runtime's
-# command that starts it again after a backup was cut off, and that backup's settings.
+# The nightly backups that stop something while they copy it: each one's report and name
+# (JOB_NAMES), the runtime's command that starts it again after a backup was cut off, that
+# backup's settings, and the records of what it stopped.
 CUT_OFF_BACKUPS = (
-    (JOB_NAMES['applications'], 'app-resume', app_backup.GUARD),
-    (JOB_NAMES['host'], 'host-resume', host_backup.PRIVATE),
+    ('applications', 'app-resume', app_backup.GUARD, (RECOVERY['app'][0], RECOVERY['nextcloud'][0])),
+    ('host', 'host-resume', host_backup.PRIVATE, (RECOVERY['host'][0],)),
 )
 RESUME_LONGEST = 1200  # seconds: each app stops and starts again in turn
 NOT_FINISHED = (
     '{backup}: a backup had stopped half way, and what it had stopped could not be started again now. NekoServer tries '
     'again when this server next starts. {reason}'
 )
+
+
+def was_cut_off(data, job, records):
+    """Whether a backup left something to finish, by its own records alone: a list of what it
+    stopped, or a report that still says it runs. (The runtime's command checks the drives
+    first: with a new drive in place it fails also when nothing was cut off.)"""
+    report = data / 'reports/jobs' / (job + '.json')
+    return any(record.exists() for record in records) or json_object(report).get('status') == 'running'
 
 
 def finish_cut_off_backups(ctx, ask=native_runtime.ask_runtime):
@@ -246,18 +265,23 @@ def finish_cut_off_backups(ctx, ask=native_runtime.ask_runtime):
     for it would wait for itself. A release put back after a failed upgrade does wait for
     it, so nothing may be left for it either. While another job holds the shared lock, a
     backup may be at work: nothing is known to be cut off then."""
-    if held_lock_reason([(Path(ctx.config['data_mount']) / 'installer/recovery.lock', True)]):
+    data = Path(ctx.config['data_mount'])
+    if held_lock_reason([(data / 'installer/recovery.lock', True)]):
         return
     project = Path(__file__).resolve().parents[1]
-    for backup, command, settings in CUT_OFF_BACKUPS:
-        if not settings.is_file():
+    for job, command, settings, records in CUT_OFF_BACKUPS:
+        if not settings.is_file() or not was_cut_off(data, job, records):
             continue
         try:
             code, said = ask(project, ctx.config, [command, '--config', str(settings)], timeout=RESUME_LONGEST)
         except (OSError, subprocess.SubprocessError) as exc:
             code, said = None, str(exc)
         if code != 0:
-            ctx.log(filled(NOT_FINISHED, backup=backup, reason=native_runtime.reason_of(said, 'It did not say why.')))
+            ctx.log(
+                filled(
+                    NOT_FINISHED, backup=JOB_NAMES[job], reason=native_runtime.reason_of(said, 'It did not say why.')
+                )
+            )
 
 
 def run(ctx):

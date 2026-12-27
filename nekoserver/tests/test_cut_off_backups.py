@@ -24,10 +24,17 @@ class CutOffBackupTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.data = Path(folder.name)
-        (self.data / 'installer').mkdir()
+        for name in ('installer', 'reports/jobs'):
+            (self.data / name).mkdir(parents=True)
         self.apps, self.host = self.data / 'applications.json', self.data / 'host.json'
+        self.record, self.report = self.data / 'app-resume.json', self.data / 'reports/jobs/host.json'
         patch = mock.patch.object(
-            recovery, 'CUT_OFF_BACKUPS', (('Apps', 'app-resume', self.apps), ('Host', 'host-resume', self.host))
+            recovery,
+            'CUT_OFF_BACKUPS',
+            (
+                ('applications', 'app-resume', self.apps, (self.record,)),
+                ('host', 'host-resume', self.host, (self.data / 'host-resume.json',)),
+            ),
         )
         patch.start()
         self.addCleanup(patch.stop)
@@ -39,19 +46,36 @@ class CutOffBackupTests(unittest.TestCase):
         recovery.finish_cut_off_backups(self.ctx, ask)
         return [call.args[2] for call in ask.call_args_list]
 
-    def test_each_backup_set_up_here_is_finished_by_the_runtime(self):
-        self.assertEqual(self.finish(), [])
+    def cut_off(self):
+        """The app backup left its record of stopped apps, the other a report that says it runs."""
+        self.record.touch()
+        self.report.write_text('{"status": "running"}')
+
+    def set_up(self):
         self.apps.touch()
         self.host.touch()
+
+    def test_each_backup_set_up_here_is_finished_by_the_runtime(self):
+        self.cut_off()
+        self.assertEqual(self.finish(), [])
+        self.set_up()
         self.assertEqual(
             self.finish(),
             [['app-resume', '--config', str(self.apps)], ['host-resume', '--config', str(self.host)]],
         )
         self.assertEqual(self.said, [])
 
+    def test_nothing_is_asked_or_said_when_no_backup_was_cut_off(self):
+        """Seen after the media drive was replaced: the runtime refused the new drive, and
+        setup said that two backups, which had both ended well, had stopped half way."""
+        self.set_up()
+        self.report.write_text('{"status": "pass"}')
+        self.assertEqual(self.finish((1, 'NekoServer runtime failed: Drive check failed.')), [])
+        self.assertEqual(self.said, [])
+
     def test_one_that_cannot_be_finished_is_said_and_setup_goes_on(self):
-        self.apps.touch()
-        self.host.touch()
+        self.cut_off()
+        self.set_up()
         for answer in ((1, 'NekoServer runtime failed: Samba is starting.'), subprocess.TimeoutExpired('x', 1)):
             with self.subTest(answer=answer):
                 self.said.clear()
@@ -60,7 +84,8 @@ class CutOffBackupTests(unittest.TestCase):
                 self.assertTrue(all('tries again when this server next starts' in line for line in self.said))
 
     def test_a_backup_at_work_is_not_a_cut_off_one(self):
-        self.apps.touch()
+        self.cut_off()
+        self.set_up()
         with open(self.data / 'installer/recovery.lock', 'w') as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertEqual(self.finish(), [])
