@@ -2303,7 +2303,7 @@ mod tests {
     /// forked while this test's last job held the lock keeps its descriptor (and the lock)
     /// until the child runs its program, and a job that finds the lock held does nothing.
     fn when_free(place: &Place, name: &str) {
-        drop(crate::testkit::lock_now(&place.client_file(name)));
+        crate::testkit::until_free(&place.client_file(name));
     }
 
     /// `tick`, once backup.lock is free (when_free).

@@ -3735,6 +3735,7 @@ sys.stdin.read()",
         // replaces the shell (exec), so killing that one process lets the lock go: a
         // sleep forked by the shell would keep the descriptor, and the lock, after it.
         drop(held);
+        crate::testkit::until_free(&setup);
         assert!(!setup_held(&setup));
         let shell = std::process::Command::new("sh")
             .arg("-c")
