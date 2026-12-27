@@ -2259,9 +2259,10 @@
           /* said below */
         }
         const answeredBefore = word === 'later' && ['done', 'failed'].includes(test.state);
-        said.textContent = answer?.ok
-          ? TEST_RECORDED[answeredBefore ? 'later_answered' : word]
-          : answer?.reason || 'Setup didn’t receive your answer. You can answer the same tests on the dashboard.';
+        const recorded = TEST_RECORDED[answeredBefore ? 'later_answered' : word];
+        const notReceived =
+          answer?.reason || 'Setup didn’t receive your answer. You can answer the same tests on the dashboard.';
+        said.textContent = answer?.ok ? recorded : notReceived;
       });
       return button;
     });

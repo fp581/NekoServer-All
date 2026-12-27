@@ -4945,7 +4945,7 @@ def docker_starting():
         shown = run(['systemctl', 'show', 'docker.service', '--property=ActiveState,Job'], timeout=30)
     except (OSError, RuntimeError):
         return False
-    found = {name: value for name, value in (line.split('=', 1) for line in shown.splitlines() if '=' in line)}
+    found = dict(line.split('=', 1) for line in shown.splitlines() if '=' in line)
     return found.get('ActiveState') == 'activating' or found.get('Job', '0') not in ('', '0')
 
 
