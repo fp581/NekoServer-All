@@ -387,7 +387,7 @@ class NoKeepsTheRefusalTests(unittest.TestCase):
             self.assertIn('You chose not to bring it back', str(refused.exception))
             # It never points to a section a first-time user cannot follow.
             self.assertNotIn('restore it from its backup (RECOVERY.md)', str(refused.exception))
-            self.assertIn('The SSD or the HDD broke', str(refused.exception))
+            self.assertIn('The apps drive or the media drive broke', str(refused.exception))
 
 
 class YoungServerTests(unittest.TestCase):

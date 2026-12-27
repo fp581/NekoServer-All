@@ -2,8 +2,8 @@
 
 Your backup cards are numbered SD cards, USB sticks or external drives that NekoServer fills
 with copies of your photos, videos and documents. You can read every card on its own, on any
-Linux computer, with nothing installed and no network. This page says how. You do not need
-the server, its list of the cards, or the other cards.
+Linux computer with Python 3 and no network. This page says how. You do not need the server,
+its list of the cards, or the other cards.
 
 What is on a card, and what is not:
 
@@ -55,8 +55,8 @@ python3 NekoBackup/tools/neko-restore.py list --search 2021/beach
 python3 NekoBackup/tools/neko-restore.py verify          # every file checked against its checksum
 ```
 
-`verify` reads every file and compares it with its fingerprint, the SHA-256 checksum saved
-when it was copied (it no longer matches when even one byte changed). It names each file that is `damaged` or `missing`, ends with the
+`verify` reads every file and compares it with the SHA-256 checksum saved when it was copied
+(a number worked out from the whole file, which changes when even one byte does). It names each file that is `damaged` or `missing`, ends with the
 counts (`ok 4, damaged 0, missing 0, unusable records 0`) and changes nothing. Files whose
 names hold unusual characters are shown with those characters escaped (a line break as
 `\n`), so nothing is hidden. On the server, **Check this card** on the Backup cards page

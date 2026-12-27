@@ -6,7 +6,7 @@ NekoServer is built in three layers. Most of the code never needs to know which 
 | --- | --- | --- |
 | **Shared** | The apps, Docker Compose files, accounts, backups, the dashboard, the Rust runtime | everything else |
 | **Family adapter** | Package manager, package names, service names, the family's own settings files | [`host.py`](host.py) |
-| **Capability detection** | What this computer can do, found by looking instead of guessing from the name | [`capabilities.py`](capabilities.py) |
+| **Capability detection** | What the server can do, found by looking instead of guessing from the name | [`capabilities.py`](capabilities.py) |
 
 ## Fixed requirements
 
@@ -40,7 +40,7 @@ class Arch(Family):
 A family can also override:
 
 - `prepare(missing)`, run before installing: conflict checks and vendor repositories. Debian refuses its own `docker.io` next to Docker's packages, and adds Docker's and Tailscale's repositories unless someone already defined them. It returns what `settle` must know about the system as it was before: whether `smb.conf` existed, and which services were already there.
-- `settle(packages, before)`, run after installing, including after a failed one: undo what the packages did on their own. Debian's packages enable their services, so the new ones are switched off (and checked) until NekoServer's own steps start them on the right drive. Services that existed before are never touched.
+- `settle(packages, before)`, run after installing, including after a failed one: undo what the packages did on their own. Debian's packages enable their services, so the new ones are switched off (and checked) until NekoServer's own steps start them on the right drive. Services that existed before are left alone.
 - `journal`: where an installation is recorded before it starts, so one that fails, times out or is cut off is tidied up by `reconcile()`, at once when the package tools have stopped, or else at the next install or setup run.
 - `protect(before)`, run just before installing: Debian masks the new services and writes a `policy-rc.d`, and both stay until `settle` has switched the services off.
 - `locked()`: one package job at a time across processes (`/run/nekoserver-packages.lock`). `install.sh` also holds `/run/nekoserver-setup.lock` for the whole setup.
@@ -50,9 +50,9 @@ The package managers (`pacman`, `apt-get`, `dpkg`, `dnf`, `zypper`) are run thro
 - `repair()`: brings NekoServer's own package-manager settings up to date on every setup run, whether or not anything needs installing. `install.sh` runs it (`python3 host.py repair`) before the package manager first runs.
 - `reboot_pending(root)`: Debian and Ubuntu leave `/run/reboot-required` after an update that needs a restart.
 
-- `packages` maps NekoServer's package names (the Arch names) to the family's own name or names, for example `'docker-compose': 'docker-compose-plugin'`. Two of them are for building the runtime on the PC (`python3 host.py toolchain`, run by `install.sh`): `rust` (cargo and rustc; `('rustc', 'cargo')` on Debian, `('rust', 'cargo')` on Fedora and openSUSE) and `gcc`, the C compiler cargo links with. Cargo.toml's `rust-version` is the oldest Rust that builds it; a family whose plain Rust is older must offer a newer one. Ubuntu 24.04 has `rustc-1.89` and `cargo-1.89` beside the old one; Debian 12 and 13 have `rustc-web` and `cargo-web` (Debian's newer Rust, 1.96 in bookworm-security and trixie), which take the place of `rustc` and `cargo` under the same commands. `toolchain` installs whichever applies. On Debian 12 or 13 with an older `rustc` or `rustc-web` already installed it switches to (or brings up to date) `rustc-web` and `cargo-web` by itself, after apt's dry run (`apt-get -s install`) shows that nothing but the older `rustc` and `cargo` would be removed; otherwise it stops and says to run `sudo apt install rustc-web cargo-web`. An older Rust that is not Debian's package (rustup, one set up by hand) is never replaced: setup says to update it.
+- `packages` maps NekoServer's package names (the Arch names) to the family's own name or names, for example `'docker-compose': 'docker-compose-plugin'`. Two of them are for building the runtime on the server (`python3 host.py toolchain`, run by `install.sh`): `rust` (cargo and rustc; `('rustc', 'cargo')` on Debian, `('rust', 'cargo')` on Fedora and openSUSE) and `gcc`, the C compiler cargo links with. Cargo.toml's `rust-version` is the oldest Rust that builds it; a family whose plain Rust is older must offer a newer one. Ubuntu 24.04 has `rustc-1.89` and `cargo-1.89` beside the old one; Debian 12 and 13 have `rustc-web` and `cargo-web` (Debian's newer Rust, 1.96 in bookworm-security and trixie), which take the place of `rustc` and `cargo` under the same commands. `toolchain` installs whichever applies. On Debian 12 or 13 with an older `rustc` or `rustc-web` already installed it switches to (or brings up to date) `rustc-web` and `cargo-web` by itself, after apt's dry run (`apt-get -s install`) shows that nothing but the older `rustc` and `cargo` would be removed; otherwise it stops and says to run `sudo apt install rustc-web cargo-web`. An older Rust that is not Debian's package (rustup, one set up by hand) is never replaced: setup says to update it.
 - `services` maps a service to its systemd unit when the name differs. Samba is `smb.service` on Arch and Fedora, but `smbd.service` on Debian and Ubuntu.
-- `settings` lists the family's package-manager settings, which host backups keep.
+- `settings` lists the family's package-manager settings, which system backups keep.
 - `install()` is shared. It installs only the packages that are missing, never reinstalls or upgrades one that is there, and never upgrades the rest of the system.
 - Commands whose output is read run with `LC_ALL=C`, so they answer in English on every system.
 
@@ -78,10 +78,12 @@ Shared code must never call a package manager itself. `tests/test_host.py` fails
 
 ## Status
 
-| Family | Status |
+How well each Linux is tested is in [SUPPORT.md](SUPPORT.md#linux), which setup's first page follows. What is particular to each family's adapter:
+
+| Family | Notes |
 | --- | --- |
-| Arch Linux / Nyarch (and systems built on them) | Supported; not yet proven on a real install |
-| Debian 12+ / Ubuntu 24.04+ (and systems built on them) | Supported; not yet proven on a real install |
-| Fedora 42+ | Supported since 0.35.0; tried on Fedora 44 under WSL (no SELinux there), and on Fedora 45 with SELinux permissive (what it logged is what `selinux_policy.py` adds). SELinux may stay enforcing |
-| RHEL 10+ / Rocky Linux / AlmaLinux / CentOS Stream | Supported since 0.35.0 (`Rhel`, built on the Fedora adapter): Docker's rhel/ or centos/ packages, Tailscale's rhel/<major>, Caddy and qrencode from EPEL. Tried on AlmaLinux 10 under WSL. Version 9 is refused (Python 3.9); Oracle Linux is not covered |
-| openSUSE Leap 16+ / Tumbleweed / Slowroll | Supported since 0.36.0 (`Suse`, built on the Fedora adapter's rpm handling with zypper): everything from openSUSE's own repositories, no maker's repository. Tried on Leap 16 and Tumbleweed under WSL (no SELinux there). Package names that differ in case matter: zypper's search ignores case, its install does not, so the availability check asks for the exact spelling (`OpenRGB`). Leap 15 is refused (Python 3.6); SLES is not covered |
+| Arch Linux / Nyarch (and systems built on them) | The packages are the system's own |
+| Debian 12+ / Ubuntu 24.04+ (and systems built on them) | Docker's and Tailscale's own repositories |
+| Fedora 42+ | Docker's and Tailscale's own repositories. SELinux may stay enforcing: `selinux_policy.py` adds the rules |
+| RHEL 10+ / Rocky Linux / AlmaLinux / CentOS Stream | Built on the Fedora adapter (`Rhel`): Docker's rhel/ or centos/ packages, Tailscale's rhel/<major>, Caddy and qrencode from EPEL. Tried on AlmaLinux 10 under WSL. Version 9 is refused (Python 3.9); Oracle Linux is not covered |
+| openSUSE Leap 16+ / Tumbleweed / Slowroll | Built on the Fedora adapter's rpm handling with zypper (`Suse`): everything from openSUSE's own repositories, no maker's repository. Tried on Leap 16 and Tumbleweed under WSL (no SELinux there). Package names that differ in case matter: zypper's search ignores case, its install does not, so the availability check asks for the exact spelling (`OpenRGB`). Leap 15 is refused (Python 3.6); SLES is not covered |

@@ -9,7 +9,7 @@ It describes 2.0. Every statement here was checked against the code in a securit
 - **Control of the server.** NekoServer installs programs and changes drives, so whoever controls it controls the computer.
 - **The family's files**: photos, documents, films, music.
 - **The saved logins**: each app's admin login, the keys the apps use to talk to each other, the backup password, the Tailscale identity, a VPN login if there is one.
-- **The backups**, wherever a copy lies: the media drive, a USB drive, backup cards, another household's server.
+- **The backups**, wherever a copy lies: the media drive, the USB backup drive, backup cards, another household's server.
 - **Other devices in the home.** A server that is taken over is a way in to the rest of the home network.
 
 ## Who is trusted with what
@@ -23,13 +23,13 @@ NekoServer has **one role**: the person who knows the dashboard PIN. **The PIN i
 | A device on your Tailscale, without the PIN | See the dashboard's readings (temperatures, drives, which apps run, the names of Family Nest households), open the apps, each behind its own login | Change anything, or read any saved login |
 | The same device with the PIN | Everything | |
 | A program running on the server under another account | See the dashboard's readings; try the PIN, within a limit | Read the saved logins or the PIN's record |
-| The household that keeps your Family Nest backups | Hold your backups; see how big they are and when they were made | Browse or open them from their dashboard or folders. Their server does hold a key for removing old backups, which also opens them (your chosen folders, and what Family Nest always adds: the apps' settings and Immich's and Nextcloud's database copies, but not the list of app passwords, which stays sealed with your backup password), so choose a household you trust |
+| The household that keeps your Family Nest backups | Hold your backups; see how big they are and when they were made | Browse or open them from their dashboard or folders. Their server does hold a key for removing old backups, which also opens them (your chosen folders, and what Family Nest always adds: the apps' settings and Immich's and Nextcloud's database copies, but not the list of app passwords, which stays encrypted with your backup password), so choose a household you trust |
 | Someone holding a drive or a card | Read whatever on it is not encrypted: see "Backups" below | |
 
 ## How the server is reached
 
 - **Nothing is opened to the internet.** NekoServer forwards no port on your router and switches qBittorrent's own port-opening off. Reaching the server from outside your home goes through Tailscale, a private network between your own devices.
-- **Every app listens on the server itself only.** You reach an app through Tailscale, or, if you switched it on, through a gateway on your home network that serves the family apps over HTTPS and nothing else.
+- **Every app listens on the server itself only.** You reach an app through Tailscale, or, if you switched it on, through the home addresses, which serve the family apps over HTTPS and nothing else.
 - **The dashboard answers on the server itself only**; your devices reach it through Tailscale. It is not offered on the home network.
 - **The one deliberate exception** is the port for downloads in qBittorrent, when you switch it on without the download VPN.
 
@@ -61,7 +61,7 @@ So an app that was taken over (by a poisoned update, say) could not be reached f
 ## Where passwords and keys live
 
 - **What NekoServer saves** (the apps' logins, the keys, the backup password's key, the alert address) is kept in files only the server's administrator can read. They are not encrypted on the server's own disks: someone who can already act as the administrator can read them.
-- **The dashboard PIN** is kept as a scrambled record by the service that checks it. A PIN made or typed on setup's passwords page is also kept in plain text beside the app logins, so that "Show login" and "Forgot it?" can show it to you.
+- **The dashboard PIN** is kept as a scrambled record by the service that checks it. A PIN made or typed on setup's accounts page is also kept in plain text beside the app logins, so that **Show login** can show it to you.
 - **Each media app keeps its own settings**, its keys among them, in its own folder, which belongs to the account the apps run as. Programs running as that account can read them.
 - **NekoServer sends a saved login or key only to the app it belongs to**: before it does, it checks that the app's port on the server is really held by that app.
 - **Automatic sign-in at setup**: setup creates each app's admin account and signs in with it to connect the apps to each other. It drives a browser to do so, and hands the logins only to the browser it started itself.
@@ -71,15 +71,15 @@ So an app that was taken over (by a poisoned update, say) could not be reached f
 | Copy | Encrypted? |
 | --- | --- |
 | Family Nest (another household's server) | **Yes.** Encrypted on your server before it leaves. Besides the folders you choose, it always holds what the apps need to come back: the list of app passwords (still sealed with your backup password inside), the nightly app settings backup, and Immich's and Nextcloud's database copies. The key the nest keeps opens all of it but the password list |
-| The list of app passwords and the apps' password files, in the monthly snapshots, Nextcloud's nightly backup and the copies on the USB drive | **Yes**, with a key only your backup password opens. A server set up without a backup password keeps them unencrypted, and says so |
-| The app settings on the USB drive | **Yes**, with the same key |
+| The list of app passwords and the apps' password files, in the monthly snapshots, Nextcloud's nightly backup and the copies on the USB backup drive | **Yes**, with a key only your backup password opens. A server set up without a backup password keeps them unencrypted, and says so |
+| The app settings on the USB backup drive | **Yes**, with the same key |
 | Everything else on the media drive: the nightly app and settings backups and the database copies | **No.** Anyone holding the drive can read them. They hold the apps' keys, sign-in tokens and password hashes |
-| Immich's and Nextcloud's databases on the USB drive | **No** |
+| Your photos and files, and Immich's and Nextcloud's databases, on the USB backup drive | **No.** Anyone holding the drive can read them |
 | Backup cards (your photos and files) | **No.** Anyone holding a card can read it |
 
-The private keys of the home-network certificates and the PIN's record are never copied into any backup.
+The private keys of the home-network certificates and the PIN's record are not copied into any backup.
 
-**What this means:** keep the media drive, the USB drive and the cards as safe as you would keep the photos themselves, and wipe a drive before you sell it or throw it away. Encrypting these copies is planned for release 2.1.
+**What this means:** keep the media drive, the USB backup drive and the cards as safe as you would keep the photos themselves, and wipe a drive before you sell it or throw it away. Encrypting these copies is planned for release 2.1.
 
 ## Updates: what they trust
 
@@ -92,9 +92,9 @@ The private keys of the home-network certificates and the PIN's record are never
 
 These are things NekoServer does not protect against today. None can be used by a stranger on the internet.
 
-- **Most backups on the media drive and the USB drive are not encrypted** (see the table above).
+- **Most backups on the media drive and the USB backup drive are not encrypted** (see the table above).
 - **Someone with the administrator's rights on the server can read every saved login.**
-- **The household that keeps your Family Nest backups could open them** with the key their server holds, or with the invite they were shown once when they sent it to you: your chosen folders, and also the apps' settings and Immich's and Nextcloud's database copies (people, albums, places, the apps' keys and password hashes), which Family Nest always backs up so a rebuilt server gets its apps back. The list of app passwords stays sealed with your backup password. A restore onto a rebuilt server trusts the restore points the nest presents. Choose a household you trust.
+- **The household that keeps your Family Nest backups could open them** with the key their server holds, or with the invite they were shown once when they sent it to you: your chosen folders, and also the apps' settings and Immich's and Nextcloud's database copies (people, albums, places, the apps' keys and password hashes), which Family Nest always backs up so a rebuilt server gets its apps back. The list of app passwords stays sealed with your backup password. A restore onto a rebuilt server trusts the backups the nest presents. Choose a household you trust.
 - **The home-network certificate**, which you install on a device so that it trusts your server at home, is not limited to your server's names: whoever held its private key could pretend to be any website to those devices. That key stays on the server and is in no backup.
 - **A media or backup drive on a NAS** trusts the server by its address, and the data between them is not encrypted on your home network.
 - **A device on your Tailscale could slow the dashboard down** by flooding it, or keep other phones from unlocking by typing wrong PINs, for as long as it keeps going.

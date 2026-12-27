@@ -9,7 +9,7 @@ Preconditions: NekoDebian VM at clean-debian13-desktop with two drives; an NFS s
   test network sharing a folder of films, mounted on the VM
 Actions: sudo bash install.sh; the default first page; at "Do you already have films, shows
   or music that this server should use?" yes; films: the mounted folder, used where it is,
-  "Save new ones here too?" yes; shows: a folder to copy; music: the mounted folder, used
+  "Save new films here too?" yes; shows: a folder to copy; music: the mounted folder, used
   where it is; Enter at every other question; open Jellyfin and Navidrome; request a film
   in Seerr; stop the NFS server and restart the VM
 Expected: see below

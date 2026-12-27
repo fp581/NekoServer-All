@@ -14,7 +14,7 @@ way only English can, outside translatable.py and the two pages' blocks:
 - a value spliced between two pieces of a sentence: 'Copied to ' + where + ' just now'.
 
 What is there today is in translatable_text_allowed.json, counted per file, function and
-kind; plans/wording-overhaul/fragments-for-rewrite.md lists the same sites for the rewrite.
+kind.
 The count may only go down: when a site is rewritten, lower its number (the test says
 which), until the list is empty.
 
