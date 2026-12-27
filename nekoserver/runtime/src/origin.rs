@@ -57,19 +57,24 @@ pub(crate) fn record(data: &Path, kind: &str) -> std::path::PathBuf {
 }
 
 /// Where backups now come from (`id`), and since when (`since`, seconds: when the apps
-/// drive's filesystem, or this Linux install, came into being; 0 when Linux cannot say).
+/// drive's filesystem, or this Linux install, came into being; UNKNOWN when Linux cannot say).
+///
+/// 2.0.0-rc.13 and rc.14 could never tell and wrote UNKNOWN on every apps drive (`dated`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Origin {
     pub id: String,
     pub since: f64,
 }
 
+/// `Origin::since` when Linux cannot say: every backup without an origin is then this one's.
+const UNKNOWN: f64 = 0.0;
+
 /// The apps drive's origin, written now when the drive has none yet. Called by the
 /// backup jobs only, with the apps drive (`data`) checked to be in place: never onto the
 /// empty folder a missing drive leaves.
 pub(crate) fn apps(data: &Path) -> Result<Origin> {
     if let Some(found) = apps_written(data) {
-        return Ok(found);
+        return Ok(dated(data, found));
     }
     let path = data.join(APPS_RECORD);
     if path.exists() {
@@ -83,7 +88,7 @@ pub(crate) fn apps(data: &Path) -> Result<Origin> {
         id: crate::control::random_hex(16)?,
         since: born(data),
     };
-    let body = json!({"format": FORMAT, "id": made.id, "since": made.since});
+    let body = written(&made);
     let temp = data.join(format!("installer/.origin-{}.json", std::process::id()));
     common::atomic_json(&temp, &body)?;
     // Two jobs may start at once: the first one's id stays, the other reads it.
@@ -102,6 +107,33 @@ pub(crate) fn apps(data: &Path) -> Result<Origin> {
     Ok(made)
 }
 
+/// `found`, the apps drive's origin as written, with when the drive came into being filled in
+/// where the record does not say it (the recovery menu reads it there).
+///
+/// That can only hold more backups than before, never fewer: a backup without an origin made
+/// before that time stops being this drive's own, and the others stay as they were. So it is
+/// right for a drive replaced under those releases, and safe for one whose files were moved
+/// here from another drive: their oldest backups are then held until the owner lets them go.
+fn dated(data: &Path, found: Origin) -> Origin {
+    if found.since > UNKNOWN {
+        return found;
+    }
+    let found = Origin {
+        since: born(data),
+        ..found
+    };
+    if found.since > UNKNOWN {
+        // A record that cannot be written now is filled in by the next job: this one knows
+        // the time all the same, and must not hold fewer backups because the drive is full.
+        let _ = common::atomic_json(&data.join(APPS_RECORD), &written(&found));
+    }
+    found
+}
+/// What the apps drive's record holds of its origin.
+fn written(origin: &Origin) -> Value {
+    json!({"format": FORMAT, "id": origin.id, "since": origin.since})
+}
+
 /// The apps drive's origin as written, or None (no backup job has run on it yet).
 pub(crate) fn apps_written(data: &Path) -> Option<Origin> {
     let saved = common::json(&data.join(APPS_RECORD), 4096);
@@ -110,7 +142,7 @@ pub(crate) fn apps_written(data: &Path) -> Option<Origin> {
     })?;
     Some(Origin {
         id: id.to_string(),
-        since: saved["since"].as_f64().unwrap_or(0.0),
+        since: saved["since"].as_f64().unwrap_or(UNKNOWN),
     })
 }
 
@@ -133,13 +165,9 @@ pub(crate) fn system() -> Result<Origin> {
     system_at(Path::new(MACHINE_ID))
 }
 
-/// When `path` came into being (its birth time; 0 when the filesystem does not keep it).
+/// When `path` came into being, or UNKNOWN.
 fn born(path: &Path) -> f64 {
-    fs::metadata(path)
-        .and_then(|meta| meta.created())
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0.0, |since| since.as_secs_f64())
+    common::born(path).unwrap_or(UNKNOWN)
 }
 
 /// Which backups of one kind are held: those of another origin than `now`, but those the
@@ -349,6 +377,9 @@ pub(crate) fn release(data: &Path, kind: &str, origins: &[String]) -> Result<()>
 pub(crate) mod tests {
     use super::*;
 
+    /// Linux stamps files with the time of its last clock tick, a little before now (seconds).
+    const CLOCK_STEP: f64 = 1.0;
+
     pub(crate) fn scratch(name: &str) -> std::path::PathBuf {
         let root = crate::testkit::temp_dir().join(format!(
             "neko-origin-{name}-{}-{}",
@@ -359,11 +390,14 @@ pub(crate) mod tests {
         root
     }
 
+    /// Before any backup a test makes: all without an origin count as the drive's own.
+    const LONG_AGO: f64 = 1.0;
+
     /// The job now works for the apps drive `data` whose id is `letter` 32 times (made
-    /// at the start of time: rc.12's backups count as its own).
+    /// LONG_AGO: rc.12's backups count as its own).
     pub(crate) fn as_drive(data: &Path, letter: char) -> String {
         let id = letter.to_string().repeat(32);
-        let record = json!({"format": FORMAT, "id": id, "since": 0.0});
+        let record = json!({"format": FORMAT, "id": id, "since": LONG_AGO});
         common::atomic_json(&data.join(APPS_RECORD), &record).unwrap();
         working_for_apps(data).unwrap();
         id
@@ -388,6 +422,58 @@ pub(crate) mod tests {
         for root in [one, other, copied] {
             let _ = fs::remove_dir_all(root);
         }
+    }
+
+    /// The record says when the drive came into being, on every build: 0 would make every
+    /// backup from before origins were recorded this drive's own, free to be deleted.
+    #[test]
+    fn a_new_drives_record_says_when_it_came_into_being() {
+        let before = common::now();
+        let data = scratch("born");
+        let since = apps(&data).unwrap().since;
+        assert!(
+            (before - CLOCK_STEP..=common::now()).contains(&since),
+            "since {since}, made after {before}"
+        );
+        assert_eq!(apps_written(&data).unwrap().since, since);
+        let _ = fs::remove_dir_all(data);
+    }
+
+    /// The record rc.13 and rc.14 wrote on every apps drive (since 0), and one that lost its
+    /// time, are filled in with when the drive came into being, their id kept. The rc.12
+    /// backups from before it, until then free to be deleted, are held from the next job on;
+    /// what was held before still is.
+    #[test]
+    fn a_record_that_never_said_when_is_filled_in_and_only_holds_more() {
+        let id = "a".repeat(32);
+        for never_said in [json!(0.0), Value::Null] {
+            let data = scratch("never-said");
+            let record = json!({"format": FORMAT, "id": id, "since": never_said});
+            common::atomic_json(&data.join(APPS_RECORD), &record).unwrap();
+            let before = Held::new("apps", apps_written(&data).unwrap(), &data);
+            let now = apps(&data).unwrap();
+            assert_eq!(now.id, id);
+            assert!((now.since - common::now()).abs() < 60.0, "{now:?}");
+            assert_eq!(apps_written(&data), Some(now.clone()));
+            let after = Held::new("apps", now.clone(), &data);
+            let (old, new) = (now.since - 86_400.0, now.since + 60.0);
+            assert!(!before.holds(&Value::Null, old) && after.holds(&Value::Null, old));
+            assert!(!after.holds(&Value::Null, new));
+            assert!(!after.holds(&json!(id), old));
+            let other = json!("b".repeat(32));
+            assert!(before.holds(&other, new) && after.holds(&other, new));
+            let _ = fs::remove_dir_all(data);
+        }
+    }
+    /// A record that says when keeps it: files moved to a new drive bring it along.
+    #[test]
+    fn a_record_that_says_when_is_left_as_it_is() {
+        let data = scratch("said");
+        let record = json!({"format": FORMAT, "id": "a".repeat(32), "since": 1000.0});
+        common::atomic_json(&data.join(APPS_RECORD), &record).unwrap();
+        assert_eq!(apps(&data).unwrap().since, 1000.0);
+        assert_eq!(common::json(&data.join(APPS_RECORD), 4096), record);
+        let _ = fs::remove_dir_all(data);
     }
 
     /// The host backup's origin comes from the machine id, never the id itself.

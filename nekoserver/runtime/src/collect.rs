@@ -53,7 +53,8 @@ fn integrity(data: &Path, ok: bool, away: Option<&str>, cfg: &Value) -> Value {
             .as_f64()
             .filter(|t| t.is_finite() && *t > 0.0)
             .filter(|t| {
-                id != "archive" || backup_here::archive_checked_here(cfg, *t, away.is_none())
+                id != crate::backup::ARCHIVE_SECTION
+                    || backup_here::archive_checked_here(cfg, s, *t, away.is_none())
             });
         rows.push(json!({"id": id, "name": name, "at": s["at"], "full_at": full_at,
             "check": if s["check"] == "quick" { "quick" } else if s["check"] == "full" { "full" } else { "unknown" },
@@ -11271,6 +11272,37 @@ mod replaced_drive_tests {
         );
         // A check made since the new archive began counts.
         assert_eq!(shown(now + 5.0)["full_at"], json!(now + 5.0));
+        let _ = fs::remove_dir_all(root);
+    }
+    /// A full check names its drive and counts for that one alone, however old the archive's
+    /// folder is; the quick runs after it keep that name, also those on another drive.
+    #[test]
+    fn a_full_check_counts_only_for_the_drive_it_names() {
+        use crate::backup::{archive_checked, save_integrity_on, Check, ARCHIVE_SECTION};
+        let (root, cfg) = server("named-full-check", "hdd-1");
+        let (data, archive) = (root.join("data"), root.join("media/photos/archive"));
+        fs::create_dir_all(root.join("library")).unwrap();
+        let run = |check: Check, drive: &str| {
+            let (_, found) =
+                archive_checked(&root.join("library"), &archive, true, 60, check).unwrap();
+            save_integrity_on(&data, ARCHIVE_SECTION, &found, check, drive).unwrap();
+        };
+        let full_at = |drive: &str, away: Option<&str>| {
+            let mut cfg = cfg.clone();
+            cfg["storage"]["media_hdd"]["uuid"] = json!(drive);
+            integrity(&data, true, away, &cfg)[0]["full_at"].clone()
+        };
+        run(Check::Full, "hdd-1");
+        assert!(full_at("hdd-1", None).is_number());
+        for quick_on in ["hdd-1", "hdd-2"] {
+            run(Check::Quick, quick_on);
+            assert!(full_at("hdd-1", None).is_number(), "{quick_on}");
+            assert!(full_at("hdd-2", None).is_null(), "{quick_on}");
+            assert!(full_at("hdd-2", Some("media drive")).is_null());
+        }
+        run(Check::Full, "hdd-2");
+        assert!(full_at("hdd-2", None).is_number());
+        assert!(full_at("hdd-1", None).is_null());
         let _ = fs::remove_dir_all(root);
     }
     fn status(replaced: bool, earlier: &[&str]) -> Value {

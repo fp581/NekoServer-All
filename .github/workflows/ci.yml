@@ -195,6 +195,37 @@ jobs:
             exit 1
           fi
 
+  rust-static:
+    # The same tests on the build servers get: a release carries the static musl build,
+    # whose C library and Rust standard library answer some questions differently (the
+    # creation time of a file is unknown there). A test that passes only on the runner's
+    # own C library proves nothing about a server.
+    name: Rust runtime (static build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ env.RELEASE_DIR }}/runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: x86_64-unknown-linux-musl
+      - name: A musl C compiler (SQLite, in the runtime, is C)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: cargo test --locked --target x86_64-unknown-linux-musl
+        # A failing test is also named as an annotation, readable without the full log.
+        run: |
+          set -o pipefail
+          if ! cargo test --locked --target x86_64-unknown-linux-musl 2>&1 | tee "$RUNNER_TEMP/rust-tests.log"; then
+            grep -E "^test .* FAILED$|panicked at|^thread '.*' panicked|assertion" "$RUNNER_TEMP/rust-tests.log" \
+              | head -20 | sed 's/^/::error title=Rust test (static build)::/'
+            exit 1
+          fi
+
   family-nest:
     # Family Nest with the real tools (tests/nest-real-tests.sh): restic and rest-server
     # built from their tagged sources (Go is on the runner), slots made as a host makes
