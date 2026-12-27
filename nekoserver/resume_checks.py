@@ -127,12 +127,25 @@ def engine(config, looks):
 NEW_APPS = {'one': '{apps} is new on this server', 'other': '{apps} are new on this server'}
 
 
+def state_of(app, containers):
+    """The state of an app's container ('missing' when there is none)."""
+    return containers.get(app, ('missing', 'unknown'))[0]
+
+
+def new_apps(config, apps, containers):
+    """Those of `apps` that setup never set up on this server: a release after its last
+    setup added them."""
+    from neko_common import app_installed
+
+    return [app for app in apps if state_of(app, containers) == 'missing' and not app_installed(config, app)]
+
+
 def containers_of(step):
     """The look for a step that starts apps: each of its apps' containers runs."""
 
     def look(config, looks):
         import finish_states
-        from neko_common import APPS, app_installed
+        from neko_common import APPS
 
         apps = [app['id'] for app in finish_states.chosen_apps(config) if finish_states.step_of(app['id']) == step]
         if not apps:
@@ -140,17 +153,15 @@ def containers_of(step):
         found = looks.containers()
         if found is None:
             return UNKNOWN, 'Docker did not answer (or setup is not run as root)'
-        added = []
-        for app in apps:
-            state = found.get(app, ('missing', 'unknown'))[0]
+        added = new_apps(config, apps, found)
+        for app in (app for app in apps if app not in added):
+            state = state_of(app, found)
             if state in ('unknown', 'ambiguous'):
                 return UNKNOWN, f'the state of {APPS[app][0]} could not be read'
-            if state == 'missing' and not app_installed(config, app):
-                added.append(APPS[app][0])
-            elif state != 'running':
+            if state != 'running':
                 return GONE, f'{APPS[app][0]} was set up before, but it is not running now'
         if added:
-            return NEW, counted(len(added), NEW_APPS, apps=listed(added))
+            return NEW, counted(len(added), NEW_APPS, apps=listed([APPS[app][0] for app in added]))
         return OK, 'its apps are running'
 
     return look
