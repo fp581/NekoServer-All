@@ -113,6 +113,20 @@ FIXES = (
         ),
     },
     {
+        # Before download_timeout: the error an app on this server gives (connection reset,
+        # timed out) reads like a download's.
+        'id': 'app_silent',
+        'matches': (),
+        'title': 'An app on this server does not answer yet',
+        'steps': (
+            'The message above names the app. After a start or an update it can take several minutes to answer, and '
+            'longer on a slow server. Wait until it opens.',
+            'If it still does not open, look for an alert about that app on the Alerts page of the dashboard, and do '
+            'what it says.',
+            RETRY,
+        ),
+    },
+    {
         'id': 'download_timeout',
         'matches': (
             r'timed out',
@@ -183,6 +197,7 @@ OLD_OWN_WORDS = MappingProxyType(
             r'External drive missing',  # the Rust backup's USB_MISSING (backup.rs) up to 2.0.0-rc.14
             r'The USB backup drive you chose at setup is not connected',  # the same since: still words only
         ),
+        'app_silent': (r'did not answer on this PC \(',),  # gateway_tools.no_answer
         'download_timeout': (
             r'^(docker .*\bpull|apt-get|dnf|zypper|pacman|Installing)\b.* did not finish within \d+ (seconds|minutes)',
         ),
@@ -215,6 +230,11 @@ class KnownReason(str):
         said.reason_id = reason_id
         said.short = short
         return said
+
+
+def failure_of(reason):
+    """The failure to raise for a reason: with its kind and first sentence when it is a KnownReason."""
+    return KnownFailure(reason, reason_id_of(reason), short_of(reason))
 
 
 # Ids the runtime saves for a kind of failure whose fix is another's (backup.rs reason_id).

@@ -34,6 +34,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 - A different drive in a drive's place is "Different drive detected", and a drive that does not answer is "Drive not responding"; neither is called "not connected" any more.
 - Alert counts are exact and the same everywhere. Free space is shown for a named drive.
 - A wrong PIN's waiting time stands on the right sentence.
+- A long label on the Backups page wraps inside its tile or card. Before, it could be hidden behind the next tile, or push the page wider than a phone's screen.
 - An alert's Open button always brings its card into view, also on a page you visited before.
 - On the Processes page, the refresh every five seconds no longer moves the keyboard focus to another program with the same name.
 - On the Apps page with Favourites on, a search that matches none of your favourites says so, instead of "No favourites yet".
@@ -42,6 +43,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 
 - **After your server gets another address on your home network (a new router, another Wi-Fi, or a power cut after which the router hands out new addresses), NekoServer keeps trying until the apps' home addresses work again**: after one hour, then two, then every four, and at once after a restart or an upgrade. Before, one failed try was the last, and the home addresses stayed off until someone ran setup by hand.
 - While that lasts, one alert says that the address changed, that the home addresses do not work yet, when the next try is and how to do it now. The Tailscale addresses keep working.
+- The log of the task that follows a new address says that some apps may restart briefly while setup runs, instead of that they keep running.
 - One app that is not ready no longer takes away the other apps' home and Tailscale addresses: each app gets its address when it is ready.
 
 ### Slow and busy computers
@@ -55,6 +57,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 - GitHub's limit on requests is said as that, with the time it ends, and no longer as a possible internet problem.
 - A fan that NekoServer can read but not control no longer brings advice about drivers.
 - A command that did not finish in time gets the advice for a cut-off download only when it was downloading. Any other gets advice that fits: the server was busy or short of memory.
+- An app on this server that does not answer yet no longer gets the advice for a cut-off download. Setup names the app and says to wait until it opens, or to see the alert about it, and then to run setup again.
 
 ### Drives and backups
 

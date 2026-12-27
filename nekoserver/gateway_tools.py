@@ -362,17 +362,26 @@ class NoAnswer(RuntimeError):
     """The app gave no answer on this server."""
 
 
+def no_answer(app, error):
+    """NoAnswer for an app that gave `error` instead of an answer."""
+    return NoAnswer(
+        filled(
+            '{app} does not answer on this server, so it got no new address. Wait until it opens, then run setup '
+            'again. The error for {address}: {error}',
+            app=APPS[app][0],
+            address=technical(LOOPBACK + str(APPS[app][1])),
+            error=getattr(error, 'reason', error),
+        )
+    )
+
+
 def onboarded(opener, app, endpoint, key):
     """The app answers on this PC and says its first-run setup is finished."""
     try:
         with opener.open(LOOPBACK + str(APPS[app][1]) + endpoint, timeout=5) as r:
             value = json.loads(r.read(64000))
     except (OSError, ValueError) as exc:
-        # Usually the app is not running (its own step names why): say which one.
-        raise NoAnswer(
-            f'{APPS[app][0]} does not answer on this server, so it got no new address. Its own step above says why. Fix '
-            f'that, then run setup again. The error for {LOOPBACK}{APPS[app][1]}: {getattr(exc, "reason", exc)}'
-        ) from None
+        raise no_answer(app, exc) from None
     if not isinstance(value, dict) or value.get(key) is not True:
         raise NoAccount(incomplete(app))
 
@@ -390,10 +399,7 @@ def navidrome_onboarded(opener):
         with opener.open(LOOPBACK + str(APPS['navidrome'][1]) + '/app/', timeout=5) as r:
             page = r.read(200000).decode('utf-8', 'replace')
     except OSError as exc:
-        raise NoAnswer(
-            f'{APPS["navidrome"][0]} does not answer on this server, so it got no new address. The Music step above says '
-            f'why. Fix that, then run setup again. The error: {getattr(exc, "reason", exc)}'
-        ) from None
+        raise no_answer('navidrome', exc) from None
     if NAVIDROME_FIRST_TIME.search(page):
         raise NoAccount(incomplete('navidrome'))
 
@@ -432,12 +438,14 @@ def unverified_containers(config, app):
 
 class NotReady(NamedTuple):
     """Why an app gets no new address (`reason`); whether its containers are the ones setup
-    made, so an address it has already is safe to keep (`itself`); and whether it may get
-    ready by itself in a moment (`waits`)."""
+    made, so an address it has already is safe to keep (`itself`); whether it may get
+    ready by itself in a moment (`waits`); and the reason's kind, when known_fixes has a fix
+    for it (`reason_id`)."""
 
     reason: str
     itself: bool
     waits: bool
+    reason_id: str | None = None
 
 
 # How long the gateway step waits for an app that may still get ready by itself.
@@ -496,7 +504,7 @@ def app_trouble(config, app, opener):
         parts = listing([technical(row.get('name') or row.get('id', '?')) for row in shown])
         words = NOT_VERIFIED if wrong else NOT_WELL
         said = counted(len(shown), words, app=APPS[app][0], parts=parts, minutes=WAIT_MINUTES)
-    return NotReady(said, itself=not wrong and not unknown, waits=not wrong)
+    return NotReady(said, itself=not wrong and not unknown, waits=not wrong, reason_id='app_silent' if silent else None)
 
 
 def readiness(config, sleep=time.sleep, clock=time.monotonic):
@@ -521,13 +529,15 @@ def readiness(config, sleep=time.sleep, clock=time.monotonic):
                 trouble[app] = app_trouble(config, app, opener)
     left = {app: found for app, found in trouble.items() if found}
     if len(left) == len(apps):
-        raise RuntimeError(reasons(left))
+        raise known_fixes.failure_of(reasons(left))
     return left
 
 
 def reasons(left):
-    """Why each of these apps got no new address (readiness), each reason once."""
-    return ' '.join(dict.fromkeys(found.reason for found in left.values()))
+    """Why each of these apps got no new address (readiness), each reason once, with the
+    first kind among them that has a fix (known_fixes.KnownReason)."""
+    said = ' '.join(dict.fromkeys(found.reason for found in left.values()))
+    return known_fixes.KnownReason(said, next((found.reason_id for found in left.values() if found.reason_id), None))
 
 
 def with_addresses(config, left, had):
@@ -554,11 +564,13 @@ def left_out(left, had, config, report):
     apps with an address now (with_addresses), `had` those with one before."""
     if not left:
         return report
-    said = [reasons(left)]
+    why = reasons(left)
+    said = [why]
     off = [APPS[app][0] for app in left if app in had and app not in selected(config)]
     if off:
         said.append(counted(len(off), SWITCHED_OFF, apps=listing(off)))
-    return {**report, 'left_out': ' '.join([*said, OTHERS_READY])}
+    words = ' '.join([*said, OTHERS_READY])
+    return {**report, 'left_out': known_fixes.KnownReason(words, known_fixes.reason_id_of(why))}
 
 
 PORTAL_STYLE = (

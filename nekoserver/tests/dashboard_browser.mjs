@@ -334,6 +334,36 @@ const CHECKS = {
       return [document.documentElement.scrollWidth, document.documentElement.clientWidth, overlap];
     });
   },
+  /* The labels on page `route` at `width`: `out`, the badges and tile values that stick out
+     of the tile, card or row they are in; `lines`, how many lines each badge of the top
+     tiles takes; `wide`, whether the page scrolls sideways. */
+  async labelsInside(browser, { route, width }) {
+    const page = await open(browser, route, width);
+    return page.evaluate(() => {
+      const shown = [...document.querySelectorAll('main .badge, .summary strong, .summary small')].filter(
+        label => label.getClientRects().length
+      );
+      const sticksOut = label => {
+        const words = document.createRange();
+        words.selectNodeContents(label);
+        const right = Math.max(label.getBoundingClientRect().right, words.getBoundingClientRect().right);
+        const box = label.closest('.protection-item, .summary, .card, .row, .hero, .panel, main');
+        return right > box.getBoundingClientRect().right + 1;
+      };
+      const linesOf = badge => {
+        const words = document.createRange();
+        words.selectNodeContents(badge);
+        return new Set([...words.getClientRects()].map(line => Math.round(line.top))).size;
+      };
+      return {
+        out: shown.filter(sticksOut).map(label => label.textContent),
+        lines: [...document.querySelectorAll('.protection-item > .badge')]
+          .filter(badge => badge.getClientRects().length)
+          .map(linesOf),
+        wide: document.documentElement.scrollWidth > document.documentElement.clientWidth
+      };
+    });
+  },
   /* The side menu with every entry in it, in a window of `width` by `height`: the entries that
      are in sight and not covered, by route. */
   async menuInSight(browser, { width, height }) {

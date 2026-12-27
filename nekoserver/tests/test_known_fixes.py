@@ -63,6 +63,11 @@ REASONS = {
         'External drive missing',
         'The USB backup drive you chose at setup is not connected. Connect it.',
     ),
+    'app_silent': (
+        'Immich did not answer on this PC (http://127.0.0.1:2283: [Errno 104] Connection reset by peer); see its own '
+        'step above, then run setup again',
+        'Music did not answer on this PC (timed out); see the music step above, then run setup again',
+    ),
     'download_timeout': (
         'docker compose pull did not finish within 1800 seconds',
         'Installing samba did not finish within 15 minutes',

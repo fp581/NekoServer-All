@@ -2,6 +2,7 @@
 
 import guided_setup
 import gateway_tools
+import known_fixes
 import phone_guide
 import setup_progress
 from neko_common import atomic_json, json_object
@@ -354,7 +355,7 @@ def run(ctx):
     if 'left_out' in result:
         # The other apps have their addresses; the phone is set up once every app has its own.
         keep_confirmed(ctx.config, earlier)
-        raise RuntimeError(result['left_out'])
+        raise known_fixes.failure_of(result['left_out'])
     ctx.log('The secure addresses of your apps are ready.')
     # Seerr has its address for phones now: Streamyfin's plugin hands it to every phone.
     import streamyfin_plugin

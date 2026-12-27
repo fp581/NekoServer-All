@@ -381,6 +381,62 @@ class DashboardInBrowserTests(unittest.TestCase):
                     self.assertFalse(overlap, "the title of the page is under its buttons")
 
 
+def long_labels_snapshot():
+    """The snapshot after the media drive was replaced: the USB backup drive was away for the
+    weekly copy, and six backups are not on the new drive yet. That gives a long label in the
+    Backups page's top tiles and on every card."""
+    now = time.time()
+    timer = {'installed': True, 'active': True, 'known': True}
+    away = {'id': 'usb', 'name': 'Weekly USB copy', 'status': 'fail', 'usb_away': True, 'last_success': now - 9e5}
+    names = ('Immich database backup', 'Nightly app backup', 'Server settings backup', 'Music backup')
+    names += ('Photo copy to the media drive', 'Nextcloud files backup')
+    elsewhere = [
+        {'id': f'copy-{n}', 'name': name, 'status': 'unknown', 'earlier': {'at': now - 9e5, 'replaced': True}}
+        for n, name in enumerate(names)
+    ]
+    checks = [
+        {'id': 'archive', 'name': 'Photo copy to the media drive', 'at': None, 'full_at': None, 'elsewhere': True},
+        {'id': 'apps', 'name': 'Nightly app backup', 'at': now, 'full_at': now - 9e6, 'damaged': 0, 'unverified': 3},
+    ]
+    backups = [{**job, 'timer': timer} for job in [away, *elsewhere]]
+    return {**snapshot(), 'backups': backups, 'backups_listed': True, 'integrity': checks}
+
+
+@unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
+class LongLabelsInBrowserTests(unittest.TestCase):
+    LONGEST = '1 backup needs attention · 6 backups are not on the drive in use yet'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        status = Path(cls.folder.name) / 'status.json'
+        status.write_text(json.dumps(long_labels_snapshot()))
+        cls.server, cls.address = serve(status, Path(cls.folder.name) / 'no-control.sock')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.terminate()
+        cls.server.wait(timeout=10)
+        cls.folder.cleanup()
+
+    browse = DashboardInBrowserTests.browse
+
+    def test_a_long_label_wraps_inside_its_tile_and_a_short_one_stays_on_one_line(self):
+        (words,) = self.browse(('pageText', {'route': 'backups', 'id': 'protection'}))
+        self.assertIn(self.LONGEST, words)
+        wanted = [(route, width) for route in ('backups', 'home') for width in (1280, 1000, 390, 360, 320, 195)]
+        answers = self.browse(*[('labelsInside', {'route': r, 'width': w}) for r, w in wanted])
+        for (route, width), seen in zip(wanted, answers):
+            with self.subTest(route=route, width=width):
+                self.assertEqual(seen['out'], [])
+                self.assertFalse(seen['wide'])
+                if route == 'backups':
+                    latest, *others = seen['lines']
+                    self.assertGreater(latest, 1)
+                    if width > 300:  # below that, a phone at 200% zoom, every label wraps
+                        self.assertEqual(others, [1, 1])
+
+
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
 class MediaFoldersInBrowserTests(unittest.TestCase):
     """The Media folders page, signed in (a stand-in control service answers it)."""
