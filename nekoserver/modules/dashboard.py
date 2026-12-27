@@ -22,6 +22,7 @@ from neko_common import (
     FINDING,
     MEDIA_GROUPS,
     media_services,
+    music_backed_up,
     photo_schedule,
     verify_storage,
     APP_PORTS,
@@ -929,7 +930,10 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
     }
     if cfg.get('photos', {}).get('external_backup_wanted') is False:
         clean['photos']['external_backup_wanted'] = False  # the weekly copy left out by choice
-    clean['music'] = {'backup_enabled': cfg.get('music', {}).get('backup_enabled', True)}
+    # Whether the nightly music backup runs, by the rule its schedule is made by: the page would
+    # call it off from the switch alone while music on a drive of its own, or a folder of the
+    # person's, is copied each night.
+    clean['music'] = {'backup_enabled': music_backed_up(cfg)}
     clean['monitoring'] = {
         'enabled': cfg.get('monitoring', {}).get('enabled', True),
         'interval_minutes': cfg.get('monitoring', {}).get('interval_minutes', 60),

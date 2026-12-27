@@ -1,7 +1,7 @@
 //! What the Updates page's System tab shows: the Linux package updates waiting, whether
 //! the computer needs a restart, and the system's release. It never installs or removes
 //! a package (installing them is the update nights' job, system_update.rs; see
-//! MONTHLY-MAINTENANCE.md, "System updates"); it only refreshes the package lists first
+//! MONTHLY-MAINTENANCE.md, "Linux updates"); it only refreshes the package lists first
 //! where the query reads the lists kept (Debian, Ubuntu and openSUSE).
 //!
 //! `system-check --config /etc/nekoserver-backups/maintenance.json` is what

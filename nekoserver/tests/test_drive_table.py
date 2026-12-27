@@ -434,6 +434,47 @@ class QuestionTests(DriveListCase):
             best = drive_table.recommended(self.table(inventory={'blockdevices': [system, usb]}), dict(FOLDERS))
         self.assertEqual(best['media_hdd']['uuid'], 'usb-hdd-01')
 
+    def test_with_an_ssd_and_a_hard_disk_the_apps_get_the_ssd_whatever_the_sizes(self):
+        """The media drive is the biggest one, except where that would put the apps on a hard
+        disk beside an SSD: (the drives, the apps drive, the media drive)."""
+
+        def ssd(name, size):
+            return disk(name, size, 'Samsung SSD', 'sata', False, part(name + '1', 'ext4', name, size))
+
+        def hdd(name, size):
+            return disk(name, size, 'WD Blue', 'sata', True, part(name + '1', 'ext4', name, size))
+
+        cases = {
+            'SSD twice as big': ([ssd('sda', '1.8T'), hdd('sdb', '931.5G')], 'sda', 'sdb'),
+            'equal sizes': ([ssd('sda', '931.5G'), hdd('sdb', '931.5G')], 'sda', 'sdb'),
+            'equal sizes, hard disk first': ([hdd('sdb', '931.5G'), ssd('sda', '931.5G')], 'sda', 'sdb'),
+            'hard disk bigger': ([ssd('sda', '465.8G'), hdd('sdb', '1.8T')], 'sda', 'sdb'),
+            # Too small for the media: the SSD holds both, the apps still never the hard disk.
+            'hard disk too small for media': ([ssd('sda', '1.8T'), hdd('sdb', '30G')], 'sda', 'sda'),
+            # No room for both on the SSD: each drive only has the role it can hold.
+            'SSD too small for both': ([ssd('sda', '58G'), hdd('sdb', '30G')], 'sdb', 'sda'),
+            # With two SSDs the apps have one anyway: the biggest drive stays the media's.
+            'two SSDs and a hard disk': ([ssd('sda', '1.8T'), ssd('sdc', '465.8G'), hdd('sdb', '931.5G')], 'sdc', 'sda'),
+            'two SSDs, hard disk biggest': ([ssd('sda', '465.8G'), ssd('sdc', '931.5G'), hdd('sdb', '1.8T')], 'sdc', 'sdb'),
+            'two SSDs': ([ssd('sda', '1.8T'), ssd('sdc', '465.8G')], 'sdc', 'sda'),
+            'two hard disks': ([hdd('sda', '1.8T'), hdd('sdb', '465.8G')], 'sdb', 'sda'),
+        }  # fmt: skip
+        system = INVENTORY['blockdevices'][2]
+        for name, (drives, apps, media) in cases.items():
+            with self.subTest(name), mock.patch.object(drive_table, 'system_verdict', return_value='no room'):
+                rows = self.table(inventory={'blockdevices': [system, *drives]})
+                config = dict(FOLDERS)
+                best = drive_table.recommended(rows, config)
+                self.assertEqual((best['data_ssd']['uuid'], best['media_hdd']['uuid']), (apps, media))
+                for key in ('data_ssd', 'media_hdd'):
+                    self.assertEqual(drive_table.verdict(best[key], key, config), '')
+
+    def test_a_drive_that_has_its_role_keeps_it_beside_a_hard_disk(self):
+        saved = {**FOLDERS, 'storage': {'media_hdd': {'uuid': 'ssd-0001', 'fstype': 'ext4'}}}
+        two = {'blockdevices': [INVENTORY['blockdevices'][3], INVENTORY['blockdevices'][4]]}
+        best = drive_table.recommended(self.table(saved, two), saved)
+        self.assertEqual((best['data_ssd']['uuid'], best['media_hdd']['uuid']), ('hdd-0001', 'ssd-0001'))
+
     def test_what_setup_recommends_follows_each_disks_kind_and_never_its_words(self):
         """The USB drive for the offline backup, an SSD for the apps and the apps kept on Linux's SSD
         beside a hard disk: the same choices with every row's type said in other words."""

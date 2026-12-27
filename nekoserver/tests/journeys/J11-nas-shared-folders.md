@@ -4,11 +4,11 @@
 ID: J11
 Purpose: A NAS that shares folders over NFS can hold the media drive and the backup drive;
   a folder that would lose owners, permissions or locks is refused with what to change;
-  a NAS that is off never keeps the PC from starting
-Preconditions: NekoDebian VM at clean-debian13-desktop; the SSD connected; an NFS server on
+  a NAS that is off never keeps the server from starting
+Preconditions: NekoDebian VM at clean-debian13-desktop; the apps drive connected; an NFS server on
   the test network with three exports: media (rw, no_root_squash), backup (rw,
   no_root_squash) and squashed (rw, root_squash)
-Actions: switch on "My media and backup drives are in a network storage box (NAS)"; give the
+Actions: switch on "My media and backup drives are in a NAS (a storage device on my home network)"; give the
   server's address; (a) choose the squashed export for the media drive; (b) run setup again
   and choose the media and backup exports; (c) run the weekly copy; (d) restart the VM with
   the NFS server stopped, then start the server
@@ -37,13 +37,13 @@ Cleanup: restore the post-install snapshot; stop the NFS server
 - The exports are listed with who may use them, and each drive's folder is chosen by its
   number or typed; a NAS that gives no list has the folder typed
   (`test_the_first_run_finds_asks_tries_and_keeps_both_folders`, tests/test_nfs_storage.py:404;
-  `test_a_nas_with_no_list_has_the_folder_typed`, tests/test_nfs_storage.py:446). The SSD is
+  `test_a_nas_with_no_list_has_the_folder_typed`, tests/test_nfs_storage.py:446). The apps drive is
   never asked for and never accepted (`test_the_apps_ssd_is_never_a_shared_folder`,
   tests/test_nfs_storage.py:533). Setup says NFS is slower.
 
 **(a) A folder that cannot be used**
 
-- The squashed export stops the step with "turns this PC's administrator (root) into a
+- The squashed export stops the step with "turns this server's administrator (root) into a
   guest", the names the setting has on a NAS, and "Nothing was changed"; nothing is in
   `/etc/fstab`, nothing is mounted, `storage.media_hdd` is not saved
   (`test_root_squash_is_refused_with_its_names_on_a_nas`, tests/test_nfs_storage.py:197;
@@ -78,7 +78,7 @@ Cleanup: restore the post-install snapshot; stop the NFS server
 
 **(d) The NAS off at start, then on**
 
-- The PC starts and reaches its desktop without waiting for the NAS; Docker and the apps
+- The server starts and reaches its desktop without waiting for the NAS; Docker and the apps
   are not running; the dashboard shows the media drive as missing.
 - Within about two minutes of the NFS server answering again, the NAS check starts drive
   return, the folder is mounted and the apps run again, with no command typed
@@ -89,6 +89,6 @@ Cleanup: restore the post-install snapshot; stop the NFS server
 ## Manual parts
 
 - On a real NAS box: finding the squash setting under the name its page gives it.
-- Timing a film's start from the folder against a drive on this PC, for the "slower" note.
+- Timing a film's start from the folder against a drive on this server, for the "slower" note.
 
 1.0.0 round: not tested (no NAS on the rig).

@@ -738,7 +738,7 @@ EARLIER_DATA = (
     'never writes over them, so this part of setup stops here. To start with a new, empty Nextcloud, move that folder away with  sudo mv '
     "{folder} {folder}.before , run setup again, and upload your files in Nextcloud afterwards. To bring back this server's "
     'own Nextcloud after a new apps drive, run  sudo bash install.sh  in a terminal on the server: setup offers it when '
-    "it finds this server's backup on the media drive (RECOVERY.md, \"The SSD or the HDD broke\")."
+    "it finds this server's backup on the media drive (RECOVERY.md, \"The apps drive or the media drive broke\")."
 )
 
 
@@ -872,7 +872,8 @@ def restore_pieces(ctx, opts):
     """What bringing Nextcloud back from its backup needs of this step: its Compose
     command, its status, and the check of the backup's settings against my-config.json.
     The administrator's name setup made up (or "admin") gives way to the backed-up one, as
-    adopt_admin does; any other difference refuses the restore before anything changed."""
+    adopt_admin does; any other difference refuses the restore before anything changed. Once it is back, its
+    saved login is marked as one the restored accounts do not have."""
     config = ctx.config
 
     def settings_problem(owned):
@@ -887,6 +888,8 @@ def restore_pieces(ctx, opts):
         if opts.get('admin_user', 'admin') != admin:
             opts['admin_user'] = admin
             ctx.persist_config()
+        if account_store.enabled(config):
+            account_store.mark_restored(config, 'nextcloud')
 
     return SimpleNamespace(compose_base=compose_base, status=status, settings_problem=settings_problem, adopt=adopt)
 

@@ -1032,7 +1032,7 @@ class AcceptanceTests(unittest.TestCase):
             ports=gluetun_ports,
             binds=[{'Source': files + 'wg0.conf', 'RW': False}, {'Source': files + 'control.toml', 'RW': False}],
         )
-        self.assertEqual(acceptance.inspected_state(config, 'qbittorrent', 'gluetun', False, vpn), ('pass', False))
+        self.assertEqual(acceptance.inspected_state(config, 'qbittorrent', 'gluetun', False, vpn), ('pass', ''))
         # Its files writable, another folder, or a port beyond this PC: refused.
         writable = json.loads(json.dumps(vpn))
         writable['Mounts'][0]['RW'] = True
@@ -1056,7 +1056,7 @@ class AcceptanceTests(unittest.TestCase):
 
         def state(config, app, svc, photos):
             checked.append(svc)
-            return 'pass', False
+            return 'pass', ''
 
         with mock.patch.object(acceptance, 'container_state', side_effect=state):
             for on in (False, True):

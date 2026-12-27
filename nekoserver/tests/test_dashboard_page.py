@@ -63,7 +63,7 @@ class DashboardPageTests(unittest.TestCase):
         self.assertTrue(both.startswith('NekoServer installs security updates on the weekly update night, and all'))
         self.assertIn('"system_updates_monthly": false', weekly)
         self.assertIn('"security_updates": false', monthly)
-        self.assertTrue(none.startswith('NekoServer does not install system updates'))
+        self.assertTrue(none.startswith('NekoServer does not install Linux updates'))
         self.assertEqual(unknown, both, 'on unless switched off, as the nights decide')
         for said in (both, weekly, monthly):
             self.assertNotIn('later release', said)
@@ -80,9 +80,9 @@ class DashboardPageTests(unittest.TestCase):
         self.assertTrue(rolling.startswith('This Linux only updates as a whole'))
         self.assertNotIn('installs security updates', rolling)
         self.assertIn('snapshot of the system drive', rolling)
-        self.assertIn('does not install system updates', rolling_off)
+        self.assertIn('does not install Linux updates', rolling_off)
         # The boot-menu snapshot is the way back after a bad system update, and is said.
-        self.assertIn('OS recovery backup: that snapshot, taken before each monthly', rolling)
+        self.assertIn('OS recovery backup: that snapshot, taken before each month’s Linux updates', rolling)
         self.assertIn('OS recovery backup: NekoServer has not made one yet', rolling_off)
         # Without a snapshot the boot menu can start, none is taken, and none is promised.
         self.assertIn('OS recovery backup: NekoServer has not made one yet', no_menu)
@@ -94,7 +94,7 @@ class DashboardPageTests(unittest.TestCase):
         )
         self.assertNotIn('installs security updates on the weekly', centos)
         self.assertIn('security fixes included, on the monthly night', centos)
-        self.assertIn('Update the system yourself', centos_off)
+        self.assertIn('Update Linux yourself', centos_off)
 
     def test_each_waiting_version_says_when_it_really_installs(self):
         # The update night installs one version: the one you chose, else the newest that
@@ -681,6 +681,23 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(rows[1]['on'], 'Not linked to an output yet. Use Detect fans to find it.')
         self.assertEqual((rows[1]['own'], rows[1]['board']), ('Rear exhaust', 'Fan 2'))
 
+    def test_a_fan_that_can_only_be_read_needs_no_driver_and_nothing_to_do(self):
+        """A laptop's fan, or a Mac's without a readable range: Linux reads it, nothing can set it."""
+        fan = {'id': 'applesmc-fan1', 'chip': 'applesmc', 'label': 'Exhaust', 'value': 2000}
+        none, one, both = (
+            {'enabled': True, 'inventory': {'fans': fans, 'outputs': outputs, 'temps': []}}
+            for fans, outputs in (([], []), ([fan], []), ([fan], [{'id': 'pwm1', 'label': 'pwm1'}]))
+        )
+        said = page(('noOutputsSaid', none), ('noOutputsSaid', one))
+        self.assertIn('sensor driver', said[0])
+        self.assertNotIn('driver', said[1])
+        self.assertIn('can read this server’s fan but can’t control it', said[1])
+        self.assertIn('You don’t need to do anything', said[1])
+        self.assertEqual(page(*(('fansOnlyRead', fans) for fans in (none, one, both))), [False, True, False])
+        rows = page(('fanRows', {'fans': one}), ('fanRows', {'fans': both}))
+        self.assertEqual(rows[0][0]['on'], 'NekoServer reads its speed only.')
+        self.assertIn('Use Detect fans', rows[1][0]['on'])
+
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class MacFanTests(unittest.TestCase):
@@ -805,6 +822,16 @@ class MacFanTests(unittest.TestCase):
     def test_a_macs_fan_needs_no_detection(self):
         (rows,) = page(('fanRows', self.control({'mode': 'auto'})))
         self.assertEqual((rows[0]['name'], rows[0]['on']), ('Exhaust', ''))
+        # A second fan that has no output of its own is only read, and Detect fans won't find it.
+        control = self.control({'mode': 'auto'})
+        control['fans']['inventory']['fans'].append({'id': 'applesmc@/x/fan2', 'label': 'Left', 'value': 2000})
+        (rows,), said, only_read = (
+            page(('fanRows', control)),
+            page(('nothingToDetect', control['fans']))[0],
+            page(('fansOnlyRead', control['fans']))[0],
+        )
+        self.assertEqual(rows[1]['on'], 'NekoServer reads its speed only.')
+        self.assertEqual((said, only_read), (True, False))
 
 
 HDD_AWAY = 'The media drive is not connected, so this backup can’t run until it is connected again.'
@@ -1643,12 +1670,12 @@ class AskNekoPageTests(unittest.TestCase):
 
     def test_an_attention_item_asks_about_itself(self):
         said = page(
-            ('askItem', {'id': 'job:host', 'title': 'Host and user snapshot failed'}),
+            ('askItem', {'id': 'job:host', 'title': 'Server settings backup failed'}),
             ('askItem', {'id': 'app:jellyfin', 'title': 'Jellyfin needs attention'}),
         )
         self.assertEqual(said[0]['item'], 'backup:host')
         self.assertEqual(said[1]['item'], 'app:jellyfin')
-        self.assertEqual(said[0]['question'], 'What does “Host and user snapshot failed” mean, and what should I do?')
+        self.assertEqual(said[0]['question'], 'What does “Server settings backup failed” mean, and what should I do?')
 
     def test_the_answer_is_shown_without_its_action_line_and_bug_report(self):
         answer = 'The disk is full.\nFree some space.\nACTION: run_job:host\nBUG REPORT: the cleanup never ran'
@@ -1678,7 +1705,7 @@ class AskNekoPageTests(unittest.TestCase):
         entry = {
             'question': 'Why did it fail?',
             'answer': 'It failed.\nBUG REPORT: the retention step removes the newest copy.',
-            'excerpt': 'Host and user snapshot: failed\n<removed> written',
+            'excerpt': 'Server settings backup: failed\n<removed> written',
         }
         report = page(('bugReport', entry))[0]
         self.assertIn('NekoServer ', report)
@@ -1769,7 +1796,7 @@ class AskNekoPageTests(unittest.TestCase):
         """Each question is sent with the conversation before it, so Neko knows what "that"
         means in "How do I fix that?"."""
         why = 'Why did the backup fail?'
-        said = 'The Host and user snapshot failed: the HDD is full.'
+        said = 'The Server settings backup failed: the HDD is full.'
         first, second, third = page(
             (
                 'askInTurn',

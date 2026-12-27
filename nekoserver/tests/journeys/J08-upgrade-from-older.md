@@ -28,9 +28,9 @@ The upgrade that works:
 
 - The older release's copy stays at `/srv/nekoserver/installer/releases/v0.47.9`
   (`kept_release`, upgrade.py:169); without it the upgrade is refused with `This release's
-  files are not kept on the SSD` (upgrade.py:552).
-- Setup runs the profile the server is set up with, without questions and without a system
-  update (`test_setup_runs_the_profile_this_server_is_set_up_with`, tests/test_upgrade.py:212;
+  files are not kept on the apps drive` (upgrade.py:552).
+- Setup runs the profile the server is set up with, without questions and without Linux
+  updates (`test_setup_runs_the_profile_this_server_is_set_up_with`, tests/test_upgrade.py:212;
   `test_setup_runs_without_questions_and_without_a_system_update`, tests/test_upgrade.py:846).
 - Every installed service runs the new release and the dashboard answers with its version
   on that release's port (`test_every_installed_service_must_run_the_new_release`,

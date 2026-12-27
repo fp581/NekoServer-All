@@ -943,10 +943,10 @@ pub fn offered(cfg: &Value, status: &Value, data: &Path) -> Vec<(String, String)
 /// (the_guides_say_what_neko_is_told).
 pub const GUIDES: &[&str] = &[
     "A photo or video deleted by mistake: first look in Immich's Trash (in the menu of the app or the website), which keeps it for 30 days; Restore puts it back. Older than that, or emptied from the Trash: in a terminal on the server, sudo bash install.sh --recover, then 1. Restore something from a backup, then Photos and videos (Immich) (RECOVERY.md).",
-    "A Nextcloud file deleted by mistake: first look in Nextcloud's Deleted files (in Files, at the bottom left); older: plug in the USB drive, then the recovery menu as above, Nextcloud files (RECOVERY.md).",
+    "A Nextcloud file deleted by mistake: first look in Nextcloud's Deleted files (in Files, at the bottom left); older: plug in the USB backup drive, then the recovery menu as above, Nextcloud files (RECOVERY.md).",
     "Films, shows and music are not backed up: one deleted is found again in Radarr (films), Sonarr (shows) or Lidarr (music), or copied again from where it came from.",
     "Someone else in the family gets a login of their own in each app, never yours: in Immich, Administration, Users, Create user; in Nextcloud, your picture at the top right, then Accounts; in Jellyfin, Dashboard, Users, + with administrator off (for a child, Parental control) (README.md, \"Someone else in the family\").",
-    "The apps update automatically one night a week; the dashboard's Updates page, App updates, has Update now. NekoServer itself: the Updates page, NekoServer upgrade, Upgrade NekoServer (with the PIN); or in a terminal in the NekoServer-All/nekoserver folder: git pull, then sudo bash install.sh (README.md, \"Updating to a newer release\").",
+    "The apps update automatically one night a week; the dashboard's Updates page, App updates, has Update now. NekoServer itself: the Updates page, NekoServer upgrade, has Upgrade NekoServer (with the PIN); or in a terminal in the NekoServer-All/nekoserver folder: git pull, then sudo bash install.sh (README.md, \"Updating to a newer release\"). Linux itself: the Updates page, Linux updates, shows what is waiting.",
     "A film on a TV: LG, Samsung and Roku TVs cannot reach the server (they have no Tailscale app): plug in a box or stick that has one, or connect the server to the TV with an HDMI cable. Casting from the phone does not work: use the Jellyfin app on the TV or stick, with the Jellyfin address ending in :8443 (GATEWAY.md, \"On a TV\").",
     "A new hard drive or a NAS folder for films, shows or music: connect it (for a NAS, mount its shared folder on the server), then on the dashboard's Media folders page (with the PIN): Add a folder, choose what is in it, type its path or press Pick a folder, choose Use it where it is, and tick New downloads go there to save new ones on it. The page says in plain words why a folder can't be used (DASHBOARD.md, \"Media folders\").",
     "The dashboard's Help page has step-by-step guides.",
@@ -1742,8 +1742,8 @@ pub(crate) mod tests {
         let known = vec!["envsecret-555".to_string()];
         let m = messages(
             "Why did my backup fail? My mail is me@example.org",
-            "Alert: Host and user snapshot (urgent)",
-            Some(("Host and user snapshot: failed", &log_with_secrets())),
+            "Alert: Server settings backup (urgent)",
+            Some(("Server settings backup: failed", &log_with_secrets())),
             &[("update_check".into(), "check for app updates now".into())],
             &known,
         );
@@ -2226,14 +2226,14 @@ pub(crate) mod tests {
     #[test]
     fn the_summary_names_what_needs_attention_the_backups_drives_and_apps() {
         let status = json!({"version": "0.49.0",
-            "alerts": [{"id": "backup:host", "title": "Host and user snapshot failed", "level": "critical"}],
-            "backups": [{"id": "host", "name": "Host and user snapshot", "status": "fail", "reason": "No space left"}],
+            "alerts": [{"id": "backup:host", "title": "Server settings backup failed", "level": "critical"}],
+            "backups": [{"id": "host", "name": "Server settings backup", "status": "fail", "reason": "No space left"}],
             "storage": [{"name": "Media drive", "status": "mounted", "total": 20_000_000_000u64, "used": 8_000_000_000u64}],
             "applications": [{"name": "Jellyfin", "state": "running", "health": "unhealthy"}]});
         let s = readings(&status, 1_800_000_000.0);
         assert!(s.contains("NekoServer 0.49.0"));
-        assert!(s.contains("Alert: Host and user snapshot failed (urgent)"));
-        assert!(s.contains("Backup Host and user snapshot: failed (No space left)"));
+        assert!(s.contains("Alert: Server settings backup failed (urgent)"));
+        assert!(s.contains("Backup Server settings backup: failed (No space left)"));
         assert!(s.contains("Drive Media drive: connected, 12.0 GB free"));
         assert!(s.contains("App Jellyfin: running, failed its health check"));
     }
@@ -2247,9 +2247,9 @@ pub(crate) mod tests {
         let status = json!({"backups": [
             {"name": "Photo archive", "status": "pass", "last_success": now - 3.0 * 86_400.0,
              "timer": {"next_run_at": now + 4.0 * 86_400.0}},
-            {"name": "USB copy (photos and files)", "status": "fail", "reason": "Plug it in", "last_success": null,
+            {"name": "Weekly USB copy", "status": "fail", "reason": "Plug it in", "last_success": null,
              "timer": {"next_run_at": now + 5.0 * 3600.0}},
-            {"name": "Host and user snapshot", "status": "pass", "last_success": now + 7200.0}]});
+            {"name": "Server settings backup", "status": "pass", "last_success": now + 7200.0}]});
         let s = readings(&status, now);
         assert!(
             s.contains(
@@ -2258,13 +2258,15 @@ pub(crate) mod tests {
             "{s}"
         );
         assert!(
-            s.contains("Backup USB copy (photos and files): failed (Plug it in); no success yet, next run in 5 hours"),
+            s.contains(
+                "Backup Weekly USB copy: failed (Plug it in); no success yet, next run in 5 hours"
+            ),
             "{s}"
         );
         // Stamped by a clock that was ahead: no age is made up for it.
         assert!(
-            s.contains("Backup Host and user snapshot: completed\n")
-                || s.ends_with("Backup Host and user snapshot: completed"),
+            s.contains("Backup Server settings backup: completed\n")
+                || s.ends_with("Backup Server settings backup: completed"),
             "{s}"
         );
     }
@@ -2277,7 +2279,7 @@ pub(crate) mod tests {
         let now = 1_800_000_000.0;
         let waiting = "The media drive is not connected, so this backup can't run until it is connected again.";
         let status = json!({"backups": [
-            {"id": "host", "name": "Host and user snapshot", "status": "pass", "last_success": now - 3600.0,
+            {"id": "host", "name": "Server settings backup", "status": "pass", "last_success": now - 3600.0,
              "timer": {"next_run_at": now + 6.0 * 3600.0}, "blocked": waiting},
             {"id": "updates", "name": "Weekly app updates", "status": "pass", "last_success": now - 3600.0},
             {"id": "maintenance", "name": "Monthly check and snapshot", "status": "pass", "last_success": now - 3600.0},
@@ -2285,7 +2287,7 @@ pub(crate) mod tests {
              "last_success": null, "last_attempt": null}]});
         let s = readings(&status, now);
         assert!(
-            s.contains(&format!("Backup Host and user snapshot: completed; last success 60 minutes ago, next run in 6 hours; {waiting}")),
+            s.contains(&format!("Backup Server settings backup: completed; last success 60 minutes ago, next run in 6 hours; {waiting}")),
             "{s}"
         );
         assert!(
@@ -2326,7 +2328,7 @@ pub(crate) mod tests {
             "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": "exited", "health": "unknown"},
                 {"id": "immich", "name": "Immich", "state": "running", "health": "unhealthy"},
                 {"id": "seerr", "name": "Seerr", "state": "restarting", "health": "unknown"}],
-            "backups": [fail("host", "Host and user snapshot"), fail("applications", "Media application snapshot"),
+            "backups": [fail("host", "Server settings backup"), fail("applications", "Media application snapshot"),
                 fail("database", "Immich database"), fail("archive", "Photo archive")]});
         status["alerts"] = collect::alerts(&status);
         assert!(status["alerts"].as_array().unwrap().len() >= 10);
@@ -2506,7 +2508,7 @@ pub(crate) mod tests {
     #[test]
     fn an_item_names_the_log_that_explains_it() {
         let status = json!({"alerts": [
-            {"id": "backup:host", "title": "Host and user snapshot", "detail": "failed"},
+            {"id": "backup:host", "title": "Server settings backup", "detail": "failed"},
             {"id": "app:jellyfin", "title": "Jellyfin needs attention", "detail": "exited"},
             {"id": "mount:media_hdd", "title": "Media drive", "detail": "missing"}]});
         assert_eq!(
@@ -2521,7 +2523,7 @@ pub(crate) mod tests {
         assert!(item(&status, "app:unknown").is_none());
         assert_eq!(
             item(&status, "backup:host").unwrap().0,
-            "Host and user snapshot: failed"
+            "Server settings backup: failed"
         );
     }
 
@@ -2650,10 +2652,7 @@ pub(crate) mod tests {
         std::fs::write(&lock, "").unwrap();
         assert_eq!(job_blocked(&lock, &|_| false), None);
         let busy = job_blocked(&lock, &|unit| unit == "nekoserver-photo-backup.service");
-        assert_eq!(
-            busy.as_deref(),
-            Some("USB copy (photos and files) is running now.")
-        );
+        assert_eq!(busy.as_deref(), Some("Weekly USB copy is running now."));
         let held_open = std::fs::File::open(&lock).unwrap();
         use std::os::unix::io::AsRawFd;
         assert_eq!(
@@ -2807,7 +2806,9 @@ pub(crate) mod tests {
         assert!(guide("RECOVERY.md").contains("sudo bash install.sh --recover"));
         let dashboard = guide("DASHBOARD.md");
         for word in [
-            "**NekoServer**",
+            "**App updates**",
+            "**NekoServer upgrade**",
+            "**Linux updates**",
             "**Upgrade NekoServer** (with the PIN)",
             "**Update now**",
             "Step-by-step guides",

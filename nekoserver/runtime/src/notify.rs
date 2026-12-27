@@ -50,7 +50,7 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         }
         "memory-pressure" => "Your server is low on memory.",
         "temperature" => "Your server's processor is too hot.",
-        "media-stale" => "App checks are out of date.",
+        "media-stale" => "App health checks are out of date.",
         "media-failure" => "An app failed its check.",
         "subtitles:unreached" => {
             "Bazarr can't reach Sonarr or Radarr, so no new subtitles are found."
@@ -61,11 +61,16 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         "tailscale:login" => "Phone access needs a Tailscale sign-in.",
         "tailscale:off" => "Phone access is off: Tailscale is switched off.",
         "tailscale:expiry" => "Your server's Tailscale sign-in expires soon.",
-        "heartbeat:delivery" => "Your server can't reach the outside monitor.",
+        "heartbeat:delivery" => {
+            "Your server can't reach the outside service that sends outage warnings."
+        }
         "nest:machine:nest" | "nest:machine:library" => {
             "A Family Nest Tailscale machine needs signing in."
         }
         "battery" => "Your server is running on battery power.",
+        crate::collect::WEAK_CHARGER => {
+            "Your server's battery is running down while its charger is connected."
+        }
         crate::collect::VPN_DOWN => "Downloads stopped: the download VPN is not connected.",
         crate::collect::VPN_NOT_APPLIED => {
             "Switching the download VPN on or off didn't take effect."
@@ -123,7 +128,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
             "database" => "Immich database backup",
             "external" => "External photo backup",
             "applications" => "Media apps backup",
-            "host" => "Server settings and home folders backup",
+            "host" => "Server settings backup",
             "music" => "Music library backup",
             "maintenance" => "Monthly check and snapshot",
             "updates" => "Weekly app updates",
@@ -1098,6 +1103,7 @@ mod tests {
     fn a_changed_home_address_is_sent_and_recovers_only_when_seen() {
         assert!(label("home-network").is_some());
         assert!(label("battery").is_some());
+        assert!(label(crate::collect::WEAK_CHARGER).is_some());
         let mut s = json!({"format":"neko-dashboard-v1","generated_at":2000.0,
             "alerts":[],"applications":[],"storage":[],"backups":[],"media":{"status":"current"},
             "home_network":{"status":"unknown"}});
@@ -1964,7 +1970,7 @@ mod split_tests {
             "NekoServer health update\n\
              Still needs attention: Your server is low on memory. Open Processes.\n\
              Fixed: Your server's processor is too hot.\n\
-             Urgent: App checks are out of date. Open Server health."
+             Urgent: App health checks are out of date. Open Server health."
         );
     }
 }

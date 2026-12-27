@@ -374,6 +374,19 @@ def update(config, app, **changes):
     save(config, value)
 
 
+def mark_restored(config, app):
+    """Setup brought the app back from its backup, with the accounts it had then: the login
+    made for it in this setup is not the app's, so it is never used to make an account, and
+    the login the app had before is asked for (correct_unverified)."""
+    if get(config, app):
+        update(config, app, allow_create=False, restored=True)
+
+
+def restored(entry):
+    """The app of this saved login came back from its backup, and no login worked since."""
+    return entry.get('restored') is True
+
+
 def selected(config, plan):
     result = []
     if 'media' in plan:
@@ -504,6 +517,13 @@ def restored_login(app, root=RESTORED):
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
             continue  # a list that can't be read, or without this app: the next one
     return None
+
+
+def listed_login(app, entry):
+    """The login a restored list of app passwords has for the app, when it is another one
+    than the saved login the app did not take; else None."""
+    found = restored_login(app)
+    return found if found != (entry.get('username'), entry.get('password')) else None
 
 
 LIST_IN_BACKUP = (
@@ -648,10 +668,11 @@ MADE_FOR_ADD_APPS = (
 
 def correct_unverified(config, app, entry, value, asking):
     """A saved login the app did not take: kept (Enter alone), or replaced by the login
-    the app really has (c), which is then saved."""
+    the app really has (c), which is then saved. True when it was replaced."""
     prompt, password_prompt, output = asking
     output(filled("{app}: the saved login didn't work.", app=APPS[app][0]))
-    if entry['allow_create']:
+    from_list = listed_login(app, entry) is not None
+    if entry['allow_create'] and not from_list:
         # Making the account did not finish. Files in the app's folder do not show that it
         # has an account (every app writes its own as soon as it starts), so c is only
         # for an account the person knows the app has.
@@ -664,7 +685,12 @@ def correct_unverified(config, app, entry, value, asking):
             'login. Then enter that login. Setup does not change or reset the account in the app.',
         )
     while True:
-        answer = questions.ask('login_retry', prompt, app=APPS[app][0]).strip().lower()
+        if from_list:
+            answer = questions.ask('login_from_list', prompt, app=APPS[app][0]).strip().lower()
+        elif restored(entry):
+            answer = questions.ask('login_restored', prompt, app=CATALOG[app][0]).strip().lower()
+        else:
+            answer = questions.ask('login_retry', prompt, app=APPS[app][0]).strip().lower()
         if answer in ('', 'c'):
             break
         setup_progress.say_as(setup_progress.TERMINAL, output, 'Press Enter alone, or type c.')
@@ -675,6 +701,14 @@ def correct_unverified(config, app, entry, value, asking):
             username=username, password=password, state='planned', source='custom-existing', allow_create=False
         )
         save(config, value)
+    return answer == 'c'
+
+
+def ask_old_login(config, app, output=print):
+    """The login an app brought back from its backup had before, asked for at once: True
+    when a new one was saved to try."""
+    value = load(config)
+    return correct_unverified(config, app, value['apps'][app], value, (input, getpass.getpass, output))
 
 
 def take_others_ahead(value):

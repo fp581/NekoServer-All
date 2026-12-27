@@ -6,7 +6,11 @@ there. This test reads every text of the product's Python files and of the two p
 dashboard and the setup window), takes what each one tells the person to press, select or choose
 and each page or card it names, and checks that the dashboard, the setup window or one of setup's
 questions has it. A name of something outside NekoServer (another app's menu, a key of the
-keyboard) is in ELSEWHERE, with where it is. The runtime's texts (Rust) are read too."""
+keyboard) is in ELSEWHERE, with where it is. The runtime's texts (Rust) are read too.
+
+The guides are read the same way: what they set in bold as a button, a page, a tab or a place
+("press **Save schedule**", "**Updates** → **App updates**") is there, and none of them uses a
+name the glossary (WRITING-GLOSSARY.md) replaced."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import ast
@@ -34,6 +38,8 @@ LABEL_FILES = (
     'modules/heartbeat.py',
     'modules/notifications.py',
 )
+# What an earlier release wrote, kept to know its records by and never said any more.
+FROZEN = re.compile(r'^(?:pub )?const OLD_HOLD_WORDS\b.*?^\];$', re.M | re.S)
 RUST_STRING_JSON = re.compile(r'"([^"\\]+)"')
 RUST_STRING = re.compile(r'^[ \t]*//[^\n]*$|"((?:\\.|[^"\\])*)"', re.M | re.S)
 
@@ -67,6 +73,8 @@ ELSEWHERE = {
     'Select': "Radarr's and Sonarr's lists",
     'Test': "Prowlarr's form for a source",
     'Upload': "Immich's page",
+    'Administration': "Nextcloud's settings",
+    'Security': "a page of Nextcloud's settings",
     'Discover': "the Streamyfin app's search",
     'Grant access': "Nextcloud's sign-in page",
     'Log in': "the Nextcloud app's first page",
@@ -84,7 +92,54 @@ ELSEWHERE = {
     'NekoServer Dashboard': "the desktop's app menu (modules/desktop.py makes it)",
     'Access controls': "a page of Tailscale's",
     'I AGREE': "a package's own answer (a format)",
+    'Report a vulnerability': "GitHub's Security tab",
+    'Quick Connect': "Jellyfin's sign-in screen on a TV",
+    'Create user': "Immich's Users page",
+    'Reset password': "Immich's page of a user",
+    'Edit': "Nextcloud's Accounts page",
+    'Remove': "Tailscale's menu of a machine",
+    'Ctrl+Alt+T': 'the keyboard',
 }
+
+# ---- the guides ----
+REPOSITORY = ROOT.parent
+GUIDES = [
+    *(REPOSITORY / name for name in ('README.md', 'SECURITY.md', 'THREAT-MODEL.md', 'CONTRIBUTING.md')),
+    *sorted(ROOT.glob('*.md')),
+    *sorted((ROOT / 'tests/journeys').glob('*.md')),
+]
+# The two pages about writing name old labels and examples on purpose.
+ABOUT_WRITING = ('WRITING.md', 'WRITING-GLOSSARY.md')
+# More files with labels a guide sends a person to: the download sources and Family Nest's questions.
+GUIDE_LABEL_FILES = ('media-connect.py', 'modules/family_nest.py')
+# The recovery menu's choices go on after their name: "As of an earlier backup: choose the date".
+MENU_FILES = ('recovery_wizard.py',)
+MENU_NAME = re.compile(r'^([A-Z][^:({\n]{3,60}?)(?=:| \()')
+BOLD = r'\*\*(?P<label>[A-Z][^*\n]{1,70})\*\*'
+# Where a guide names a label of NekoServer's, set in bold.
+GUIDE_NAMES = (
+    re.compile(r'\b(?:[Pp]ress(?:es)?|[Cc]hoose|[Ss]elect|[Cc]lick|[Tt]ap)\s+' + BOLD),
+    re.compile(
+        r'\b(?:[Oo]pen|[Oo]n|[Uu]nder|[Tt]he|[Ii]n) (?:the )?(?:dashboard.s )?'
+        + BOLD
+        + r'(?= (?:page|tab|card|button)\b)'
+    ),
+    re.compile(BOLD + r'(?= → )'),
+    re.compile(r'→ ' + BOLD),
+)
+# Names the glossary replaced that a guide must not bring back. Not here: a name that is still
+# right elsewhere ("Needs attention" is a state, so only the page of that name is looked for).
+REPLACED = re.compile(
+    r'\*\*(?:Your apps|Movies and shows|Try again|Skip for now|Look again|Delete the old copy|Move back)\*\*'
+    r'|\b(?:[Ss]kip for now|External drive missing|Look again|Starts by itself|Checks & monitoring|Restore tried|Add the ticked ones'
+    r'|offline backup|app SSD|application SSD|media HDD|[Tt]his PC\'s|[Mm]onthly updates?|[Oo]utside heartbeat|[Ss]erver heartbeat'
+    # The server settings backup, the weekly copies and the Linux updates. (The snapshot named "before the
+    # monthly system update" keeps its name: snapper finds it by it.)
+    r'|[Hh]ost and user snapshots?|[Hh]ost (?:backup|snapshot)s?|[Ss]ettings and (?:user files|home folders)|[Ss]ystem backups?'
+    r'|[Ss]ystem and user settings|(?:[Nn]ightly|[Aa]pp and) settings backups?|USB photo backup|[Ww]eekly photo backups?'
+    r'|(?<!before the monthly )[Ss]ystem updates?)\b'
+    r'|\b(?:on|On|in|In|under|Under|the|The) \*{0,2}Needs attention\*{0,2}(?= (?:page|list|says|shows|lists)|[.,;)])'
+)
 
 
 def python_texts(path):
@@ -109,9 +164,24 @@ def script_texts(path):
             yield text.replace("\\'", "'").replace('\\n', '\n')
 
 
+def without_tests(source):
+    """A Rust file without what it builds for its tests only. That may stand anywhere in the file:
+    each item marked #[cfg(test)] goes, up to the line that closes it, and what follows stays."""
+    kept, lines = [], iter(source.split('\n'))
+    for line in lines:
+        if not line.lstrip().startswith('#[cfg(test)]'):
+            kept.append(line)
+            continue
+        indent = line[: len(line) - len(line.lstrip())]
+        item = next((text for text in lines if not text.lstrip().startswith(('#[', '//'))), '')
+        if not item.rstrip().endswith((';', ',')):
+            next((text for text in lines if re.fullmatch(re.escape(indent) + r'[}\])]+[;,]?', text.rstrip())), None)
+    return '\n'.join(kept)
+
+
 def rust_texts(path):
-    """The strings of a Rust file up to its tests, a line broken with a backslash joined again."""
-    source = path.read_text(encoding='utf-8').split('#[cfg(test)]')[0]
+    """The strings of a Rust file without its tests, a line broken with a backslash joined again."""
+    source = FROZEN.sub('', without_tests(path.read_text(encoding='utf-8')))
     for found in RUST_STRING.finditer(source):
         if found[1]:
             yield re.sub(r'\\\n\s*', '', found[1]).replace('\\"', '"').replace('\\n', '\n')
@@ -140,6 +210,37 @@ def html_texts(path):
 
 def product_python():
     return [path for path in [*ROOT.glob('*.py'), *ROOT.glob('modules/*.py')] if not path.name.startswith('test_')]
+
+
+def guide_text(path):
+    """A guide's text without its code blocks and comments, each paragraph on one line, so a
+    label or a name broken over two lines is read whole."""
+    text = re.sub(r'```.*?```|<!--.*?-->', '', path.read_text(encoding='utf-8'), flags=re.S)
+    return re.sub(r'(?<=\S)[ \t]*\n[ \t]*(?=[^\s|#>*\d-])', ' ', text)
+
+
+def guide_labels():
+    """What a guide's label may be beside the pages' and setup's: the other steps' questions,
+    and the names of the recovery menu's choices."""
+    texts = [text.strip() for name in GUIDE_LABEL_FILES for text in python_texts(ROOT / name)]
+    menus = (MENU_NAME.match(text) for name in MENU_FILES for text in python_texts(ROOT / name))
+    return {text for text in texts if 1 < len(text) <= 70} | {found[1].strip() for found in menus if found}
+
+
+def plain(label):
+    """A label as it is compared: one kind of apostrophe, no menu number, no stop."""
+    return re.sub(r'^\d+\. ', '', label.replace('\u2019', "'")).rstrip('.,:;')
+
+
+def unknown_in_guide(text, known, more):
+    """The labels a guide sets in bold as something to press or open that no page has."""
+    for pattern in GUIDE_NAMES:
+        for found in pattern.finditer(text):
+            label = plain(found['label'])
+            if label not in more and not any(
+                known.has(form) for form in (label, label.replace("'", '\u2019'), label + '?')
+            ):
+                yield f'{label}   in: {text[max(0, found.start() - 40) : found.end() + 20]!r}'
 
 
 def as_pattern(label):
@@ -179,7 +280,15 @@ class Known:
             for cut in ('', '.', ',', ')', '),', ').', ':', ';', '?')
             if text[:end].endswith(cut)
         }
-        return any(self.has(text[:end]) and AFTER.match(text[end:]) for end in ends)
+        return any(
+            self.has(text[:end]) and AFTER.match(text[end:]) and not self.longer_one_meant(text, end) for end in ends
+        )
+
+    def longer_one_meant(self, text, end):
+        """Whether the text goes on as a longer label does, and then differs from it: "Restore from a
+        Family Nest" means "Restore from Family Nest", never a button "Restore"."""
+        begun = re.match(re.escape(text[:end]) + r' [a-z]+ ', text)
+        return bool(begun) and any(label.startswith(begun[0]) for label in self.whole)
 
 
 def named(text):
@@ -220,9 +329,14 @@ class QuotedLabelTests(unittest.TestCase):
             'Select Delete the old copy to go on.',
             'The Backup drives page shows it.',
             'See Server health → Checks & monitoring.',
+            'Run setup again and choose Restore from a Family Nest (sudo bash install.sh).',
         ):
             with self.subTest(text=text):
                 self.assertEqual(len(list(unknown([text], known))), 1)
+
+    def test_what_a_rust_file_says_after_a_test_item_is_read(self):
+        source = 'const A: &str = "a";\n#[cfg(test)]\nmod tests {\n    "b"\n}\n#[cfg(test)]\nuse x;\nfn c() { "c" }'
+        self.assertEqual(without_tests(source), 'const A: &str = "a";\nfn c() { "c" }')
 
     def test_python_and_the_pages_name_what_is_there(self):
         known = Known()
@@ -240,6 +354,39 @@ class QuotedLabelTests(unittest.TestCase):
         found = []
         for path in sorted((ROOT / 'runtime/src').rglob('*.rs')):
             found += [f'{path.name}: {row}' for row in unknown(rust_texts(path), known)]
+        self.assertEqual(found, [], '\n' + '\n'.join(found))
+
+    def test_the_guides_name_what_is_there(self):
+        known, more = Known(), {plain(label) for label in guide_labels()}
+        found = []
+        for path in GUIDES:
+            if path.name not in ABOUT_WRITING:
+                found += [f'{path.name}: {row}' for row in unknown_in_guide(guide_text(path), known, more)]
+        self.assertEqual(found, [], '\n' + '\n'.join(found))
+
+    def test_a_label_a_guide_makes_up_is_found_out(self):
+        known, more = Known(), {plain(label) for label in guide_labels()}
+        for text in (
+            'Press **Look again**.',
+            'Open the **Backup drives** page.',
+            'See **Server health** → **Drives that fail**.',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(len(list(unknown_in_guide(text, known, more))), 1)
+        # The number of a menu's choice, and a choice that goes on after its name, are no mistake.
+        for text in ('Choose **1. Restore something from a backup**.', 'Choose **As of an earlier backup**.'):
+            self.assertEqual(list(unknown_in_guide(text, known, more)), [])
+
+    def test_no_guide_brings_back_a_name_the_glossary_replaced(self):
+        found = []
+        for path in GUIDES:
+            if path.name in ABOUT_WRITING:
+                continue
+            text = guide_text(path)
+            found += [
+                f'{path.name}: {hit[0]}   in: {text[max(0, hit.start() - 60) : hit.end() + 40]!r}'
+                for hit in REPLACED.finditer(text)
+            ]
         self.assertEqual(found, [], '\n' + '\n'.join(found))
 
 

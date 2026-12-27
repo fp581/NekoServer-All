@@ -870,8 +870,8 @@ impl Integrity {
                 "{what}: {count} files couldn't be checked yet. NekoServer notes their checksums once a second copy matches them",
             )),
             (self.usb_only, Forms::new(
-                "{what}: {count} file is only on the USB drive, because it was saved before the photo backup on the media drive began. A restore from the USB drive includes it",
-                "{what}: {count} files are only on the USB drive, because they were saved before the photo backup on the media drive began. A restore from the USB drive includes them",
+                "{what}: {count} file is only on the USB backup drive, because it was saved before the photo backup on the media drive began. A restore from the USB drive includes it",
+                "{what}: {count} files are only on the USB backup drive, because they were saved before the photo backup on the media drive began. A restore from the USB drive includes them",
             )),
         ];
         let named: &crate::words::Named = &[("what", &what), ("aside", &Technical(QUARANTINE))];
@@ -886,7 +886,7 @@ impl Integrity {
 }
 /// The backup copies a file check names.
 const ARCHIVE_COPY: &str = "Photo backup on the media drive";
-const CLOUD_COPY: &str = "Nextcloud backup on the USB drive";
+const CLOUD_COPY: &str = "Nextcloud backup on the USB backup drive";
 /// What a file check found, one whole sentence per finding (`{copy}`: which backup copy,
 /// ARCHIVE_COPY or CLOUD_COPY; `{files}`: the first files, by name).
 const DAMAGED: Forms = Forms::new(
@@ -902,8 +902,8 @@ const GONE: Forms = Forms::new(
     "{copy}: {count} files that were backed up and checked before are now missing: {files}",
 );
 const DISAGREE: Forms = Forms::new(
-    "{copy}: {count} file is different on the media drive and the USB drive, and no saved checksum shows which copy is right. NekoServer left both as they are: {files}",
-    "{copy}: {count} files are different on the media drive and the USB drive, and no saved checksum shows which copies are right. NekoServer left them all as they are: {files}",
+    "{copy}: {count} file is different on the media drive and the USB backup drive, and no saved checksum shows which copy is right. NekoServer left both as they are: {files}",
+    "{copy}: {count} files are different on the media drive and the USB backup drive, and no saved checksum shows which copies are right. NekoServer left them all as they are: {files}",
 );
 /// Save one tree's check results in `reports/integrity.json` (read by the dashboard and
 /// by the recovery menu's repair option). Lists are capped; counts are exact.
@@ -1723,8 +1723,8 @@ fn mirror_on(
             counted(
                 followed,
                 &Forms::new(
-                    "USB copy: {count} saved file that the photo backup set aside (in {aside}/) was moved the same way on the USB drive.",
-                    "USB copy: {count} saved files that the photo backup set aside (in {aside}/) were moved the same way on the USB drive.",
+                    "USB copy: {count} saved file that the photo backup set aside (in {aside}/) was moved the same way on the USB backup drive.",
+                    "USB copy: {count} saved files that the photo backup set aside (in {aside}/) were moved the same way on the USB backup drive.",
                 ),
                 &[("aside", &Technical(REPLACED))],
             )
@@ -1794,7 +1794,7 @@ fn open_usb_ledger(dest: &Path, apply: bool) -> Result<Option<Ledger>> {
         Err(e) => e,
     };
     println!("{}", filled(
-        "USB copy: the USB drive's list of checksums couldn't be read ({error}). It is kept as {name}, and a new one is started.",
+        "USB copy: the USB backup drive's list of checksums couldn't be read ({error}). It is kept as {name}, and a new one is started.",
         &[
             ("error", &error),
             ("name", &Technical(format!("{LEDGER}.unreadable-*"))),
@@ -2064,7 +2064,7 @@ impl UsbMirror {
         // The inventories of live files, after the files they name.
         if let Err(e) = inventory::mirror(&self.source, &self.dest) {
             let said = filled(
-                "The lists of your files couldn't be copied to the USB drive ({error}), so a restore from it can't use the newest list",
+                "The lists of your files couldn't be copied to the USB backup drive ({error}), so a restore from it can't use the newest list",
                 &[("error", &e)],
             );
             println!("{said}.");
@@ -2105,8 +2105,8 @@ impl UsbMirror {
                 counted(
                     report.unstorable.len(),
                     &Forms::new(
-                        "USB copy: {count} photo or video was not copied, because the USB drive (exFAT) can't store its name: it has a character exFAT refuses, or differs from another name only in upper and lower case. It is still in the photo backup on the media drive. A USB drive formatted as ext4 can store it: {files}",
-                        "USB copy: {count} photos and videos were not copied, because the USB drive (exFAT) can't store their names: they have a character exFAT refuses, or differ from another name only in upper and lower case. They are still in the photo backup on the media drive. A USB drive formatted as ext4 can store them: {files}",
+                        "USB copy: {count} photo or video was not copied, because the USB backup drive (exFAT) can't store its name: it has a character exFAT refuses, or differs from another name only in upper and lower case. It is still in the photo backup on the media drive. A USB drive formatted as ext4 can store it: {files}",
+                        "USB copy: {count} photos and videos were not copied, because the USB backup drive (exFAT) can't store their names: they have a character exFAT refuses, or differ from another name only in upper and lower case. They are still in the photo backup on the media drive. A USB drive formatted as ext4 can store them: {files}",
                     ),
                     &[("files", &listed_first(&report.unstorable, 20))],
                 )
@@ -2402,7 +2402,7 @@ impl CloudCopy {
             "in_use": self.skipped,
             "unsupported_names": self.refused.len(),
             "files": files,
-            "reason": "Some Nextcloud files were not copied to the USB drive this week",
+            "reason": "Some Nextcloud files were not copied to the USB backup drive this week",
         });
         if !self.no_room.is_empty() {
             out["no_room"] = json!(self.no_room.len());
@@ -2459,12 +2459,12 @@ fn no_room_said(files: &[String], free: Option<u128>) -> String {
 /// Files the USB drive has no room for. Deleting files on it does not help (the next copy
 /// puts them back): a bigger drive does (collect::USB_FULL).
 const NO_ROOM: Forms = Forms::new(
-    "{count} file was not copied, because the USB drive has too little space left. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies it: {files}",
-    "{count} files were not copied, because the USB drive has too little space left. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies them: {files}",
+    "{count} file was not copied, because the USB backup drive has too little space left. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies it: {files}",
+    "{count} files were not copied, because the USB backup drive has too little space left. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies them: {files}",
 );
 const NO_ROOM_FREE: Forms = Forms::new(
-    "{count} file was not copied, because the USB drive has too little space left: {free} is free, and 2 GB of it is kept for the database copies and lists. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies it: {files}",
-    "{count} files were not copied, because the USB drive has too little space left: {free} is free, and 2 GB of it is kept for the database copies and lists. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies them: {files}",
+    "{count} file was not copied, because the USB backup drive has too little space left: {free} is free, and 2 GB of it is kept for the database copies and lists. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies it: {files}",
+    "{count} files were not copied, because the USB backup drive has too little space left: {free} is free, and 2 GB of it is kept for the database copies and lists. Every other file was copied. Use a bigger USB drive, and keep this one as an older copy. The next backup then copies them: {files}",
 );
 /// The USB copy's last line: the new files it copied and checked.
 const NEW_VERIFIED: Forms = Forms::new(
@@ -2888,8 +2888,8 @@ impl CloudRun<'_> {
                 counted(
                     self.renamed,
                     &Forms::new(
-                        "Nextcloud: {count} file changed only between upper and lower case in its name since the USB drive (exFAT) saved it. The drive keeps the earlier spelling, and a restore gives the file its current name.",
-                        "Nextcloud: {count} files changed only between upper and lower case in their names since the USB drive (exFAT) saved them. The drive keeps the earlier spelling, and a restore gives the files their current names.",
+                        "Nextcloud: {count} file changed only between upper and lower case in its name since the USB backup drive (exFAT) saved it. The drive keeps the earlier spelling, and a restore gives the file its current name.",
+                        "Nextcloud: {count} files changed only between upper and lower case in their names since the USB backup drive (exFAT) saved them. The drive keeps the earlier spelling, and a restore gives the files their current names.",
                     ),
                     &[],
                 )
@@ -2910,8 +2910,8 @@ impl CloudRun<'_> {
                 counted(
                     exfat.len(),
                     &Forms::new(
-                        "Nextcloud: {count} file was not copied, because the USB drive (exFAT) can't store its name. Rename it, or use a USB drive formatted as ext4: {files}",
-                        "Nextcloud: {count} files were not copied, because the USB drive (exFAT) can't store their names. Rename them, or use a USB drive formatted as ext4: {files}",
+                        "Nextcloud: {count} file was not copied, because the USB backup drive (exFAT) can't store its name. Rename it, or use a USB drive formatted as ext4: {files}",
+                        "Nextcloud: {count} files were not copied, because the USB backup drive (exFAT) can't store their names. Rename them, or use a USB drive formatted as ext4: {files}",
                     ),
                     &[("files", &listed_first(&exfat, 20))],
                 )
@@ -2937,7 +2937,7 @@ impl CloudRun<'_> {
 fn usb_keeps(what: &str) -> u64 {
     common::SHARED["usb_keeps"][what]
         .as_u64()
-        .expect("shared.json names how many the USB drive keeps")
+        .expect("shared.json names how many the USB backup drive keeps")
 }
 /// Weekly database copies of an app kept on the USB drive (newest first; older ones go).
 static USB_DUMPS: std::sync::LazyLock<u64> =
@@ -2962,7 +2962,7 @@ struct DumpKind {
 const IMMICH_DUMPS: DumpKind = DumpKind {
     app: "immich",
     label: "Immich",
-    none_found: "No Immich database copy was found, so a restore from the USB drive can't bring back your albums, faces and users",
+    none_found: "No Immich database copy was found, so a restore from the USB backup drive can't bring back your albums, faces and users",
     folder: "immich-database",
     no_note: "The newest Immich database copy ({name}) doesn't say which Immich version made it, because it was made before NekoServer v0.24.3",
     guide: "To rebuild Immich from this USB drive, see RECOVERY.md, \"Rebuild Immich from the USB drive\".",
@@ -2970,7 +2970,7 @@ const IMMICH_DUMPS: DumpKind = DumpKind {
 const NEXTCLOUD_DUMPS: DumpKind = DumpKind {
     app: "nextcloud",
     label: "Nextcloud",
-    none_found: "No Nextcloud database copy was found, so a restore from the USB drive can't bring back your users, shares, calendars and contacts",
+    none_found: "No Nextcloud database copy was found, so a restore from the USB backup drive can't bring back your users, shares, calendars and contacts",
     folder: "nextcloud-database",
     no_note: "The newest Nextcloud database copy ({name}) has no saved checksum, so it couldn't be checked",
     guide: "To bring back Nextcloud's database, see RECOVERY.md, \"Nextcloud's database\".",
@@ -3178,7 +3178,7 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
         )?;
     if !fits {
         problems.push(filled(
-            "The newest {label} database copy ({name}) did not fit on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help)",
+            "The newest {label} database copy ({name}) did not fit on the USB backup drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help)",
             &[("label", &label), ("name", &name)],
         ));
         return Ok(Some(sentences(&problems)));
@@ -3200,7 +3200,7 @@ fn copy_newest_of(kind: &DumpKind, hdd_dumps: &Path, usb: &Path) -> Result<Optio
     )?;
     prune_dumps_of(kind.app, &folder, *USB_DUMPS, Some(&name))?;
     println!("{}", filled(
-        "USB copy: the {label} database copy {name} (made by {label} {version}) is on the USB drive.",
+        "USB copy: the {label} database copy {name} (made by {label} {version}) is on the USB backup drive.",
         &[("label", &label), ("name", &name), ("version", &version)],
     ));
     Ok((!problems.is_empty()).then(|| sentences(&problems)))
@@ -3373,7 +3373,7 @@ fn intact(folder: &Path, manifest: &Value) -> bool {
 const MONTHLY_SNAPSHOTS: &str = "backups/monthly";
 const PASSWORD_LISTS: &str = "backups/password-lists";
 /// Said when the HDD has no password list yet: the week's USB copy is then incomplete.
-pub(crate) const NO_PASSWORD_LIST: &str ="There is no password list on the media drive yet, so the USB drive has no copy of your app passwords. Setup makes one when the backup password is set. Run setup again: sudo bash install.sh";
+pub(crate) const NO_PASSWORD_LIST: &str ="There is no password list on the media drive yet, so the USB backup drive has no copy of your app passwords. Setup makes one when the backup password is set. Run setup again: sudo bash install.sh";
 /// The password list to the USB drive: the newest list in `sources` (the monthly
 /// snapshots, the lists setup made) whose files each match the manifest's checksum on the
 /// HDD, checked again once copied, into `passwords/<run>/` with the manifest; the newest
@@ -3410,9 +3410,9 @@ fn copy_newest_secrets(sources: &[PathBuf], usb: &Path) -> Result<Option<String>
     }
     let Some((source, manifest)) = sound else {
         let sentence = if damaged.len() == 1 {
-            "The newest password list on the media drive ({newest}) is damaged, because a file in it doesn't match its checksum, so it was not copied to the USB drive. Run setup again to make a new one: sudo bash install.sh"
+            "The newest password list on the media drive ({newest}) is damaged, because a file in it doesn't match its checksum, so it was not copied to the USB backup drive. Run setup again to make a new one: sudo bash install.sh"
         } else {
-            "The newest password list on the media drive ({newest}) is damaged, because a file in it doesn't match its checksum, so it was not copied to the USB drive. The older lists are damaged too ({older}). Run setup again to make a new one: sudo bash install.sh"
+            "The newest password list on the media drive ({newest}) is damaged, because a file in it doesn't match its checksum, so it was not copied to the USB backup drive. The older lists are damaged too ({older}). Run setup again to make a new one: sudo bash install.sh"
         };
         return Ok(Some(filled(
             sentence,
@@ -3428,8 +3428,8 @@ fn copy_newest_secrets(sources: &[PathBuf], usb: &Path) -> Result<Option<String>
         counted(
             damaged.len(),
             &Forms::new(
-                "The newest password list on the media drive ({lists}) failed its file check and was left out. The older list {run} was copied to the USB drive instead. Run setup again to make a new one: sudo bash install.sh",
-                "The newest password lists on the media drive ({lists}) failed their file check and were left out. The older list {run} was copied to the USB drive instead. Run setup again to make a new one: sudo bash install.sh",
+                "The newest password list on the media drive ({lists}) failed its file check and was left out. The older list {run} was copied to the USB backup drive instead. Run setup again to make a new one: sudo bash install.sh",
+                "The newest password lists on the media drive ({lists}) failed their file check and were left out. The older list {run} was copied to the USB backup drive instead. Run setup again to make a new one: sudo bash install.sh",
             ),
             &[("lists", &listed(&damaged, How::And)), ("run", &run)],
         )
@@ -3458,7 +3458,7 @@ fn copy_newest_secrets(sources: &[PathBuf], usb: &Path) -> Result<Option<String>
         .map(|d| d.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| run.clone());
     println!("{}", filled(
-        "USB copy: the encrypted password list of {date} is on the USB drive. To open it, choose \"{choice}\" in the recovery menu and type the backup password.",
+        "USB copy: the encrypted password list of {date} is on the USB backup drive. To open it, choose \"{choice}\" in the recovery menu and type the backup password.",
         &[
             ("date", &date),
             ("choice", &common::shared("recovery_menu", "password_list")),
@@ -3638,7 +3638,9 @@ fn members(lsblk: &str, uuid: &str) -> Vec<String> {
 fn own_disk(device: &Path, data: &Path, media: &Path) -> Result<()> {
     let usb = disks_of(&device.to_string_lossy())
         .filter(|d| !d.is_empty())
-        .ok_or_else(|| Error::new("NekoServer couldn't tell which disk the USB drive is on"))?;
+        .ok_or_else(|| {
+            Error::new("NekoServer couldn't tell which disk the USB backup drive is on")
+        })?;
     for (what, path) in [
         ("the apps drive", data),
         ("the media drive", media),
@@ -3705,14 +3707,14 @@ fn require_private_mount(dest: &Path, fstype: &str) -> Result<()> {
     let found = common::findmnt("FSTYPE", "--mountpoint", dest, 10)?.unwrap_or_default();
     if fstype == "exfat" && found.trim() == "fuseblk" {
         return Err(Error::new(&filled(
-            "The USB drive is open through another program (exfat-fuse), so the backup can't check which accounts can read it. {advice}",
+            "The USB backup drive is open through another program (exfat-fuse), so the backup can't check which accounts can read it. {advice}",
             &[("advice", &fuse_advice(dest))],
         )));
     }
     let options = common::findmnt("OPTIONS", "--mountpoint", dest, 10)?.unwrap_or_default();
     if !private_options(&options, fstype) {
         return Err(Error::new(
-            "The USB drive is open in a way that lets other accounts on your server read it. Close it, and the backup opens it again so that only the administrator can read it",
+            "The USB backup drive is open in a way that lets other accounts on your server read it. Close it, and the backup opens it again so that only the administrator can read it",
         ));
     }
     Ok(())
@@ -3963,7 +3965,7 @@ fn monthly_skip() -> Error {
 }
 /// Said when the weekly USB copy finds the monthly run at work: no failure, the drive
 /// gets its copy from the monthly run and the weekly copy runs again next week.
-const MONTHLY_YIELD: &str = "The monthly check is running, so this week's USB copy did not start. The monthly check makes its own copy to the USB drive";
+const MONTHLY_YIELD: &str = "The monthly check is running, so this week's USB copy did not start. The monthly check makes its own copy to the USB backup drive";
 /// Add `key` to the report of job `name` after it failed (the monthly update says that
 /// it was undone). The next run starts a new report, without it.
 pub(crate) fn note_failed_report(
@@ -5884,9 +5886,9 @@ fn with_unstorable_photos(files: Option<Value>, unstorable: &[String]) -> Option
         list.extend(unstorable.iter().take(room).map(|key| json!(key)));
     }
     out["reason"] = json!(if cloud {
-        "Some photos and Nextcloud files were not copied to the USB drive this week"
+        "Some photos and Nextcloud files were not copied to the USB backup drive this week"
     } else {
-        "Some photos were not copied to the USB drive this week"
+        "Some photos were not copied to the USB backup drive this week"
     });
     Some(out)
 }
@@ -5915,7 +5917,7 @@ pub(crate) fn incomplete(
     {
         if let Some(problem) = problem {
             out[key] = json!(problem);
-            out["reason"] = json!("The USB backup is incomplete");
+            out["reason"] = json!("The weekly USB copy is incomplete");
         }
     }
     Some(out)
@@ -6290,7 +6292,7 @@ impl UsbRun {
     /// The USB drive is plugged in, a disk of its own, of the filesystem saved, and its
     /// folder ready. Returns whether it is mounted there already.
     fn usb_ready(&self) -> Result<bool> {
-        common::stage("checking the USB drive");
+        common::stage("checking the USB backup drive");
         self.drives()?;
         // A folder the NAS shares has no disk of its own to look at: mounting it, and
         // the identity check after, say whether it is there and the one setup chose.
@@ -6308,13 +6310,13 @@ impl UsbRun {
             let options = common::findmnt("OPTIONS", "--mountpoint", dest, 10)?.unwrap_or_default();
             if read_only(&options) {
                 return Err(Error::new(&filled(
-                    "The USB drive at {folder} is open read-only, so nothing can be copied to it. A restore from the recovery menu that stopped half way leaves it like that. Close it, and the copy can run again: sudo umount {folder}",
+                    "The USB backup drive at {folder} is open read-only, so nothing can be copied to it. A restore from the recovery menu that stopped half way leaves it like that. Close it, and the copy can run again: sudo umount {folder}",
                     &[("folder", &Technical(dest.display()))],
                 )));
             }
         } else if fs::read_dir(dest)?.next().is_some() {
             return Err(Error::new(
-                "The folder where the USB drive should appear is not empty, so the backup doesn't use it",
+                "The folder where the USB backup drive should appear is not empty, so the backup doesn't use it",
             ));
         }
         Ok(already)
@@ -6400,7 +6402,7 @@ impl UsbRun {
             for target in mounted.lines().map(str::trim).filter(|t| !t.is_empty()) {
                 success(&["umount", target], 30).map_err(|e| {
                     Error::new(&filled(
-                        "Your server's desktop has the USB drive open at {folder}, and the backup couldn't close it there: {error}. Close what uses it, or switch off auto-mount for that drive",
+                        "Your server's desktop has the USB backup drive open at {folder}, and the backup couldn't close it there: {error}. Close what uses it, or switch off auto-mount for that drive",
                         &[("folder", &Technical(target)), ("error", &e)],
                     ))
                 })?;
@@ -6482,13 +6484,15 @@ fn usb_copy(a: &Args, check: Check, weekly: bool) -> Result<()> {
         };
         if let Err(e) = &unmounted {
             println!("{}", filled(
-                "The USB drive couldn't be closed after the copy: {error}. It may still be in use, so don't unplug it yet.",
+                "The USB backup drive couldn't be closed after the copy: {error}. It may still be in use, so don't unplug it yet.",
                 &[("error", &e)],
             ));
         }
         let partial = common::first_error(result, unmounted)?;
         if check == Check::Full {
-            println!("USB copy: every copy on the USB drive was compared with its checksum.");
+            println!(
+                "USB copy: every copy on the USB backup drive was compared with its checksum."
+            );
         }
         Ok(Outcome { partial })
     })
@@ -6518,7 +6522,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     let dest = &run.dest;
     let mut photos = None;
     if let Some(source) = &run.source {
-        common::stage("copying photos and videos to the USB drive");
+        common::stage("copying photos and videos to the USB backup drive");
         photos = Some(
             mirror_on(
                 source,
@@ -6534,7 +6538,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     }
     let mut database_problem: Option<String> = None;
     if wants_database(run.source.is_some(), &run.data) {
-        common::stage("copying the Immich database to the USB drive");
+        common::stage("copying the Immich database to the USB backup drive");
         database_problem = copy_newest_dump(&run.media.join("backups/immich-database"), dest)?;
     }
     run.still()?;
@@ -6543,7 +6547,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
         None => CloudPart::default(),
     };
     let database_problem = joined([database_problem, cloud.database].into_iter().flatten());
-    common::stage("copying the password list to the USB drive");
+    common::stage("copying the password list to the USB backup drive");
     let passwords_problem = copy_newest_secrets(
         &[
             run.media.join(MONTHLY_SNAPSHOTS),
@@ -6555,7 +6559,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     // The apps' own settings last: the photos and the other backups come first when the
     // drive is short of room. A copy that fails makes the backup incomplete, it does not
     // stop the checks below.
-    common::stage("copying the app settings to the USB drive");
+    common::stage("copying the app settings to the USB backup drive");
     let app_settings_problem = match crate::usb_app_settings::copy_newest(
         &run.media,
         dest,
@@ -6564,7 +6568,7 @@ fn copy_onto_usb(run: &UsbRun) -> Result<Option<Value>> {
     ) {
         Ok(problem) => problem,
         Err(e) => Some(filled(
-            "The app settings were not copied to the USB drive: {error}",
+            "The app settings were not copied to the USB backup drive: {error}",
             &[("error", &e)],
         )),
     };
@@ -6643,7 +6647,7 @@ struct CloudPart {
 /// drive or a NAS folder (mounted "hard") that stops answering would otherwise keep
 /// Nextcloud stopped and the backups' shared lock held until the PC restarts.
 const PAUSED_PASS_LIMIT: Duration = Duration::from_secs(3600);
-const PASS_HUNG: &str = "The last pass over Nextcloud's files, with Nextcloud paused, did not end within an hour, because the USB drive or the NAS folder stopped responding. Nextcloud was started again, and this week's copy stopped there. Check the drive or the NAS. The copy runs again next week";
+const PASS_HUNG: &str = "The last pass over Nextcloud's files, with Nextcloud paused, did not end within an hour, because the USB backup drive or the NAS folder stopped responding. Nextcloud was started again, and this week's copy stopped there. Check the drive or the NAS. The copy runs again next week";
 /// Runs `overrun` on a thread of its own if the returned guard is still held after
 /// `limit`, for a step that may wait for ever.
 fn unless_done_within(
@@ -6676,7 +6680,7 @@ fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
         });
     }
     let (cfg, data, media, dest) = (&run.cfg, &run.data, &run.media, &run.dest);
-    common::stage("copying Nextcloud files to the USB drive");
+    common::stage("copying Nextcloud files to the USB backup drive");
     let internal = nextcloud_internal(data);
     let exfat = run.fstype == "exfat";
     let copy = || copy_cloud(cloud, dest, true, exfat, run.check, internal.as_deref());
@@ -6724,7 +6728,7 @@ fn cloud_to_usb(run: &UsbRun, cloud: &Path) -> Result<CloudPart> {
         part.problem = Some(CLOUD_ENCRYPTED.to_string());
     }
     if with_database {
-        common::stage("copying the Nextcloud database to the USB drive");
+        common::stage("copying the Nextcloud database to the USB backup drive");
         let newest = copy_newest_of(
             &NEXTCLOUD_DUMPS,
             &media.join("backups").join(NEXTCLOUD_DUMPS.folder),
@@ -6756,8 +6760,8 @@ mod tests {
             "Archive: noted the checksum of 1 file",
             "Archive: 1 damaged copy was replaced",
             "Archive: 1 file couldn't be checked yet",
-            "Archive: 1 file is only on the USB drive",
-            "photo: 1 file is different on the media drive and the USB drive",
+            "Archive: 1 file is only on the USB backup drive",
+            "photo: 1 file is different on the media drive and the USB backup drive",
             "photo: 1 file that was backed up and checked before is now missing",
             "photo: 1 file has no good copy left, because no copy of it matches its checksum",
         ] {
@@ -7298,7 +7302,7 @@ mod tests {
         assert!(incomplete(None, None, None, None, None).is_none());
         let partial = incomplete(None, None, Some(CLOUD_MISSING.into()), None, None).unwrap();
         assert_eq!(partial["source"], CLOUD_MISSING);
-        assert_eq!(partial["reason"], "The USB backup is incomplete");
+        assert_eq!(partial["reason"], "The weekly USB copy is incomplete");
     }
     #[test]
     fn exfat_usb_drives_are_mounted_for_root_only() {
@@ -7586,7 +7590,7 @@ mod tests {
             "{said}"
         );
         assert!(
-            said.contains("The older list 200-1 was copied to the USB drive instead"),
+            said.contains("The older list 200-1 was copied to the USB backup drive instead"),
             "{said}"
         );
         // Every list damaged: nothing is copied, and each one is named.
@@ -7632,7 +7636,7 @@ mod tests {
         assert_eq!(
             common::digest(&copied.join(file)).unwrap(),
             manifest["sha256"][key].as_str().unwrap(),
-            "the damaged copy on the USB drive is copied over"
+            "the damaged copy on the USB backup drive is copied over"
         );
         assert_eq!(fs::read(copied.join(file)).unwrap(), b"newest archive");
         let _ = fs::remove_dir_all(root);
@@ -8336,7 +8340,7 @@ mod tests {
         );
         assert_eq!(
             report.usb_only, 1,
-            "B's dated version is the USB drive's alone"
+            "B's dated version is the USB backup drive's alone"
         );
         assert_eq!(fs::read(usb.join("upload/u/note.txt")).unwrap(), b"A");
         let now = versions(&usb.join("upload/u"));
@@ -8560,7 +8564,7 @@ mod tests {
         // Said every week until there is room, never as a failure of the whole copy.
         assert_eq!(run().no_room, ["alice/film.mkv"]);
         let said = no_room_said(&copy.no_room, Some(1_500_000_000));
-        assert!(said.starts_with("1 file was not copied, because the USB drive has too little space left: 1.5 GB is free, and 2 GB of it is kept"), "{said}");
+        assert!(said.starts_with("1 file was not copied, because the USB backup drive has too little space left: 1.5 GB is free, and 2 GB of it is kept"), "{said}");
         assert!(
             said.contains("Every other file was copied") && said.ends_with("alice/film.mkv"),
             "{said}"
@@ -9601,7 +9605,7 @@ mod tests {
         assert!(cloud_encrypted(&cloud));
         // The job's report says so, in the words the dashboard shows.
         let report = incomplete(None, None, Some(CLOUD_ENCRYPTED.to_string()), None, None).unwrap();
-        assert_eq!(report["reason"], "The USB backup is incomplete");
+        assert_eq!(report["reason"], "The weekly USB copy is incomplete");
         assert!(report["source"]
             .as_str()
             .unwrap()

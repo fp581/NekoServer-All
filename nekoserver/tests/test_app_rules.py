@@ -327,7 +327,7 @@ class QbittorrentLetsInWithoutAPassword(unittest.TestCase):
             account_setup.HTTPFailure(503),
             account_setup.HTTPFailure(500),
         )
-        ctx = SimpleNamespace(config={}, log=lambda line: None)
+        ctx = SimpleNamespace(config={'data_mount': '/nonexistent'}, log=lambda line: None)
         for failure in quiet:
             with (
                 self.subTest(failure=str(failure)),

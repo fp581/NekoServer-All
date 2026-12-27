@@ -11,8 +11,8 @@ Bazarr reads the list of films and shows that Sonarr and Radarr keep. For each o
 your languages and saves each subtitle file next to its video, where Jellyfin finds it. It does this for the
 films and shows you have now and for every new one that arrives.
 
-Bazarr only finds subtitles for what Sonarr and Radarr keep. The folders you added yourself (**Add existing
-libraries**) are not in its list. On a server without Sonarr and Radarr there is no Bazarr, and on a server
+Bazarr only finds subtitles for what Sonarr and Radarr keep. Folders of your own that you added in setup or on the
+dashboard's **Media folders** page, and that are played where they are, are not in its list. On a server without Sonarr and Radarr there is no Bazarr, and on a server
 without Jellyfin there is none either: NekoServer never adds Jellyfin, or Bazarr, to a server that does not
 have Jellyfin.
 
@@ -68,7 +68,7 @@ Use only providers and content you are authorized to access.
 That is normal, and never an error: NekoServer does not count it as a problem anywhere, not in setup, not on
 the dashboard and not in the monthly check. Not every film or episode has subtitles in every language yet,
 and the sources add more over time. Bazarr keeps looking by itself, every few hours, and a subtitle appears in
-Jellyfin once one is found. A film or episode that has none in your language stays without one until a
+Jellyfin after one is found. A film or episode that has none in your language stays without one until a
 source has it.
 
 When a source has too many requests or does not answer, Bazarr pauses it for a while (from 20 minutes to
@@ -76,15 +76,17 @@ When a source has too many requests or does not answer, Bazarr pauses it for a w
 
 ## When Bazarr can't reach Sonarr or Radarr
 
-The app check looks every hour whether Bazarr reaches Sonarr and Radarr. When it doesn't, the dashboard shows
+The monthly check looks whether Bazarr reaches Sonarr and Radarr. To have NekoServer look every hour, switch the app
+health checks on: set `"enabled": true` under `"monitoring"` in your settings file and run setup again (they are off
+unless you do). When a check finds that Bazarr can't reach one of them, the dashboard shows
 the alert **Bazarr can't reach Sonarr** (or Radarr, or both): new subtitles aren't found until it can. On the
-**Apps** page, choose **Restart app** on the app it names. If it keeps happening, run setup again
+**Apps** page, right-click the app it names (on a phone, tap ⋯) and choose **Restart app**. If it keeps happening, run setup again
 (`sudo bash install.sh`).
 
 ## Hebrew depends on one source
 
-Without an account, Hebrew subtitles come from Wizdom alone. When Wizdom is down (it was for a few days in
-November 2026), no new Hebrew subtitle is found until it is back; the subtitles you have stay. A free Ktuvit
+Without an account, Hebrew subtitles come from Wizdom alone. When Wizdom is down, no new Hebrew subtitle is
+found until it is back; the subtitles you have stay. A free Ktuvit
 account (above) gives Bazarr a second source for Hebrew.
 
 ## Bazarr's page

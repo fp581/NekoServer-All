@@ -217,7 +217,7 @@ def test_checkin(context, address):
     when it did not."""
     result = send_test_checkin(address)
     said = TEST_SAID.get(result['server'], TEST_SAID['not_sent'])
-    context.log('Outage warning test: ' + said)
+    context.log('Outage warnings test: ' + said)
     outside_request.mark_tested(safe_path(PRIVATE), result['server'])
     if result['server'] == 'accepted':
         return None
@@ -349,7 +349,7 @@ def install(context, address):
         project, context.config, Path('/usr/local/lib/nekoserver-heartbeat') / ('v' + VERSION), any_user=True
     )
     units = definitions(context.config, binary, private)
-    check_units(units, 'heartbeat')
+    check_units(units, 'outage warnings')
     atomic_json(private, {'endpoint': address, **outside_request.kept_test(private, endpoint=address)})
     write_units(units)
     for args in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', 'nekoserver-heartbeat.timer']):

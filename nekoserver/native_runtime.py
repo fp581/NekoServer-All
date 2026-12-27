@@ -725,6 +725,13 @@ def private_file_named(private, loaded):
 # and the job keeps what it was found to be until then.
 
 
+def read_by_the_monthly_job(settings):
+    """The part of the monthly job's settings file that job reads: all but the gateways'
+    (the home address, which follows the router by itself). An address that moved since
+    the file was written changes nothing for the job, so it is not reported."""
+    return {key: value for key, value in settings.items() if key != 'gateway'}
+
+
 def maintenance_ok(good, job, loaded, config, health):
     unit, binary = job[0], job[1]
     try:
@@ -737,7 +744,8 @@ def maintenance_ok(good, job, loaded, config, health):
             # folders it decided (maintenance.guard_settings). It is compared with that, not
             # with the settings file as it is, or a job exactly as setup left it would be
             # reported as "needs setup".
-            and health.read_json(private) == maintenance.guard_settings(config)
+            and read_by_the_monthly_job(health.read_json(private))
+            == read_by_the_monthly_job(maintenance.guard_settings(config))
             and private.stat().st_uid == 0
             and private.stat().st_mode & 0o077 == 0
             and CONFIG_FLAG + str(private) in loaded
@@ -776,7 +784,9 @@ def host_snapshot_ok(good, job, loaded, config, health):
 
         good = (
             good
-            and health.read_json('/etc/nekoserver-backups/host.json') == host_backup.expected(config)
+            and host_backup.same_backup(
+                health.read_json('/etc/nekoserver-backups/host.json'), host_backup.expected(config)
+            )
             and '--config /etc/nekoserver-backups/host.json' in loaded
         )
         rc, recovery = health.run(['systemctl', 'show', unit, STOP_POST])

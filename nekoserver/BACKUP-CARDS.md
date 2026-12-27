@@ -4,7 +4,7 @@ Backup cards are SD cards and USB sticks that hold a copy of your photos, videos
 documents. You store them away from the server: at work, with family, in a drawer away
 from home. If a fire, a flood or a burglary takes the server and its drives, the cards
 are still there. They are an extra copy, on top of the backups on the media drive and the
-USB drive.
+USB backup drive.
 
 What goes on the cards: **Immich's original photos and videos** and **each person's
 Nextcloud files**. Nothing else. Immich's albums, faces and accounts are not on them (they
@@ -15,8 +15,9 @@ the cards somewhere safe.
 
 ## Switch them on
 
-Run setup (`sudo bash install.sh`). On its first page, under **Storage**, switch on
-**Backup cards**. Until you do, nothing changes on your server, also after an upgrade.
+On the dashboard, open **Add apps**, find **Backup cards** and press **Add**. Or run setup again
+(`sudo bash install.sh`) and switch on **Backup cards** on its first page, under **Storage** (in
+the setup window, first open **More options**). Until you do, no card is written.
 
 ## Choose a card
 
@@ -32,11 +33,11 @@ Run setup (`sudo bash install.sh`). On its first page, under **Storage**, switch
      that says you understand the files on the cards are not encrypted, and press **Use as backup card N** again.
      NekoServer adds a `NekoBackup` folder to the card, with a README and its own restore
      tool. Write the number on the card.
-   - *Your backup card N.* You use it already.
+   - *This is backup card N.* Your server uses it already.
    - Otherwise the page says why it can't be a backup card. It may belong to other backup
      cards (your server's own cards from before it was set up again count too: see below).
      It may already hold files, or be full. Its filesystem may be something other than ext4
-     or exFAT. Or it is a drive built into the PC, the system drive (the drive Linux runs
+     or exFAT. Or it is a drive built into the server, the system drive (the drive Linux runs
      from) or one of NekoServer's own drives.
 
 The cards are numbered: card 1, card 2 and so on. Together they are **your backup cards**.
@@ -51,12 +52,13 @@ against its checksum before it counts. Nothing on a card is ever overwritten or 
 If none of your backup cards is plugged in, nothing is written that night. The dashboard
 shows how many files are waiting for a card. **Write to the card now** (on the Backups page
 and the Backup cards page) starts the copy at once. Leave the card in until the Backups
-page says the copy is done. If you take a card out in the middle, nothing is lost. Plug it
-in again and the next copy carries on where it stopped.
+page says the copy is completed. If you take a card out in the middle, the files already
+checked on it stay. Plug it in again and the next copy carries on where it stopped.
 
 **A card is full.** The copy stops while a little room is still free (at least 256 MB, so
-the card always has room for its own lists). The dashboard and your phone say *Card N is
-full. Plug in a new card. It becomes card N+1.* This is a warning, not an urgent alert.
+the card always has room for its own lists). The dashboard then says *Card N is
+full. Plug in a new card. It becomes card N+1.* With phone alerts on, your phone says that the
+backup cards need attention. This is a warning, not an urgent alert.
 Choose a new empty card as above, and the files that waited go onto it. Keep the full card:
 its files stay on it.
 
@@ -91,7 +93,8 @@ again). Without the server, the card's own tool does the same check: `verify`
 
 - The copy runs as `nekoserver-cards.service` (`nekoserver-runtime cards`). The
   `nekoserver-cards.timer` starts it, and so does **Write to the card now**. It holds the
-  backups' lock, so it never runs at the same time as another backup or the monthly update.
+  backups' lock, so it never runs at the same time as another backup, an app update or the
+  monthly check.
   Its report is `reports/jobs/cards.json` on the apps drive. What the server knows of your
   backup cards is in `cards/` on the apps drive: a catalogue of which file is on which card
   (the cards can rebuild it with **Use these cards again**), and the status the dashboard
@@ -112,7 +115,7 @@ again). Without the server, the card's own tool does the same check: `verify`
   been plugged in for one copy. The button is there only while the server has no backup
   cards of its own. A card is never taken back without that click. Once you set up a new
   card 1, the old cards stay earlier backup cards. You can still restore from them without
-  the server ([CARD-RECOVERY.md](CARD-RECOVERY.md)), or with the recovery menu's **From
+  the server ([CARD-RECOVERY.md](CARD-RECOVERY.md)), or in the recovery menu with **From
   backup cards**.
 - A card is written only when all of this is true: it is removable and open (mounted); this
   server enrolled it on that very filesystem (its UUID); its `NekoBackup/identity.json`

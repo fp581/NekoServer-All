@@ -875,6 +875,10 @@ main > section {
   display: grid;
   gap: 10px;
 }
+/* Each thing left stands apart from the next: its name, what to do and its button are one. */
+.finish-page .retry li + li {
+  margin-top: 10px;
+}
 .finish-test .row-inputs {
   flex-wrap: wrap;
 }

@@ -9,6 +9,8 @@ account_store.py
     What email address do you want to sign in to {app} with? — This is the name of your account. Whether {app} can send you email, such as a password reset, depends on its own settings. | What user name do you want for {app}?
     Password for {app} (it is not shown while you type):
     Confirm password:
+    NekoServer couldn't sign in to {app} with its saved login. What now? — The list of app passwords you restored has a login for {app}. You do not need to type it.
+    Which login did {app} have before? — Setup brought {app} back from its backup, with the accounts it had then. Setup does not change them.
     NekoServer couldn't sign in to {app} with its saved login. What now? — If you changed the password in {app} yourself, tell NekoServer the new one.
     {secret} (it is not shown while you type):
     Confirm PIN: | Confirm password:

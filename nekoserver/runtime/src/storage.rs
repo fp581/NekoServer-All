@@ -865,7 +865,7 @@ mod tests {
         assert_eq!(
             stuck,
             json!({"job": "move", "kind": "photos", "committed": true, "needs": [
-                {"place": "media", "words": "Media and backups drive", "away": null},
+                {"place": "media", "words": "Media drive", "away": null},
                 {"place": "d3", "words": "Extra drive d3", "away": "other"}], "tried_again": false})
         );
         let tried = json!({"job": "move", "tried_again": true, "undo": {}});
@@ -1004,7 +1004,7 @@ mod tests {
         );
         assert_eq!(row("movies")["words"], "Films and shows");
         assert_eq!(row("backups")["place"], "media");
-        assert_eq!(row("backups")["place_words"], "Media and backups drive");
+        assert_eq!(row("backups")["place_words"], "Media drive");
         assert_eq!(row("cloud")["bytes"], Value::Null);
         assert_eq!(row("cloud")["targets"], json!([]));
         assert_eq!(row("photos")["same_drive"], false);

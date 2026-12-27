@@ -43,7 +43,7 @@ CANNOT_RUN = 'NekoServer setup cannot run on this server yet.'
 # and what to do. Setup's own package step can be what asked for it, so no earlier update is
 # blamed. install.sh says the same words (test_host checks they match).
 RESTART_FIRST = (
-    'A restart is needed first. A system update, which can be one setup itself has just installed, changed '
+    'A restart is needed first. A Linux update, which can be one setup itself has just installed, changed '
     'parts of Linux that only take effect after a restart, and setup cannot continue safely before then. '
     'Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.'
 )

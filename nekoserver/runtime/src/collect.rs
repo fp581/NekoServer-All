@@ -92,7 +92,7 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
     ),
     (
         "external",
-        "USB copy (photos and files)",
+        "Weekly USB copy",
         "nekoserver-photo-backup",
         864000.0,
     ),
@@ -104,7 +104,7 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
     ),
     (
         "host",
-        "Host and user snapshot",
+        "Server settings backup",
         "nekoserver-host-backup",
         172800.0,
     ),
@@ -138,13 +138,13 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
     // monthly kind each run as their own service and keep their own report.
     (
         "system_updates",
-        "System updates",
+        "Linux updates",
         "nekoserver-system-update@security",
         f64::MAX,
     ),
     (
         "system_updates_monthly",
-        "Monthly system updates",
+        "Monthly Linux updates",
         "nekoserver-system-update@all",
         f64::MAX,
     ),
@@ -1179,6 +1179,9 @@ fn app_state<'a>(
 }
 /// A Docker container's Compose labels and its `docker ps` record.
 type Container = (std::collections::BTreeMap<String, String>, Value);
+/// How long the list of containers may take, in seconds: less than DOCKER_ANSWERS, so that
+/// the readings still come within the collector's own limit (modules/dashboard.py, 180 s).
+const DOCKER_LIST: u64 = 45;
 /// Every container Docker knows, with the exit code of `docker ps` (not 0: Docker did
 /// not answer, and no container is known).
 fn docker_records() -> (i32, Vec<Container>) {
@@ -1189,10 +1192,12 @@ fn docker_records() -> (i32, Vec<Container>) {
             "unix:///var/run/docker.sock",
             "ps",
             "-a",
+            // The format prints every field, so without this Docker adds up each container's files.
+            "--size=false",
             "--format",
             "{{json .}}",
         ],
-        15,
+        DOCKER_LIST,
     );
     let mut records = vec![];
     if code != 0 {
@@ -1432,23 +1437,23 @@ pub(crate) const STARTUP: &[(&str, &str)] = &[
     ),
     (
         "nekoserver-host-resume.service",
-        "Finish a host backup that stopped half way",
+        "Finish a server settings backup that stopped half way",
     ),
     (
         "nekoserver-maintenance-resume.service",
-        "Finish a monthly update that stopped half way",
+        "Finish an app update or monthly check that stopped half way",
     ),
     ("nekoserver-app-backup.timer", "Nightly app backup"),
-    ("nekoserver-host-backup.timer", "Nightly host backup"),
+    ("nekoserver-host-backup.timer", "Server settings backup"),
     ("nekoserver-music-backup.timer", "Music backup"),
-    ("nekoserver-photo-backup.timer", "USB photo backup"),
+    ("nekoserver-photo-backup.timer", "Weekly USB copy"),
     ("nekoserver-maintenance.timer", "Monthly check"),
     ("nekoserver-updates.timer", "Weekly app updates"),
     ("nekoserver-update-check.timer", "Daily update check"),
     ("nekoserver-media-health.timer", "App health checks"),
     ("nekoserver-favourite-shows.timer", "Favourite shows"),
-    ("nekoserver-heartbeat.timer", "Outside heartbeat"),
-    ("nekoserver-notifications.timer", "Phone notifications"),
+    ("nekoserver-heartbeat.timer", "Outage warnings"),
+    ("nekoserver-notifications.timer", "Phone alerts"),
 ];
 /// Services that run all the time once started (not one-shot resume services or
 /// timers): "inactive" means they are down, not finished.
@@ -1546,18 +1551,13 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
     use crate::system_update::{wanted, Kind};
     let immich = common::immich_wanted(cfg);
     match key {
-        // Music on a drive of its own is copied whatever the switch says
-        // (neko_common.music_backed_up).
-        "music"
-            if cfg["music"]["backup_enabled"] == false
-                && !cfg["locations"]["music"]
-                    .as_str()
-                    .is_some_and(|d| d != "ssd" && d != "media") =>
-        {
-            Some("Off, because the music backup is turned off in your settings")
-        }
         "music" if !common::media_group(cfg, "music") => {
             Some("Off, because Music (Navidrome) is not set up")
+        }
+        // Setup's answer to whether the job runs at all, by the rule its schedule is made
+        // by (neko_common.music_backed_up): never worked out a second time here.
+        "music" if cfg["music"]["backup_enabled"] == false => {
+            Some("Off, because the music backup is turned off in your settings")
         }
         // The nightly app backup covers the media apps and Nextcloud: off when none of the
         // media apps is set up (their groups off, or a list of apps that is empty) and
@@ -1579,7 +1579,7 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
                     .unwrap_or("")
                     .is_empty() =>
         {
-            Some("Off, because no removable drive was chosen for the offline backup")
+            Some("Off, as you chose: no USB backup drive is set up")
         }
         "system_updates" if !wanted(cfg, Kind::Security) => {
             Some("Off, because the weekly security updates are turned off in setup. The setting is \"security_updates\": false")
@@ -1663,19 +1663,19 @@ fn restore_said(checklist: &Value, person: &Value) -> Value {
     }
     said
 }
+/// systemd's answers about the jobs, a few questions for each of them: one that it is too
+/// busy to answer must not keep every other reading from the page.
+static SYSTEMD: common::Patience = common::Patience::new(20);
 /// A timer as the dashboard shows it, with whether systemd could be asked (`known`): a
 /// slow systemd says nothing about the schedule, and its timer file then tells whether it
 /// is set up.
 pub(crate) fn timer_of(unit: &str) -> Value {
-    let (code, s) = probe(
-        &[
-            "systemctl",
-            "show",
-            &format!("{unit}.timer"),
-            "--property=LoadState,ActiveState,NextElapseUSecRealtime",
-        ],
-        8,
-    );
+    let (code, s) = SYSTEMD.probe(&[
+        "systemctl",
+        "show",
+        &format!("{unit}.timer"),
+        "--property=LoadState,ActiveState,NextElapseUSecRealtime",
+    ]);
     let fields = s
         .lines()
         .filter_map(|s| s.split_once('='))
@@ -2108,15 +2108,12 @@ fn never_ran(
     (started, finished): (Option<f64>, Option<f64>),
     now: f64,
 ) -> Option<String> {
-    let (_, service) = probe(
-        &[
-            "systemctl",
-            "show",
-            &format!("{unit}.service"),
-            "--property=LoadState,ActiveState,Result,ExecMainStatus",
-        ],
-        8,
-    );
+    let (_, service) = SYSTEMD.probe(&[
+        "systemctl",
+        "show",
+        &format!("{unit}.service"),
+        "--property=LoadState,ActiveState,Result,ExecMainStatus",
+    ]);
     let elsewhere = || {
         let patterns = runs_also_as(unit);
         if patterns.is_empty() {
@@ -2130,7 +2127,7 @@ fn never_ran(
             "--state=active,activating,deactivating,reloading",
         ];
         argv.extend_from_slice(patterns);
-        probe(&argv, 8).1
+        SYSTEMD.probe(&argv).1
     };
     if status == "fail" || undone {
         None
@@ -2160,21 +2157,18 @@ fn failed_elsewhere(unit: &str, finished: Option<f64>, now: f64) -> Option<Strin
         "--state=failed",
     ];
     argv.extend_from_slice(patterns);
-    let (_, failed) = probe(&argv, 8);
+    let (_, failed) = SYSTEMD.probe(&argv);
     let uptime = uptime();
     failed
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .find_map(|service| {
-            let (_, show) = probe(
-                &[
+            let (_, show) = SYSTEMD.probe(&[
                     "systemctl",
                     "show",
                     service,
                     "--property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
-                ],
-                8,
-            );
+            ]);
             let name = service.strip_suffix(".service").unwrap_or(service);
             failed_since(name, &show, finished.map(|t| now - t), uptime)
         })
@@ -2459,7 +2453,7 @@ fn failure_reason(saved: &Value) -> String {
 /// Said after a USB copy that stopped because the drive is full. Making room by deleting
 /// copies on it does not help (the next run copies them again, and a Nextcloud file whose
 /// only copy it was is then lost): a bigger drive does.
-pub(crate) const USB_FULL: &str = "The USB drive is full. Don't delete anything on it to make room. The next copy would put it back, and the USB drive holds the only copy of older Nextcloud files. Use a bigger USB drive instead, and keep this one as an older copy. STORAGE.md says how, under \"Another USB drive\".";
+pub(crate) const USB_FULL: &str = "The USB backup drive is full. Don't delete anything on it to make room. The next copy would put it back, and the USB drive holds the only copy of older Nextcloud files. Use a bigger USB drive instead, and keep this one as an older copy. STORAGE.md says how, under \"Another USB drive\".";
 /// The weekly USB copy found its drive not plugged in. The USB drive is the one meant to
 /// be taken away, so this asks the person to plug it in: a warning, not an urgent failure
 /// that would wake the phone every night while the drive stays away.
@@ -2516,15 +2510,15 @@ fn partial_reason(missing: &Value) -> String {
         (
             names,
             Forms::new(
-                "{count} has a name the USB drive can't store.",
-                "{count} have names the USB drive can't store.",
+                "{count} has a name the USB backup drive can't store.",
+                "{count} have names the USB backup drive can't store.",
             ),
         ),
         (
             no_room,
             Forms::new(
-                "{count} is too big for the space left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
-                "{count} are too big for the space left on the USB drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
+                "{count} is too big for the space left on the USB backup drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
+                "{count} are too big for the space left on the USB backup drive. Use a bigger USB drive, and keep this one as an older copy (deleting files on it doesn't help).",
             ),
         ),
     ];
@@ -2654,15 +2648,12 @@ fn media_report(cfg: &Value, now: f64, ok: bool) -> Option<MediaReport> {
     // A check that could not run (a drive refused, its lock, broken settings) writes no
     // report, so the last PASS would stay "current" for up to two intervals while the
     // check fails every hour: a failed run since the report makes it stale, and says why.
-    let (_, show) = probe(
-        &[
-            "systemctl",
-            "show",
-            "nekoserver-media-health.service",
-            "--property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
-        ],
-        8,
-    );
+    let (_, show) = SYSTEMD.probe(&[
+        "systemctl",
+        "show",
+        "nekoserver-media-health.service",
+        "--property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
+    ]);
     let reason = check_failed_since(&show, age, uptime());
     if reason.is_some() {
         status = "stale";
@@ -2845,11 +2836,11 @@ fn scope(cfg: &Value) -> &str {
 }
 fn manual(key: &str) -> Option<&'static str> {
     match key {
-        "host_restore" => Some("Host and user restore rehearsal"),
-        "outage_delivery" => Some("Independent outage alert"),
+        "host_restore" => Some("Restore test of the server settings backup"),
+        "outage_delivery" => Some("Outage warnings"),
         "server_idle" => Some("Server idle and drive policy"),
-        "notification_delivery" => Some("Phone notification delivery"),
-        "app_restore" => Some("Media application restore rehearsal"),
+        "notification_delivery" => Some("Phone alert delivery"),
+        "app_restore" => Some("Restore test of the app settings"),
         "missing_drive" => Some("Missing-drive protection"),
         "media_workflow" => Some("Media workflow"),
         "music_playback" => Some("Music streaming"),
@@ -4062,6 +4053,9 @@ fn setup_alerts(out: &mut Alerts, s: &Value) {
     }
     // A step of setup that failed in its last run: said until a later run finishes it.
     for step in s["setup"]["unfinished"].as_array().into_iter().flatten() {
+        if said_with_the_address(s, text(&step["id"])) {
+            continue;
+        }
         out.add(
             format!("setup:{}", text(&step["id"])),
             "warning",
@@ -4071,6 +4065,66 @@ fn setup_alerts(out: &mut Alerts, s: &Value) {
             ),
             &setup_step_detail(step),
         );
+    }
+}
+/// Steps the one alert about the server's new address speaks for (delivery_alerts): the home
+/// addresses, and the Tailscale ones while they work all the same.
+fn said_with_the_address(s: &Value, step: &str) -> bool {
+    let home = &s["home_network"];
+    home["status"] == NOT_FOLLOWED
+        && (step == "gateway_lan" || step == "gateway_tailnet" && home["tailnet_ready"] == true)
+}
+/// What that alert says: when setup is tried again when that is known, and that the
+/// Tailscale addresses work when they do.
+fn not_followed_words(home: &Value) -> String {
+    let address = Technical(text(&home["address"]));
+    let at = home["retry_at"].as_f64().and_then(|at| {
+        let at = chrono::DateTime::from_timestamp(at as i64, 0)?;
+        Some(at.with_timezone(&chrono::Local).format("%H:%M").to_string())
+    });
+    let said = match &at {
+        Some(at) => filled(
+            "The apps' home addresses don't work until NekoServer has set them up for {address}. The last try did not finish. NekoServer tries again at {time}. To do it now, run setup again on your server: sudo bash install.sh",
+            &[("address", &address), ("time", at)],
+        ),
+        None => filled(
+            "The apps' home addresses don't work until NekoServer has set them up for {address}. It does that automatically. If this alert is still here after 30 minutes, run setup again on your server: sudo bash install.sh",
+            &[("address", &address)],
+        ),
+    };
+    if home["tailnet_ready"] == true {
+        format!("{said} {TAILNET_WORKS}")
+    } else {
+        said
+    }
+}
+const TAILNET_WORKS: &str = "The Tailscale addresses keep working.";
+/// The alert for a battery that runs down while its charger is connected.
+pub(crate) const WEAK_CHARGER: &str = "battery:charger";
+/// An alert about the battery that runs down: its id and its words.
+struct BatteryWords {
+    id: &'static str,
+    title: &'static str,
+    title_left: &'static str,
+    detail: &'static str,
+}
+/// The words for whether the charger is connected, as `battery` found it (null: unknown).
+fn battery_words(charger: &Value) -> BatteryWords {
+    let on_battery = |detail| BatteryWords {
+        id: "battery",
+        title: "Your server is running on battery power",
+        title_left: "Your server is running on battery power ({left}% left)",
+        detail,
+    };
+    match charger.as_bool() {
+        Some(true) => BatteryWords {
+            id: WEAK_CHARGER,
+            title: "Your server's battery is running down while its charger is connected",
+            title_left: "Your server's battery is running down while its charger is connected ({left}% left)",
+            detail: "The charger is connected, but it gives less power than your server uses now. When the battery runs out, your server switches off at once, even in the middle of a backup. Use the charger that came with the computer, or one with at least as many watts. If it is that charger, check its cable and plug.",
+        },
+        Some(false) => on_battery("Its charger is unplugged, or the power is off. When the battery runs out, your server switches off at once, even in the middle of a backup. Plug in the charger. During a power cut, shut down your server before the battery runs out: sudo poweroff"),
+        None => on_battery("Your server can't tell whether its charger is connected. When the battery runs out, your server switches off at once, even in the middle of a backup. Check that the charger is plugged in and that the power is on. During a power cut, shut down your server before the battery runs out: sudo poweroff"),
     }
 }
 /// Phone alerts, the battery, the home network and the outside monitor.
@@ -4098,18 +4152,22 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
         );
     }
     if s["battery"]["discharging"] == true {
+        let said = battery_words(&s["battery"]["charger"]);
         let title = match s["battery"]["percent"].as_f64() {
-            Some(left) => filled(
-                "Your server is running on battery power ({left}% left)",
-                &[("left", &format!("{left:.0}"))],
-            ),
-            None => "Your server is running on battery power".to_string(),
+            Some(left) => filled(said.title_left, &[("left", &format!("{left:.0}"))]),
+            None => said.title.to_string(),
         };
+        out.add(said.id.into(), "warning", title, said.detail);
+    }
+    if s["home_network"]["status"] == NOT_FOLLOWED {
         out.add(
-            "battery".into(),
+            "home-network".into(),
             "warning",
-            title,
-            "Its charger is unplugged, or the power is off. When the battery runs out, your server switches off at once, even in the middle of a backup. Plug in the charger. During a power cut, shut down your server before the battery runs out: sudo poweroff",
+            filled(
+                "Your server's address on your home network changed to {address}",
+                &[("address", &Technical(text(&s["home_network"]["address"])))],
+            ),
+            &not_followed_words(&s["home_network"]),
         );
     }
     if s["home_network"]["status"] == "moved" {
@@ -4127,8 +4185,8 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             "heartbeat:delivery".into(),
             "warning",
-            "Your server can't reach the outside monitor".into(),
-            "Its check-ins to your outside monitor fail or have stopped, so the monitor can't warn you if your server goes down. Check the network connection and the monitor's ping address.",
+            "Your server can't reach the outside service".into(),
+            "Its check-ins with the outside service for outage warnings fail or have stopped, so that service can't warn you if your server goes down. Check the network connection and the check-in address.",
         );
     }
 }
@@ -4611,7 +4669,7 @@ fn job_alert(out: &mut Alerts, s: &Value, j: &Value) {
 /// drive not plugged in, or (an app update) undone.
 fn job_state_title(j: &Value, away: bool) -> &'static str {
     if away {
-        return "{job}: the USB drive was not plugged in";
+        return "{job}: the USB backup drive was not connected";
     }
     if j["rolled_back"] == true {
         return "{job}: an update was undone, and the app runs as before";
@@ -4703,7 +4761,7 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         out.add(
             "media-stale".into(),
             "warning",
-            "App checks are out of date".into(),
+            "App health checks are out of date".into(),
             "They haven't run for a while, so the dashboard can't tell whether the apps work. Server health → Health checks shows why. If this continues, run setup again in the NekoServer folder, which also sets up the checks again: sudo bash install.sh",
         );
     }
@@ -4957,11 +5015,14 @@ fn notification_status(now: f64) -> Value {
         .filter(|r| status == "fail" && ["unreachable", "refused"].contains(r));
     json!({"status":status,"reason":reason,"timer":timer,"last_success":common::shown_time(&saved["last_success"],now),"last_attempt":num(&saved["last_attempt"],0.0,now+30.0),"pending":num(&saved["pending"],0.0,100.0)})
 }
-/// A laptop running on its battery (the charger unplugged, or a power cut): when it runs
-/// out the PC goes off at once, in the middle of a backup if it comes to that.
+/// A laptop running on its battery (the charger unplugged, a power cut, or a charger too
+/// weak for what the server does): when it runs out the PC goes off at once, in the middle
+/// of a backup if it comes to that. `charger`: what Linux says of the power supplies
+/// beside it, whether one is connected ("online"), or null when none says so.
 /// Batteries of a mouse or a keyboard (scope "Device") don't count.
 fn battery(root: &Path) -> Value {
     let mut found = json!({"discharging": false});
+    let mut charger = None;
     for entry in fs::read_dir(root).into_iter().flatten().flatten().take(32) {
         let path = entry.path();
         let read = |name: &str| {
@@ -4969,14 +5030,24 @@ fn battery(root: &Path) -> Value {
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default()
         };
-        if read("type") == "Battery" && read("scope") != "Device" && read("status") == "Discharging"
-        {
+        if read("scope") == "Device" {
+            continue;
+        }
+        if read("type") != "Battery" {
+            // 1, or 2 for one that sets its own voltage (USB-C).
+            if let Ok(online) = read("online").parse::<u8>() {
+                charger = Some(online > 0 || charger == Some(true));
+            }
+        } else if read("status") == "Discharging" {
             let percent = read("capacity")
                 .parse::<f64>()
                 .ok()
                 .filter(|v| (0.0..=100.0).contains(v));
             found = json!({"discharging": true, "percent": percent});
         }
+    }
+    if found["discharging"] == true {
+        found["charger"] = json!(charger);
     }
     found
 }
@@ -4985,6 +5056,7 @@ fn battery(root: &Path) -> Value {
 /// the PC another address, both stop answering while every service still runs, so
 /// nothing else on the page would say so.
 fn home_network(cfg: &Value) -> Value {
+    use crate::home_address::{failed_run, served};
     let address = text(&cfg["gateway"]["lan_ip"]);
     if address.is_empty() || address == "auto" {
         return json!({"status": "none"});
@@ -4993,7 +5065,40 @@ fn home_network(cfg: &Value) -> Value {
     let rows = (code == 0)
         .then(|| serde_json::from_str::<Value>(&out).ok())
         .flatten();
-    json!({"status": home_network_status(cfg, rows.as_ref()), "address": chars(address, 40)})
+    let status = home_network_status(cfg, rows.as_ref());
+    not_followed(status, address, served(), failed_run())
+        .unwrap_or_else(|| json!({"status": status, "address": chars(address, 40)}))
+}
+/// The reading while the server has a new address and the home gateway does not serve it:
+/// setup for it did not work (`failed`: for which address, and when it is tried again), or
+/// the gateway still serves another one (`served`) than the saved one. None otherwise.
+fn not_followed(
+    status: &str,
+    saved: &str,
+    served: Option<String>,
+    failed: Option<(String, f64)>,
+) -> Option<Value> {
+    let served = served?;
+    let new = match (status, &failed) {
+        ("ok", _) => saved,
+        // Setup failed before it saved the new address.
+        ("moved", Some((address, _))) => address,
+        _ => return None,
+    };
+    if served == new {
+        return None;
+    }
+    let again = failed.as_ref().filter(|(address, _)| address == new);
+    Some(
+        json!({"status": NOT_FOLLOWED, "address": chars(new, 40), "retry_at": again.map(|(_, at)| *at)}),
+    )
+}
+/// The home network's state while the home addresses do not work at the server's new address.
+const NOT_FOLLOWED: &str = "not_followed";
+/// The Tailscale side works: this server is signed in, and setup's last change of the apps'
+/// Tailscale addresses went through (gateway_tools.py keeps the record).
+fn tailnet_ready(login: &Value, record: &Value) -> bool {
+    login["state"] == "Running" && record["status"] == "configured"
 }
 /// "ok", "moved" (the address is on none of the connections) or "unknown" (the
 /// connections could not be listed, or the settings name no usable address).
@@ -5259,6 +5364,10 @@ pub fn run(a: &Args) -> Result<()> {
     result["shared_folders"] = shared_folders(data, ok);
     result["tailscale"] = tailscale_login(now);
     result["home_network"] = home_network(&cfg);
+    result["home_network"]["tailnet_ready"] = json!(tailnet_ready(
+        &result["tailscale"],
+        &ssd_report("gateway/tailnet-owned.json", 200_000)
+    ));
     result["battery"] = battery(Path::new("/sys/class/power_supply"));
     result["network_storage"] = network_storage(&cfg, Path::new("/sys/class/iscsi_session"));
     result["arrays"] = arrays;
@@ -7145,13 +7254,21 @@ mod os_tests {
         }
     }
     #[test]
-    fn music_on_a_drive_of_its_own_is_backed_up_whatever_the_switch() {
+    fn the_music_backup_is_off_only_when_setup_says_it_does_not_run() {
         let off = json!({"music": {"backup_enabled": false}});
-        assert!(retired(&off, "music").is_some());
-        let own = json!({"music": {"backup_enabled": false}, "locations": {"music": "d3"}});
-        assert!(retired(&own, "music").is_none());
-        let beside = json!({"music": {"backup_enabled": false}, "locations": {"music": "media"}});
-        assert!(retired(&beside, "music").is_some());
+        assert_eq!(
+            retired(&off, "music"),
+            Some("Off, because the music backup is turned off in your settings")
+        );
+        // Setup answers for all of it: the switch, a drive of its own, the person's folders
+        // (tests/test_music_coverage.py).
+        let runs = json!({"music": {"backup_enabled": true}, "locations": {"music": "media"}});
+        assert_eq!(retired(&runs, "music"), None);
+        let no_music = json!({"music": {"backup_enabled": false}, "media_apps": {"music": false}});
+        assert_eq!(
+            retired(&no_music, "music"),
+            Some("Off, because Music (Navidrome) is not set up")
+        );
     }
     #[test]
     fn a_monthly_record_left_for_hours_is_said_on_its_row() {
@@ -7814,11 +7931,11 @@ mod os_tests {
     #[test]
     fn a_missing_usb_drive_is_shown_whole() {
         let saved =
-            json!({"stage": "checking the USB drive", "reason": crate::backup::USB_MISSING});
+            json!({"stage": "checking the USB backup drive", "reason": crate::backup::USB_MISSING});
         assert_eq!(
             failure_reason(&saved),
             format!(
-                "It failed at this step: checking the USB drive. Reason: {}",
+                "It failed at this step: checking the USB backup drive. Reason: {}",
                 crate::backup::USB_MISSING
             )
         );
@@ -7883,7 +8000,7 @@ mod os_tests {
         let usb_said = |reason: &str, id: Option<&str>| {
             // As the weekly copy records a failure (backup.rs settled_report); releases up
             // to rc.14 saved no reason_id.
-            let mut saved = json!({"status": "fail", "stage": "checking the USB drive", "reason": common::sanitize(reason), "started_at": 900.0});
+            let mut saved = json!({"status": "fail", "stage": "checking the USB backup drive", "reason": common::sanitize(reason), "started_at": 900.0});
             if let Some(id) = id {
                 saved["reason_id"] = json!(id);
             }
@@ -7910,19 +8027,19 @@ mod os_tests {
         assert_eq!(away["level"], "warning");
         assert_eq!(
             away["title"],
-            "USB copy (photos and files): the USB drive was not plugged in"
+            "Weekly USB copy: the USB backup drive was not connected"
         );
         assert!(text(&away["detail"]).contains("Plug it in"), "{away}");
         let other = usb("External filesystem mismatch");
         assert_eq!(other["level"], "critical");
-        assert_eq!(other["title"], "USB copy (photos and files) failed");
+        assert_eq!(other["title"], "Weekly USB copy failed");
         let _ = fs::remove_dir_all(&data);
     }
     #[test]
     fn failed_job_says_why_and_where() {
         assert_eq!(
-            failure_reason(&json!({"stage":"copying photos and videos to the USB drive","reason":"Storage operation failed: mount exited with 32 (wrong fs type)"})),
-            "It failed at this step: copying photos and videos to the USB drive. Reason: Storage operation failed: mount exited with 32 (wrong fs type)."
+            failure_reason(&json!({"stage":"copying photos and videos to the USB backup drive","reason":"Storage operation failed: mount exited with 32 (wrong fs type)"})),
+            "It failed at this step: copying photos and videos to the USB backup drive. Reason: Storage operation failed: mount exited with 32 (wrong fs type)."
         );
         assert_eq!(
             failure_reason(&json!({})),
@@ -8011,6 +8128,63 @@ mod os_tests {
             );
         }
     }
+    /// Setup for a new address did not work: one alert says so, with when it is tried again,
+    /// instead of one for each of setup's two address steps.
+    #[test]
+    fn home_addresses_that_did_not_follow_are_one_alert() {
+        let (old, new) = ("192.168.1.35", "192.168.31.11");
+        let failed = Some((new.to_string(), 7200.0));
+        let behind = not_followed("ok", new, Some(old.into()), failed.clone()).unwrap();
+        assert_eq!(
+            behind,
+            json!({"status": NOT_FOLLOWED, "address": new, "retry_at": 7200.0})
+        );
+        // Failed before the new address was saved; and no note at all.
+        assert_eq!(
+            not_followed("moved", old, Some(old.into()), failed.clone()),
+            Some(behind.clone())
+        );
+        let unnoted = not_followed("ok", new, Some(old.into()), None).unwrap();
+        assert_eq!(unnoted["retry_at"], Value::Null);
+        // The gateway serves the address, or is off; a move just seen; no answer.
+        for (status, served) in [("ok", Some(new)), ("ok", None), ("unknown", Some(old))] {
+            let served = served.map(String::from);
+            assert_eq!(not_followed(status, new, served, failed.clone()), None);
+        }
+        assert_eq!(not_followed("moved", old, Some(old.into()), None), None);
+
+        let steps = json!([{"id": "gateway_lan", "title": "a"}, {"id": "gateway_tailnet", "title": "b"}, {"id": "samba", "title": "c"}]);
+        let ids = |home: &Value| -> Vec<String> {
+            let shown = alerts(&json!({"home_network": home, "setup": {"unfinished": steps}}));
+            let ids = shown.as_array().unwrap().iter();
+            ids.map(|a| text(&a["id"]).to_string()).collect()
+        };
+        let mut home = behind;
+        home["tailnet_ready"] = json!(true);
+        assert_eq!(ids(&home), ["setup:samba", "home-network"]);
+        home["tailnet_ready"] = json!(false);
+        assert_eq!(
+            ids(&home),
+            ["setup:gateway_tailnet", "setup:samba", "home-network"]
+        );
+        assert_eq!(
+            ids(&json!({"status": "ok", "tailnet_ready": true})).len(),
+            3
+        );
+
+        let shown = alerts(&json!({"home_network": home}));
+        assert!(text(&shown[0]["title"]).ends_with(new), "{shown}");
+        let detail = text(&shown[0]["detail"]);
+        assert!(detail.contains("NekoServer tries again at "), "{detail}");
+        assert!(detail.contains("sudo bash install.sh"), "{detail}");
+        assert!(!detail.contains(TAILNET_WORKS));
+        let detail = not_followed_words(&unnoted);
+        assert!(!detail.contains("tries again at"), "{detail}");
+        let signed_in = json!({"state": "Running"});
+        assert!(tailnet_ready(&signed_in, &json!({"status": "configured"})));
+        assert!(!tailnet_ready(&signed_in, &json!({"status": "pending"})));
+        assert!(!tailnet_ready(&json!({}), &json!({"status": "configured"})));
+    }
     /// A laptop as the server, unplugged: it runs on its battery until it goes off, so this
     /// is said.
     #[test]
@@ -8043,13 +8217,41 @@ mod os_tests {
         assert_eq!(battery(&dir), json!({"discharging": false}));
         supply("BAT0", &[("status", "Discharging"), ("capacity", "41")]);
         let found = battery(&dir);
-        assert_eq!(found, json!({"discharging": true, "percent": 41.0}));
+        // The charger is connected and too weak: never said as unplugged.
+        assert_eq!(
+            found,
+            json!({"discharging": true, "percent": 41.0, "charger": true})
+        );
         let shown = alerts(&json!({ "battery": found }));
+        assert_eq!(shown[0]["id"], WEAK_CHARGER);
+        assert_eq!(
+            shown[0]["title"],
+            "Your server's battery is running down while its charger is connected (41% left)"
+        );
+        assert!(!text(&shown[0]["detail"]).contains("unplugged"));
+        // Unplugged, beside a USB-C port that gives nothing either.
+        supply("AC", &[("online", "0")]);
+        supply("ucsi", &[("type", "USB"), ("online", "0")]);
+        let found = battery(&dir);
+        assert_eq!(found["charger"], false);
+        let shown = alerts(&json!({ "battery": found }));
+        assert_eq!(shown[0]["id"], "battery");
         assert_eq!(
             shown[0]["title"],
             "Your server is running on battery power (41% left)"
         );
         assert!(text(&shown[0]["detail"]).contains("Plug in the charger"));
+        // One of two is enough to be connected.
+        supply("ucsi", &[("online", "1")]);
+        assert_eq!(battery(&dir)["charger"], true);
+        // Nothing says whether a charger is there: neither is claimed.
+        fs::remove_dir_all(dir.join("AC")).unwrap();
+        fs::remove_dir_all(dir.join("ucsi")).unwrap();
+        let found = battery(&dir);
+        assert_eq!(found["charger"], Value::Null);
+        let shown = alerts(&json!({ "battery": found }));
+        let detail = text(&shown[0]["detail"]);
+        assert!(!detail.contains("unplugged") && !detail.contains("less power"));
         assert_eq!(battery(&dir.join("none")), json!({"discharging": false}));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -8058,7 +8260,7 @@ mod os_tests {
     #[test]
     fn a_full_usb_drive_says_to_use_a_bigger_one() {
         let full = failure_reason(
-            &json!({"stage": "copying photos and videos to the USB drive",
+            &json!({"stage": "copying photos and videos to the USB backup drive",
             "reason": "cp exited with 1 (No space left on device)"}),
         );
         let said = with_full_usb_advice("external", full.clone());
@@ -8104,7 +8306,7 @@ mod os_tests {
     fn app_settings_left_off_the_usb_drive_are_said_on_the_page() {
         let said = crate::usb_app_settings::NO_KEY.to_string();
         let report = crate::backup::incomplete(None, None, None, None, Some(said.clone())).unwrap();
-        assert_eq!(report["reason"], "The USB backup is incomplete");
+        assert_eq!(report["reason"], "The weekly USB copy is incomplete");
         assert_eq!(partial_reason(&report), said);
     }
     /// What a backup left out is never cut mid-word at 300 characters (the Nextcloud
@@ -8123,12 +8325,12 @@ mod os_tests {
         // The monthly run lists what it left for later as sentences; each is shown, not only
         // "Not everything was copied. The backup's report says what.".
         let reason = partial_reason(&json!([
-            "The copies on the USB drive were not checked. The drive is full",
+            "The copies on the USB backup drive were not checked. The drive is full",
             "Immich's new release couldn't be checked"
         ]));
         assert_eq!(
             reason,
-            "The copies on the USB drive were not checked. The drive is full. Immich's new release couldn't be checked."
+            "The copies on the USB backup drive were not checked. The drive is full. Immich's new release couldn't be checked."
         );
         let many: Vec<String> = (1..=7).map(|n| format!("Part {n}")).collect();
         assert!(
@@ -8931,12 +9133,12 @@ mod user_panel_tests {
     #[test]
     fn long_reasons_are_cut_at_a_sentence_and_keep_the_repair_advice() {
         let full = format!("Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", crate::backup::settle_advice());
-        let saved = json!({"stage": "checking every copy on the USB drive by checksum",
+        let saved = json!({"stage": "checking every copy on the USB backup drive by checksum",
             "reason": common::sanitize(&full)});
         // The report keeps at most 300 characters, cut at a sentence or word.
         assert!(text(&saved["reason"]).chars().count() <= 300);
         let shown = failure_reason(&saved);
-        assert_eq!(shown, format!("It failed at this step: checking every copy on the USB drive by checksum. Reason: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
+        assert_eq!(shown, format!("It failed at this step: checking every copy on the USB backup drive by checksum. Reason: Backup copies failed their checksum check: 1 Nextcloud file no longer matches its recorded checksum (kept as it is): rivka/files/Clients/2024/Contract-Levi.pdf. {}", settle_short()));
         assert!(crate::backup::settle_advice().starts_with(crate::backup::SETTLE_START));
         // Without the advice: the last whole sentence, or the last whole word and "…".
         let words = "word ".repeat(70);
@@ -9310,7 +9512,7 @@ mod round_two_tests {
         assert!(said.starts_with("2 files were not copied"), "{said}");
         assert!(
             said.contains(
-                "not copied. 2 are too big for the space left on the USB drive. Use a bigger USB drive"
+                "not copied. 2 are too big for the space left on the USB backup drive. Use a bigger USB drive"
             ),
             "{said}"
         );
@@ -9639,7 +9841,7 @@ mod behaviour_pins {
             "backup_place": {"same_drive": true},
             "setup": {"unfinished": [{"id": "apps", "title": "the apps"}]},
             "notifications": {"status": "fail", "reason": "unreachable"},
-            "battery": {"discharging": true, "percent": 40},
+            "battery": {"discharging": true, "percent": 40, "charger": false},
             "home_network": {"status": "moved", "address": "192.168.1.5"},
             "heartbeat": {"status": "stale"},
             "tailscale": {"state": "Stopped"},
@@ -9736,7 +9938,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "7a5d4e8cba370f107e87d3568c062266cbedb054524dabaecb07fcdf5eb0669c";
+    const PINNED_WORDS: &str = "32ff333663d6edb4fae248c24a653b1e7498760b6fb69534a168f1ff35eed352";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]

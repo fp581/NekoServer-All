@@ -640,7 +640,7 @@ def start_reattached(config, daemon, desired, saved):
         # A start tried by hand earlier (and refused) leaves systemd's "started too
         # often" count behind, which would refuse this start too.
         subprocess.run(['systemctl', 'reset-failed', *DOCKER_UNITS], capture_output=True, timeout=30, check=False)
-        command(['systemctl', 'enable', '--now', 'docker'], 90)
+        command(['systemctl', 'enable', '--now', 'docker'], docker_module.DOCKER_STARTS)
         actual = checkpoint(config)
         if not docker_new_enough(actual['docker_version'], saved['docker_version']):
             raise RuntimeError('Running Docker is older than the checkpoint')

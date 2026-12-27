@@ -1462,7 +1462,7 @@ fn cannot_stop(name: &str, unit: &str) -> Value {
     refuse(
         "E42",
         &filled(
-            "NekoServer can't switch {program} off on this server. To do it yourself, run {command} on the server, then set the fan here.",
+            "NekoServer can't switch {program} off. To do it yourself, run {command} on the server, then set the fan here.",
             &[("program", &Technical(name)), ("command", &stop_command(unit))],
         ),
     )
@@ -3391,7 +3391,7 @@ mod tests {
             crate::testkit::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
         let spoken = ["Blue", "-Horse-", "77"].concat();
         let earlier = json!({"question": format!("Why did the backup fail? my password is {spoken}"),
-            "answer": "The Host and user snapshot failed: the HDD is full."});
+            "answer": "The Server settings backup failed: the HDD is full."});
         let ready = ask(
             &json!({}),
             &data,
@@ -3410,7 +3410,7 @@ mod tests {
             .starts_with("Why did the backup fail?"));
         assert_eq!(
             m[2]["content"],
-            "The Host and user snapshot failed: the HDD is full."
+            "The Server settings backup failed: the HDD is full."
         );
         let new = m[3]["content"].as_str().unwrap();
         assert!(

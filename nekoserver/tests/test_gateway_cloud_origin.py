@@ -10,6 +10,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import acceptance  # noqa: E402
 import gateway_tools  # noqa: E402
 
 
@@ -297,7 +298,12 @@ class ReadinessTests(unittest.TestCase):
         config = {'gateway': {'services': ['jellyfin'], 'confirmed_services': ['jellyfin']}, 'media': {}}
         refused = mock.Mock()
         refused.open.side_effect = OSError('Connection refused')
-        with mock.patch.object(gateway_tools, 'local_opener', return_value=refused):
+        stopped = [{'id': 'container:jellyfin', 'name': 'Jellyfin / jellyfin', 'status': 'fail'}]
+        with (
+            mock.patch.object(gateway_tools, 'local_opener', return_value=refused),
+            mock.patch.object(gateway_tools.host, 'snap_docker', return_value=False),
+            mock.patch('acceptance.containers', return_value=stopped),
+        ):
             with self.assertRaisesRegex(
                 RuntimeError, r'Jellyfin does not answer on this server.*http://127.0.0.1:8096'
             ):
@@ -312,7 +318,7 @@ class ReadinessTests(unittest.TestCase):
             mock.patch('acceptance.containers', return_value=rows),
         ):
             with self.assertRaisesRegex(
-                RuntimeError, r'No app address was added, .*Music / navidrome. Run  sudo docker ps -a'
+                RuntimeError, r'Music got no new address, because .*: Music / navidrome. Run  sudo docker ps -a'
             ):
                 gateway_tools.readiness(dict(self.CONFIG))
 
@@ -373,7 +379,7 @@ class ReadinessTests(unittest.TestCase):
         # One that never gets through its check is still named, once the wait is over.
         with (
             mock.patch('acceptance.containers', return_value=starting),
-            self.assertRaisesRegex(RuntimeError, 'No app address was added, .*Music / navidrome'),
+            self.assertRaisesRegex(RuntimeError, 'Music got no new address, .*Music / navidrome'),
         ):
             gateway_tools.readiness(dict(self.CONFIG), sleep=sleep, clock=lambda: now[0])
         self.assertGreaterEqual(now[0], gateway_tools.STARTING_WAIT)
@@ -382,10 +388,127 @@ class ReadinessTests(unittest.TestCase):
         slept.clear()
         with (
             mock.patch('acceptance.containers', return_value=wrong),
-            self.assertRaisesRegex(RuntimeError, 'one part is not running as setup set it up'),
+            self.assertRaisesRegex(RuntimeError, 'one part of it is not running as setup set it up'),
         ):
             gateway_tools.readiness(dict(self.CONFIG), sleep=sleep, clock=lambda: now[0])
         self.assertEqual(slept, [])
+
+
+def trouble(reason='why', itself=True):
+    return gateway_tools.NotReady(reason, itself=itself, waits=itself)
+
+
+class SlowServerTests(unittest.TestCase):
+    """What a slow or busy server's containers mean for the apps' addresses: Docker's own
+    answers, asked through the real checks (acceptance.containers)."""
+
+    APPS = ['jellyfin', 'seerr', 'immich', 'navidrome']
+    CONFIG = {
+        'gateway': {'services': APPS, 'confirmed_services': APPS},
+        'media': {'services': ['jellyfin', 'seerr', 'navidrome', 'prowlarr']},
+        'media_apps': {'movies': True, 'music': True, 'photos': True},
+        'photos': {'deploy_immich': True},
+        'data_mount': '/srv/nekoserver',
+        'media_mount': '/mnt/nekoserver-media',
+    }
+
+    def setUp(self):
+        self.now, self.asked, self.health = 0.0, [], {}
+        self.silent = False
+        for target, name, value in (
+            (gateway_tools, 'first_account_made', lambda opener, app: None),
+            (gateway_tools, 'installed', lambda config, app: True),
+            (gateway_tools.host, 'snap_docker', lambda: False),
+            (gateway_tools.health, 'run', self.docker),
+            (acceptance, 'mounts_ok', lambda *a: True),
+            (acceptance, 'ports_ok', lambda *a: True),
+        ):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def docker(self, args, timeout=8):
+        """`docker ps` for one service, and `docker inspect` of it: running, with the health
+        self.health gives (a list: one after the other)."""
+        if self.silent:
+            return None, ''
+        if 'ps' in args:
+            label = args[-1].rpartition('=')[2]
+            self.asked.append(label)
+            return 0, label.encode().hex().ljust(64, '0')[:64]
+        service = bytes.fromhex(args[-1]).rstrip(b'\0').decode()
+        found = self.health.get(service, 'healthy')
+        if isinstance(found, list):
+            found = found.pop(0) if len(found) > 1 else found[0]
+        project = 'immich' if service in ('immich-server', 'database', 'redis', 'immich-machine-learning') else service
+        labels = {'com.docker.compose.project': 'neko-' + project, 'com.docker.compose.service': service}
+        state = {'Status': 'exited'} if found == 'stopped' else {'Status': 'running', 'Health': {'Status': found}}
+        networks = {'nekoserver-media': {}}
+        return 0, json.dumps(
+            [{'Config': {'Labels': labels}, 'State': state, 'NetworkSettings': {'Networks': networks}}]
+        )
+
+    def ready(self):
+        def sleep(seconds):
+            self.now += seconds
+
+        return gateway_tools.readiness(json.loads(json.dumps(self.CONFIG)), sleep=sleep, clock=lambda: self.now)
+
+    def test_an_unhealthy_helper_holds_back_no_address(self):
+        # Byparr, beside Prowlarr, and Immich's machine learning: neither gets an address.
+        self.health = {'byparr': 'unhealthy', 'prowlarr': 'unhealthy', 'immich-machine-learning': 'unhealthy'}
+        self.assertEqual(self.ready(), {})
+        self.assertEqual(self.now, 0)
+        self.assertNotIn('byparr', self.asked)
+
+    def test_one_unhealthy_app_is_the_only_one_left_out(self):
+        self.health = {'navidrome': 'unhealthy'}
+        left = self.ready()
+        self.assertEqual(list(left), ['navidrome'])
+        self.assertGreaterEqual(self.now, gateway_tools.STARTING_WAIT)
+        self.assertTrue(left['navidrome'].itself)
+        self.assertIn(
+            'one health check of it did not pass within 2 minutes: Navidrome / navidrome', left['navidrome'].reason
+        )
+
+    def test_an_app_unhealthy_after_setups_own_load_is_waited_for(self):
+        self.health = {'jellyfin': ['unhealthy', 'unhealthy', 'healthy'], 'database': ['unhealthy', 'healthy']}
+        self.assertEqual(self.ready(), {})
+        self.assertEqual(self.now, 20)
+
+    def test_a_stopped_app_is_left_out_at_once_and_is_not_itself(self):
+        self.health = {'jellyfin': 'stopped'}
+        left = self.ready()
+        self.assertEqual((list(left), left['jellyfin'].itself, self.now), (['jellyfin'], False, 0))
+
+    def test_a_docker_that_does_not_answer_is_said_as_that(self):
+        self.silent = True
+        with self.assertRaises(RuntimeError) as said:
+            self.ready()
+        self.assertIn('Docker did not answer when setup asked how it runs', str(said.exception))
+        self.assertNotIn('not running', str(said.exception))
+
+    def test_an_app_that_is_not_ready_keeps_only_an_address_it_has_and_is_safe(self):
+        config = json.loads(json.dumps(self.CONFIG))
+        for itself, had, kept in ((True, True, True), (True, False, False), (False, True, False)):
+            left = {'jellyfin': trouble(itself=itself)}
+            before = {'jellyfin', 'seerr'} if had else {'seerr'}
+            now = gateway_tools.with_addresses(config, left, before)
+            apps = ['seerr', 'immich', 'navidrome']
+            self.assertEqual(gateway_tools.selected(now), ['jellyfin', *apps] if kept else apps)
+            said = gateway_tools.left_out(left, before, now, {})['left_out']
+            self.assertEqual('The address Jellyfin had before is switched off until then.' in said, had and not kept)
+            self.assertIn('The addresses of your other apps are ready.', said)
+        self.assertEqual(config, self.CONFIG)
+        self.assertEqual(gateway_tools.left_out({}, set(), config, {'a': 1}), {'a': 1})
+
+    def test_the_home_gateway_serves_only_the_apps_that_are_ready(self):
+        config = json.loads(json.dumps(self.CONFIG))
+        config['gateway'].update(lan_ip='192.168.1.5', lan_cidr='192.168.1.0/24')
+        now = gateway_tools.with_addresses(config, {'immich': trouble()}, set())
+        served = gateway_tools.lan_model(now, Path('/web'))['apps']['http']['servers']
+        self.assertEqual(list(served), ['portal', 'jellyfin', 'seerr', 'navidrome'])
+        self.assertNotIn('Immich', gateway_tools.portal(now, '192.168.1.5'))
 
 
 class CloudOriginGuideTests(unittest.TestCase):

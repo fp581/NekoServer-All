@@ -59,6 +59,20 @@ def where_saved(config):
     ]
 
 
+def old_login_works(ctx, app, verify):
+    """The login an app brought back from its backup had before, asked for until one works.
+    False when it is left for later, or nobody is there to type it."""
+    if not guided_setup.interactive(ctx):
+        return False
+    try:
+        while account_store.ask_old_login(ctx.config, app, output=ctx.log):
+            if verify():
+                return True
+    except EOFError:
+        pass  # left for later: the next setup run asks again
+    return False
+
+
 def finish_pending(ctx, pending, failures=None):
     """Keep saved choices; open manual setup only for accounts the API could not finish.
     `failures`: each checked app's error, from provision."""
@@ -89,6 +103,12 @@ def finish_pending(ctx, pending, failures=None):
         if account_setup.WAITS_FOR.get(app) in pending and verify():
             # Its administrator's login was just made right above: its step is tried again
             # with it, as its line promised, before anything is asked of the person.
+            continue
+        if account_store.restored(account_store.get(ctx.config, app) or {}):
+            # Its accounts are the old ones: nothing in its page can make the login made in
+            # this setup fit, so the login it had before is asked for, until one works.
+            if not old_login_works(ctx, app, verify):
+                remaining.append(app)
             continue
         title, port = account_store.APPS[app]
         done = guided_setup.checkpoint(

@@ -25,7 +25,7 @@
     "external_backup_uuid": "1a2b3c4d-0003-4000-8000-00000000cccc"
   },
   "music": {
-    "backup_enabled": true
+    "backup_enabled": false
   },
   "monitoring": {
     "enabled": true,

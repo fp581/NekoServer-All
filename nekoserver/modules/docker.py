@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 import host
+from status_checks import DOCKER_STARTS
 from neko_common import (
     NEEDS_ROOT,
     OWN_FILE_MARK,
@@ -72,7 +73,7 @@ def already_used(where, target):
     return RuntimeError(
         f'Docker is already used on this server and keeps its data in {where}. NekoServer needs Docker to keep its '
         f'data on the apps drive ({target}), and setup never moves or deletes Docker data that is already there, so this part of setup '
-        'stops here. STORAGE.md says what you can do, under "If Docker is already used on this PC". Then run setup '
+        'stops here. STORAGE.md says what you can do, under "If Docker is already used on the server". Then run setup '
         'again.'
     )
 
@@ -474,7 +475,7 @@ def start_on_ssd(target):
     subprocess.run(
         ['systemctl', 'reset-failed', DOCKER_SERVICE, DOCKER_SOCKET], capture_output=True, timeout=30, check=False
     )
-    call(['systemctl', 'enable', '--now', 'docker'], timeout=90)
+    call(['systemctl', 'enable', '--now', 'docker'], timeout=DOCKER_STARTS)
     actual = call(DOCKER_ROOT_DIR)
     if actual != str(target):
         call(['systemctl', 'stop', 'docker'])

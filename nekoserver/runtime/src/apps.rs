@@ -160,8 +160,8 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
     const WHAT: [(&str, &str); 7] = [
         (APP_UPDATE, "NekoServer finishes it, or undoes it if it failed, on its own, and tries again every hour until that is done. The Updates page shows how it went."),
         ("An app backup is still running, or stopped half way.", ON_ITS_OWN),
-        ("The backup of server settings and user files is still running, or stopped half way.", ON_ITS_OWN),
-        ("The weekly photo backup is still running, or stopped half way.", ON_ITS_OWN),
+        ("The server settings backup is still running, or stopped half way.", ON_ITS_OWN),
+        ("The weekly USB copy is still running, or stopped half way.", ON_ITS_OWN),
         ("A NekoServer upgrade is still running, or stopped half way.", "The NekoServer upgrade section of the Updates page shows its progress, and what to do if it couldn't finish."),
         ("A move of the apps drive or the media drive to a new drive (started in a terminal) is still running, or stopped half way.", "If it stopped half way, finish it with this command in the NekoServer folder: sudo python3 migrate.py resume"),
         ("A change on the Drives page is still running, or stopped half way.", "The Drives page shows its progress. If it stopped half way, press Retry there. For a drive that is lost for good, press Finish without that drive."),
@@ -644,8 +644,8 @@ fn restart_app(app: &str, record: &Path, progress: impl Fn(&str)) -> Result<Rest
                     30,
                 )
             })
-            .collect::<Result<Vec<_>>>()?;
-        let verdict = verdict(&states, port.and_then(media::answers).is_some());
+            .collect::<Result<Vec<_>>>();
+        let verdict = judged(states, || port.and_then(media::answers).is_some());
         match verdict {
             Verdict::Ready => return Ok(done),
             Verdict::Failed(why) => return Err(Error::new(why)),
@@ -667,6 +667,11 @@ enum Verdict {
     Ready,
     Waiting,
     Failed(&'static str),
+}
+/// The restarted app's parts as Docker says they are. Docker too busy to say (just after a
+/// start) is no failed restart: it is looked at again until the time is up.
+fn judged(states: Result<Vec<String>>, answers: impl FnOnce() -> bool) -> Verdict {
+    states.map_or(Verdict::Waiting, |states| verdict(&states, answers()))
 }
 /// From each part's "status health" (from docker inspect) and whether the app answers.
 fn verdict(states: &[String], answers: bool) -> Verdict {
@@ -1055,7 +1060,7 @@ mod tests {
         fs::write(&files[4], "{}").unwrap();
         assert!(said().contains("Updates page"));
         fs::write(&files[3], "{}").unwrap();
-        assert!(said().starts_with("The weekly photo backup"));
+        assert!(said().starts_with("The weekly USB copy"));
         assert!(said().contains("on its own"));
         fs::write(&files[0], "{}").unwrap();
         assert!(said().starts_with("An app update (the update night"));
@@ -1255,6 +1260,12 @@ mod tests {
         assert_eq!(verdict(&s(&["running"]), true), Verdict::Ready);
         assert_eq!(verdict(&s(&["running starting"]), true), Verdict::Waiting);
         assert_eq!(verdict(&s(&["running healthy"]), false), Verdict::Waiting);
+        // Docker gave no answer: looked at again, never called a failed restart.
+        assert_eq!(
+            judged(Err(Error::new(NO_DOCKER)), || true),
+            Verdict::Waiting
+        );
+        assert_eq!(judged(Ok(s(&["running healthy"])), || true), Verdict::Ready);
         assert_eq!(verdict(&s(&["restarting"]), true), Verdict::Waiting);
         assert!(matches!(
             verdict(&s(&["running unhealthy"]), true),

@@ -183,8 +183,9 @@ class RootOnlyFolderTests(unittest.TestCase):
 
 
 def new_hdd_text(recovery):
-    """RECOVERY.md's words for a new HDD, in the row "The SSD or the HDD broke"."""
-    return recovery.split('After a new media drive, Nextcloud starts again')[1].split(chr(10))[0]
+    """RECOVERY.md's words for a new media drive, in "The apps drive or the media drive broke"."""
+    broke = recovery.split('\n## The apps drive or the media drive broke\n')[1].split('\n## ')[0]
+    return broke.split('**After a new media drive, Nextcloud**')[1]
 
 
 class AfterALostDriveTests(unittest.TestCase):
@@ -340,7 +341,7 @@ class MessageReferenceTests(unittest.TestCase):
                     continue  # a file name in an example, not one of the guides
                 named += 1
                 # A name wrapped over two lines of a comment or of a list of strings.
-                section = re.sub(r"'?,?\s*\n\s*(//[/!]?|#|')?\s*", ' ', section)
+                section = re.sub(r"'?,?\s*\n\s*(//[/!]?|#|\*(?= )|')?\s*", ' ', section)
                 with self.subTest(source=path.name, guide=name, section=section):
                     self.assertTrue(any(section.lower().rstrip('.') in s for s in sections(doc(name))))
         self.assertGreater(named, 12)
@@ -454,7 +455,7 @@ class CardGuideTests(unittest.TestCase):
 
 class BeginnerFirstTests(unittest.TestCase):
     """The pages README.md sends a home user to (phone alerts, the outage warning, Nextcloud,
-    this PC's own backups, sleep and logs) start with what it is, what you do and what to do
+    the system backups, sleep and logs) start with what it is, what you do and what to do
     when it stops. The administrator's reference ("an OS-local Rust oneshot worker and
     timer") comes after, under "For administrators"."""
 
@@ -463,7 +464,7 @@ class BeginnerFirstTests(unittest.TestCase):
         'HEARTBEAT.md': ('## Set it up', '**Warn me if the server stops checking in**'),
         'NEXTCLOUD.md': ('**Open it.**', '**Personal files - Nextcloud**'),
         'HOST-BACKUPS.md': ('**Getting something back:**', '**Steam and Samba settings, from a nightly backup**'),
-        'SERVER-OS.md': ('**The PC no longer goes to sleep.**', '`"server_os"`'),
+        'SERVER-OS.md': ('**The server no longer goes to sleep.**', '`"server_os"`'),
     }
     JARGON = (
         'oneshot',
@@ -556,12 +557,12 @@ class DashboardGuideTests(unittest.TestCase):
             self.assertIn(f'| **{page}** |', table)
 
     def test_the_system_tab_is_described_as_it_is(self):
-        """The System tab is described as it is: it shows the waiting Linux updates and whether
+        """The Linux updates tab is described as it is: it shows the waiting Linux updates and whether
         a restart is needed (the runtime's system-check); only installing them from the page is for later."""
         text = doc('DASHBOARD.md')
         self.assertNotIn('what it will cover', text)
         self.assertIn("'No package updates waiting.'", self.APP.read_text())
-        self.assertIn('whether the computer needs a restart', text)
+        self.assertIn('whether the server needs a restart', text)
 
     def test_help_names_the_sensors_package_of_every_linux(self):
         """The sensors package is named for each Linux: "lm_sensors" does not exist on Debian
