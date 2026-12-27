@@ -349,6 +349,9 @@ pub(crate) fn release(data: &Path, kind: &str, origins: &[String]) -> Result<()>
 pub(crate) mod tests {
     use super::*;
 
+    /// Linux stamps files with the time of its last clock tick, a little before now (seconds).
+    const CLOCK_STEP: f64 = 1.0;
+
     pub(crate) fn scratch(name: &str) -> std::path::PathBuf {
         let root = crate::testkit::temp_dir().join(format!(
             "neko-origin-{name}-{}-{}",
@@ -388,6 +391,21 @@ pub(crate) mod tests {
         for root in [one, other, copied] {
             let _ = fs::remove_dir_all(root);
         }
+    }
+
+    /// The record says when the drive came into being, on every build: 0 would make every
+    /// backup from before origins were recorded this drive's own, free to be deleted.
+    #[test]
+    fn a_new_drives_record_says_when_it_came_into_being() {
+        let before = common::now();
+        let data = scratch("born");
+        let since = apps(&data).unwrap().since;
+        assert!(
+            (before - CLOCK_STEP..=common::now()).contains(&since),
+            "since {since}, made after {before}"
+        );
+        assert_eq!(apps_written(&data).unwrap().since, since);
+        let _ = fs::remove_dir_all(data);
     }
 
     /// The host backup's origin comes from the machine id, never the id itself.
