@@ -52,10 +52,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Args(pub BTreeMap<String, String>);
 impl Args {
     pub fn get(&self, key: &str) -> Result<&str> {
-        self.0
-            .get(key)
-            .map(String::as_str)
-            .ok_or_else(|| Error::new("Missing required option"))
+        self.0.get(key).map(String::as_str).ok_or_else(|| {
+            Error::new("An option this command needs is missing. Run it with --help")
+        })
     }
     pub fn path(&self, key: &str) -> Result<PathBuf> {
         Ok(PathBuf::from(self.get(key)?))
@@ -71,7 +70,9 @@ impl Args {
     }
     pub fn number(&self, key: &str, default: u64) -> Result<u64> {
         match self.0.get(key) {
-            Some(v) => v.parse().map_err(|_| Error::new("Invalid numeric option")),
+            Some(v) => v
+                .parse()
+                .map_err(|_| Error::new("An option of this command must be a whole number")),
             None => Ok(default),
         }
     }
@@ -200,7 +201,11 @@ fn entry() -> Result<()> {
             "data",
             "cloud",
         ],
-        _ => return Err(Error::new("Unknown command")),
+        _ => {
+            return Err(Error::new(
+                "NekoServer doesn't know this command. Run nekoserver-runtime --help",
+            ))
+        }
     };
     let mut a = Args::default();
     while let Some(arg) = argv.next() {
@@ -217,9 +222,11 @@ fn entry() -> Result<()> {
         }
         let key = arg
             .strip_prefix("--")
-            .ok_or_else(|| Error::new("Invalid option"))?;
+            .ok_or_else(|| Error::new("Each option of this command starts with --"))?;
         if !allowed.contains(&key) || a.0.contains_key(key) {
-            return Err(Error::new("Unknown or repeated option"));
+            return Err(Error::new(
+                "This command doesn't know an option you gave, or you gave it twice",
+            ));
         }
         let value = if key == "db-backup"
             || key == "test"
@@ -234,9 +241,11 @@ fn entry() -> Result<()> {
         } else {
             let v = argv
                 .next()
-                .ok_or_else(|| Error::new("Missing option value"))?;
+                .ok_or_else(|| Error::new("An option of this command has no value after it"))?;
             if v.starts_with("--") {
-                return Err(Error::new("Missing option value"));
+                return Err(Error::new(
+                    "An option of this command has no value after it",
+                ));
             }
             v
         };

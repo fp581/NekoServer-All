@@ -22,7 +22,7 @@ use super::invite::{self, Invite};
 use super::restic::{self, Restic};
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
-use crate::words::{counted, Forms};
+use crate::words::{counted, filled, sentences, Forms, Given, Technical};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -100,7 +100,7 @@ pub fn invite_file(place: &Place, slot: &str) -> PathBuf {
 /// restic, opening a slot's repository on this disk with the maintenance key.
 pub fn maintenance_restic(place: &Place, slot: &str) -> Result<Restic> {
     let key = String::from_utf8(common::bytes(&key_of(place, slot), 4096)?)
-        .map_err(|_| Error::new("The key your server uses to look after this space is damaged"))?;
+        .map_err(|_| Error::new("The key your server uses to maintain this space is damaged"))?;
     Ok(Restic {
         program: place.restic.clone(),
         repository: mount_of(place, slot).display().to_string(),
@@ -114,7 +114,7 @@ fn tool(words: &[String], input: &str, limit: u64) -> Result<()> {
     use std::io::Write;
     let (program, rest) = words
         .split_first()
-        .ok_or_else(|| Error::new("No command"))?;
+        .ok_or_else(|| Error::new("NekoServer has no command to run for this step"))?;
     let mut child = Command::new(program)
         .args(rest)
         .env("LC_ALL", "C")
@@ -122,7 +122,12 @@ fn tool(words: &[String], input: &str, limit: u64) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| Error::new(&format!("{program} could not be started: {e}")))?;
+        .map_err(|e| {
+            Error::new(&filled(
+                "{program} couldn't be started: {error}",
+                &[("program", &Technical(program)), ("error", &e)],
+            ))
+        })?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(input.as_bytes())?;
     }
@@ -134,9 +139,12 @@ fn tool(words: &[String], input: &str, limit: u64) -> Result<()> {
                 return Ok(());
             }
             let said = String::from_utf8_lossy(&out.stderr).into_owned();
-            return Err(Error::new(&format!(
-                "{program} failed: {}",
-                common::sanitize(&said)
+            return Err(Error::new(&filled(
+                "{program} failed: {error}",
+                &[
+                    ("program", &Technical(program)),
+                    ("error", &common::sanitize(&said)),
+                ],
             )));
         }
         if started.elapsed().as_secs() > limit {
@@ -255,7 +263,9 @@ impl SlotRequest {
             household: text("household", 60),
         };
         if request.name.is_empty() {
-            return Err(Error::new("Give the space a name: who it is for"));
+            return Err(Error::new(
+                "Give the space a name, such as the name of the family member it is for",
+            ));
         }
         if !(SMALLEST_GB..=LARGEST_GB).contains(&request.quota_gb) {
             return Err(Error::new("Choose a size between 1 and 100000 GB"));
@@ -287,14 +297,16 @@ pub fn slot_requested(place: &Place) -> Result<()> {
             .and_then(|r| create(place, &r, &super::machine::NEST.status())),
         Some("grow") => grow(place, wanted, request["quota_gb"].as_u64().unwrap_or(0)),
         Some("remove") => remove(place, wanted),
-        Some(_) => Err(Error::new("This change to a space is not known")),
+        Some(_) => Err(Error::new(
+            "This request is not supported. Reload the page and try again",
+        )),
     };
     let result = match &done {
         Ok(slot) => {
             json!({"state": "done", "slot": slot, "change": request["change"], "at": super::now()})
         }
         Err(e) => {
-            println!("Family Nest slot: {e}");
+            println!("{}", filled("Family Nest: {error}", &[("error", &e)]));
             json!({"state": "failed", "message": e.to_string(), "at": super::now()})
         }
     };
@@ -318,24 +330,27 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let slot = find_slot(place, id)?;
     let now_gb = slot["quota_gb"].as_u64().unwrap_or(0);
     if quota_gb <= now_gb || quota_gb > LARGEST_GB {
-        return Err(Error::new(&format!(
-            "Choose a size above this space's {now_gb} GB, up to {LARGEST_GB} GB. A space can only grow, never shrink"
+        return Err(Error::new(&filled(
+            "Choose a size above this space's {now} GB, up to {most} GB. A space can only grow, not shrink",
+            &[("now", &now_gb), ("most", &LARGEST_GB)],
         )));
     }
     let mount = mount_of(place, id);
     if !common::mounted(&mount) {
         return Err(Error::new(
-            "This space's drive is not connected. Restart your server, or check the media drive",
+            "This space's drive is not connected. Connect the drive, or restart your server",
         ));
     }
     let image = image_of(place, id);
     let extra = room_still_needed(&image, quota_gb)?;
     let (_, free) = common::room(&place.images)?;
     if free < extra + 2_000_000_000 {
-        return Err(Error::new(&format!(
-            "The drive has only {} free. It needs {} more, plus some room to spare",
-            super::size_words(free),
-            super::size_words(extra)
+        return Err(Error::new(&filled(
+            "The drive has {free} free. The bigger space needs {needed} more, and 2 GB to spare",
+            &[
+                ("free", &super::size_words(free)),
+                ("needed", &super::size_words(extra)),
+            ],
         )));
     }
     common::stage("setting the new room aside for the space");
@@ -367,7 +382,7 @@ pub fn grow(place: &Place, id: &str, quota_gb: u64) -> Result<String> {
     let device = said.lines().next().unwrap_or("").trim().to_string();
     if code != 0 || !device.starts_with("/dev/loop") {
         return Err(Error::new(
-            "This space's storage file could not be found among the open loop devices",
+            "NekoServer couldn't find the open storage file of this space. Restart your server, then try again",
         ));
     }
     tool(&restic::args(&["losetup", "-c", &device]), "", 120)?;
@@ -398,7 +413,7 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     find_slot(place, id)?;
     let Ok(_tidying) = common::lock(&place.host_file("maintenance.lock")) else {
         return Err(Error::new(
-            "The daily clean-up of old backups or the weekly check of the backups is running. Try again when it is done",
+            "The daily clean-up of old backups or the weekly check is running. Try again when it is done",
         ));
     };
     let mount = mount_of(place, id);
@@ -407,16 +422,16 @@ pub fn remove(place: &Place, id: &str) -> Result<String> {
     // drive for good.
     if images_drive_away(place) && !image_of(place, id).exists() {
         return Err(Error::new(
-            "The media drive that holds this space is not connected. Connect it, then remove the space",
+            "The media drive that holds this space is not connected. Connect it, then delete the space",
         ));
     }
     remove_login(&place.settings["host"], id)?;
     if backup_at_work(&mount) {
         return Err(Error::new(
-            "A backup is running in this space right now. Its login is already removed, so it stops soon. Try again in a few minutes",
+            "A backup is running in this space. Its login is already deleted, so the backup stops soon. Try again in a few minutes",
         ));
     }
-    common::stage("removing the slot");
+    common::stage("deleting the space");
     if common::mounted(&mount) {
         tool(
             &restic::args(&["umount", &mount.display().to_string()]),
@@ -453,7 +468,7 @@ pub fn add_login(host: &Value, id: &str, password: &str) -> Result<()> {
     let mut htpasswd = words(&host["htpasswd"]);
     if htpasswd.is_empty() {
         return Err(Error::new(
-            "The backup service's login tool is not set up. Run setup again: sudo bash install.sh",
+            "Family Nest's login tool is not set up. Run setup again: sudo bash install.sh",
         ));
     }
     htpasswd.push(id.to_string());
@@ -509,14 +524,14 @@ pub fn images_drive_away(place: &Place) -> bool {
 pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<String> {
     if !place.host_enabled() {
         return Err(Error::new(
-            "Your server does not store family backups. Switch Family Nest on in setup",
+            "Your server doesn't store family backups. To switch this on, run setup again: sudo bash install.sh",
         ));
     }
     // Every invite names the nest's own Tailscale machine, which runs only the backup
     // service: sharing it gives the family member that and nothing else of this server.
     let address = machine["address"].as_str().unwrap_or("");
     if machine["state"] != "on" || !invite::tailscale_ipv4(address) {
-        return Err(Error::new("The nest is not signed in to Tailscale and running yet, so nothing was made. Sign it in under The nest on Tailscale on this page, or wait a minute while it restarts. Then make the space again"));
+        return Err(Error::new("The nest is not signed in to Tailscale and running yet, so no space was made. Sign it in under The nest on Tailscale on this page, or wait a minute if it is restarting. Then make the space again"));
     }
     if images_drive_away(place) {
         return Err(Error::new(
@@ -528,10 +543,12 @@ pub fn create(place: &Place, request: &SlotRequest, machine: &Value) -> Result<S
     let bytes = request.quota_gb * 1_000_000_000;
     let (_, free) = common::room(&place.images)?;
     if free < bytes + 2_000_000_000 {
-        return Err(Error::new(&format!(
-            "The drive has only {} free, not enough for a {} GB space plus some room to spare. Choose a smaller size",
-            super::size_words(free),
-            request.quota_gb
+        return Err(Error::new(&filled(
+            "The drive has {free} free. That is not enough for a space of {size} GB and 2 GB to spare. Choose a smaller size",
+            &[
+                ("free", &super::size_words(free)),
+                ("size", &request.quota_gb),
+            ],
         )));
     }
     let slot = format!("nest-{}", invite::secret(8)?.to_lowercase());
@@ -586,9 +603,9 @@ fn make(
     let restic = maintenance_restic(place, slot)?;
     let init = restic.run(&restic::args(&["init"]), Duration::from_secs(300))?;
     if init.code != 0 {
-        return Err(Error::new(&format!(
-            "The backup store for this space could not be made. What restic said: {}",
-            restic::reason(&init.stderr, &[&maintenance])
+        return Err(Error::new(&filled(
+            "NekoServer couldn't prepare this space for backups. The error: {error}",
+            &[("error", &restic::reason(&init.stderr, &[&maintenance]))],
         )));
     }
     let key_file = place.private().join(format!(".new-key-{slot}"));
@@ -599,9 +616,12 @@ fn make(
     let _ = fs::remove_file(&key_file);
     let added = added?;
     if added.code != 0 {
-        return Err(Error::new(&format!(
-            "The family member's key could not be added. What restic said: {}",
-            restic::reason(&added.stderr, &[&maintenance, &family_key])
+        return Err(Error::new(&filled(
+            "NekoServer couldn't add the family member's key. The error: {error}",
+            &[(
+                "error",
+                &restic::reason(&added.stderr, &[&maintenance, &family_key]),
+            )],
         )));
     }
     common::stage("adding the space's login");
@@ -681,7 +701,10 @@ pub fn forget_unfinished(place: &Place) {
             continue;
         };
         if !listed.iter().any(|s| s["id"] == slot) {
-            println!("Family Nest: removing {slot}, a slot cut off while it was being made");
+            println!("{}", filled(
+                "Family Nest: deleting {slot}, a space that was only half made when NekoServer stopped.",
+                &[("slot", &Technical(slot))],
+            ));
             undo(place, slot);
         }
         let _ = fs::remove_file(entry.path());
@@ -737,7 +760,13 @@ pub fn mount_all(place: &Place, start: bool) -> Result<()> {
     for slot in &list {
         let id = slot["id"].as_str().unwrap_or("");
         if let Err(e) = mount_one(place, id) {
-            failed.push(format!("{id}: {e}"));
+            failed.push(filled(
+                "{space}: {error}",
+                &[
+                    ("space", &Given(slot["name"].as_str().unwrap_or(id))),
+                    ("error", &e),
+                ],
+            ));
         }
     }
     if start && !list.is_empty() {
@@ -745,9 +774,9 @@ pub fn mount_all(place: &Place, start: bool) -> Result<()> {
     }
     match failed.is_empty() {
         true => Ok(()),
-        false => Err(Error::new(&format!(
-            "Some family members' spaces could not be opened: {}",
-            failed.join("; ")
+        false => Err(Error::new(&filled(
+            "NekoServer couldn't open the spaces of some family members. {failures}",
+            &[("failures", &sentences(failed))],
         ))),
     }
 }
@@ -981,9 +1010,9 @@ pub fn preview(place: &Place, slot: &Value) -> Result<Value> {
         Duration::from_secs(600),
     )?;
     if done.code != 0 {
-        return Err(Error::new(&format!(
-            "The list of old backups to delete could not be made. What restic said: {}",
-            restic::reason(&done.stderr, &[&restic.password])
+        return Err(Error::new(&filled(
+            "NekoServer couldn't list which old backups to delete. The error: {error}",
+            &[("error", &restic::reason(&done.stderr, &[&restic.password]))],
         )));
     }
     let json_line = done
@@ -1059,12 +1088,12 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
     let mount = mount_of(place, id);
     if !common::mounted(&mount) {
         return Err(Error::new(
-            "This space's drive is not connected. Restart your server, or check the media drive",
+            "This space's drive is not connected. Connect the drive, or restart your server",
         ));
     }
     if backup_at_work(&mount) {
         return Ok(
-            json!({"result": "postponed", "at": super::now(), "message": "A backup was running in this space, so the clean-up waits for it to finish."}),
+            json!({"result": "postponed", "at": super::now(), "message": "A backup was running in this space, so the clean-up waits until it has finished."}),
         );
     }
     let shown = current_preview(place, slot)?;
@@ -1084,9 +1113,9 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
         forget.extend(ids.iter().cloned());
         let done = restic.run(&forget, Duration::from_secs(1800))?;
         if done.code != 0 {
-            return Err(Error::new(&format!(
-                "Old backups could not be deleted. What restic said: {}",
-                restic::reason(&done.stderr, &[&restic.password])
+            return Err(Error::new(&filled(
+                "NekoServer couldn't delete the old backups. The error: {error}",
+                &[("error", &restic::reason(&done.stderr, &[&restic.password]))],
             )));
         }
     }
@@ -1097,12 +1126,15 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
             prune.extend(extra.iter().map(ToString::to_string));
             let done = restic.run(&prune, Duration::from_secs(12 * 3600))?;
             if done.code != 0 {
-                return Err(Error::new(&format!("Old backups were deleted, but their room could not be freed. What restic said: {}", restic::reason(&done.stderr, &[&restic.password]))));
+                return Err(Error::new(&filled(
+                    "Old backups were deleted, but NekoServer couldn't free the space they used. The error: {error}",
+                    &[("error", &restic::reason(&done.stderr, &[&restic.password]))],
+                )));
             }
             let low = !extra.is_empty();
-            (true, low, if low { "Done. The space was nearly full, so only unused room was freed, such as what a backup that did not fit left behind." } else { "Done." })
+            (true, low, if low { "Done. This space was nearly full, so NekoServer freed only the parts that nothing uses, such as what an unfinished backup left behind." } else { "Done." })
         }
-        None => (false, true, "Old backups were deleted, but the space is too full to free their room safely. Make the space bigger on the Family Nest page."),
+        None => (false, true, "Old backups were deleted, but this space is too full to free the room they used. Make the space bigger on the Family Nest page."),
     };
     let _ = fs::remove_file(place.host_file(&format!("preview-{id}.json")));
     let mut done = json!({"result": "done", "at": super::now(), "removed": ids, "pruned": pruned, "low_space": low_space, "message": message});
@@ -1112,8 +1144,8 @@ pub fn maintain(place: &Place, slot: &Value) -> Result<Value> {
         done["message"] = json!(counted(
             count,
             &Forms::new(
-                "Nothing was deleted: {count} backup in this space is dated in the future (dated {newest}). Old backups stay until it is gone, so no real backup is deleted in its place.",
-                "Nothing was deleted: {count} backups in this space are dated in the future (the newest is dated {newest}). Old backups stay until those are gone, so no real backup is deleted in their place.",
+                "Nothing was deleted, because {count} backup in this space is dated in the future ({newest}). Old backups stay until it is gone, so that no real backup is deleted in its place.",
+                "Nothing was deleted, because {count} backups in this space are dated in the future (the newest: {newest}). Old backups stay until those are gone, so that no real backup is deleted in their place.",
             ),
             &[("newest", &newest)],
         ));
@@ -1171,7 +1203,7 @@ fn done_on(entry: &Value, day: &str) -> bool {
 /// runs beside it, nor beside a slot being removed (which unmounts the slot under it).
 pub fn maintain_now(place: &Place) -> Result<()> {
     let Ok(_lock) = common::lock(&place.host_file("maintenance.lock")) else {
-        return Err(Error::new("A clean-up of old backups is running already"));
+        return Err(Error::new("A clean-up of old backups is already running"));
     };
     maintain_all(place, true)
 }
@@ -1296,7 +1328,10 @@ mod tests {
         assert!(slot_requested(&place).is_ok());
         let result = read(&place.host_file("slot-result.json"));
         assert_eq!(result["state"], "failed");
-        assert_eq!(result["message"], "This change to a space is not known");
+        assert!(result["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("This request is not supported"));
         let _ = fs::remove_dir_all(&root);
     }
 

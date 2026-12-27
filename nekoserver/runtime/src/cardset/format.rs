@@ -138,27 +138,31 @@ pub fn parse_small(bytes: &[u8]) -> Res<Map<String, Value>> {
 /// Parse one metadata object of at most `limit` bytes and `max_depth` levels.
 pub fn parse_bounded(bytes: &[u8], limit: u64, max_depth: usize) -> Res<Map<String, Value>> {
     if bytes.len() as u64 > limit {
-        return Err(CardError::new(Kind::Invalid, "metadata file too large"));
+        return Err(CardError::new(
+            Kind::Invalid,
+            "A file of the card's own records is too large",
+        ));
     }
     if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
         return Err(CardError::new(
             Kind::Invalid,
-            "metadata file has a byte-order mark",
+            "A file of the card's own records is not in the format NekoServer writes",
         ));
     }
-    let value: Value = serde_json::from_slice(bytes)
-        .map_err(|_| CardError::new(Kind::Invalid, "metadata file is not JSON"))?;
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| {
+        CardError::new(Kind::Invalid, "A file of the card's own records is damaged")
+    })?;
     if depth(&value) > max_depth {
         return Err(CardError::new(
             Kind::Invalid,
-            "metadata file nested too deep",
+            "A file of the card's own records is not in the format NekoServer writes",
         ));
     }
     match value {
         Value::Object(map) => Ok(map),
         _ => Err(CardError::new(
             Kind::Invalid,
-            "metadata file is not an object",
+            "A file of the card's own records is not in the format NekoServer writes",
         )),
     }
 }

@@ -160,10 +160,9 @@ fn compressed(text: &Text) -> Result<Vec<u8>> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| common::not_started(e, "gzip"))?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| Error::new("gzip did not start"))?;
+    let stdin = child.stdin.take().ok_or_else(|| {
+        Error::new("NekoServer couldn't start gzip to save the list of your files")
+    })?;
     // Written from its own thread: gzip's output is read meanwhile, so a big list never
     // fills both pipes.
     std::thread::scope(|scope| {
@@ -173,11 +172,13 @@ fn compressed(text: &Text) -> Result<Vec<u8>> {
             Ok(out.flush()?)
         });
         let output = child.wait_with_output()?;
-        writer
-            .join()
-            .map_err(|_| Error::new("gzip input failed"))??;
+        writer.join().map_err(|_| {
+            Error::new("NekoServer couldn't save the list of your files with gzip")
+        })??;
         if !output.status.success() || output.stdout.is_empty() {
-            return Err(Error::new("gzip failed"));
+            return Err(Error::new(
+                "NekoServer couldn't save the list of your files with gzip",
+            ));
         }
         Ok(output.stdout)
     })

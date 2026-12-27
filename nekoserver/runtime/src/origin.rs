@@ -31,7 +31,7 @@
 //! may go. No time limit ends a hold: the held backups are told on the dashboard with
 //! their size, and a drive that fills says that they are what takes the room.
 use crate::common::{self, Error, Result};
-use crate::words::{counted, filled, Forms};
+use crate::words::{counted, filled, Forms, Technical};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -74,7 +74,10 @@ pub(crate) fn apps(data: &Path) -> Result<Origin> {
     let path = data.join(APPS_RECORD);
     if path.exists() {
         // Damaged: a new id. Backups of the one lost are held, never deleted, and told.
-        println!("Backups: the apps drive's record of which drive it is ({}) could not be read, so it gets a new one; backups made before are kept until you restore from them or say they may go", path.display());
+        println!("{}", filled(
+            "NekoServer couldn't read the apps drive's record of which drive it is ({file}), so it gets a new one. Backups made before are kept until you restore from them or delete them.",
+            &[("file", &Technical(path.display()))],
+        ));
     }
     let made = Origin {
         id: crate::control::random_hex(16)?,
@@ -91,7 +94,9 @@ pub(crate) fn apps(data: &Path) -> Result<Origin> {
     let _ = fs::remove_file(&temp);
     if placed.is_err() {
         return apps_written(data).ok_or_else(|| {
-            Error::new("your server could not write the note on the apps drive that says which drive it is")
+            Error::new(
+                "NekoServer couldn't write its record of which drive this is on the apps drive",
+            )
         });
     }
     Ok(made)
@@ -114,9 +119,9 @@ pub(crate) fn system_at(machine_id: &Path) -> Result<Origin> {
     let text = common::bytes(machine_id, 4096)?;
     let id = String::from_utf8_lossy(&text).trim().to_string();
     if id.len() < 16 {
-        return Err(Error::new(&format!(
-            "The host backup cannot tell this Linux install apart from another one, because {} has no machine ID",
-            machine_id.display()
+        return Err(Error::new(&filled(
+            "The server settings backup can't tell this Linux installation apart from another one, because {file} holds no machine ID",
+            &[("file", &Technical(machine_id.display()))],
         )));
     }
     Ok(Origin {
@@ -240,7 +245,7 @@ impl Held {
             .map(|name| crate::backup::tree_bytes(&folder.join(name)))
             .sum();
         Error::new(&filled(
-            "{short}. The backups from before take part of the space: {kept}",
+            "{short}. Backups from before take part of the space: {kept}",
             &[
                 ("short", &short),
                 ("kept", &self.kept_words(held.len(), bytes)),

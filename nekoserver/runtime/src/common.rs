@@ -1,4 +1,4 @@
-use crate::words::{counted, filled, Forms, Technical};
+use crate::words::{counted, filled, listed, Forms, How, Technical};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -42,7 +42,7 @@ pub enum ErrorKind {
     NightEndedBeforeStop,
     /// Nextcloud could not write its test file (maintenance.rs PROBE_FAILED).
     ProbeFailed,
-    /// No apps are selected for the monthly update (maintenance.rs NO_APPS).
+    /// No apps are selected for the monthly check (maintenance.rs NO_APPS).
     NoApps,
     /// The drive written to is full (ENOSPC, EDQUOT).
     DriveFull,
@@ -64,7 +64,7 @@ pub enum ErrorKind {
     Rejected,
     /// A folder holds more files than NekoServer lists (host_snapshot.rs TOO_MANY).
     TooMany,
-    /// A file changed or went away while it was copied (backup.rs): in use, next run.
+    /// A file changed or was disconnected while it was copied (backup.rs): in use, next run.
     SourceChanged,
     /// A program NekoServer ran ended with an error (`failed`): its own words are in
     /// `Error::program_said`.
@@ -149,10 +149,16 @@ impl From<std::io::Error> for Error {
         if matches!(e.raw_os_error(), Some(libc::ENOSPC) | Some(libc::EDQUOT)) {
             return Self::of(
                 ErrorKind::DriveFull,
-                &format!("{DRIVE_FULL} ({e}). Free up space on it, or move to a bigger drive"),
+                &filled(
+                    "{full} ({error}). Free up space on it, or move to a bigger drive",
+                    &[("full", &DRIVE_FULL), ("error", &e)],
+                ),
             );
         }
-        Self::new(&format!("Filesystem or process operation failed: {e}"))
+        Self::new(&filled(
+            "Your server couldn't read or save a file, or start a program: {error}",
+            &[("error", &e)],
+        ))
     }
 }
 /// How the error of a full drive begins (see From<std::io::Error>).
@@ -165,48 +171,70 @@ impl From<serde_json::Error> for Error {
     // The parser's own reason is kept ("expected value at line 1 column 1"); what is read
     // from a file goes through json_from or settings_json, which name the file too.
     fn from(e: serde_json::Error) -> Self {
-        Self::new(&format!("Invalid JSON ({e})"))
+        Self::new(&filled(
+            "NekoServer couldn't read a saved file or a program's answer, because it is damaged ({error})",
+            &[("error", &e)],
+        ))
     }
 }
 /// An I/O error with the file or folder it was about, so a failure names the file instead
 /// of only "No such file or directory (os error 2)".
 pub fn at(e: std::io::Error, path: &Path) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
-        return Error::new(&format!("{} is missing ({e})", path.display()));
+        return Error::new(&filled(
+            "{file} is missing ({error})",
+            &[("file", &Technical(path.display())), ("error", &e)],
+        ));
     }
     let error = Error::from(e);
-    error.reworded(&format!("{error}, at {}", path.display()))
+    error.reworded(&filled(
+        "{error}, at {file}",
+        &[("error", &error), ("file", &Technical(path.display()))],
+    ))
 }
 /// The error of a program that could not be started, with its name: otherwise a program
 /// that is not installed gives the same "No such file or directory" as a missing file.
 pub fn not_started(e: std::io::Error, program: &str) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
-        return Error::new(&format!(
-            "The program {program} is not installed, so it could not start ({e}). Run setup again: it installs what NekoServer needs. The command is: sudo bash install.sh"
+        return Error::new(&filled(
+            "The program {program} is not installed, so NekoServer couldn't start it ({error}). Run setup again to install what NekoServer needs: sudo bash install.sh",
+            &[("program", &Technical(&program)), ("error", &e)],
         ));
     }
-    Error::new(&format!("The program {program} could not start: {e}"))
+    Error::new(&filled(
+        "NekoServer couldn't start the program {program}: {error}",
+        &[("program", &Technical(&program)), ("error", &e)],
+    ))
 }
 /// What to do about a settings file of NekoServer's own that is missing or damaged.
-const WRITE_ANEW: &str = "Run setup again to write a new one. The command is: sudo bash install.sh";
-/// A settings file setup wrote is there (`whose`: "The heartbeat's"): its details, or
+const WRITE_ANEW: &str = "Run setup again to write a new one: sudo bash install.sh";
+/// A settings file setup wrote is there (`what_for`: "the outage warnings"): its details, or
 /// that it is missing, by name, with what to do.
-pub fn settings_there(path: &Path, whose: &str) -> Result<fs::Metadata> {
+pub fn settings_there(path: &Path, what_for: &str) -> Result<fs::Metadata> {
     fs::metadata(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error::new(&format!(
-            "{whose} settings file {} is missing. {WRITE_ANEW}",
-            path.display()
+        std::io::ErrorKind::NotFound => Error::new(&filled(
+            "The settings file for {what} is missing: {file}. {advice}",
+            &[
+                ("what", &what_for),
+                ("file", &Technical(path.display())),
+                ("advice", &WRITE_ANEW),
+            ],
         )),
         _ => at(e, path),
     })
 }
 /// A settings file setup wrote, read whole; a missing or damaged one is named.
-pub fn settings_json(path: &Path, whose: &str, limit: usize) -> Result<Value> {
-    settings_there(path, whose)?;
+pub fn settings_json(path: &Path, what_for: &str, limit: usize) -> Result<Value> {
+    settings_there(path, what_for)?;
     serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
-        Error::new(&format!(
-            "{whose} settings file {} cannot be read ({e}). Someone changed it by hand, or it is damaged. {WRITE_ANEW}",
-            path.display()
+        Error::new(&filled(
+            "NekoServer couldn't read the settings file for {what}, {file} ({error}). It was changed by hand, or it is damaged. {advice}",
+            &[
+                ("what", &what_for),
+                ("file", &Technical(path.display())),
+                ("error", &e),
+                ("advice", &WRITE_ANEW),
+            ],
         ))
     })
 }
@@ -244,20 +272,20 @@ mod unit_folder_tests {
 /// `LoadCredential=config:<path>`, in $CREDENTIALS_DIRECTORY, readable by the service's
 /// own user alone) when there is one, else `path` itself, read as root (an older unit
 /// runs as root): it must then be root's, private. `refused`: said otherwise.
-pub fn private_settings(path: &Path, whose: &str, refused: &str) -> Result<PathBuf> {
+pub fn private_settings(path: &Path, what_for: &str, refused: &str) -> Result<PathBuf> {
     let given = std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| Path::new(&d).join("config"));
-    private_settings_from(given.filter(|g| g.exists()), path, whose, refused)
+    private_settings_from(given.filter(|g| g.exists()), path, what_for, refused)
 }
 fn private_settings_from(
     credential: Option<PathBuf>,
     path: &Path,
-    whose: &str,
+    what_for: &str,
     refused: &str,
 ) -> Result<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     if let Some(given) = credential {
         let given = safe(&given)?;
-        let m = settings_there(&given, whose)?;
+        let m = settings_there(&given, what_for)?;
         let euid = euid();
         // systemd hands it to the service's user (or keeps it root's), never to others.
         if !(m.uid() == euid || m.uid() == 0) || m.mode() & 0o007 != 0 {
@@ -267,7 +295,7 @@ fn private_settings_from(
     }
     require_root()?;
     let path = safe(path)?;
-    let m = settings_there(&path, whose)?;
+    let m = settings_there(&path, what_for)?;
     if m.uid() != 0 || m.mode() & 0o077 != 0 {
         return Err(Error::new(refused));
     }
@@ -303,7 +331,10 @@ mod private_settings_tests {
         if root() {
             assert!(read.unwrap_err().to_string().contains("is missing"));
         } else {
-            assert_eq!(read.unwrap_err().to_string(), "Root required");
+            assert!(read
+                .unwrap_err()
+                .to_string()
+                .contains("needs administrator rights"));
         }
     }
 }
@@ -312,8 +343,12 @@ mod private_settings_tests {
 /// The JSON a file holds, for a file that must hold it; one that does not is named,
 /// with the parser's reason (a bare "Invalid JSON" says neither).
 pub fn json_from(path: &Path, limit: usize) -> Result<Value> {
-    serde_json::from_slice(&bytes(path, limit)?)
-        .map_err(|e| Error::new(&format!("{} is not valid JSON ({e})", path.display())))
+    serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
+        Error::new(&filled(
+            "NekoServer couldn't read {file}: it is damaged ({error})",
+            &[("file", &Technical(path.display())), ("error", &e)],
+        ))
+    })
 }
 pub type Result<T> = std::result::Result<T, Error>;
 /// The most of a job's report (reports/jobs) that is read back. It is written to fit
@@ -379,7 +414,7 @@ pub fn expect_drive(root: &Path) -> Result<DriveHold> {
 fn expect_device(root: &Path, dev: u64) -> Result<DriveHold> {
     DRIVES
         .lock()
-        .map_err(|_| Error::new("Drive check unavailable"))?
+        .map_err(|_| Error::new("NekoServer couldn't check the drives"))?
         .push((root.to_path_buf(), dev));
     Ok(DriveHold(root.to_path_buf(), dev))
 }
@@ -390,12 +425,12 @@ pub fn on_drive(path: &Path) -> Result<()> {
     let drives = DRIVES
         .lock()
         .map(|d| d.clone())
-        .map_err(|_| Error::new("Drive check unavailable"))?;
+        .map_err(|_| Error::new("NekoServer couldn't check the drives"))?;
     for (root, dev) in drives {
         if path.starts_with(&root) && !fs::metadata(&root).is_ok_and(|m| m.dev() == dev) {
-            return Err(Error::new(&format!(
-                "The drive at {} went away during the backup: it was unplugged, or it failed. The backup stopped, and nothing was saved on the system drive instead. Connect the drive again, then run the backup again",
-                root.display()
+            return Err(Error::new(&filled(
+                "The drive at {folder} was disconnected or failed during the backup, so the backup stopped. Nothing was saved on the system drive instead. Connect the drive again, then run the backup again",
+                &[("folder", &Technical(root.display()))],
             )));
         }
     }
@@ -403,7 +438,7 @@ pub fn on_drive(path: &Path) -> Result<()> {
 }
 impl DriveHold {
     /// A job's result, said as the drive being gone when it failed after the held drive
-    /// went away. The check before each write catches most of this, but a drive unplugged
+    /// was disconnected. The check before each write catches most of this, but a drive unplugged
     /// between that check and the write (or while a file is being read) leaves only the raw
     /// error of that step (".neko-part is missing (No such file or directory)"), which
     /// does not say the drive was disconnected.
@@ -432,7 +467,9 @@ pub fn euid() -> u32 {
 }
 pub fn require_root() -> Result<()> {
     if !root() {
-        return Err(Error::new("Root required"));
+        return Err(Error::new(
+            "This needs administrator rights. Run it with sudo",
+        ));
     }
     Ok(())
 }
@@ -440,10 +477,12 @@ pub fn safe(path: &Path) -> Result<PathBuf> {
     for p in path.ancestors() {
         match fs::symlink_metadata(p) {
             Ok(m) if m.file_type().is_symlink() => {
-                return Err(Error::new(&format!(
-                    "Symlink path refused: {} is a link ({})",
-                    p.display(),
-                    path.display()
+                return Err(Error::new(&filled(
+                    "{link} is a link to another place, and NekoServer doesn't follow links here ({path})",
+                    &[
+                        ("link", &Technical(p.display())),
+                        ("path", &Technical(path.display())),
+                    ],
                 )))
             }
             Ok(_) => {}
@@ -452,7 +491,9 @@ pub fn safe(path: &Path) -> Result<PathBuf> {
         }
     }
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(Error::new("Parent traversal refused"));
+        return Err(Error::new(
+            "NekoServer doesn't use a path that goes up with \"..\"",
+        ));
     }
     Ok(path.to_path_buf())
 }
@@ -472,7 +513,9 @@ pub fn unlooked_mount_path(s: &str) -> Result<PathBuf> {
     }
     let p = path.to_path_buf();
     if p.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(Error::new("Parent traversal refused"));
+        return Err(Error::new(
+            "NekoServer doesn't use a path that goes up with \"..\"",
+        ));
     }
     if !p.is_absolute()
         || ["/", "/mnt", "/srv", "/home", "/var", "/tmp"].contains(&s)
@@ -480,7 +523,7 @@ pub fn unlooked_mount_path(s: &str) -> Result<PathBuf> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
     {
-        return Err(Error::new("Unsafe mount path"));
+        return Err(Error::new("NekoServer can't use this folder for a drive: it must be a full path of its own, made of plain letters, digits, dots, dashes and underscores"));
     }
     Ok(p)
 }
@@ -692,8 +735,9 @@ pub fn files_root(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
     let (default, _) = location_of(what);
     let chosen = cfg["locations"][what].as_str().unwrap_or(default);
     drive_folder(cfg, chosen).ok_or_else(|| {
-        Error::new(&format!(
-            "locations.{what} must be \"ssd\", \"media\" or a drive under \"storage\""
+        Error::new(&filled(
+            "\"{what}\" under \"locations\" in my-config.json must be \"ssd\", \"media\" or a drive listed under \"storage\"",
+            &[("what", &what)],
         ))
     })
 }
@@ -736,8 +780,9 @@ pub fn installed_base(cfg: &serde_json::Value, app: &str) -> Result<Option<PathB
         .and_then(|drive| drive_folder(cfg, drive))
         .map(|folder| Some(folder.join("nekoserver")))
         .ok_or_else(|| {
-            Error::new(&format!(
-                "installed.{app} must name a drive under \"storage\""
+            Error::new(&filled(
+                "\"{app}\" under \"installed\" in my-config.json must name a drive listed under \"storage\"",
+                &[("app", &app)],
             ))
         })
 }
@@ -847,8 +892,9 @@ pub fn saved_path(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
             .filter_map(|d| drive_folder(cfg, &d))
             .collect::<Vec<_>>();
         if !drives.iter().any(|d| path.starts_with(d) && path != *d) {
-            return Err(Error::new(&format!(
-                "paths.{what} is not on the SSD, the media drive or a drive the settings place it on"
+            return Err(Error::new(&filled(
+                "\"{what}\" under \"paths\" in my-config.json is not on the apps drive, the media drive or a drive your settings place it on",
+                &[("what", &what)],
             )));
         }
         return Ok(path);
@@ -879,7 +925,7 @@ pub fn relative(s: &str) -> Result<PathBuf> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
     {
-        return Err(Error::new("Unsafe relative path"));
+        return Err(Error::new("NekoServer can't use this path: it must be a folder inside the drive, made of plain letters, digits, dots, dashes and underscores"));
     }
     Ok(p)
 }
@@ -949,7 +995,10 @@ pub fn prune_snapshots(
         .map(|(_, name)| name.as_str())
         .collect();
     if !ahead.is_empty() {
-        println!("Backup retention: {} dated in the future (the clock was wrong when made), counted as the oldest; check the server's clock (timedatectl)", ahead.join(", "));
+        println!("{}", filled(
+            "These backups are dated in the future, because your server's clock was wrong when they were made: {names}. They count as the oldest. To check the clock: timedatectl",
+            &[("names", &Technical(listed(&ahead, How::And)))],
+        ));
     }
     let kept_aside = usize::from(newest.is_some_and(|n| root.join(n).is_dir()));
     let excess = (found.len() + kept_aside).saturating_sub(keep as usize);
@@ -1005,8 +1054,11 @@ pub fn clear_leftovers(root: &Path, partial: bool) -> Result<Vec<String>> {
     if !removed.is_empty() {
         File::open(root)?.sync_all()?;
         println!(
-            "Backup: removed what an earlier run that was cut off or failed left behind ({})",
-            removed.join(", ")
+            "{}",
+            filled(
+                "Deleted what an unfinished earlier run had left behind: {names}.",
+                &[("names", &Technical(listed(&removed, How::And)))]
+            )
         );
     }
     Ok(removed)
@@ -1055,7 +1107,8 @@ pub(crate) fn shut_down(look: &std::io::Result<fs::Metadata>) -> bool {
 /// (total, free) bytes of the filesystem holding `path`; free is what this program
 /// may use.
 pub fn room(path: &Path) -> Result<(u64, u64)> {
-    let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
+    let c = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: a NUL-terminated path and a buffer statvfs fills on success.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
@@ -1084,11 +1137,11 @@ pub fn file(path: &Path) -> Result<File> {
         .map_err(|e| at(e, path))?
         .is_file()
     {
-        return Err(Error::new("Regular file required"));
+        return Err(Error::new("This is not a normal file"));
     }
     let f = open_read_no_links(path)?;
     if !f.metadata()?.is_file() {
-        return Err(Error::new("Regular file required"));
+        return Err(Error::new("This is not a normal file"));
     }
     Ok(f)
 }
@@ -1101,7 +1154,7 @@ fn open_read_no_links(path: &Path) -> Result<File> {
     use std::os::fd::FromRawFd;
     let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
     let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|_| Error::new("Invalid path"))?;
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     // SAFETY: open_how is plain data; zeroed is its documented starting value.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
@@ -1129,9 +1182,9 @@ fn open_read_no_links(path: &Path) -> Result<File> {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(path)?),
-        Some(libc::ELOOP) => Err(Error::new(&format!(
-            "Symlink path refused: a part of {} became a link",
-            path.display()
+        Some(libc::ELOOP) => Err(Error::new(&filled(
+            "A part of {path} became a link to another place, and NekoServer doesn't follow links here",
+            &[("path", &Technical(path.display()))],
         ))),
         _ => Err(at(err, path)),
     }
@@ -1139,12 +1192,12 @@ fn open_read_no_links(path: &Path) -> Result<File> {
 pub fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let f = file(path)?;
     if f.metadata()?.len() > limit as u64 {
-        return Err(Error::new("Oversized file"));
+        return Err(Error::new("This file is bigger than NekoServer expects"));
     }
     let mut b = Vec::new();
     f.take(limit as u64 + 1).read_to_end(&mut b)?;
     if b.len() > limit {
-        return Err(Error::new("Oversized file"));
+        return Err(Error::new("This file is bigger than NekoServer expects"));
     }
     Ok(b)
 }
@@ -1159,7 +1212,9 @@ static SERIAL: AtomicU64 = AtomicU64::new(0);
 pub fn atomic(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     safe(path)?;
     on_drive(path)?;
-    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?;
     fs::create_dir_all(parent)?;
     safe(parent)?;
     let temp = parent.join(format!(
@@ -1225,8 +1280,10 @@ pub fn sha(b: &[u8]) -> String {
 }
 /// Move `from` to `to` in one step, never replacing anything already at `to`.
 pub fn rename_noreplace(from: &Path, to: &Path) -> Result<()> {
-    let a = CString::new(from.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
-    let b = CString::new(to.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
+    let a = CString::new(from.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
+    let b = CString::new(to.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     // SAFETY: both paths are NUL-terminated C strings that outlive the call.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let moved = unsafe {
@@ -1263,7 +1320,7 @@ pub fn publish(temp: &Path, target: &Path) -> Result<()> {
     File::open(
         target
             .parent()
-            .ok_or_else(|| Error::new("Missing parent"))?,
+            .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?,
     )?
     .sync_all()?;
     Ok(())
@@ -1319,8 +1376,8 @@ pub fn deliver(runtime: &Path, name: &str, config: &str, failure: &str) -> Resul
     }
     Ok(())
 }
-/// The end of `deliver`'s error when the server could not be reached at all.
-pub const UNREACHED: &str = "the server could not be reached";
+/// The end of `deliver`'s error when the server couldn't be reached at all.
+pub const UNREACHED: &str = "the server couldn't be reached";
 /// Whether a `deliver` error is one where the server was not reached (`UNREACHED`).
 pub fn unreached(error: &Error) -> bool {
     error.is(ErrorKind::Unreached)
@@ -1339,15 +1396,15 @@ pub fn lock(path: &Path) -> Result<File> {
         .open(path)?;
     if !f.metadata()?.is_file() {
         // Not another job, and never waited for: something else is where the lock goes.
-        return Err(Error::new(&format!(
-            "{} is not an ordinary file, so it cannot be used as a task's lock. Something else was put in its place",
-            path.display()
+        return Err(Error::new(&filled(
+            "{file} is not a normal file, so NekoServer can't use it to keep two tasks apart. Something else was put in its place",
+            &[("file", &Technical(path.display()))],
         )));
     }
     if f.try_lock().is_err() {
-        return Err(Error::of(ErrorKind::LockBusy, &format!(
-            "{LOCK_BUSY}: {} is running, and only one of these tasks runs at a time. This one did not start. It runs at its next time, or you can start it again when the other is done",
-            holder(path)
+        return Err(Error::of(ErrorKind::LockBusy, &filled(
+            "{busy}: {who}. Only one of these tasks can run at a time, so this one did not start. It runs at its next time, or you can start it again when the other is done",
+            &[("busy", &LOCK_BUSY), ("who", &holder(path))],
         )));
     }
     Ok(f)
@@ -1390,17 +1447,20 @@ fn job_in_words(command: &[&str]) -> Option<String> {
     if let Some(at) = command.iter().position(|w| name(w) == "nekoserver-runtime") {
         let job = command.get(at + 1).copied().unwrap_or("");
         return Some(match job {
-            "maintenance" | "maintenance-resume" => "the monthly update".to_string(),
+            "maintenance" | "maintenance-resume" => "the monthly check".to_string(),
             "update-apps" => "an app update".to_string(),
-            "update-check" => "the daily check for new app versions".to_string(),
+            "update-check" => "the daily check for app updates".to_string(),
             "preservation" => "the nightly photo backup".to_string(),
             "weekly" => "the weekly USB copy".to_string(),
             "music-backup" => "the music backup".to_string(),
             "app-snapshot" | "app-resume" => "the app backup".to_string(),
-            "host-snapshot" | "host-resume" => "the system backup".to_string(),
+            "host-snapshot" | "host-resume" => "the server settings backup".to_string(),
             "drive-return" => "starting the apps after a drive came back".to_string(),
             "" => ANOTHER_JOB.to_string(),
-            other => format!("{ANOTHER_JOB} ({other})"),
+            other => filled(
+                "{task} ({command})",
+                &[("task", &ANOTHER_JOB), ("command", &Technical(&other))],
+            ),
         });
     }
     // Setup and the tools it starts: python3 /path/recover.py ...
@@ -1474,7 +1534,7 @@ pub const POSTPONED: &str = "Postponed: setup is running";
 /// The same for a nightly job that gave way to a change on the Drives or Media folders
 /// page, an upgrade or a drive move: no failure, it runs at its next time.
 pub const POSTPONED_FOR_WORK: &str =
-    "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is at work";
+    "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is running";
 pub fn postponed(e: &Error) -> bool {
     e.is(ErrorKind::Postponed)
 }
@@ -1486,7 +1546,7 @@ pub fn shared_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Re
     shared_lock_wait_with(path, Path::new(*SETUP_LOCK), max, while_setup)
 }
 /// `shared_lock_wait` for the nightly jobs (the backups, the photo copy, the USB copy and
-/// the monthly update): they also give way to a change on the Drives or Media folders
+/// the monthly check): they also give way to a change on the Drives or Media folders
 /// page, an upgrade or a drive move, which hold the operation lock (a backup running
 /// during an erase from the Drives page would make the erase's steps fail). They wait as
 /// they do for setup, then are postponed (rc 0, never "failed") to their next time. A job
@@ -1548,11 +1608,13 @@ fn lock_wait_giving_way(
         };
         if start.elapsed() >= limit {
             return Err(match holder {
-                Holder::Setup => Error::of(ErrorKind::Postponed, &format!(
-                    "{POSTPONED}, perhaps waiting for an answer to a question. This run did not fail: it runs again at its next time. Setup is the command sudo bash install.sh"
+                Holder::Setup => Error::of(ErrorKind::Postponed, &filled(
+                    "{postponed}, perhaps waiting for an answer. This task did not fail: it runs at its next time",
+                    &[("postponed", &POSTPONED)],
                 )),
-                Holder::Work => Error::of(ErrorKind::Postponed, &format!(
-                    "{POSTPONED_FOR_WORK}. The Drives, Media folders or Updates page shows it. This run did not fail: it runs again at its next time"
+                Holder::Work => Error::of(ErrorKind::Postponed, &filled(
+                    "{postponed}. The Drives, Media folders or Updates page shows it. This task did not fail: it runs at its next time",
+                    &[("postponed", &POSTPONED_FOR_WORK)],
                 )),
                 Holder::Other => still_held(path, max),
             });
@@ -1817,9 +1879,9 @@ pub fn took_too_long(e: &Error) -> bool {
     e.is(ErrorKind::TimedOut)
 }
 fn too_much_output(args: &[&str]) -> String {
-    format!(
-        "{} printed more than NekoServer reads (2 MB), so it was stopped",
-        command_name(args)
+    filled(
+        "{command} printed more than NekoServer reads (2 MB), so it was stopped",
+        &[("command", &Technical(command_name(args)))],
     )
 }
 /// A program as people know it: its name and what it was asked to do (the plain words
@@ -1893,12 +1955,12 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| Error::new("No command output"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't read what a command printed"))?;
     // Drain stderr too (a full pipe would block the command); keep only its last 8 KB.
     let errors = child
         .stderr
         .take()
-        .ok_or_else(|| Error::new("No command error output"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't read what a command printed"))?;
     let errors = thread::spawn(move || {
         let mut tail: Vec<u8> = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -1933,9 +1995,12 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         let late = start.elapsed() >= Duration::from_secs(timeout);
         if patient && late {
             stop_patiently(&mut child, pid);
-            return Err(Error::of(ErrorKind::TimedOut, &format!(
-                "{program} was still running after {} minutes, NekoServer's time limit for it. It was asked to stop after finishing the step it was on",
-                timeout / 60
+            return Err(Error::of(ErrorKind::TimedOut, &filled(
+                "{program} was still running after {time}, NekoServer's time limit for it. It was asked to stop after the step it was on",
+                &[
+                    ("program", &Technical(&program)),
+                    ("time", &duration_words(timeout)),
+                ],
             )));
         }
         if !patient && (overflow.load(Ordering::Relaxed) || late) {
@@ -1956,10 +2021,13 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
             return Err(match late {
                 true => Error::of(
                     ErrorKind::TimedOut,
-                    &format!(
-                        "{} took longer than {}, {TIME_LIMIT_FOR_IT}, so it was stopped",
-                        command_name(args),
-                        duration_words(timeout)
+                    &filled(
+                        "{command} took longer than {time}, {limit}, so it was stopped",
+                        &[
+                            ("command", &Technical(command_name(args))),
+                            ("time", &duration_words(timeout)),
+                            ("limit", &TIME_LIMIT_FOR_IT),
+                        ],
                     ),
                 ),
                 false => Error::new(&too_much_output(args)),
@@ -1978,8 +2046,9 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     }
     // A helper it started that is stuck on a hung drive keeps the output open: waited
     // for briefly, never for good.
-    let output = joined(read, Duration::from_secs(5))
-        .ok_or_else(|| Error::new("Command output did not finish"))??;
+    let output = joined(read, Duration::from_secs(5)).ok_or_else(|| {
+        Error::new("A command ended, but NekoServer couldn't read everything it printed")
+    })??;
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
     LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
     if output.len() > 2_000_000 && !patient {
@@ -2240,18 +2309,24 @@ pub fn directory(path: &Path, mode: u32) -> Result<()> {
     on_drive(path)?;
     if path.exists() {
         if !path.is_dir() {
-            return Err(Error::new("Directory required"));
+            return Err(Error::new(
+                "Something that is not a folder is in the place where a folder should be",
+            ));
         }
         return Ok(());
     }
-    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?;
     directory(parent, mode)?;
     match fs::create_dir(path) {
         Ok(()) => fs::set_permissions(path, fs::Permissions::from_mode(mode))?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             safe(path)?;
             if !path.is_dir() {
-                return Err(Error::new("Directory required"));
+                return Err(Error::new(
+                    "Something that is not a folder is in the place where a folder should be",
+                ));
             }
         }
         Err(e) => return Err(e.into()),
@@ -2802,7 +2877,7 @@ mod lock_tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("dnf was still running after 0 minutes"),
+            error.starts_with("dnf was still running after 0 seconds"),
             "{error}"
         );
         let _ = (fs::remove_file(&note), fs::remove_file(&listening));
@@ -2987,7 +3062,7 @@ mod lock_tests {
             // folder on the system disk): nothing is made or published below it.
             let _held = expect_device(&mount, dev + 1).unwrap();
             let error = directory(&mount.join("backups/more"), 0o755).unwrap_err();
-            assert!(error.to_string().contains("went away"), "{error}");
+            assert!(error.to_string().contains("was disconnected"), "{error}");
             assert!(atomic(&mount.join("backups/note2.txt"), b"x", 0o600).is_err());
             fs::write(mount.join("backups/temp"), b"x").unwrap();
             assert!(publish(&mount.join("backups/temp"), &mount.join("backups/done")).is_err());
@@ -3031,7 +3106,7 @@ mod lock_tests {
             let held = expect_device(&root, dev + 1).unwrap();
             let said = held.unless_gone(raw()).unwrap_err().to_string();
             assert!(
-                said.contains("went away during the backup: it was unplugged, or it failed"),
+                said.contains("was disconnected or failed during the backup"),
                 "{said}"
             );
         }
@@ -3057,7 +3132,7 @@ mod lock_tests {
     fn a_system_error_keeps_its_reason() {
         let error = Error::from(std::io::Error::from_raw_os_error(libc::EIO)).to_string();
         assert!(error.contains("Input/output error"), "{error}");
-        assert!(error.starts_with("Filesystem or process operation failed"));
+        assert!(error.starts_with("Your server couldn't read or save a file, or start a program"));
     }
     /// A full drive (the real `copy` command against a drive with 3 MB free) is said in
     /// plain words with what to do, not only "No space left on device (os error 28)".
@@ -3227,14 +3302,17 @@ mod lock_tests {
                 said.contains(&shown) && said.contains("is missing"),
                 "{said}"
             );
-            assert!(!said.starts_with("Filesystem or process"), "{said}");
+            assert!(
+                !said.starts_with("Your server couldn't read or save a file"),
+                "{said}"
+            );
         }
-        let said = settings_json(&gone, "The heartbeat's", 100)
+        let said = settings_json(&gone, "the outage warnings", 100)
             .unwrap_err()
             .to_string();
         assert!(
             said.starts_with(&format!(
-                "The heartbeat's settings file {shown} is missing."
+                "The settings file for the outage warnings is missing: {shown}."
             )),
             "{said}"
         );
@@ -3242,20 +3320,21 @@ mod lock_tests {
         // Damaged: the file and the parser's reason, not a bare "Invalid JSON".
         fs::write(&gone, b"{\"endpoint\": ").unwrap();
         for said in [
-            settings_json(&gone, "The heartbeat's", 100)
+            settings_json(&gone, "the outage warnings", 100)
                 .unwrap_err()
                 .to_string(),
             json_from(&gone, 100).unwrap_err().to_string(),
         ] {
             assert!(
                 said.contains(&shown)
-                    && (said.contains("is not valid JSON (") || said.contains("cannot be read (")),
+                    && (said.contains("it is damaged (")
+                        || said.contains("couldn't read the settings file")),
                 "{said}"
             );
             assert!(said.contains("line 1"), "{said}");
         }
         fs::write(&gone, b"{}").unwrap();
-        assert!(settings_json(&gone, "The heartbeat's", 100).is_ok());
+        assert!(settings_json(&gone, "the outage warnings", 100).is_ok());
         // Any other error keeps its reason and gets the path.
         let other = at(std::io::Error::from_raw_os_error(libc::EACCES), &gone).to_string();
         assert!(
@@ -3274,7 +3353,8 @@ mod lock_tests {
         // JSON that came from no file keeps the parser's reason.
         let bare = Error::from(serde_json::from_str::<Value>("{").unwrap_err()).to_string();
         assert!(
-            bare.starts_with("Invalid JSON (") && bare.contains("line 1"),
+            bare.starts_with("NekoServer couldn't read a saved file or a program's answer")
+                && bare.contains("line 1"),
             "{bare}"
         );
         let _ = fs::remove_dir_all(root);
@@ -3294,7 +3374,7 @@ mod lock_tests {
         assert!(!busy(&Error::new(&said)), "{said}");
         assert!(!said.contains("unsafe lock"), "{said}");
         assert!(
-            said.contains("only one of these tasks runs at a time"),
+            said.contains("Only one of these tasks can run at a time"),
             "{said}"
         );
         assert!(said.contains("did not start"), "{said}");
@@ -3308,9 +3388,9 @@ mod lock_tests {
         );
         assert!(late.contains(&path.display().to_string()), "{late}");
         assert!(late.contains("runs at its next scheduled time"), "{late}");
-        let line = waiting_line("the monthly update", Duration::from_secs(3 * 3600));
+        let line = waiting_line("the monthly check", Duration::from_secs(3 * 3600));
         assert!(
-            line.starts_with("Waiting for the monthly update to finish"),
+            line.starts_with("Waiting for the monthly check to finish"),
             "{line}"
         );
         assert!(line.contains("up to 180 minutes"), "{line}");
@@ -3320,7 +3400,7 @@ mod lock_tests {
         let runtime = "/opt/nekoserver/runtime/bin/nekoserver-runtime";
         assert_eq!(
             job(&[runtime, "maintenance", "--config", "x"]).unwrap(),
-            "the monthly update"
+            "the monthly check"
         );
         assert_eq!(job(&[runtime, "music-backup"]).unwrap(), "the music backup");
         assert_eq!(job(&[runtime, "weekly"]).unwrap(), "the weekly USB copy");

@@ -15,6 +15,7 @@
 use super::catalogue::{Catalogue, CopyRow, CopyState, OrphanRow, TxRow, VersionRow};
 use super::error::{CardError, Kind, Res};
 use super::format::{self, Identity, Record};
+use crate::words::filled;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::path::Path;
 
@@ -421,7 +422,7 @@ fn private_file(path: &Path) -> Res<()> {
         Ok(_) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(CardError::new(
             Kind::Exists,
-            "the catalogue's file exists already",
+            "The list of the backup cards already exists",
         )),
         Err(e) => Err(CardError::io("the catalogue's file", &e)),
     }
@@ -485,8 +486,9 @@ impl Store {
             Some(v) => {
                 return Err(CardError::new(
                     Kind::Unsupported,
-                    &format!(
-                        "the catalogue has layout {v}; this version reads layout {SCHEMA_VERSION}"
+                    &filled(
+                        "The list of the backup cards has version {found}, and this release of NekoServer reads version {known}",
+                        &[("found", &v), ("known", &SCHEMA_VERSION)],
                     ),
                 ))
             }
@@ -541,7 +543,10 @@ impl Store {
             .map_err(|e| db("revision", e))?;
         tx.commit().map_err(|e| db("commit", e))?;
         let revision = revision.parse().map_err(|_| {
-            CardError::new(Kind::Invalid, "the catalogue's revision is not a number")
+            CardError::new(
+                Kind::Invalid,
+                "The list of the backup cards is damaged: its revision is not a number",
+            )
         })?;
         Ok((epoch, revision))
     }
@@ -576,8 +581,12 @@ impl Store {
         )
         .map_err(|e| db("backup set", e))?;
         tx.commit().map_err(|e| db("commit", e))?;
-        self.backup_set()?
-            .ok_or_else(|| CardError::new(Kind::Invalid, "the backup set was not kept"))
+        self.backup_set()?.ok_or_else(|| {
+            CardError::new(
+                Kind::Invalid,
+                "NekoServer couldn't save which backup cards are this server's",
+            )
+        })
     }
 
     /// "Take these cards back": this catalogue becomes the catalogue of the set
@@ -587,7 +596,7 @@ impl Store {
         if !self.volumes()?.is_empty() {
             return Err(CardError::new(
                 Kind::Exists,
-                "this server already has cards of its own set",
+                "This server already has backup cards of its own",
             ));
         }
         let tx = self.begin_tx()?;

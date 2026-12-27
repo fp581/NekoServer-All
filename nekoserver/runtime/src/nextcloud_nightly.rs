@@ -18,7 +18,9 @@
 use crate::{
     backup::{self, Containers},
     common::{self, Error, Result},
-    maintenance, origin, VERSION,
+    maintenance, origin,
+    words::{counted, filled},
+    VERSION,
 };
 use serde_json::{json, Value};
 use std::{
@@ -53,7 +55,10 @@ pub(crate) struct Made {
 /// The words a night without a Nextcloud backup is reported with (the other apps'
 /// backup goes on, and the job is "done in part").
 pub(crate) fn not_saved(e: &Error) -> String {
-    format!("Nextcloud was not backed up tonight: {e}. The backup of your other apps is not affected. Nextcloud is tried again next night")
+    filled(
+        "Nextcloud was not backed up tonight: {error}. The backup of your other apps is not affected. The Nextcloud backup tries again the next night",
+        &[("error", &e)],
+    )
 }
 
 /// The nightly run's Nextcloud part, with the real drives and Docker. Ok(Some(words))
@@ -62,7 +67,7 @@ pub(crate) fn not_saved(e: &Error) -> String {
 pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<String>> {
     let compose = data.join("compose/nextcloud/compose.yaml");
     if !compose.is_file() {
-        println!("Nextcloud: not installed yet, so there is nothing of it to back up");
+        println!("Nextcloud is not installed yet, so there is nothing of it to back up.");
         return Ok(None);
     }
     common::stage("backing up Nextcloud");
@@ -78,7 +83,7 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<St
         "app_backup",
     );
     if let Some(why) = refused {
-        println!("Nextcloud backup: {why}");
+        println!("{}", filled("{why}.", &[("why", &why)]));
     }
     common::clear_leftovers(&root, true)?;
     let needed = needed(data, &root);
@@ -109,14 +114,14 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<St
     .map_err(|error| backup::failed_after_room(&root, &removed, error))?;
     println!(
         "{}",
-        crate::words::filled(
-            "Nextcloud: nightly backup {name} made ({size} MB; Nextcloud was paused for {paused})",
+        filled(
+            "The nightly Nextcloud backup {name} was made ({size} MB). Nextcloud was paused for {paused}.",
             &[
                 ("name", &made.name),
                 ("size", &format!("{:.1}", made.bytes as f64 / 1e6)),
                 (
                     "paused",
-                    &crate::words::counted(
+                    &counted(
                         made.paused_seconds.round() as u64,
                         &common::SECONDS,
                         &[]
@@ -131,8 +136,13 @@ pub(crate) fn run(cfgpath: &Path, data: &Path, media: &Path) -> Result<Option<St
 /// The night's note when the backups removed for room leave fewer Nextcloud backups than
 /// the settings keep (see `backup::short_history`).
 fn short_note(root: &Path, removed: &[String], keep: u64) -> Result<Option<String>> {
-    Ok(backup::short_history(root, removed, keep)?
-        .and_then(|notes| notes[0].as_str().map(|n| format!("Nextcloud backups: {n}"))))
+    Ok(
+        backup::short_history(root, removed, keep)?.and_then(|notes| {
+            notes[0]
+                .as_str()
+                .map(|n| filled("Nextcloud backup: {note}", &[("note", &n)]))
+        }),
+    )
 }
 
 /// The backup folder, made private, and refused when it is not (never chmod'ed quietly).
@@ -141,7 +151,7 @@ fn private_root(root: &Path) -> Result<()> {
     let meta = fs::metadata(root)?;
     if meta.mode() & 0o077 != 0 || meta.uid() != common::euid() {
         return Err(Error::new(
-            "The Nextcloud backup folder is open to other accounts, so NekoServer does not use it",
+            "Other accounts on this server can read the Nextcloud backup folder, so NekoServer does not use it",
         ));
     }
     Ok(())
@@ -171,10 +181,13 @@ fn needed(data: &Path, root: &Path) -> u128 {
 /// too full for the Nextcloud backup.
 fn short_of_space(drive: &str, have: u128, needed: u128) -> String {
     let gb = |b: u128| format!("{:.1}", b as f64 / (1u64 << 30) as f64);
-    format!(
-        "The {drive} is too full for the nightly Nextcloud backup. It has {} GB free and needs about {} GB for the database copy and settings, plus 2 GB that always stays free",
-        gb(have),
-        gb(needed)
+    filled(
+        "The {drive} is too full for the nightly Nextcloud backup. It has {free} GB free, and about {needed} GB is needed for the database copy and settings, plus 2 GB that always stays free",
+        &[
+            ("drive", &drive),
+            ("free", &gb(have)),
+            ("needed", &gb(needed)),
+        ],
     )
 }
 
@@ -204,7 +217,7 @@ pub(crate) fn make(
 ) -> Result<Made> {
     private_root(root)?;
     let version = backup::nextcloud_version(data).ok_or_else(|| {
-        Error::new("NekoServer could not read Nextcloud's version, so a restore could not check it. Run setup again to set Nextcloud up again: sudo bash install.sh (the version is in html/version.php)")
+        Error::new("NekoServer couldn't read Nextcloud's version (in html/version.php), and without it a restore couldn't be checked. Run setup again to set Nextcloud up again: sudo bash install.sh")
     })?;
     // Decided once, as the monthly snapshot does (maintenance::seal_as_decided): data.tar
     // leaves the password files out only when they are sealed beside it.
@@ -231,7 +244,7 @@ pub(crate) fn make(
     })?;
     let paused_seconds = started.elapsed().as_secs_f64();
     if password_files == "unencrypted_in_data_tar" {
-        println!("Nextcloud backup: there is no backup key, so its .env and config.php are kept unencrypted inside data.tar (readable by root only). To encrypt them from now on: sudo python3 backup_secrets.py --setup");
+        println!("There is no backup key, so this backup holds Nextcloud's .env and config.php unencrypted, inside data.tar (only the administrator can read it). To encrypt them from now on, choose a backup password: sudo python3 backup_secrets.py --setup");
     }
     let mut sums = json!({});
     let mut bytes = 0;
@@ -310,7 +323,7 @@ fn seal(
     }
     match maintenance::encrypt_members_with(data, folder, key_dir, members)? {
         "unencrypted_in_data_tar" => Err(Error::new(
-            "The backup key disappeared while this backup ran, so Nextcloud's .env and config.php would be missing from it. Make the key again: sudo python3 backup_secrets.py --setup",
+            "The backup key was removed while this backup ran, so Nextcloud's .env and config.php would be missing from it. Choose the backup password again: sudo python3 backup_secrets.py --setup",
         )),
         kept => Ok(kept),
     }
@@ -617,7 +630,7 @@ mod tests {
         let removed = names[..2].to_vec();
         let note = short_note(&hdd, &removed, 3).unwrap().unwrap();
         assert!(
-            note.starts_with("Nextcloud backups: the drive your backups are on was short of space")
+            note.starts_with("Nextcloud backup: The drive your backups are on was short of space")
         );
         assert_eq!(short_note(&hdd, &removed, 2).unwrap(), None);
         let _ = fs::remove_dir_all(&root);
@@ -642,7 +655,7 @@ mod tests {
         .unwrap_err();
         assert!(
             e.to_string()
-                .starts_with("NekoServer could not read Nextcloud's version"),
+                .starts_with("NekoServer couldn't read Nextcloud's version"),
             "{e}"
         );
         assert!(ctl.done.borrow().is_empty());

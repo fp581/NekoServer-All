@@ -208,6 +208,25 @@ where
     }
 }
 
+/// Whole sentences said one after the other, each but the last ended with its full stop
+/// ("First. Second"): the last is left as it was given, as a report's reason is (its reader
+/// ends it, common::sanitize).
+pub fn sentences<I>(items: I) -> String
+where
+    I: IntoIterator,
+    I::Item: Display,
+{
+    let mut said = String::new();
+    for item in items {
+        if !said.is_empty() {
+            let ended = said.ends_with(['.', '!', '?', '…']);
+            said.push_str(if ended { " " } else { ". " });
+        }
+        said.push_str(&item.to_string());
+    }
+    said
+}
+
 /// The first `shown` of `items` as a list, and how many more there are: "A, B and C", or
 /// "A, B, C and 7 more" (a long list of files, say, cut to the first ten).
 pub fn listed_first<T: Display>(items: &[T], shown: usize) -> String {
@@ -396,6 +415,16 @@ mod tests {
         assert_eq!(listed_first(&items, 2), "a, b and 2 more");
         assert_eq!(listed_first(&items, 3), "a, b, c and 1 more");
         assert_eq!(listed_first::<&str>(&[], 3), "");
+    }
+
+    #[test]
+    fn sentences_are_said_one_after_the_other() {
+        assert_eq!(
+            sentences(["One", "Two. ", "Three?"].map(str::trim)),
+            "One. Two. Three?"
+        );
+        assert_eq!(sentences(["Cut…", "Last."]), "Cut… Last.");
+        assert_eq!(sentences::<[&str; 0]>([]), "");
     }
 
     #[test]

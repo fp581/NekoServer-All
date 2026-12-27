@@ -13,6 +13,7 @@
 //! shows the name Tailscale gave, not the one asked for.
 
 use crate::common;
+use crate::words::{filled, Technical};
 use serde_json::{json, Value};
 
 /// One of the server's own Tailscale machines.
@@ -21,7 +22,7 @@ pub struct Machine {
     pub container: &'static str,
     /// What its name adds to the server's: "home-pc" gives "home-pc-nest".
     pub suffix: &'static str,
-    /// What it is, at the start of a sentence: "The nest".
+    /// What it is called at the start of a sentence.
     pub what: &'static str,
 }
 
@@ -29,14 +30,14 @@ pub struct Machine {
 pub const NEST: Machine = Machine {
     container: "nekoserver-nest-tailscale",
     suffix: "nest",
-    what: "The nest",
+    what: "Family Nest's Tailscale machine",
 };
 
 /// The family library's machine: family members stream from it.
 pub const LIBRARY: Machine = Machine {
     container: "nekoserver-library-tailscale",
     suffix: "library",
-    what: "The library",
+    what: "The family library's Tailscale machine",
 };
 
 /// One port the library machine passes through to an app's container: Tailscale port
@@ -122,13 +123,13 @@ impl Machine {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
         let why = if said.is_empty() {
-            "no reason given"
+            "it gave no reason"
         } else {
             &said
         };
-        Err(common::Error::new(&format!(
-            "{}'s Tailscale did not answer ({why})",
-            self.what
+        Err(common::Error::new(&filled(
+            "{machine} did not answer: {reason}",
+            &[("machine", &self.what), ("reason", &why)],
         )))
     }
 
@@ -143,10 +144,12 @@ impl Machine {
         for step in serve_steps(&current, passes) {
             let words: Vec<&str> = step.iter().map(String::as_str).collect();
             if self.tailscale(&words, 30).is_none() {
-                return Err(common::Error::new(&format!(
-                    "{}'s Tailscale did not take the change (tailscale {})",
-                    self.what,
-                    step.join(" ")
+                return Err(common::Error::new(&filled(
+                    "{machine} did not accept the change (tailscale {command})",
+                    &[
+                        ("machine", &self.what),
+                        ("command", &Technical(step.join(" "))),
+                    ],
                 )));
             }
         }
@@ -276,7 +279,7 @@ esac
             "ok" => NEST.ask_sign_in("home-pc").unwrap(),
             why => assert_eq!(
                 NEST.ask_sign_in("home-pc").unwrap_err().to_string(),
-                format!("The nest's Tailscale did not answer ({why})")
+                format!("Family Nest's Tailscale machine did not answer: {why}")
             ),
         }
     }

@@ -13,6 +13,7 @@
 //! reads to name the missing share; the apps it stopped are kept there too, so they are
 //! started again after a restart as well.
 use crate::common;
+use crate::words::{filled, Technical};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -47,7 +48,7 @@ pub(crate) fn listed(cfg: &Value) -> Vec<Share> {
         .filter_map(|entry| {
             let found = share_of(cfg, entry);
             if found.is_none() {
-                println!("Shared folders: an entry of the settings is not one NekoServer can use; it is left out");
+                println!("Shared folders: NekoServer can't use one of the entries in the settings, so it is left out.");
             }
             found
         })
@@ -238,7 +239,13 @@ pub(crate) fn check(cfg: &Value) {
         .collect();
     let saved = json!({"at": common::now(), "shares": rows, "held": held});
     if let Err(e) = common::atomic_json(&report, &saved) {
-        println!("Shared folders: the report could not be saved ({e})");
+        println!(
+            "{}",
+            filled(
+                "Shared folders: the report couldn't be saved: {error}",
+                &[("error", &e)]
+            )
+        );
     }
 }
 
@@ -246,31 +253,45 @@ pub(crate) fn check(cfg: &Value) {
 /// answers and its folder is what is mounted there.
 fn bring_back(s: &Share, answering: bool) -> bool {
     if !answering {
-        println!(
-            "Shared folders: {} ({}) does not answer; the apps that see it stay stopped, and nothing is written in its place",
-            s.share,
-            s.path.display()
-        );
+        println!("{}", filled(
+            "Shared folders: {share} ({folder}) is not responding. The apps that use it stay stopped, so that nothing is saved in its place.",
+            &[
+                ("share", &Technical(&s.share)),
+                ("folder", &Technical(s.path.display())),
+            ],
+        ));
         return false;
     }
     if !bound(&s.point) {
         let shown = s.point.to_string_lossy();
         if !fit_to_mount(&s.point) {
-            println!(
-                "Shared folders: {shown} is not a plain folder (a link?), so {} is not mounted there; run  sudo bash install.sh  to put it right",
-                s.share
-            );
+            println!("{}", filled(
+                "Shared folders: {folder} is not a normal folder (it may be a link), so {share} is not connected there. To correct it, run setup again: sudo bash install.sh",
+                &[
+                    ("folder", &Technical(&shown)),
+                    ("share", &Technical(&s.share)),
+                ],
+            ));
             return false;
         }
         match common::command(&["mount", &shown], 60) {
             Ok((0, _)) => println!(
-                "Shared folders: {} answers again; mounted into {shown}",
-                s.share
+                "{}",
+                filled(
+                    "Shared folders: {share} responds again and is connected at {folder}.",
+                    &[
+                        ("share", &Technical(&s.share)),
+                        ("folder", &Technical(&shown)),
+                    ],
+                )
             ),
-            _ => println!(
-                "Shared folders: {} answers, but {shown} could not be mounted yet",
-                s.share
-            ),
+            _ => println!("{}", filled(
+                "Shared folders: {share} responds, but it couldn't be connected at {folder} yet.",
+                &[
+                    ("share", &Technical(&s.share)),
+                    ("folder", &Technical(&shown)),
+                ],
+            )),
         }
     }
     if !bound(&s.point) {
@@ -278,11 +299,13 @@ fn bring_back(s: &Share, answering: bool) -> bool {
     }
     let chosen = shows(s);
     if !chosen {
-        println!(
-            "Shared folders: another folder than {} is still mounted at {}, so the apps that see it stay stopped; restart the PC to mount the chosen one there",
-            s.path.display(),
-            s.point.display()
-        );
+        println!("{}", filled(
+            "Shared folders: another folder than {folder} is still connected at {place}, so the apps that use it stay stopped. Restart your server to connect the chosen folder there.",
+            &[
+                ("folder", &Technical(s.path.display())),
+                ("place", &Technical(s.point.display())),
+            ],
+        ));
     }
     chosen
 }
@@ -316,7 +339,10 @@ fn containers(app: &str, all: bool) -> Option<Vec<String>> {
     }
     let found = ids(common::command(&args, 30));
     if found.is_none() {
-        println!("Shared folders: Docker did not list {app}'s containers; tried again in a minute");
+        println!("{}", filled(
+            "Shared folders: Docker did not list the containers of {app}. NekoServer tries again in a minute.",
+            &[("app", &crate::apps::app_name(app))],
+        ));
     }
     found
 }
@@ -342,9 +368,18 @@ fn stop_app(app: &str) -> bool {
     args.extend(running.iter().map(String::as_str));
     match common::command(&args, 180) {
         Ok((0, _)) => {
-            println!("Shared folders: {app} stopped until the share it sees answers again")
+            println!("{}", filled(
+                "Shared folders: {app} is stopped until the shared folder it uses responds again.",
+                &[("app", &crate::apps::app_name(app))],
+            ))
         }
-        _ => println!("Shared folders: {app} could not be stopped; tried again in a minute"),
+        _ => println!(
+            "{}",
+            filled(
+                "Shared folders: {app} couldn't be stopped. NekoServer tries again in a minute.",
+                &[("app", &crate::apps::app_name(app))]
+            )
+        ),
     }
     true
 }
@@ -362,9 +397,21 @@ fn start_app(app: &str) -> bool {
     args.extend(all.iter().map(String::as_str));
     let ok = matches!(common::command(&args, 180), Ok((0, _)));
     if ok {
-        println!("Shared folders: {app} started again");
+        println!(
+            "{}",
+            filled(
+                "Shared folders: {app} was started again.",
+                &[("app", &crate::apps::app_name(app))]
+            )
+        );
     } else {
-        println!("Shared folders: {app} could not be started; tried again in a minute");
+        println!(
+            "{}",
+            filled(
+                "Shared folders: {app} couldn't be started. NekoServer tries again in a minute.",
+                &[("app", &crate::apps::app_name(app))]
+            )
+        );
     }
     ok
 }

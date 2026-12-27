@@ -118,11 +118,8 @@ def runtime_commands():
 def option_table():
     """The runtime's own {command: allowed options}, read from main.rs."""
     source = (RUNTIME / 'src/main.rs').read_text()
-    block = source[
-        source.index('let allowed = match mode.as_str() {') : source.index(
-            '_ => return Err(Error::new("Unknown command"))'
-        )
-    ]
+    start = source.index('let allowed = match mode.as_str() {')
+    block = source[start : source.index('_ => {', start)]
     table = {}
     for names, options in re.findall(r'((?:"[a-z-]+"\s*\|?\s*)+)=>\s*\{?\s*vec!\[([^\]]*)\]', block):
         for name in re.findall(r'"([a-z-]+)"', names):

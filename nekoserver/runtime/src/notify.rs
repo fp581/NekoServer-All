@@ -50,7 +50,7 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         }
         "memory-pressure" => "Your server is low on memory.",
         "temperature" => "Your server's processor is too hot.",
-        "media-stale" => "App checks are out of date.",
+        "media-stale" => "App health checks are out of date.",
         "media-failure" => "An app failed its check.",
         "subtitles:unreached" => {
             "Bazarr can't reach Sonarr or Radarr, so no new subtitles are found."
@@ -61,7 +61,9 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         "tailscale:login" => "Phone access needs a Tailscale sign-in.",
         "tailscale:off" => "Phone access is off: Tailscale is switched off.",
         "tailscale:expiry" => "Your server's Tailscale sign-in expires soon.",
-        "heartbeat:delivery" => "Your server can't reach the outside monitor.",
+        "heartbeat:delivery" => {
+            "Your server can't reach the outside service that sends outage warnings."
+        }
         "nest:machine:nest" | "nest:machine:library" => {
             "A Family Nest Tailscale machine needs signing in."
         }
@@ -123,7 +125,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
             "database" => "Immich database backup",
             "external" => "External photo backup",
             "applications" => "Media apps backup",
-            "host" => "Server settings and home folders backup",
+            "host" => "Server settings backup",
             "music" => "Music library backup",
             "maintenance" => "Monthly check and snapshot",
             "updates" => "Weekly app updates",
@@ -818,7 +820,7 @@ fn alert_state(path: &Path, now: f64) -> Result<Value> {
 /// that a test the server took is not yet one that arrived (an alert server takes a topic
 /// name with a typo in it just the same), so the person knows what to check.
 const TEST_TAKEN: &str = "The alert server accepted the test message. Look at your phone now: a message from NekoServer saying \"NekoServer test\" should be there. If it is not, check that the ntfy app follows exactly the same address. Check too that your phone lets ntfy show notifications. NOTIFICATIONS.md says how to change the address.";
-const TEST_NOT_TAKEN: &str = "The test message was not sent. The alert server turned it down, or your server could not reach it. Check that your server is connected to the internet. Then check the alert address and access token too. NOTIFICATIONS.md says how to change them.";
+const TEST_NOT_TAKEN: &str = "The test message was not sent. The alert server turned it down, or your server couldn't reach it. Check that your server is connected to the internet. Then check the alert address and access token too. NOTIFICATIONS.md says how to change them.";
 /// The test's outcome as the words to print, or the error that says what to check.
 fn test_said(sent: Result<()>) -> Result<&'static str> {
     sent.map(|()| TEST_TAKEN)
@@ -843,7 +845,7 @@ fn after_test(old: Value, taken: bool, now: f64) -> Value {
     state
 }
 /// How the notifications' settings file is called when it is missing or damaged.
-const WHOSE: &str = "The notifications'";
+const WHAT_FOR: &str = "the phone alerts";
 /// The message for `events`: one line each (a reminder says "still": it is the problem
 /// already sent, not a new one).
 fn health_message(events: &[(String, bool, String)], entries: &Value) -> String {
@@ -906,10 +908,10 @@ pub fn run(a: &Args) -> Result<()> {
     // Run as a user of its own since 2.1: the settings come as systemd's copy.
     let config_path = common::private_settings(
         &a.path("config")?,
-        WHOSE,
+        WHAT_FOR,
         "Private root-owned delivery config required",
     )?;
-    let cfg = common::settings_json(&config_path, WHOSE, 64000)?;
+    let cfg = common::settings_json(&config_path, WHAT_FOR, 64000)?;
     if !endpoint(cfg["endpoint"].as_str().unwrap_or("")) {
         return Err(Error::new("Notification destination requires setup"));
     }
@@ -957,7 +959,9 @@ pub fn run(a: &Args) -> Result<()> {
     common::atomic_json(&path, &state)?;
     report(&runtime, &state, now, pending)?;
     if failed {
-        return Err(Error::new("Notification delivery failed; retry scheduled"));
+        return Err(Error::new(
+            "A phone alert couldn't be sent. NekoServer tries again at the next check",
+        ));
     }
     Ok(())
 }
@@ -1962,7 +1966,7 @@ mod split_tests {
             "NekoServer health update\n\
              Still needs attention: Your server is low on memory. Open Processes.\n\
              Fixed: Your server's processor is too hot.\n\
-             Urgent: App checks are out of date. Open Server health."
+             Urgent: App health checks are out of date. Open Server health."
         );
     }
 }

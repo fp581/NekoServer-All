@@ -15,6 +15,7 @@ use crate::cardset::lock::SetLock;
 use crate::cardset::planner;
 use crate::cardset::volume::{Enrolment, Volume};
 use crate::common::{self, Result};
+use crate::words::filled;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -26,13 +27,17 @@ pub fn answer(config: Option<&Path>, tool: &Path, op: &str, request: &Value) -> 
         .map(|c| common::json(c, 2_000_000))
         .unwrap_or(Value::Null);
     if !super::enabled(&cfg) {
-        return refuse("Backup cards are switched off. To switch them on, run setup again and turn them on under Storage on its first page: sudo bash install.sh");
+        return refuse("Backup cards are switched off. To switch them on, run setup again and select them under Storage on its first page: sudo bash install.sh");
     }
     let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or("")) else {
-        return refuse("The apps drive is not connected, so you cannot set up backup cards now.");
+        return refuse(
+            "The apps drive is not connected, so backup cards can't be changed right now.",
+        );
     };
     if !common::mounted(&data) {
-        return refuse("The apps drive is not connected, so you cannot set up backup cards now.");
+        return refuse(
+            "The apps drive is not connected, so backup cards can't be changed right now.",
+        );
     }
     let place = Place::on(&data);
     let done = match op {
@@ -100,7 +105,7 @@ pub fn judge(drive: &Drive, mount: &Path, cfg: &Value, set: Option<&(String, Str
         return Verdict::Refused(why);
     }
     if drives::mounted_device(mount).as_deref() != Some(&drive.device) {
-        return Verdict::Refused("Your server opened another drive where this card should be. Unplug the card and plug it in again.".into());
+        return Verdict::Refused("Another drive is open in the place where this card should be. Unplug the card and plug it in again.".into());
     }
     match drives::identity_at(mount) {
         // A NekoBackup folder copied onto another drive names the set, but not this
@@ -109,9 +114,9 @@ pub fn judge(drive: &Drive, mount: &Path, cfg: &Value, set: Option<&(String, Str
             if set.is_some_and(|(set_id, _)| *set_id == id.backup_set_id)
                 && id.filesystem_uuid != drive.uuid =>
         {
-            return Verdict::Refused(format!(
-                "This drive holds a copy of the NekoBackup folder of card {}. It is not card {} itself, so NekoServer leaves it as it is. Your server writes only to the real card {}. You can still read this copy with the tool in it (see CARD-RECOVERY.md).",
-                id.sequence_number, id.sequence_number, id.sequence_number
+            return Verdict::Refused(filled(
+                "This drive holds a copy of the NekoBackup folder of card {n}. It is not card {n} itself, so NekoServer leaves it as it is and writes only to the real card {n}. You can still read this copy with the tool that is in it (see CARD-RECOVERY.md).",
+                &[("n", &id.sequence_number)],
             ));
         }
         Ok(Some(id)) if set.is_some_and(|(set_id, _)| *set_id == id.backup_set_id) => {
@@ -121,26 +126,30 @@ pub fn judge(drive: &Drive, mount: &Path, cfg: &Value, set: Option<&(String, Str
         // tell it apart: most often this server's own card from before the server was set
         // up again.
         Ok(Some(id)) => {
-            let made = id
-                .created_at
-                .get(..10)
-                .map(|day| format!(" made on {day}"))
-                .unwrap_or_default();
-            return Verdict::Refused(format!(
-                "This is card {} of other backup cards{made}, not of your server's cards. They may be from before NekoServer was set up again, or from another server. NekoServer leaves this card as it is. While your server has no backup cards of its own, Use these cards again makes these cards its own again. You can also get its files back without the server, with the tool on the card (see CARD-RECOVERY.md).",
-                id.sequence_number
+            let day = id.created_at.get(..10);
+            let sentence = if day.is_some() {
+                "This is card {n} of other backup cards, made on {day}. They may be from before NekoServer was set up again, or from another server. NekoServer leaves this card as it is. While your server has no backup cards of its own, you can press Use these cards again to use them. You can also get the files back without the server, with the tool on the card (see CARD-RECOVERY.md)."
+            } else {
+                "This is card {n} of other backup cards. They may be from before NekoServer was set up again, or from another server. NekoServer leaves this card as it is. While your server has no backup cards of its own, you can press Use these cards again to use them. You can also get the files back without the server, with the tool on the card (see CARD-RECOVERY.md)."
+            };
+            return Verdict::Refused(filled(
+                sentence,
+                &[
+                    ("n", &id.sequence_number),
+                    ("day", &day.unwrap_or_default()),
+                ],
             ));
         }
         Ok(None) => {}
         Err(_) => {
             return Verdict::Refused(
-                "This card has a NekoBackup folder that your server cannot read, so NekoServer leaves it as it is.".into(),
+                "This card has a NekoBackup folder that your server can't read, so NekoServer leaves the card as it is.".into(),
             )
         }
     }
     let Ok(root) = Dir::open_path(mount) else {
         return Verdict::Refused(
-            "Your server cannot open this card. Unplug it and plug it in again.".into(),
+            "Your server can't open this card. Unplug it and plug it in again.".into(),
         );
     };
     let names = root.names().unwrap_or_else(|_| vec!["?".into()]);
@@ -152,19 +161,21 @@ pub fn judge(drive: &Drive, mount: &Path, cfg: &Value, set: Option<&(String, Str
     }
     let Ok(room) = root.room() else {
         return Verdict::Refused(
-            "Your server cannot read how much free space this card has.".into(),
+            "Your server can't read how much free space this card has. Unplug it and plug it in again.".into(),
         );
     };
     if room.read_only {
         return Verdict::Refused(
-            "Your server cannot write to this card. Its lock switch may be on, or the card may be failing.".into(),
+            "Your server can't write to this card. Its lock switch may be on, or the card may be failing.".into(),
         );
     }
     if let Some(needed) = too_small(room.free, room.capacity, room.unit) {
-        return Verdict::Refused(format!(
-            "This card is full or too small. It has {} free, and a backup card needs at least {}.",
-            gigabytes(room.free),
-            gigabytes(needed)
+        return Verdict::Refused(filled(
+            "This card is full or too small. It has {free} free, and a backup card needs at least {needed}.",
+            &[
+                ("free", &gigabytes(room.free)),
+                ("needed", &gigabytes(needed)),
+            ],
         ));
     }
     Verdict::Usable
@@ -212,7 +223,7 @@ pub fn list(place: &Place, cfg: &Value, plugged: &[Drive]) -> Result<Value> {
 pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive], request: &Value) -> Result<Value> {
     let older = tasks::older_cards(place, plugged, cfg);
     let Some(first) = older.first() else {
-        return Ok(refuse("No earlier backup card is plugged in, or your server cannot open it. Or your server already has backup cards of its own."));
+        return Ok(refuse("No earlier backup card is plugged in, your server can't open it, or your server already has backup cards of its own."));
     };
     let set = &first.identity.backup_set_id;
     if older.iter().any(|o| &o.identity.backup_set_id != set) {
@@ -224,7 +235,7 @@ pub fn take_back(place: &Place, cfg: &Value, plugged: &[Drive], request: &Value)
     tasks::start(
         place,
         json!({"kind": tasks::TAKE_BACK, "set": request["set"], "numbers": request["numbers"]}),
-        "Reading the cards so you can use them again…",
+        "Reading the cards so that your server can use them again…",
     )
 }
 
@@ -235,7 +246,7 @@ pub fn check(place: &Place, cfg: &Value, request: &Value) -> Result<Value> {
     let mount = PathBuf::from(request["mount"].as_str().unwrap_or(""));
     let not_ours = || {
         refuse(
-            "This is not one of your server's backup cards, or it was unplugged. Look for cards again.",
+            "This is not one of your server's backup cards, or it is no longer plugged in. Press Refresh card list.",
         )
     };
     let Some(store) = place.existing()? else {
@@ -254,7 +265,10 @@ pub fn check(place: &Place, cfg: &Value, request: &Value) -> Result<Value> {
     tasks::start(
         place,
         json!({"kind": tasks::CHECK, "number": number}),
-        &format!("Checking card {number}. Your server reads every file on it again…"),
+        &filled(
+            "Checking card {number}. Your server reads every file on it again…",
+            &[("number", &number)],
+        ),
     )
 }
 
@@ -274,12 +288,12 @@ pub fn enrol(
         .find(|d| d.mount.as_deref() == Some(wanted.as_path()))
     else {
         return Ok(refuse(
-            "That card is no longer plugged in, or your server cannot open it. Press Refresh card list.",
+            "This card is no longer plugged in, or your server can't open it. Press Refresh card list.",
         ));
     };
     if request["acknowledged"] != true {
         return Ok(refuse(
-            "First tick the box to say you understand that the copies on the cards are not encrypted.",
+            "First tick the box to confirm that the copies on the cards are not encrypted.",
         ));
     }
     let mut store = place.open()?;
@@ -304,7 +318,7 @@ pub fn enrol(
         != Some(set_id.clone())
     {
         return Ok(refuse(
-            "Someone started using earlier backup cards again in the meantime. Press Refresh card list.",
+            "Earlier backup cards were put in use again in the meantime. Press Refresh card list.",
         ));
     }
     let next = store
@@ -343,8 +357,9 @@ pub fn enrol(
         ..Seen::default()
     };
     status::save(place, &store, &seen)?;
-    Ok(json!({"ok": true, "number": next, "message": format!(
-        "Card {next} is ready. Write \u{201c}{next}\u{201d} on it. Your server fills it tonight if it is plugged in, or now with Write to the card now."
+    Ok(json!({"ok": true, "number": next, "message": filled(
+        "Card {next} is ready. Write “{next}” on it. Your server fills it tonight if it is plugged in, or now if you press Write to the card now.",
+        &[("next", &next)],
     )}))
 }
 
@@ -352,22 +367,22 @@ pub fn enrol(
 pub fn write_now(place: &Place, cfg: &Value) -> Result<Value> {
     let Some(store) = place.existing()? else {
         return Ok(refuse(
-            "No backup card is set up yet. Plug in an empty card and choose Use as backup card 1.",
+            "No backup card is set up yet. Plug in an empty card and press Use as backup card 1.",
         ));
     };
     let Some((set_id, _)) = store.backup_set().map_err(super::card_error)? else {
         return Ok(refuse(
-            "No backup card is set up yet. Plug in an empty card and choose Use as backup card 1.",
+            "No backup card is set up yet. Plug in an empty card and press Use as backup card 1.",
         ));
     };
     let cards = drives::cards_of_set(&store, &set_id, &drives::plugged_in()?, cfg);
     let Some(first) = cards.first() else {
-        return Ok(refuse("None of your backup cards is plugged in, or your server cannot open it. Plug one in, then press Write to the card now again."));
+        return Ok(refuse("None of your backup cards is plugged in, or your server can't open it. Plug one in, then press Write to the card now again."));
     };
     match common::probe(&["systemctl", "start", "--no-block", super::fact("service")], 30) {
-        (0, _) => Ok(json!({"ok": true, "message": format!(
-            "Writing to card {} now. You can close this page: writing continues. Leave the card in until it finishes. The Backups page shows when it does.",
-            first.row.sequence_number
+        (0, _) => Ok(json!({"ok": true, "message": filled(
+            "Writing to card {number} now. You can close this page: writing continues. Leave the card in until it is done. The Backups page shows when it ends.",
+            &[("number", &first.row.sequence_number)],
         )})),
         _ => Ok(refuse("The copy onto the card couldn't start. A backup or an update may be running. The Backups page shows which one.")),
     }
@@ -436,7 +451,7 @@ mod tests {
         // its set was made, and that its files can still be restored.
         let made = drives::identity_at(&card).unwrap().unwrap().created_at;
         assert!(
-            why.starts_with("This is card 1 of other backup cards "),
+            why.starts_with("This is card 1 of other backup cards, made on"),
             "{why}"
         );
         assert!(why.contains(&format!("made on {}", &made[..10])), "{why}");
@@ -449,7 +464,7 @@ mod tests {
             ..drive(&empty)
         };
         assert!(
-            matches!(judge(&moved, &empty, &cfg, None), Verdict::Refused(w) if w.contains("another drive where this card should be"))
+            matches!(judge(&moved, &empty, &cfg, None), Verdict::Refused(w) if w.contains("Another drive is open in the place where this card should be"))
         );
     }
 

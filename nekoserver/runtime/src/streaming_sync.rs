@@ -22,7 +22,9 @@
 //! episodes the plugin writes for a few minutes after a show was found.
 use crate::{
     common::{self, Error, ErrorKind, Result},
-    media, Args,
+    media,
+    words::{counted, filled, Forms, Given},
+    Args,
 };
 use serde_json::{json, Value};
 use std::{
@@ -234,9 +236,9 @@ impl Jellyfin for Local {
                 None,
                 media::QUICK,
             )?;
-            let items = answer["Items"]
-                .as_array()
-                .ok_or_else(|| Error::new("Jellyfin's list of items was not understood"))?;
+            let items = answer["Items"].as_array().ok_or_else(|| {
+                Error::new("NekoServer couldn't read Jellyfin's list of films and shows")
+            })?;
             for item in items {
                 if let Some(path) = item["Path"].as_str() {
                     listed.insert(
@@ -324,7 +326,10 @@ fn round(
             match jellyfin.listed(&id) {
                 Ok(listed) => missing(&wanted, &listed),
                 Err(e) => {
-                    log(format!("Streaming in Jellyfin: could not read what \"{name}\" lists ({e}); scanning it to be sure"));
+                    log(filled(
+                        "Streaming in Jellyfin: NekoServer couldn't read what \"{library}\" lists ({error}), so it asks Jellyfin to scan that library.",
+                        &[("library", &Given(&name)), ("error", &e)],
+                    ));
                     wanted.len()
                 }
             }
@@ -333,11 +338,11 @@ fn round(
             clock.wait(turn_in(state[folder]["refreshed"].as_f64(), clock.now()));
             jellyfin.refresh(&id)?;
             state[folder]["refreshed"] = json!(clock.now());
-            log(crate::words::counted(
+            log(counted(
                 absent,
-                &crate::words::Forms::new(
-                    "Streaming in Jellyfin: {count} new film, show or episode found in search was missing from \"{library}\" or had no poster; asked Jellyfin to scan that library",
-                    "Streaming in Jellyfin: {count} new films, shows or episodes found in search were missing from \"{library}\" or had no poster; asked Jellyfin to scan that library",
+                &Forms::new(
+                    "Streaming in Jellyfin: {count} new film, show or episode found in search was missing from \"{library}\" or had no poster. NekoServer asked Jellyfin to scan that library.",
+                    "Streaming in Jellyfin: {count} new films, shows or episodes found in search were missing from \"{library}\" or had no poster. NekoServer asked Jellyfin to scan that library.",
                 ),
                 &[("library", &name)],
             ));
@@ -372,7 +377,7 @@ pub fn run(a: &Args) -> Result<()> {
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let _lock = common::lock(Path::new(LOCK))?;
     let Some(key) = media::jellyfin_key(&data, &Value::Null, "") else {
-        println!("Streaming in Jellyfin: NekoServer has no key for Jellyfin yet (setup makes it); nothing to do");
+        println!("Streaming in Jellyfin: NekoServer has no key for Jellyfin yet, so nothing was checked. Setup makes the key.");
         return Ok(());
     };
     let mut state = common::json(Path::new(STATE), 64000);
@@ -393,11 +398,17 @@ pub fn run(a: &Args) -> Result<()> {
 fn unless_job_at_work(result: Result<()>, lock: &Path) -> Result<()> {
     match result {
         Err(e) if crate::assist::held(lock) => {
-            println!("Streaming in Jellyfin: skipped while a NekoServer job is at work ({e}); the next run catches up");
+            println!("{}", filled(
+                "Streaming in Jellyfin: another NekoServer task is running, so nothing was checked now ({error}). The next run does it.",
+                &[("error", &e)],
+            ));
             Ok(())
         }
         Err(e) if e.is(ErrorKind::NotReady) => {
-            println!("Streaming in Jellyfin: Jellyfin is not answering yet ({e}); trying again at the next run");
+            println!("{}", filled(
+                "Streaming in Jellyfin: Jellyfin is not responding yet ({error}). The next run tries again.",
+                &[("error", &e)],
+            ));
             Ok(())
         }
         other => other,
@@ -739,7 +750,10 @@ mod tests {
         let (mut state, mut said) = (json!({}), Vec::new());
         sync(&dir.0, &mut state, &server, &clock, &mut |l| said.push(l)).unwrap();
         assert_eq!(server.scans.borrow().len(), 2);
-        assert!(said[0].contains("scanning it to be sure"), "{said:?}");
+        assert!(
+            said[0].contains("asks Jellyfin to scan that library"),
+            "{said:?}"
+        );
     }
 
     #[test]

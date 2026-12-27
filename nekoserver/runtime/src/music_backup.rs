@@ -2,7 +2,7 @@
 use crate::{
     backup,
     common::{self, Error, Result},
-    words::{counted, listed_first, Forms},
+    words::{counted, filled, listed_first, Forms, Technical},
     Args,
 };
 use serde_json::json;
@@ -32,12 +32,12 @@ fn inventory(
         if meta.is_dir() {
             inventory(root, &path, rows, waiting)?;
         } else if meta.is_file() {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(|_| Error::new("Invalid music path"))?;
+            let rel = path.strip_prefix(root).map_err(|_| {
+                Error::new("NekoServer couldn't tell where a music file belongs in the backup")
+            })?;
             let name = rel
                 .to_str()
-                .ok_or_else(|| Error::new("Music path must be UTF-8"))?;
+                .ok_or_else(|| Error::new("A music file has a name that is not valid text (UTF-8), so the backup can't record it. Rename it"))?;
             // A file dated far ahead (a wrong clock) is backed up: its date may never come.
             let modified = meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9;
             if common::settling(modified, SETTLE) {
@@ -48,7 +48,7 @@ fn inventory(
             // comes back dated the day of the restore, as "recently added".
             rows.push(json!({"path":name,"size":meta.len(),"sha256":common::digest(&path)?,"mtime":meta.mtime()}));
         } else {
-            return Err(Error::new("Music symlink or special file refused"));
+            return Err(Error::new("The music backup stopped because it found a link or a special file. It copies only normal files and folders"));
         }
     }
     Ok(())
@@ -102,7 +102,7 @@ fn sources(cfg: &serde_json::Value, library: PathBuf) -> Result<Vec<(String, Pat
                 .components()
                 .all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
         if !plain || path.parent().is_none_or(|up| common::safe(up).is_err()) {
-            return Err(Error::new("Invalid music folder to back up"));
+            return Err(Error::new("The settings name a music folder that the music backup can't use. Run setup again: sudo bash install.sh"));
         }
         // Only a folder setup mounts under library/existing (existing_media.mount_point).
         let under_existing = path
@@ -111,7 +111,7 @@ fn sources(cfg: &serde_json::Value, library: PathBuf) -> Result<Vec<(String, Pat
             && path.file_name().and_then(std::ffi::OsStr::to_str) == Some(slot);
         // Any slot of music: "music", "music-new", "music-2" ... (existing_media.slot_of).
         if !crate::media_folders::is_slot("music", slot) || !under_existing {
-            return Err(Error::new("Invalid music folder to back up"));
+            return Err(Error::new("The settings name a music folder that the music backup can't use. Run setup again: sudo bash install.sh"));
         }
         found.push((format!("{OWN}/{slot}/"), path));
     }
@@ -124,9 +124,9 @@ fn sources(cfg: &serde_json::Value, library: PathBuf) -> Result<Vec<(String, Pat
 fn own_folders_there(sources: &[(String, PathBuf)], there: &dyn Fn(&Path) -> bool) -> Result<()> {
     for (_, path) in sources.iter().filter(|(prefix, _)| !prefix.is_empty()) {
         if !there(path) {
-            return Err(Error::new(&format!(
-                "Your own music folder ({}) did not answer. Its network share is off or not connected. The music backup waits for it, and your last music backup stays the newest one",
-                path.display()
+            return Err(Error::new(&filled(
+                "Your own music folder ({folder}) is not responding: its network share is off or not connected. The music backup waits for it, and your last music backup stays the newest one",
+                &[("folder", &Technical(path.display()))],
             )));
         }
         // It answers: now it may be looked at, and it must not be a link to elsewhere.
@@ -153,7 +153,7 @@ fn listing(sources: &[(String, PathBuf)]) -> Result<(Vec<serde_json::Value>, Vec
             let name = row["path"].as_str().unwrap_or("").to_string();
             if prefix.is_empty() && name.starts_with(&format!("{OWN}/")) {
                 return Err(Error::new(
-                    "Your music library has a folder named your-own, a name NekoServer keeps for your own music folders. Rename that folder",
+                    "Your music library has a folder named your-own. NekoServer uses this name for your own music folders, so rename that folder",
                 ));
             }
             row["path"] = json!(format!("{prefix}{name}"));
@@ -171,7 +171,7 @@ fn file_of(sources: &[(String, PathBuf)], path: &str) -> Result<PathBuf> {
         .rev()
         .find(|(prefix, _)| !prefix.is_empty() && path.starts_with(prefix.as_str()))
         .or_else(|| sources.first())
-        .ok_or_else(|| Error::new("Music source missing"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't find the folder of a music file"))?;
     Ok(root.join(&path[prefix.len()..]))
 }
 pub fn run(a: &Args) -> Result<()> {
@@ -198,21 +198,23 @@ pub fn run(a: &Args) -> Result<()> {
             backup::guard(&config, &data, &media)?;
             let hash = row["sha256"]
                 .as_str()
-                .ok_or_else(|| Error::new("Hash missing"))?;
+                .ok_or_else(|| Error::new("A music file's checksum is missing from the list"))?;
             let path = row["path"]
                 .as_str()
-                .ok_or_else(|| Error::new("Path missing"))?;
+                .ok_or_else(|| Error::new("A music file's name is missing from the list"))?;
             let target = common::safe(&root.join("objects").join(&hash[..2]).join(hash))?;
             backup::verified_copy(&file_of(&from, path)?, &target, true, 0o600)?;
             if common::digest(&target)? != hash
                 || Some(fs::metadata(&target)?.len()) != row["size"].as_u64()
             {
-                return Err(Error::new("Music changed or backup verification failed"));
+                return Err(Error::new("A copied music file didn't match the original, or the file changed meanwhile, so this backup was not finished"));
             }
         }
         // Refuse a partial catalogue if a download/import changed the source during copying.
         if listed_again(&from, &rows, &mut waiting)? != rows {
-            return Err(Error::new("Music library changed during backup"));
+            return Err(Error::new(
+                "The music library changed during the backup, so this backup was not finished",
+            ));
         }
         backup::guard(&config, &data, &media)?;
         let snapshots = root.join("snapshots");
@@ -223,7 +225,7 @@ pub fn run(a: &Args) -> Result<()> {
             std::process::id()
         ));
         if target.exists() {
-            return Err(Error::new("Snapshot already exists"));
+            return Err(Error::new("A music backup with this name already exists"));
         }
         common::atomic_json(
             &target,
@@ -233,8 +235,8 @@ pub fn run(a: &Args) -> Result<()> {
             let said = counted(
                 waiting.len(),
                 &Forms::new(
-                    "Music: {count} file changed in the last 10 minutes or was added during this backup (still being added?) and waits for the next backup: {files}",
-                    "Music: {count} files changed in the last 10 minutes or were added during this backup (still being added?) and wait for the next backup: {files}",
+                    "Music backup: {count} file waits for the next backup, because it changed in the last 10 minutes or was added during this backup: {files}",
+                    "Music backup: {count} files wait for the next backup, because they changed in the last 10 minutes or were added during this backup: {files}",
                 ),
                 &[("files", &listed_first(waiting.as_slice(), 10))],
             );

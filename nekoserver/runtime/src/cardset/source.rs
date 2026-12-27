@@ -3,6 +3,7 @@
 use super::error::{CardError, Kind, Res};
 use super::format::check_relative_path;
 use super::fsat::{self, Dir, Stat};
+use crate::words::filled;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
@@ -57,7 +58,10 @@ pub fn open_root(source: &Source) -> Res<Dir> {
     Dir::open_path(&source.root).map_err(|e| {
         CardError::new(
             Kind::SourceMissing,
-            &format!("source {} is not available: {e}", source.display_name),
+            &filled(
+                "NekoServer couldn't open {source}: {error}",
+                &[("source", &source.display_name), ("error", &e)],
+            ),
         )
     })
 }
@@ -84,7 +88,10 @@ pub fn open(cand: &Candidate) -> Res<Opened> {
 fn gone(err: CardError) -> CardError {
     CardError::new(
         Kind::SourceChanged,
-        &format!("the source file moved or vanished: {err}"),
+        &filled(
+            "The file was moved or deleted while it was being copied: {error}",
+            &[("error", &err)],
+        ),
     )
 }
 
@@ -105,7 +112,7 @@ impl Opened {
         if !same(&now_open, &self.before) || !path_same {
             return Err(CardError::new(
                 Kind::SourceChanged,
-                "the source file changed while it was copied",
+                "The file changed while it was being copied",
             ));
         }
         Ok(())

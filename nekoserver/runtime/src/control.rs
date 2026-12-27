@@ -16,7 +16,7 @@ use crate::{
     common::{self, Error, Result},
     fans::{self, Controller, Setting},
     media_folders, openrgb, storage,
-    words::{counted, filled, Forms},
+    words::{counted, filled, listed, sentences, Forms, How, Technical},
     Args,
 };
 use serde_json::{json, Value};
@@ -1639,7 +1639,7 @@ fn media_request(service: &Arc<Service>, config: &Path, op: &str, request: &Valu
     if op == "app_media_change" {
         let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
-            return refuse("E47", "Your apps drive is not connected, so your media folders cannot change now. Nothing was changed. Connect the drive, or restart your server, then try again.");
+            return refuse("E47", "Your apps drive is not connected, so your media folders can't be changed now. Nothing was changed. Connect the drive, or restart your server, then try again.");
         }
         if let Some(refused) = media_change_waits(request, &apps::journals()) {
             return refused;
@@ -1668,7 +1668,7 @@ fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Va
     if op != "app_storage_state" {
         let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
-            return refuse("E47", "Your apps drive is not connected, so your drives cannot change now. Nothing was changed. Connect the drive, or restart your server, then try again.");
+            return refuse("E47", "Your apps drive is not connected, so your drives can't be changed now. Nothing was changed. Connect the drive, or restart your server, then try again.");
         }
     }
     storage::answer(&service.storage, op, request, &cfg).unwrap_or_else(|| {
@@ -1700,7 +1700,7 @@ fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -
         // (yet), say so rather than ask Ollama for it.
         let have = assist::ollama_models(assist::OLLAMA);
         if let Some(why) = assist::model_missing(&data, &model, have.as_deref()) {
-            return refuse("E21", &format!("{}: {why}", assist::NOT_AVAILABLE));
+            return refuse("E21", &sentences([assist::NOT_AVAILABLE, &why]));
         }
         return ask(&cfg, &data, &status, &model, request, until);
     }
@@ -1818,7 +1818,7 @@ fn run_repair(
                 }
                 _ => refuse(
                     "E47",
-                    "The backup could not start. The Backups page shows why.",
+                    "The backup couldn't start. The Backups page shows why.",
                 ),
             }
         }
@@ -1901,7 +1901,7 @@ fn keep_streaming_key(data: &Path, key: &str) -> std::result::Result<(), &'stati
         return Err("Nothing was changed. Your apps drive has no place for the key yet, because setup has not run since NekoServer was updated. Run the upgrade again, or run setup again, then paste the key again. The setup command is: sudo bash install.sh");
     }
     common::atomic(&folder.join(streaming_key("file")), key.as_bytes(), 0o600)
-        .map_err(|_| "The key could not be saved on your apps drive. Nothing was changed.")
+        .map_err(|_| "The key couldn't be saved on your apps drive. Nothing was changed.")
 }
 /// A TMDB key as themoviedb.org shows it (Settings, API): the API Key, 32 hexadecimal
 /// characters, or the longer API Read Access Token. Nothing else is written anywhere.
@@ -1928,7 +1928,7 @@ fn start_streaming_key(config: &Path, key: &str) -> Value {
     let Ok(data) = guarded_ssd(config, &cfg) else {
         return refuse(
             "E47",
-            "The key could not be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
+            "The key couldn't be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
         );
     };
     if let Some(refused) = job_drive_missing(&cfg) {
@@ -2004,14 +2004,14 @@ fn download_vpn(config: &Path, request: &Value) -> Value {
     if switch == Some(true) && vpn::kept(&data).is_none() {
         return refuse(
             "E42",
-            "Add the file from your VPN provider first. The VPN cannot switch on without it.",
+            "Add the file from your VPN provider first. The VPN can't be switched on without it.",
         );
     }
     if let Some(on) = switch {
         if vpn::choose(&data, on, common::now()).is_err() {
             return refuse(
                 "E47",
-                "Your choice could not be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
+                "Your choice couldn't be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
             );
         }
     }
@@ -2077,7 +2077,7 @@ fn old_backups_go(config: &Path, request: &Value) -> Value {
         if crate::origin::release(&data, kind, &origins).is_err() {
             return refuse(
                 "E47",
-                "That could not be saved on your apps drive. Check that the drive is connected, then try again.",
+                "This couldn't be saved on your apps drive. Check that the drive is connected, then try again.",
             );
         }
     }
@@ -2093,7 +2093,7 @@ fn choose_channel(config: &Path, channel: &str) -> Value {
     let Ok(data) = kept else {
         return refuse(
             "E47",
-            "Your choice could not be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
+            "Your choice couldn't be saved on your apps drive. Check that the drive is connected. Nothing was changed.",
         );
     };
     // The release check needs every drive (drive_missing) and no unfinished job (its unit
@@ -2141,12 +2141,18 @@ fn start_upgrade(config: &Path, tag: &str) -> Value {
         return refused;
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &filled("Your {drive} is not plugged in, or your server can't open it. NekoServer can't upgrade now, because the upgrade needs every drive. Nothing was changed. Connect the drive, then start the upgrade again.", &[("drive", &drive)]));
+        return refuse("E47", &filled(
+            "Your {drive} is not plugged in, or your server can't open it. NekoServer can't upgrade now, because the upgrade needs every drive. Nothing was changed. Connect the drive, then start the upgrade again.",
+            &[("drive", &drive)],
+        ));
     }
     let unit = format!("nekoserver-upgrade@{tag}.service");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => json!({"ok": true, "message": filled("Upgrading NekoServer to {tag}. You can close this page: the upgrade continues. The NekoServer upgrade section of the Updates page shows its progress.", &[("tag", &crate::words::Technical(tag))])}),
-        _ => refuse("E47", "The upgrade could not start. An update or a backup may be running. The Backups page shows which one."),
+        (0, _) => json!({"ok": true, "message": filled(
+            "Upgrading NekoServer to {tag}. You can close this page: the upgrade continues. The NekoServer upgrade section of the Updates page shows its progress.",
+            &[("tag", &Technical(tag))],
+        )}),
+        _ => refuse("E47", "The upgrade couldn't start. An update or a backup may be running. The Backups page shows which one."),
     }
 }
 /// The service that adds `item` (nekoserver-add@<instance>.service), its instance built
@@ -2176,7 +2182,7 @@ fn add_unit(item: &str, option: bool) -> Option<String> {
 fn start_add(config: &Path, request: &Value) -> Value {
     let item = request["item"].as_str().unwrap_or("");
     let Some(unit) = add_unit(item, request["option"] == true) else {
-        return refuse("E42", "That cannot be added from the dashboard");
+        return refuse("E42", "This can't be added from the dashboard");
     };
     let cfg = common::json(config, 2_000_000);
     let listed = cfg["add_apps"]["items"]
@@ -2195,11 +2201,17 @@ fn start_add(config: &Path, request: &Value) -> Value {
         return refused;
     }
     if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &filled("Your {drive} is not plugged in, or your server can't open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Add again.", &[("drive", &drive)]));
+        return refuse("E47", &filled(
+            "Your {drive} is not plugged in, or your server can't open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Add again.",
+            &[("drive", &drive)],
+        ));
     }
     let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => json!({"ok": true, "message": filled("Adding {title}. You can close this page: adding continues. The Add apps page shows its progress.", &[("title", &title)])}),
+        (0, _) => json!({"ok": true, "message": filled(
+            "Adding {title}. You can close this page: adding continues. The Add apps page shows its progress.",
+            &[("title", &title)],
+        )}),
         _ => refuse("E47", "NekoServer couldn't start this. Setup, an upgrade or a backup may be running. Try again when it is done."),
     }
 }
@@ -2240,7 +2252,10 @@ fn drive_missing(cfg: &Value, by_uuid: &Path) -> Option<&'static str> {
 /// The refusal of a button whose background job needs a drive that is not connected.
 fn job_drive_missing(cfg: &Value) -> Option<Value> {
     drive_missing(cfg, Path::new("/dev/disk/by-uuid")).map(|drive| {
-        refuse("E47", &filled("Your {drive} is not plugged in, or your server can't open it. This needs every drive. Nothing was changed. Connect the drive, then try again.", &[("drive", &drive)]))
+        refuse("E47", &filled(
+            "Your {drive} is not plugged in, or your server can't open it. This needs every drive. Nothing was changed. Connect the drive, then try again.",
+            &[("drive", &drive)],
+        ))
     })
 }
 /// "Update now" for one app, to the version `sig` shown on the page
@@ -2289,9 +2304,15 @@ fn update_job_answer(op: &str, app: &str, started: bool) -> Value {
     let check = op == "app_update_check";
     match (check, started) {
         (true, true) => json!({"ok": true, "message": "Checking for app updates now. The Updates page shows what it finds."}),
-        (false, true) => json!({"ok": true, "message": filled("Updating {app} now. A snapshot is taken first, so the previous version can be put back. You can close this page: the update continues. The Updates page shows its progress.", &[("app", &apps::app_name(app))])}),
+        (false, true) => json!({"ok": true, "message": filled(
+            "Updating {app} now. A snapshot is taken first, so the previous version can be put back. You can close this page: the update continues. The Updates page shows its progress.",
+            &[("app", &apps::app_name(app))],
+        )}),
         (true, false) => refuse("E47", "The check for app updates couldn't start. An update or a backup may be running. The Backups page shows which one."),
-        (false, false) => refuse("E47", &filled("The update of {app} couldn't start. Another update or a backup may be running. The Backups page shows which one.", &[("app", &apps::app_name(app))])),
+        (false, false) => refuse("E47", &filled(
+            "The update of {app} couldn't start. Another update or a backup may be running. The Backups page shows which one.",
+            &[("app", &apps::app_name(app))],
+        )),
     }
 }
 /// The temperatures detection watches: every sensor that can be read when it starts.
@@ -2374,7 +2395,7 @@ fn detect_finished(
             f.detect = match f.save() {
                 Ok(()) => json!({"running": false, "result": found}),
                 Err(_) => {
-                    json!({"running": false, "result": found, "error": "The fans were found, but the result could not be saved (E46)"})
+                    json!({"running": false, "result": found, "error": "The fans were found, but the result couldn't be saved (E46)"})
                 }
             };
         }
@@ -2392,7 +2413,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
         f.detecting.store(false, Ordering::SeqCst);
         return refuse(
             "E42",
-            "No temperature can be read, so the fans cannot be tested safely",
+            "No temperature can be read, so the fans can't be tested safely",
         );
     }
     f.cancel.store(false, Ordering::SeqCst);
@@ -2402,7 +2423,7 @@ fn start_detect(service: &Arc<Service>) -> Value {
         f.detecting.store(false, Ordering::SeqCst);
         return refuse(
             "E42",
-            "A fan did not go back to motherboard control, so fan detection cannot start",
+            "A fan didn't go back to motherboard control, so fan detection can't start",
         );
     }
     let inventory = f.controller.inventory.clone();
@@ -2529,9 +2550,12 @@ fn unreadable_journals(run_dir: &Path) -> Vec<PathBuf> {
 fn report_unreadable(run_dir: &Path) -> Option<String> {
     let bad = unreadable_journals(run_dir);
     (!bad.is_empty()).then(|| {
-        format!(
-            "Some fans may not be back under motherboard control. NekoServer could not read the file that says which fans it changed. Check that every fan behaves normally again. Help, Fans don't change, says how. The file was saved for checking: {}",
-            bad.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+        filled(
+            "Some fans may not be back under motherboard control: NekoServer couldn't read the file that says which fans it changed. Check that every fan behaves normally again. In Help, \"Fans don't change\" says how. The file was saved for checking: {files}",
+            &[(
+                "files",
+                &Technical(listed(bad.iter().map(|p| p.display()), How::And)),
+            )],
         )
     })
 }
@@ -2663,7 +2687,7 @@ pub fn run(a: &Args) -> Result<()> {
         }
         if !left.is_empty() {
             return Err(Error::new(
-                "Some fan outputs did not go back to the motherboard; they are retried when the service starts",
+                "Some fan outputs didn't go back to the motherboard. NekoServer tries again when this service starts",
             ));
         }
         return Ok(());
@@ -2777,7 +2801,7 @@ pub fn run(a: &Args) -> Result<()> {
     let _ = fs::remove_file(SOCKET);
     if !left.is_empty() {
         return Err(Error::new(
-            "Some fan outputs did not go back to the motherboard; they are retried when the service starts",
+            "Some fan outputs didn't go back to the motherboard. NekoServer tries again when this service starts",
         ));
     }
     Ok(())
@@ -3081,7 +3105,7 @@ mod tests {
             crate::testkit::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
         let spoken = ["Blue", "-Horse-", "77"].concat();
         let earlier = json!({"question": format!("Why did the backup fail? my password is {spoken}"),
-            "answer": "The Host and user snapshot failed: the HDD is full."});
+            "answer": "The Server settings backup failed: the HDD is full."});
         let ready = ask(
             &json!({}),
             &data,
@@ -3100,7 +3124,7 @@ mod tests {
             .starts_with("Why did the backup fail?"));
         assert_eq!(
             m[2]["content"],
-            "The Host and user snapshot failed: the HDD is full."
+            "The Server settings backup failed: the HDD is full."
         );
         let new = m[3]["content"].as_str().unwrap();
         assert!(
@@ -4201,7 +4225,7 @@ mod tests {
         block(&board.hwmon().join("hwmon1/pwm1_enable"));
         let r = answer(&s, &json!({"op": "detect", "local": true}));
         assert_eq!(r["error"], "E42");
-        assert!(r["message"].as_str().unwrap().contains("did not go back"));
+        assert!(r["message"].as_str().unwrap().contains("didn't go back"));
         assert!(!s.fans.lock().unwrap().detecting.load(Ordering::SeqCst));
         // NekoServer's own setting was never recorded as the original.
         let journal = common::json(&board.0.join("run").join(JOURNALS[0]), 100000);
@@ -4963,7 +4987,7 @@ mod tests {
         ));
         let report = report_unreadable(&root).unwrap();
         assert!(
-            report.contains(JOURNALS[1]) && report.contains("could not read"),
+            report.contains(JOURNALS[1]) && report.contains("couldn't read"),
             "{report}"
         );
         let _ = fs::remove_dir_all(root);

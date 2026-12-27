@@ -16,6 +16,7 @@
 //! media_locations.py reads too.
 use crate::common::{self, SHARED};
 use crate::control::refuse;
+use crate::words::{self, filled, How, Technical};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -70,8 +71,8 @@ const LOOK_LIMIT: Duration = Duration::from_secs(5);
 fn busy() -> &'static str {
     fact("busy")
 }
-const NOT_STARTED: &str = "The change could not start, so nothing was changed. Try again. If it keeps failing, run setup again.";
-const STOPPED: &str = "The change stopped half way, because your server restarted or something went wrong. Nothing more will change. Select Refresh folders to see your folders as they are now.";
+const NOT_STARTED: &str = "The change couldn't start, so nothing was changed. Try again. If it keeps failing, run setup again: sudo bash install.sh";
+const STOPPED: &str = "The change stopped half way, perhaps because your server restarted. Nothing more will change. Press Refresh folders to see your folders as they are now.";
 const ASK_PATH: &str =
     "Type the full path of the folder. It starts with /, for example /mnt/nas/films.";
 /// A drive or share that did not answer a look in time (media_locations.py says the same).
@@ -261,7 +262,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             .map(str::to_string)
     };
     let change = one_of("change", "changes")
-        .ok_or("This page cannot make that change. Reload the page and try again.")?;
+        .ok_or("This request is not supported. Reload the page and try again.")?;
     if change == "look" {
         return Ok(json!({"change": change}));
     }
@@ -280,7 +281,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
                 .ok_or("Choose whether new downloads go there.")?;
             if how == "copy" && downloads {
                 return Err(
-                    "New downloads cannot go to a folder that is copied, because the copy does not stay connected to it.",
+                    "New downloads can't go to a folder that is copied into the library, because the copy doesn't stay connected to it.",
                 );
             }
             asked["path"] = json!(path);
@@ -330,7 +331,7 @@ pub fn checked(request: &Value) -> std::result::Result<Value, &'static str> {
             }
             if when_full == &json!(true) {
                 if downloads {
-                    return Err("Choose one. New downloads go there from now on, or only once the drive they go to now is full.");
+                    return Err("Choose one: new downloads go there from now on, or only when the drive they go to now is full.");
                 }
                 asked["when_full"] = json!(true);
             }
@@ -478,23 +479,28 @@ pub fn places(table: &str, cfg: &Value) -> Value {
 /// folders left out. Looked at in a thread of its own, given up after LOOK_LIMIT.
 pub fn inside(path: &str, table: &str, cfg: &Value) -> Value {
     if !plain_path(path) || !under_roots(path) {
-        let roots = listed("browse_roots").join(", ");
         return refuse(
             "E42",
-            &format!("Choose a folder under {roots}, or type its full path in the box."),
+            &filled(
+                "Choose a folder under {roots}, or type its full path in the box.",
+                &[(
+                    "roots",
+                    &Technical(words::listed(listed("browse_roots"), How::Or)),
+                )],
+            ),
         );
     }
     let own = own_folders(cfg);
     if is_own(path, &own) {
         return refuse(
             "E42",
-            "That is one of NekoServer's own folders, and it is already in use. Choose one of your own folders.",
+            "This is one of NekoServer's own folders, and it is already in use. Choose one of your own folders.",
         );
     }
     if path.split('/').any(is_job_folder) {
         return refuse(
             "E42",
-            "That folder belongs to a move on the Drives page. It holds a copy that the move keeps or deletes. Choose one of your own folders.",
+            "This folder belongs to a move on the Drives page. It holds a copy that the move keeps or deletes. Choose one of your own folders.",
         );
     }
     let points: Vec<String> = mounts(table).into_iter().map(|(p, _)| p).collect();
@@ -529,13 +535,13 @@ pub fn inside(path: &str, table: &str, cfg: &Value) -> Value {
 fn names_in(path: &Path, limit: usize) -> std::result::Result<(Vec<String>, bool), &'static str> {
     // No link anywhere on the way: a link would lead the look out of the places offered.
     if common::safe(path).is_err() {
-        return Err("That folder is a link to another folder, so it is not offered. Choose the folder it leads to.");
+        return Err("This folder is a link to another folder. Choose the folder it leads to.");
     }
-    let seen = fs::symlink_metadata(path).map_err(|_| "That folder is not there any more.")?;
+    let seen = fs::symlink_metadata(path).map_err(|_| "This folder no longer exists.")?;
     if !seen.is_dir() {
-        return Err("That is not a folder.");
+        return Err("This is not a folder.");
     }
-    let mut listing = fs::read_dir(path).map_err(|_| "Your server cannot open that folder.")?;
+    let mut listing = fs::read_dir(path).map_err(|_| "Your server can't open this folder.")?;
     let mut names = Vec::new();
     // At most ten times the limit are read: a folder of a million files is not listed whole.
     for entry in listing.by_ref().take(limit * 10).flatten() {
@@ -1041,6 +1047,9 @@ mod tests {
         }
         let missing = inside("/mnt/not-there-at-all", TABLE, &cfg);
         assert_eq!(missing["error"], "E42");
-        assert!(missing["message"].as_str().unwrap().contains("not there"));
+        assert!(missing["message"]
+            .as_str()
+            .unwrap()
+            .contains("no longer exists"));
     }
 }

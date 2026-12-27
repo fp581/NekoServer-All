@@ -19,13 +19,13 @@
 //! Actions run in the background; the page follows them through the control status.
 use crate::{
     app_snapshot, backup,
-    collect::APPS,
+    collect::{self, APPS},
     common::{self, Error, Result},
     control::refuse,
     host_snapshot,
     live::{self, PROTECTED_SERVICES},
     maintenance, media,
-    words::{filled, listed, How},
+    words::{filled, listed, Given, How},
 };
 use serde_json::{json, Value};
 use std::{
@@ -160,8 +160,8 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
     const WHAT: [(&str, &str); 7] = [
         (APP_UPDATE, "NekoServer finishes it, or undoes it if it failed, on its own, and tries again every hour until that is done. The Updates page shows how it went."),
         ("An app backup is still running, or stopped half way.", ON_ITS_OWN),
-        ("A host backup is still running, or stopped half way.", ON_ITS_OWN),
-        ("An Immich snapshot is still running, or stopped half way.", ON_ITS_OWN),
+        ("The server settings backup is still running, or stopped half way.", ON_ITS_OWN),
+        ("The weekly USB copy is still running, or stopped half way.", ON_ITS_OWN),
         ("A NekoServer upgrade is still running, or stopped half way.", "The NekoServer upgrade section of the Updates page shows its progress, and what to do if it couldn't finish."),
         ("A move of the apps drive or the media drive to a new drive (started in a terminal) is still running, or stopped half way.", "If it stopped half way, finish it with this command in the NekoServer folder: sudo python3 migrate.py resume"),
         ("A change on the Drives page is still running, or stopped half way.", "The Drives page shows its progress. If it stopped half way, press Retry there. For a drive that is lost for good, press Finish without that drive."),
@@ -374,7 +374,7 @@ impl Restart<'_> {
     pub fn start(self) -> Value {
         let cfg = common::json(self.config, 64000);
         let Some(app) = installed(&cfg).into_iter().find(|a| *a == self.app) else {
-            return refuse("E42", "That app is not installed on your server.");
+            return refuse("E42", "This app is not installed on your server.");
         };
         let name = app_name(app);
         let key = format!("app:{app}");
@@ -393,7 +393,10 @@ impl Restart<'_> {
             &key,
             json!({"key": key, "kind": "app", "target": app, "label": name,
             "verb": "restart", "state": "running", "phase": "stopping",
-            "message": format!("Restarting {name}…"), "began": common::now(), "at": common::now()}),
+            "message": filled(
+                "Restarting {app}…",
+                &[("app", &name)],
+            ), "began": common::now(), "at": common::now()}),
             true,
         ) {
             return refuse(
@@ -415,21 +418,34 @@ impl Restart<'_> {
         thread::spawn(move || {
             let record = restart_record(Path::new(RESTART_RECORDS), &app);
             let result = restart_app(&app, &record, |step| {
-                let doing = if step == "checking" {
-                    "checking it answers"
-                } else {
-                    step
+                let sentence = match step {
+                    "stopping" => "Restarting {app}… It is stopping.",
+                    "starting" => "Restarting {app}… It is starting.",
+                    _ => "Restarting {app}… NekoServer is checking that it responds.",
                 };
                 actions.update(
                     &key2,
-                    json!({"phase": step, "message": format!("Restarting {}… ({doing})", app_name(&app))}),
+                    json!({"phase": step, "message": filled(
+                        sentence,
+                        &[("app", &app_name(&app))],
+                    )}),
                 )
             });
             drop(held);
             let name = app_name(&app);
             actions.update(&key2, match result {
-                Ok(note) => json!({"state": "done", "message": format!("{name} restarted{note}.")}),
-                Err(e) => json!({"state": "failed", "message": format!("{name} didn't restart properly: {e}")}),
+                Ok(Restarted::Whole) => json!({"state": "done", "message": filled(
+                    "{app} was restarted.",
+                    &[("app", &name)],
+                )}),
+                Ok(Restarted::InPart) => json!({"state": "done", "message": filled(
+                    "{app} runs, but Docker couldn't stop all of its containers, so some kept running instead of restarting.",
+                    &[("app", &name)],
+                )}),
+                Err(e) => json!({"state": "failed", "message": collect::full_stop(&filled(
+                    "{app} didn't restart properly. {error}",
+                    &[("app", &name), ("error", &e)],
+                ))}),
             });
         });
         started(&key)
@@ -506,7 +522,7 @@ pub fn finish_restarts_when_free(config: PathBuf, dir: PathBuf) {
             }
             thread::sleep(Duration::from_secs(30));
         }
-        println!("Apps: a restart cut off earlier could not start its app again; restart it on the dashboard's Apps page");
+        println!("A restart of an app that was cut off earlier couldn't be finished. Restart the app on the dashboard's Apps page.");
     });
 }
 pub fn start_container(id: &str) -> bool {
@@ -527,7 +543,7 @@ fn containers(app: &str) -> Result<BTreeMap<String, String>> {
     )?;
     if code != 0 {
         return Err(Error::new(
-            "Docker didn't answer. Check Server health → Startup services",
+            "Docker didn't answer. Open Server health and check Startup services",
         ));
     }
     let mut found = BTreeMap::new();
@@ -535,7 +551,7 @@ fn containers(app: &str) -> Result<BTreeMap<String, String>> {
         if let Some((id, service)) = line.trim().split_once(' ') {
             if found.insert(service.to_string(), id.to_string()).is_some() {
                 return Err(Error::new(
-                    "it has more than one container of the same kind. Run setup again to tidy it up",
+                    "It has more than one container of the same kind. Run setup again to correct this: sudo bash install.sh",
                 ));
             }
         }
@@ -544,7 +560,7 @@ fn containers(app: &str) -> Result<BTreeMap<String, String>> {
 }
 /// Said when the docker program could not be run at all (not installed, not executable)
 /// or hung past its time, in plain words instead of a raw operating-system error.
-const NO_DOCKER: &str = "Docker cannot run on your server, or did not answer in time. Check Server health → Startup services. Or run setup again, which installs Docker";
+const NO_DOCKER: &str = "Docker is not running on your server, or did not answer in time. Open Server health and check Startup services, or run setup again, which installs Docker: sudo bash install.sh";
 /// The docker program with `args`: its exit code and output.
 fn docker_run(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     docker_with("docker", args, timeout)
@@ -557,16 +573,16 @@ fn docker_with(program: &str, args: &[&str], timeout: u64) -> Result<(i32, Strin
 fn docker(args: &[&str], timeout: u64) -> Result<String> {
     match docker_run(args, timeout)? {
         (0, out) => Ok(out),
-        _ => Err(Error::new("Docker refused the request. Check Server health → Startup services, or run setup again")),
+        _ => Err(Error::new("Docker refused the request. Open Server health and check Startup services, or run setup again: sudo bash install.sh")),
     }
 }
 /// Stop the app's parts (never its database or cache), start them again in order, then
 /// wait until Docker reports them running (and healthy, where they have a health
-/// check) and the app answers on its web address. Ok carries a note for the result.
-fn restart_app(app: &str, record: &Path, progress: impl Fn(&str)) -> Result<&'static str> {
+/// check) and the app answers on its web address.
+fn restart_app(app: &str, record: &Path, progress: impl Fn(&str)) -> Result<Restarted> {
     let plan = restart_plan(app);
     if plan.is_empty() || plan.iter().any(|s| PROTECTED_SERVICES.contains(s)) {
-        return Err(Error::new("it has nothing NekoServer may restart"));
+        return Err(Error::new("NekoServer has nothing to restart for this app"));
     }
     let found = containers(app)?;
     let ids = plan
@@ -575,14 +591,14 @@ fn restart_app(app: &str, record: &Path, progress: impl Fn(&str)) -> Result<&'st
         .collect::<Vec<_>>();
     if !found.contains_key(plan[0]) {
         return Err(Error::new(
-            "its container is missing. Run setup again to put it back",
+            "Its container is missing. Run setup again to make it again: sudo bash install.sh",
         ));
     }
     // Written down before anything stops, so a restart cut off part-way is finished
     // when the control service starts again.
     if common::atomic_json(record, &json!({"app": app, "ids": ids})).is_err() {
         return Err(Error::new(
-            "NekoServer could not write down what it restarts, so nothing was stopped",
+            "NekoServer couldn't save its record of the restart, so nothing was stopped",
         ));
     }
     progress("stopping");
@@ -604,12 +620,12 @@ fn restart_app(app: &str, record: &Path, progress: impl Fn(&str)) -> Result<&'st
         let _ = fs::remove_file(record);
     }
     if started.iter().any(Result::is_err) {
-        return Err(Error::new("Docker could not start all of its containers again. Check Server health → Startup services. Or run setup again, which starts what should be running"));
+        return Err(Error::new("Docker couldn't start all of its containers again. Open Server health and check Startup services, or run setup again, which starts what should be running: sudo bash install.sh"));
     }
-    let note = if stopped.iter().any(Result::is_err) {
-        " (Docker could not stop all of its containers, so some kept running instead of restarting)"
+    let done = if stopped.iter().any(Result::is_err) {
+        Restarted::InPart
     } else {
-        ""
+        Restarted::Whole
     };
     progress("checking");
     let deadline = Instant::now() + START_LIMIT;
@@ -631,14 +647,20 @@ fn restart_app(app: &str, record: &Path, progress: impl Fn(&str)) -> Result<&'st
             .collect::<Result<Vec<_>>>()?;
         let verdict = verdict(&states, port.and_then(media::answers).is_some());
         match verdict {
-            Verdict::Ready => return Ok(note),
+            Verdict::Ready => return Ok(done),
             Verdict::Failed(why) => return Err(Error::new(why)),
             Verdict::Waiting if Instant::now() >= deadline => {
-                return Err(Error::new("it is running but still does not answer after 4 minutes. It may need more time after an update. If it stays like this, open Help → An app is stopped or not responding"))
+                return Err(Error::new("It is running, but it still didn't respond after 4 minutes. It may need more time after an update. If it stays like this, open Help, then An app is stopped or not responding"))
             }
             Verdict::Waiting => thread::sleep(Duration::from_secs(3)),
         }
     }
+}
+/// How a restart that worked went: every container, or some that Docker could not stop.
+#[derive(Debug, Clone, Copy)]
+enum Restarted {
+    Whole,
+    InPart,
 }
 #[derive(Debug, PartialEq)]
 enum Verdict {
@@ -653,8 +675,8 @@ fn verdict(states: &[String], answers: bool) -> Verdict {
         let mut words = s.split_whitespace();
         let (status, health) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
         match (status, health) {
-            ("exited" | "dead", _) => return Verdict::Failed("it stopped again right after starting. Run setup again, or read its own log to see why (sudo docker logs on the server)"),
-            (_, "unhealthy") => return Verdict::Failed("it started, but its own health check reports a problem. Open Help → An app is stopped or not responding"),
+            ("exited" | "dead", _) => return Verdict::Failed("It stopped again right after starting. Run setup again (sudo bash install.sh), or read its log to see why, with sudo docker logs on the server"),
+            (_, "unhealthy") => return Verdict::Failed("It started, but its own health check reports a problem. Open Help, then An app is stopped or not responding"),
             ("running", "healthy" | "") => {}
             _ => waiting = true,
         }
@@ -778,24 +800,36 @@ impl Close<'_> {
         if self.host.start_of(self.pid) != Some(self.start) {
             return refuse(
                 "E42",
-                "That program has already ended. The list updates in a moment.",
+                "This program has already ended. The list updates in a moment.",
             );
         }
         let Some(app) = self.host.desktop(self.pid) else {
             return refuse("E48", "This is part of the server or the desktop itself, so it can't be closed from here. Only apps you opened on the desktop can.");
         };
         let key = format!("desktop:{}", app.path);
-        let (verb, doing) = if self.force {
-            ("force", "Force closing")
+        let (verb, sentence) = if self.force {
+            ("force", "Force closing {label}…")
         } else {
-            ("close", "Stopping")
+            ("close", "Closing {label}…")
         };
         let label = app.label.clone();
-        if !self.actions.begin(&key, json!({"key": key, "kind": "desktop", "target": app.path, "pid": self.pid,
-            "label": label, "verb": verb, "state": "running", "message": format!("{doing} {label}…"),
-            "began": common::now(), "at": common::now()}), false)
-        {
-            return refuse("E47", &format!("{label} is already being closed."));
+        if !self.actions.begin(
+            &key,
+            json!({"key": key, "kind": "desktop", "target": app.path, "pid": self.pid,
+            "label": label, "verb": verb, "state": "running", "message": filled(
+                sentence,
+                &[("label", &Given(&label))],
+            ),
+            "began": common::now(), "at": common::now()}),
+            false,
+        ) {
+            return refuse(
+                "E47",
+                &filled(
+                    "{label} is already being closed.",
+                    &[("label", &Given(&label))],
+                ),
+            );
         }
         let signal = if self.force {
             libc::SIGKILL
@@ -804,9 +838,15 @@ impl Close<'_> {
         };
         if self.host.signal(&app.path, signal) == 0 {
             let message = if self.host.gone(&app.path) {
-                json!({"state": "done", "message": format!("{label} has already closed.")})
+                json!({"state": "done", "message": filled(
+                    "{label} has already closed.",
+                    &[("label", &Given(&label))],
+                )})
             } else {
-                json!({"state": "failed", "message": format!("{label} couldn't be asked to close: Linux refused the request.")})
+                json!({"state": "failed", "message": filled(
+                    "{label} couldn't be asked to close: Linux refused the request.",
+                    &[("label", &Given(&label))],
+                )})
             };
             self.actions.update(&key, message);
             return started(&key);
@@ -823,12 +863,22 @@ impl Close<'_> {
                 thread::sleep(Duration::from_millis(250));
             }
             actions.update(&key2, match (host.gone(&app.path), force) {
-                (true, false) => json!({"state": "done", "message": format!("{label} closed.")}),
-                (true, true) => json!({"state": "done", "message": format!("{label} was force closed.")}),
-                (false, false) => json!({"state": "failed", "can_force": true, "message": format!(
-                    "{label} is still running. It may be asking something in its window (such as saving a file), or it isn't responding. Check its window, or use Force close.")}),
-                (false, true) => json!({"state": "failed", "message": format!(
-                    "{label} is still there. It is probably waiting for a drive or the network and ends as soon as that answers. If it never does, restart your server.")}),
+                (true, false) => json!({"state": "done", "message": filled(
+                    "{label} was closed.",
+                    &[("label", &Given(&label))],
+                )}),
+                (true, true) => json!({"state": "done", "message": filled(
+                    "{label} was force closed.",
+                    &[("label", &Given(&label))],
+                )}),
+                (false, false) => json!({"state": "failed", "can_force": true, "message": filled(
+                    "{label} is still running. It may be asking something in its window, such as whether to save a file, or it isn't responding. Check its window, or use Force close.",
+                    &[("label", &Given(&label))],
+                )}),
+                (false, true) => json!({"state": "failed", "message": filled(
+                    "{label} is still there. It may be waiting for a drive or the network, and then it ends when that responds. If it never ends, restart your server.",
+                    &[("label", &Given(&label))],
+                )}),
             });
         });
         started(&key)
@@ -848,7 +898,7 @@ mod tests {
         for program in [unusable.to_str().unwrap(), "/nonexistent/docker"] {
             let said = docker_with(program, &["ps"], 5).unwrap_err().to_string();
             assert!(
-                said.starts_with("Docker cannot run on your server"),
+                said.starts_with("Docker is not running on your server"),
                 "{said}"
             );
             assert!(!said.contains("os error"), "{said}");
@@ -1005,7 +1055,7 @@ mod tests {
         fs::write(&files[4], "{}").unwrap();
         assert!(said().contains("Updates page"));
         fs::write(&files[3], "{}").unwrap();
-        assert!(said().starts_with("An Immich snapshot"));
+        assert!(said().starts_with("The weekly USB copy"));
         assert!(said().contains("on its own"));
         fs::write(&files[0], "{}").unwrap();
         assert!(said().starts_with("An app update (the update night"));

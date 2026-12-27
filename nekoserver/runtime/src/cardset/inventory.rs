@@ -274,7 +274,7 @@ pub fn write(vol: &Volume, store: &mut Store, through: &str) -> Res<String> {
     if room.free < needed.saturating_add(room.unit.saturating_mul(2)) {
         return Err(CardError::new(
             Kind::NoRoom,
-            "no room left on the card for the set's inventory",
+            "There is no space left on the card for its list of files",
         ));
     }
     let (epoch, revision) = store.take_revision()?;
@@ -537,7 +537,7 @@ fn parse_header(bytes: &[u8], vol: &Volume, stem: &str) -> Res<Header> {
     if header.snapshot_id != stem || vf.str("name")? != format!("{stem}{VERSIONS_SUFFIX}") {
         return Err(CardError::new(
             Kind::Invalid,
-            "its name does not match its snapshot ID",
+            "Its name doesn't match its snapshot ID",
         ));
     }
     if header.written_to_volume_id != vol.identity.volume_id
@@ -545,7 +545,7 @@ fn parse_header(bytes: &[u8], vol: &Volume, stem: &str) -> Res<Header> {
     {
         return Err(CardError::new(
             Kind::Invalid,
-            "it names another card or set than the one it is on",
+            "It names another card or group of cards than the one it is on",
         ));
     }
     Ok(header)
@@ -579,7 +579,7 @@ fn check_versions(inventory: &Dir, header: &Header) -> Res<()> {
     {
         return Err(CardError::new(
             Kind::Invalid,
-            "its version list does not match its header",
+            "Its list of versions doesn't match its header",
         ));
     }
     Ok(())

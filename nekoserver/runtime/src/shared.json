@@ -166,8 +166,8 @@
     },
     "role_words": {
       "apps": "Apps drive",
-      "media": "Media and backups drive",
-      "offline_backup": "Offline backup drive",
+      "media": "Media drive",
+      "offline_backup": "USB backup drive",
       "extra": "Extra drive",
       "mirror_member": "Mirror drive",
       "system": "System drive",
@@ -326,7 +326,7 @@
     {
       "id": "jellyfin",
       "name": "Jellyfin",
-      "role": "Movies & shows",
+      "role": "Films and shows",
       "port": 8096,
       "media": true,
       "groups": ["movies"],
@@ -370,7 +370,7 @@
     {
       "id": "radarr",
       "name": "Radarr",
-      "role": "Manage your movie library",
+      "role": "Manage your film library",
       "port": 7878,
       "media": true,
       "groups": ["movies", "movies_downloads"]
