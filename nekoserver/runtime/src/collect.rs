@@ -2074,15 +2074,35 @@ impl JobSeen {
             if let (Some((_, drive)), "unknown" | "running") = (&self.earlier, status) {
                 return Some(no_backup_here(self.key, drive, self.stale));
             }
-            job_reason(
+            let reason = job_reason(
                 self.key,
                 &self.saved,
                 (status, self.undone),
                 self.success.is_null(),
                 self.stale,
-            )
+            );
+            reason.map(|said| match self.after_a_failed_stop(status) {
+                Some(next) => format!("{said} {next}"),
+                None => said,
+            })
         });
         (state, reason)
+    }
+    /// What follows a backup not made because an app did not stop cleanly, by what is known:
+    /// the report says when every app runs again, the timer when it runs next.
+    fn after_a_failed_stop(&self, status: &str) -> Option<&'static str> {
+        if status != "fail" || self.saved["reason_id"] != crate::backup::APP_NOT_STOPPED {
+            return None;
+        }
+        let started = self.saved[crate::app_snapshot::APPS_STARTED] == true;
+        match (started, self.timer["next_run_at"].is_number()) {
+            (true, true) => {
+                Some("The apps are running again, and the next backup is tried at its usual time.")
+            }
+            (true, false) => Some("The apps are running again."),
+            (false, true) => Some("The next backup is tried at its usual time."),
+            (false, false) => None,
+        }
     }
     /// What the page is told besides: an undone update, a USB drive left unplugged, a
     /// schedule off, a drive the job waits for.

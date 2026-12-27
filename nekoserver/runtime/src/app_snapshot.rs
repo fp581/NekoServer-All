@@ -635,7 +635,9 @@ pub fn run(a: &Args) -> Result<()> {
 }
 /// The step a failed media apps' part is reported at.
 const MEDIA_APPS_STEP: &str = "backing up the media apps";
-/// The media apps' part, then Nextcloud's, which runs whether theirs went well or not.
+/// The media apps' part, then Nextcloud's, which runs whether theirs went well or not. The
+/// step reported for a failure (`stage`) is the part that failed: Nextcloud's comes last,
+/// so the media apps' is named again when theirs did not work.
 fn both_parts(
     stage: &dyn Fn(&str),
     apps: Option<impl FnOnce() -> Result<backup::Outcome>>,
@@ -646,6 +648,9 @@ fn both_parts(
         part()
     });
     let cloud = nextcloud();
+    if matches!(apps, Some(Err(_))) {
+        stage(MEDIA_APPS_STEP);
+    }
     with_cloud(apps, cloud)
 }
 /// The field of a failed run's report that says every app it stopped runs again.
@@ -1333,7 +1338,7 @@ mod tests {
             let stopped: Result<()> = Err(not_stopped("qbittorrent", ending));
             let error = common::first_error(stopped, Err(down)).unwrap_err();
             let saved = common::sanitize(&error.to_string());
-            assert!(saved.contains("did not start again. "), "{saved}");
+            assert!(saved.contains("stopped did not start again"), "{saved}");
         }
     }
     #[test]
