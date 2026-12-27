@@ -3,6 +3,7 @@ a restart, a move to another home) and NekoServer moves to it by itself, without
 running setup in a terminal."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import json
 import sys
 import tempfile
 import unittest
@@ -51,8 +52,6 @@ class MoveTests(unittest.TestCase):
         self.assertIn(home_address.LOG_NAME, self.said[-1])
 
     def steps(self, **statuses):
-        import json
-
         state = Path(self.config['data_mount']) / 'installer/state/state.json'
         state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps({name: {'status': status} for name, status in statuses.items()}))
@@ -62,7 +61,30 @@ class MoveTests(unittest.TestCase):
         self.steps(gateway_lan='failed', samba='success')
         self.assertEqual(self.move(), 1)
         self.assertIn('the home addresses or the shared folders are not set up yet', self.said[-1])
-        self.assertIn('tried again in an hour', self.said[-1])
+        self.assertIn('tried again later', self.said[-1])
+
+    def test_a_gateway_still_at_the_old_address_is_not_done(self):
+        """Whatever setup said (a step waiting for a login, say): the gateway's own settings tell."""
+        import gateway_tools
+
+        folder = Path(self.config['data_mount'])
+        listen = {'apps': {'http': {'servers': {'portal': {'listen': ['192.168.1.35:8442']}}}}}
+        (folder / 'lan.json').write_text(json.dumps(listen))
+        (folder / 'on').symlink_to('/nowhere')
+        self.steps(gateway_lan='needs_setup', samba='success')
+        with (
+            mock.patch.object(gateway_tools, 'LAN_CONFIG', folder / 'lan.json'),
+            mock.patch.object(home_address, 'GATEWAY_ON', folder / 'on'),
+        ):
+            self.assertEqual(home_address.served(), '192.168.1.35')
+            self.assertEqual(self.move(), 1)
+            (folder / 'lan.json').write_text(json.dumps(listen).replace('192.168.1.35', '192.168.31.11'))
+            self.assertEqual(self.move(), 0)
+            (folder / 'on').unlink()
+            self.assertIsNone(home_address.served())
+        rust = (ROOT / 'runtime/src/home_address.rs').read_text()
+        self.assertIn(f'"{home_address.GATEWAY_ON}"', rust)
+        self.assertIn(f'"{gateway_tools.LAN_CONFIG}"', rust)
 
     def test_nothing_runs_when_a_setup_since_then_finished_the_move(self):
         self.config['gateway'] = {'lan_ip': '192.168.31.11', 'lan_cidr': '192.168.31.0/24'}
