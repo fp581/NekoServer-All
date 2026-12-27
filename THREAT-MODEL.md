@@ -52,7 +52,7 @@ So an app that was taken over (by a poisoned update, say) could not be reached f
 
 ## The dashboard and the PIN
 
-- **Every button that changes something needs the PIN.** The dashboard answers only the requests on its lists, and a test in the project asks every one of them without the PIN, with a wrong one, from the server and through Tailscale. On the server itself, fans and lights change without it.
+- **Every button that changes something needs the PIN.** The dashboard answers only the requests on its lists, and a test in the project asks every one of them without the PIN, with a wrong one, from the server and through Tailscale. On the server itself, fans and lights change without it, but not the button that switches off another program (mbpfan or macfanctld) that controls a Mac's fans.
 - **Wrong PINs are limited.** Five wrong tries lock that device for five minutes, then longer, up to a day. All devices together share 50 wrong tries, which come back at one every two hours; the server's own programs share a second such limit. A device on your Tailscale that keeps typing wrong PINs can therefore keep other phones waiting; devices already unlocked keep working, and removing that device from your Tailscale ends it.
 - **A PIN you choose must not be easy to guess**: 123456 and the like are refused.
 - **A web page on another site cannot press the dashboard's buttons.** The dashboard accepts a change only from its own page, uses no login cookies, and cannot be shown inside another site's frame.

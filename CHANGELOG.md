@@ -4,6 +4,9 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- The Fans & lights page can now set the fans of Intel MacBooks and Macs, between the lowest and highest speed the Mac allows, shown in percent and RPM. "Mac's own control" leaves the fan to the Mac, which also takes it back whenever NekoServer stops.
+- When mbpfan or macfanctld controls a Mac's fan, its card says so. "Let NekoServer control this fan" (with the PIN) stops that program and keeps it from starting; it is put back as it was when you choose "Mac's own control" for every fan again, or remove NekoServer.
+
 ## v2.0.0-rc.14
 
 Fixes for what the owner's outside review found in rc.13. No new features. What changes for an owner: a test you put off never hides an answer you gave before, **Restore tried** counts each restore test and each Family Nest by itself, and setup's finishing page gives addresses that work from the computer you are sitting at.
