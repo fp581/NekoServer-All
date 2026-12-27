@@ -101,28 +101,21 @@ pub(super) fn run(file: &Path, project: &str, scratch: &Path) -> Result<()> {
     let mut args = vec!["exec", "-T", "--user", "www-data", "nextcloud"];
     args.extend(["php", "-r", SCRIPT, "--", named, &name]);
     args.extend(earlier.iter().map(String::as_str));
-    compose(file, project, &args).map_err(|e| failure(&e))?;
+    compose(file, project, &args).map_err(|e| failed(&e))?;
     Ok(())
 }
-/// A test file that failed (`error`: Docker's), as the health check reports it.
-fn failure(error: &Error) -> Error {
-    error.of_kind(
-        ErrorKind::ProbeFailed,
-        &filled(
-            "Nextcloud couldn't write a test file: {error}",
-            &[("error", error)],
-        ),
-    )
+/// A test file that failed (`error`: Docker's), told with its reason.
+fn failed(error: &Error) -> Error {
+    error.of_kind(ErrorKind::ProbeFailed, &reason(error))
 }
 /// Whether the health check stops waiting now: the test file failed again after GRACE.
 /// Nextcloud answered, so this is no migration still running.
 pub(super) fn gave_up(error: &Error, elapsed: u64) -> bool {
     error.is(ErrorKind::ProbeFailed) && elapsed >= GRACE
 }
-/// What the health check says when it gives up on the test file: the reason SCRIPT's code
-/// stands for, and what to do. Reports keep 300 characters, so each reason is short and
-/// what a program said comes last.
-pub(super) fn advice(error: &Error) -> String {
+/// Why the test file failed, by SCRIPT's code, and what to do. Reports keep 300 characters,
+/// so each reason is short and what a program said comes last.
+fn reason(error: &Error) -> String {
     let sentence = match error.exit_code() {
         Some(NO_ADMINISTRATOR) => "Nextcloud is running, but it has no administrator account that NekoServer can test it with (one from an outside service such as LDAP can't be used). In Nextcloud, enable an account in the admin group, or add one. NekoServer looks again at the next check or update",
         Some(NAME_TAKEN) => "Nextcloud is running, but a file with the name of NekoServer's test file was there already, so NekoServer left it alone and tested nothing. You don't need to do anything: the next test uses another name",
@@ -180,7 +173,7 @@ mod tests {
 
     /// SCRIPT ending with `code`, as Docker reports it.
     fn ended(code: i32) -> Error {
-        failure(&common::failed(
+        failed(&common::failed(
             &["docker"],
             code,
             "A step of the monthly check or an app update failed",
@@ -246,12 +239,12 @@ mod tests {
     /// check gives up after a short grace, not after the hour a migration may take.
     #[test]
     fn a_failed_test_file_ends_the_wait_early() {
-        let failed = ended(WRITE_FAILED);
-        assert!(!gave_up(&failed, GRACE - 1));
-        assert!(gave_up(&failed, GRACE));
+        let error = ended(WRITE_FAILED);
+        assert!(!gave_up(&error, GRACE - 1));
+        assert!(gave_up(&error, GRACE));
         // Told by its kind, not its words.
-        assert!(gave_up(&failed.reworded("Some other words"), GRACE));
-        assert!(!gave_up(&Error::new(&failed.to_string()), GRACE));
+        assert!(gave_up(&error.reworded("Some other words"), GRACE));
+        assert!(!gave_up(&Error::new(&error.to_string()), GRACE));
     }
     /// Each code has its own reason, whole in a report; only the code that says so blames
     /// the files folder.
@@ -265,14 +258,14 @@ mod tests {
             (WRITE_FAILED, "may write in its files folder, but saving"),
             (255, "stopped before its end"),
         ] {
-            let advice = advice(&ended(code));
-            assert!(advice.contains(says), "{code}: {advice}");
+            let told = ended(code).to_string();
+            assert!(told.contains(says), "{code}: {told}");
             assert_eq!(
-                advice.contains("no longer belong to Nextcloud"),
+                told.contains("no longer belong to Nextcloud"),
                 code == FOLDER_REFUSED,
-                "{code}: {advice}"
+                "{code}: {told}"
             );
-            assert_eq!(common::sanitize(&advice), advice, "{code}: cut in a report");
+            assert_eq!(common::sanitize(&told), told, "{code}: cut in a report");
         }
     }
     #[test]
@@ -282,8 +275,10 @@ mod tests {
             10,
         )
         .unwrap();
-        assert!(advice(&ended(code)).ends_with("Nextcloud said: LockedException: in use"));
+        assert!(ended(code)
+            .to_string()
+            .ends_with("Nextcloud said: LockedException: in use"));
         common::command(&["true"], 10).unwrap();
-        assert!(advice(&ended(255)).ends_with("The test said: error 255"));
+        assert!(ended(255).to_string().ends_with("The test said: error 255"));
     }
 }

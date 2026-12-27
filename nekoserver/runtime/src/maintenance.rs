@@ -1907,7 +1907,7 @@ fn health(
         let elapsed = start.elapsed().as_secs();
         // Nextcloud answers but cannot write: not a migration, so no hour's wait.
         if nextcloud_probe::gave_up(&e, elapsed) {
-            return Err(Error::new(&nextcloud_probe::advice(&e)));
+            return Err(e);
         }
         if elapsed >= wait {
             let working = keep_waiting(name, elapsed, wait, rehearsal, || {
