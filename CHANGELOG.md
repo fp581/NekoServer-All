@@ -15,22 +15,79 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 ## v2.0.0-rc.14
 
-Fixes for what the owner's outside review found in rc.13. No new features. What changes for an owner: a test you put off never hides an answer you gave before, **Restore tried** counts each restore test and each Family Nest by itself, and setup's finishing page gives addresses that work from the computer you are sitting at.
+Every text a person sees is rewritten in plain, exact English, subtitles arrive by themselves, and the faults found on a slow computer, on a real second network and by the owner's outside review of rc.13 are fixed. Upgrading changes no file of yours. Many buttons and pages have new names; the guides use the new ones.
 
-- Setup no longer leaves Sonarr stopping and starting without end after it saves Sonarr's login (seen on a slow PC, with the processor at full load): it restarts the app's container instead of asking the app to restart itself. Radarr, Lidarr and Prowlarr are restarted the same way.
-- On a slow or busy PC, Docker gets a minute to say how the apps are, not 15 seconds, so setup's finishing page no longer says that Docker did not answer when it was only slow.
-- The dashboard and setup no longer make Docker add up the size of every app's files each time they ask how the apps are. On a busy PC that took about 19 seconds, and the dashboard then showed the alert "Docker is not answering" and advised restarting Docker while everything was running.
-- The finishing page says to type the Show login command in a terminal on your server (it said "on this PC", which is wrong when the page is seen from another computer).
-- The Backups page's USB copy card says that photos and files added since the last good backup are not on the USB drive yet.
-- Pressing Test later on setup's finishing page no longer hides a test that did not work: it stays failed until you try it again and it works, on that page and on the dashboard.
-- With two or more Family Nests, a restore that worked from one nest no longer hides a restore that failed from another: the dashboard's Restore tried counts each nest by its own last restore and names the nests that did not work or are not tested yet.
-- An answer you give to a test on setup's finishing page now shows there at once and stays shown when you reload or open the page again, instead of going back to "not tried yet".
-- Restore tried on setup's finishing page shows as done only when every restore test worked. Until then it says how many were tested and names the ones that did not work or are not tried yet, so a test put off with Test later no longer counts as done.
-- Setup's finishing page, seen on another computer through the SSH tunnel, no longer links to 127.0.0.1 addresses that would open that computer: it gives the Tailscale address where there is one, else the extra ssh -L command to run.
+### New: automatic subtitles
+
+- **Bazarr finds subtitles for your films and shows by itself**, in your server's language and English (Hebrew and English on a server in Israel). It comes with Sonarr and Radarr on servers that have Jellyfin, on new installs and on upgrades, with no question asked. See SUBTITLES.md.
+- The languages can be changed with "languages" under "subtitles" in the settings file.
+- Jellyfin no longer downloads subtitles itself for the Movies and TV Shows libraries, so it and Bazarr never fetch the same subtitle twice. Your own folders are left as they are.
+- When an upgrade fails and the server goes back to the release it had, Bazarr is stopped with it.
+
+### Every text rewritten
+
+- Setup, the dashboard, alerts, phone notifications, the recovery menu, upgrades, removal and the guides say what happened, how it affects you and what to do next, in the same words everywhere.
+- One name for each thing: **Alerts** (was Needs attention), **Apps** (was Your apps), **App updates**, **NekoServer upgrade** and **Linux updates** (was System updates), **media drive**, **apps drive**, **USB backup drive**, **weekly USB copy**, **Server settings backup**, **Outage warnings**.
+- Buttons say what they do: **Scan for drives**, **Refresh backups**, **Save schedule**, **Delete old copy**, **Continue without sources**. "Skip for now" is gone.
+- Statements NekoServer could not keep are gone or corrected, such as "Nothing was lost" after a failed upgrade and "Your files are never deleted" for media folders.
+- Alerts no longer guess a cause that was not detected, such as a power cut or an internet problem.
+- A failed monthly check no longer says that a previous version could not be put back; that check installs nothing.
+
+### The dashboard shows what is true
+
+- A failed backup is never hidden behind a running one: "1 backup failed · 1 running". Home and the Backups page always give the same answer.
+- The Backups page gives three separate answers: **Latest backup**, **File check** and **Restore test**. With two or more Family Nests, each nest counts by its own last restore, and the nests that did not work or are not tested yet are named.
+- The Backups page no longer shows the music backup as off while it copies music from an Extra drive or from a folder you chose to back up.
+- The Backups page's weekly USB copy card says that photos and files added since the last good backup are not on the USB backup drive yet.
+- A different drive in a drive's place is "Different drive detected", and a drive that does not answer is "Drive not responding"; neither is called "not connected" any more.
+- Alert counts are exact and the same everywhere. Free space is shown for a named drive.
+- A wrong PIN's waiting time stands on the right sentence.
+- An alert's Open button always brings its card into view, also on a page you visited before.
+- On the Processes page, the refresh every five seconds no longer moves the keyboard focus to another program with the same name.
+- On the Apps page with Favourites on, a search that matches none of your favourites says so, instead of "No favourites yet".
+
+### Your server's address on your home network
+
+- **After your server gets another address on your home network (a new router, another Wi-Fi, or a power cut after which the router hands out new addresses), NekoServer keeps trying until the apps' home addresses work again**: after one hour, then two, then every four, and at once after a restart or an upgrade. Before, one failed try was the last, and the home addresses stayed off until someone ran setup by hand.
+- While that lasts, one alert says that the address changed, that the home addresses do not work yet, when the next try is and how to do it now. The Tailscale addresses keep working.
+- One app that is not ready no longer takes away the other apps' home and Tailscale addresses: each app gets its address when it is ready.
+
+### Slow and busy computers
+
+- A slow answer from Docker or an app is no longer reported as a failure. Setup, the server check, the hourly app check and the dashboard wait longer before they say "not running", "not responding" or "An app failed its check".
+- Setup no longer leaves Sonarr stopping and starting without end after it saves Sonarr's login: it restarts the app's container instead of asking the app to restart itself. Radarr, Lidarr and Prowlarr are restarted the same way.
+- The dashboard and setup no longer make Docker add up the size of every app's files each time they ask how the apps are. On a busy computer that took about 19 seconds, and the dashboard then showed "Docker is not answering" while everything was running.
+- Byparr's health check no longer opens a browser every 30 seconds.
+- The server check no longer reports two working jobs as "Action required".
+- The battery alert tells a charger that is unplugged from one that is too weak for the server.
+- GitHub's limit on requests is said as that, with the time it ends, and no longer as a possible internet problem.
+- A fan that NekoServer can read but not control no longer brings advice about drivers.
+
+### Drives and backups
+
+- **With an SSD and a hard disk, setup recommends the SSD for the apps whatever the sizes.** Before, an SSD as big as the hard disk or bigger got the media, and the apps ran from the hard disk.
+- **A disk that changed since the page showed it is never erased.** The server looks again first.
+- An erase that was refused after it had begun no longer says that nothing was erased.
+- When several drives are missing, setup asks about all of them before it gives any of them up, and puts your earlier settings back when a later choice fails.
+- Setup recommends a drive inside the server before a USB drive for media and apps.
+- After Nextcloud is brought back from its backup, setup asks for the login it had then, and offers the one from a restored list of app passwords first. It no longer advises making an account that the restored Nextcloud does not know.
+- Backup cards: after a check found damage, the card's inventory was refused and written again on every run. It is read again, and older ones are put right.
+- A Nextcloud user whose name has many non-English letters no longer makes card records nothing can read.
+
+### Setup and upgrades
+
+- Setup waits for a busy Jellyfin to finish adding its libraries, and asks again when GitHub does not give a plugin's list. Streaming could be left not set up before.
+- When Linux needs a restart, setup says so plainly, and that its own installs can be the reason.
+- An upgrade refused until setup runs in a terminal (new Arch packages) is no longer tried again every night.
+- Setup's finishing page: an answer you give to a test shows at once and stays when you reload the page. Test later no longer hides a test that did not work, and Restore test shows as done only when every restore test worked.
+- Setup's finishing page, seen on another computer through the SSH tunnel, no longer links to 127.0.0.1 addresses that would open that computer: it gives the Tailscale address where there is one, else the extra ssh -L command to run. It says to type the Show login command in a terminal on your server.
 - When an app's home or Tailscale address, or the app menu at home, does not answer in setup's last checks, the finishing page lists it as still to do and no longer says the installation is complete.
-- On the dashboard's Processes page, the refresh every five seconds no longer moves the keyboard focus from one program's ⋯ button to another program with the same name.
-- On the dashboard's Apps page with Favourites on, a search that matches none of your favourites now says so, instead of "No favourites yet".
-- An alert's Open button now always brings its card into view, also on a page you visited before, instead of opening that page at its top.
+- Setup, the recovery menu and the setup window no longer depend on the English words of their own messages, so a reworded text can never change what NekoServer does. New tests hold this.
+
+### Ready for translation
+
+- Whole sentences with plural forms, a layout that also works from right to left, and commands that stay left to right. No other language yet.
+- WRITING.md and WRITING-GLOSSARY.md say how NekoServer's texts are written.
 
 ## v2.0.0-rc.13
 
