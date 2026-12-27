@@ -105,7 +105,7 @@ def run(context):
         'nekoserver-media-health.service': service,
         'nekoserver-media-health.timer': timer,
     }
-    check_units(definitions, 'media monitor')
+    check_units(definitions, 'app health checks')
     atomic_json(config, context.config)
     write_units(definitions)
     for command in (

@@ -39,7 +39,8 @@ STEP_EXPLANATIONS = {
     'app_backup': 'Schedules a nightly backup of every app and its settings.',
     'notifications': 'Sends a message to your phone (through ntfy) when something fails.',
     'heartbeat': 'Lets an outside service notice when the server goes offline and tell you.',
-    'host_backup': 'Schedules a nightly backup of the system settings NekoServer wrote.',
+    'host_backup': 'Schedules a nightly backup of the settings of this server, NekoServer, Samba and Steam, and of the extra folders '
+    'you list.',
     'maintenance': 'Schedules weekly app updates, each with a snapshot first and undone if a check fails, and a '
     'monthly backup check that tests bringing files back.',
     'backup_cards': 'Schedules a nightly copy of your photos and documents onto your backup cards, when one is plugged in.',

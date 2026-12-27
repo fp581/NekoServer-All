@@ -689,7 +689,7 @@ def restore_tests(modules, config):
         out += [
             (
                 'host_restore',
-                'Restore the settings backup (this server, Steam and Samba)',
+                'Restore the server settings backup',
                 'In the NekoServer folder, use host-recovery.py to verify the backup and restore it into a new folder. Compare a few files with the originals. The restore changes no setting of this server.',
             )
         ]
@@ -737,8 +737,8 @@ def manual_tests(modules, config):
         out += [
             (
                 'photo_preservation',
-                'Photo backup keeps deleted photos',
-                'Take a few test photos on your phone and let them upload to Immich. After the weekly photo backup, delete them on the phone and in Immich, and check that the copy on the media drive still has them. Use test photos only.',
+                'The weekly photo copy keeps deleted photos',
+                'Take a few test photos on your phone and let them upload to Immich. After the weekly photo copy, delete them on the phone and in Immich, and check that the copy on the media drive still has them. Use test photos only.',
             ),
             (
                 'independent_restore',

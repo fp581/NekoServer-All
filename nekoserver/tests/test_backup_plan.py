@@ -1,6 +1,6 @@
 """The "Protect your data" page's facts.
 
-- A new server keeps 3 nightly app backups and 3 nightly settings backups; setup accepts
+- A new server keeps 3 nightly app backups and 3 server settings backups; setup accepts
   only 1 to 7.
 - A count from an older setup outside 1 to 7 (where 0 meant "keep every one") is kept as
   it is, marked as the earlier setting, until the person approves a change. Setup never removes a backup.
@@ -76,7 +76,7 @@ class CountTests(unittest.TestCase):
             app_backup.keep_snapshots(config)
         config = template()
         config['host_backup']['keep_snapshots'] = 0
-        with self.assertRaisesRegex(RuntimeError, 'NekoServer keeps from 1 to 7 nightly settings backups'):
+        with self.assertRaisesRegex(RuntimeError, 'NekoServer keeps from 1 to 7 server settings backups'):
             host_backup.settings(config)
 
     def test_the_scheduled_job_is_told_when_a_count_is_the_earlier_one(self):
@@ -122,7 +122,7 @@ class UpgradeTests(unittest.TestCase):
             self.assertNotIn(backup_plan.REVIEWED, config)  # still to be asked
             self.assertIn('Backups: the newest 14 nightly app backups are still kept, as before', lines[0])
             self.assertIn(
-                'every one of the nightly settings backups (none is removed to keep to a number) is still kept',
+                'every one of the server settings backups (none is removed to keep to a number) is still kept',
                 lines[1],
             )
             self.assertIn('Setup deleted no backup', lines[0])
@@ -162,7 +162,7 @@ class UpgradeTests(unittest.TestCase):
             'with one exception: when the media drive is too full',
             lines[0],
         )
-        self.assertIn('the newest 30 nightly settings backups are still kept, as before', lines[1])
+        self.assertIn('the newest 30 server settings backups are still kept, as before', lines[1])
         # Not asked again: the 30 that was kept goes on working, and the page shows it.
         again = installer.review_backup_counts(config, lambda question: self.fail('asked again'))
         self.assertEqual(again, ([], False))

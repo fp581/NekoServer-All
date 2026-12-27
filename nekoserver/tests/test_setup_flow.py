@@ -417,13 +417,13 @@ class SetupWindowTests(unittest.TestCase):
             },  # fmt: skip
             {
                 'group': 'host_backup',
-                'what': 'nightly settings backups',
+                'what': 'server settings backups',
                 'value': 3,
                 'least': 1,
                 'most': 7,
                 'review': None,
                 'said': [
-                    'Every night, NekoServer keeps the newest nightly settings backups.',
+                    'Every night, NekoServer keeps the newest server settings backups.',
                     'An older one goes after a new one.',
                     'Choose from 1 to 7. This never deletes your photos, films or music.',
                 ],
@@ -438,7 +438,7 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([state])
         self.assertEqual(
             [row[0] for row in seen['rows']][3:],
-            ['Keep the latest nightly app backups', 'Keep the latest nightly settings backups'],
+            ['Keep the latest nightly app backups', 'Keep the latest server settings backups'],
         )
         self.assertEqual([row[1] for row in seen['rows']][3:], [['3'], ['3']])
         self.assertIn(

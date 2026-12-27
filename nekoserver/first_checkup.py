@@ -20,7 +20,7 @@ from translatable import counted, filled, technical
 JOBS = (
     ('nekoserver-media-health', 'App health check', None),
     ('nekoserver-app-backup', 'App settings and databases (the apps pause for a few minutes)', 'applications'),
-    ('nekoserver-host-backup', 'System and user settings', 'host'),
+    ('nekoserver-host-backup', 'Server settings backup', 'host'),
     ('nekoserver-music-backup', 'Music library', 'music'),
     ('nekoserver-immich-db-backup', 'Photos and the Immich database, to the media drive', 'database'),
     ('nekoserver-photo-backup', 'Photos and files, to the USB backup drive', 'external'),

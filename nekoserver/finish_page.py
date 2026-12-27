@@ -236,7 +236,7 @@ def list_note(items):
 # Each backup by its report's name (finish_states.BACKUPS).
 BACKUP_NAMES = {
     'applications': 'App backup',
-    'host': 'Settings backup',
+    'host': 'Server settings backup',
     'music': 'Music backup',
     'database': 'Photo database copy',
     'external': 'Weekly USB copy',

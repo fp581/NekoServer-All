@@ -251,7 +251,12 @@ def table(config, held=None):
 
     if media_services(config):
         counted('app_backup', 'The settings and databases of the film, show and music apps', 'app')
-    counted('host_backup', "This server's own settings: shared folders (Samba), Steam saves, system settings", 'host')
+    counted(
+        'host_backup',
+        "The settings of this server and NekoServer, Samba's settings and accounts, Steam's settings and saves, and "
+        'the extra folders you listed',
+        'host',
+    )
     if media_group(config, 'photos'):
         often = (
             weekly(times)

@@ -72,7 +72,13 @@ class JobStatesTests(unittest.TestCase):
                 'last_success': now - 3600,
                 'timer': TIMER,
             },
-            {'id': 'host', 'name': 'Host snapshot', 'status': 'pass', 'last_success': now - 3600, 'timer': TIMER},
+            {
+                'id': 'host',
+                'name': 'Server settings backup',
+                'status': 'pass',
+                'last_success': now - 3600,
+                'timer': TIMER,
+            },
         ]
         checks = inspect({'backups': rows})
         self.assertEqual(checks['backup:applications']['status'], 'fail')
@@ -148,7 +154,9 @@ class DriveCheckTests(unittest.TestCase):
     def test_no_backup_report_is_read_past_a_refused_drive(self):
         """An SSD whose identity is refused has its backup reports neither read nor passed."""
         now = time.time()
-        rows = [{'id': 'host', 'name': 'Host snapshot', 'status': 'pass', 'last_success': now - 60, 'timer': TIMER}]
+        rows = [
+            {'id': 'host', 'name': 'Server settings backup', 'status': 'pass', 'last_success': now - 60, 'timer': TIMER}
+        ]
         refused = 'Drive check failed: /srv/nekoserver is mounted with another Btrfs subvolume'
         checks = inspect({'backups': rows}, problem=lambda keys: refused if 'data_ssd' in keys else None)
         self.assertEqual(checks['mount:data_ssd']['status'], 'fail')

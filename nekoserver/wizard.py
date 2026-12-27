@@ -52,7 +52,7 @@ STEPS = {
     'recovery_checkpoint': 'Recovery checkpoint',
     'media': 'Media apps',
     'photos': 'Immich (photos)',
-    'photo_preservation': 'Weekly photo backup to the media drive',
+    'photo_preservation': 'Weekly photo copy to the media drive',
     'photo_backup': 'Weekly USB copy',
     'nextcloud': 'Nextcloud (files)',
     'accounts': 'App accounts',
@@ -70,8 +70,8 @@ STEPS = {
     'desktop': 'Desktop shortcuts',
     'app_backup': 'Nightly app backup',
     'notifications': 'Phone alerts',
-    'heartbeat': 'Server heartbeat',
-    'host_backup': 'Nightly settings backup',
+    'heartbeat': 'Outage warnings',
+    'host_backup': 'Server settings backup',
     'maintenance': 'Weekly app updates and a monthly backup check',
     'backup_cards': 'Backup cards',
     'family_nest': 'Family Nest',
@@ -406,7 +406,7 @@ def show_first_page(config, output, more=False):
         chosen = [extra['title'] for _, extra, on in folded if on]
         output(
             filled(
-                'More options ({first} to {last}): Steam on your TV, phone alerts, an outage warning, an AI '
+                'More options ({first} to {last}): Steam on your TV, phone alerts, outage warnings, an AI '
                 'assistant, downloads through a VPN, a Family Nest, a NAS, backup cards. Type m to see them.',
                 first=folded[0][0],
                 last=folded[-1][0],
@@ -1048,7 +1048,7 @@ TEST_TITLES = {
     'tv_controller': 'The controller works',
     'tv_steam': 'Steam Big Picture opens',
     'app_restore': 'Restore from the app backup',
-    'host_restore': 'Restore from the settings backup',
+    'host_restore': 'Restore from the server settings backup',
     'music_restore': 'Restore from the music backup',
     'independent_restore': 'Restore from the photo database copy',
     'cloud_restore': 'Restore from the weekly USB copy',

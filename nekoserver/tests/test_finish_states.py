@@ -457,7 +457,7 @@ class RestoreRowTests(unittest.TestCase):
         self.assertEqual(found['state'], WAITING)
         self.assertEqual((found['tested'], found['needed'], found['left']), (1, 2, ['host_restore']))
         self.assertEqual(
-            wizard.restore_said(found), '1 of 2 tests passed. Not tested yet: Restore from the settings backup.'
+            wizard.restore_said(found), '1 of 2 tests passed. Not tested yet: Restore from the server settings backup.'
         )
         # Left unanswered instead, it is not tried yet, as before.
         self.assertEqual(self.restore({'app_restore': SEEN})['state'], NOT_TESTED)
@@ -467,7 +467,9 @@ class RestoreRowTests(unittest.TestCase):
 
         found = self.restore({'app_restore': SEEN, 'host_restore': NOT_WORKING})
         self.assertEqual(found['state'], FAILED)
-        self.assertEqual(wizard.restore_said(found), '1 of 2 tests passed. Failed: Restore from the settings backup.')
+        self.assertEqual(
+            wizard.restore_said(found), '1 of 2 tests passed. Failed: Restore from the server settings backup.'
+        )
 
     def test_every_one_worked_is_done_and_said_as_before(self):
         import wizard

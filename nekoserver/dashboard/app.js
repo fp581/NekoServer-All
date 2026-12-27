@@ -3036,7 +3036,7 @@ const RESTORE_NAMES = {
   cloud_restore: 'Nextcloud files',
   music_restore: 'music',
   app_restore: 'app settings and databases',
-  host_restore: 'server settings and user files',
+  host_restore: 'server settings',
   // Not a backup row's: asked for whenever a nest is paired, each nest counted by its own
   // last restore (collect.rs nest_restore_said; nestRestoreWords names them).
   nest_restore: 'Family Nest'
@@ -3434,7 +3434,7 @@ const OLD_BACKUP_KINDS = {
   nextcloud: 'Nextcloud files',
   immich: 'Photos (Immich)',
   passwords: 'Passwords',
-  host: 'Server settings and user files',
+  host: 'Server settings (with Samba, Steam and any extra folders)',
   monthly: 'Monthly snapshots'
 };
 /* "Old backups may go" pressed for these origins, and when: until a reading newer than
@@ -9864,8 +9864,8 @@ function systemUpdatesNote(sys) {
   else installs = updateNightsNote(weekly, monthly);
   const recovery =
     sys?.rolling && monthly && sys?.boot_snapshots
-      ? 'OS recovery backup: that snapshot, taken before each monthly system update. After a bad update, start your server from it in the boot menu.'
-      : 'OS recovery backup: NekoServer has not made one yet. The nightly host backup saves the system settings NekoServer manages, not the whole system drive.';
+      ? 'OS recovery backup: that snapshot, taken before each month’s Linux updates. After a bad update, start your server from it in the boot menu.'
+      : 'OS recovery backup: NekoServer has not made one yet. The server settings backup saves the settings of this server and NekoServer, Samba’s settings and accounts, Steam’s settings and saves, and the extra folders you listed, not the whole system drive.';
   return sentences(
     installs,
     filled(
@@ -9882,12 +9882,12 @@ function rollingUpdatesNote(monthly) {
   if (monthly)
     return sentences(
       rolling,
-      'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. It does so only after taking a snapshot of the system drive that the boot menu can start. Without such a snapshot, it leaves the updates to you. (The snapshot needs snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own.)'
+      'NekoServer installs all Linux updates on the monthly night (the 1st), after the rest of that night’s work went well. It does so only after taking a snapshot of the system drive that the boot menu can start. Without such a snapshot, it leaves the updates to you. (The snapshot needs snapper with grub-btrfs and its grub-btrfsd service on, limine-snapper-sync and its service on, or openSUSE’s own.)'
     );
   return sentences(
     rolling,
     filled(
-      'You switched off the monthly system updates in setup, so NekoServer does not install system updates. Update the system yourself. (Setting: {setting}.)',
+      'You switched off the monthly Linux updates in setup, so NekoServer does not install Linux updates. Update Linux yourself. (Setting: {setting}.)',
       { setting: technical(MONTHLY_UPDATES_OFF) }
     )
   );
@@ -9895,28 +9895,28 @@ function rollingUpdatesNote(monthly) {
 /* What NekoServer installs of CentOS Stream, which publishes no security notices. */
 function centosUpdatesNote(monthly) {
   if (monthly)
-    return 'CentOS Stream publishes no security notices. So NekoServer installs all its system updates, security fixes included, on the monthly night (the 1st), after the rest of that night’s work went well.';
+    return 'CentOS Stream publishes no security notices. So NekoServer installs all its updates, security fixes included, on the monthly night (the 1st), after the rest of that night’s work went well.';
   return filled(
-    'CentOS Stream publishes no security notices, so it has no separate security updates for the weekly update night. You switched off the monthly system updates in setup. Update the system yourself. (Setting: {setting}.)',
+    'CentOS Stream publishes no security notices, so it has no separate security updates for the weekly update night. You switched off the monthly Linux updates in setup. Update Linux yourself. (Setting: {setting}.)',
     { setting: technical(MONTHLY_UPDATES_OFF) }
   );
 }
 /* What NekoServer installs on the weekly and monthly update nights of any other Linux. */
 function updateNightsNote(weekly, monthly) {
   if (weekly && monthly)
-    return 'NekoServer installs security updates on the weekly update night, and all system updates on the monthly night (the 1st). Each time, it waits until the rest of that night’s work went well.';
+    return 'NekoServer installs security updates on the weekly update night, and all Linux updates on the monthly night (the 1st). Each time, it waits until the rest of that night’s work went well.';
   if (weekly)
     return filled(
-      'NekoServer installs security updates on the weekly update night, after the rest of that night’s work went well. You switched off the other system updates in setup, so install those yourself. (Setting: {setting}.)',
+      'NekoServer installs security updates on the weekly update night, after the rest of that night’s work went well. You switched off the other Linux updates in setup, so install those yourself. (Setting: {setting}.)',
       { setting: technical(MONTHLY_UPDATES_OFF) }
     );
   if (monthly)
     return filled(
-      'NekoServer installs all system updates on the monthly night (the 1st), after the rest of that night’s work went well. You switched off the weekly security updates in setup. (Setting: {setting}.)',
+      'NekoServer installs all Linux updates on the monthly night (the 1st), after the rest of that night’s work went well. You switched off the weekly security updates in setup. (Setting: {setting}.)',
       { setting: technical(SECURITY_UPDATES_OFF) }
     );
   return filled(
-    'NekoServer does not install system updates, because you switched both kinds off in setup. Update the system yourself. (Settings: {security} and {monthly}.)',
+    'NekoServer does not install Linux updates, because you switched both kinds off in setup. Update Linux yourself. (Settings: {security} and {monthly}.)',
     { security: technical(SECURITY_UPDATES_KEY), monthly: technical(MONTHLY_UPDATES_OFF) }
   );
 }

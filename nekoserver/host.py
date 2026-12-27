@@ -166,7 +166,7 @@ def _cause(result):
 # then installs nothing, and its own advice leaves out sudo.
 DPKG_INTERRUPTED = re.compile(r'dpkg was interrupted', re.IGNORECASE)
 INTERRUPTED_UPDATE = (
-    'An earlier installation or system update stopped before it finished (for example, the server turned off '
+    'An earlier installation or Linux update stopped before it finished (for example, the server turned off '
     'during an automatic update), and nothing can be installed until it is finished. Finish it with  '
     'sudo dpkg --configure -a , then run  sudo bash install.sh  again.'
 )
