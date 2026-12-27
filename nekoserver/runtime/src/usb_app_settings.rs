@@ -304,11 +304,7 @@ pub(crate) const NO_KEY: &str = "The app settings were not copied to the USB bac
 
 /// A size in plain words.
 pub(crate) fn size_said(bytes: u128) -> String {
-    if bytes < 1_000_000_000 {
-        format!("{} MB", bytes.div_ceil(1_000_000))
-    } else {
-        format!("{:.1} GB", bytes as f64 / 1e9)
-    }
+    crate::nest::size_words(u64::try_from(bytes).unwrap_or(u64::MAX))
 }
 
 /// The newest complete nightly snapshot's name (never one still being written: those
@@ -885,7 +881,7 @@ mod tests {
             said.starts_with("The app settings did not fit on the USB backup drive. They need "),
             "{said}"
         );
-        assert!(said.contains("3 MB is free"), "{said}");
+        assert!(said.contains("3.0 MB is free"), "{said}");
         assert!(
             said.contains("Your photos and other backups were copied first"),
             "{said}"

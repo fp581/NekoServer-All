@@ -55,19 +55,6 @@ class SmallHelperTests(TempCase):
         self.assertEqual(wizard.run_time(2 * 10**12), 2 * 10**12)
         self.assertEqual(wizard.run_time(5 * 10**12), 5 * 10**12)
 
-    def test_sizes_are_said_as_people_say_them(self):
-        mib, gib, tib = 1 << 20, 1 << 30, 1 << 40
-        self.assertEqual(wizard.size_words(3 * tib + tib // 2), '3.5 TB')
-        self.assertEqual(wizard.size_words(tib), '1.0 TB')
-        self.assertEqual(wizard.size_words(tib - 1), '1024.0 GB')
-        self.assertEqual(wizard.size_words(3 * gib), '3.0 GB')
-        self.assertEqual(wizard.size_words(gib), '1.0 GB')
-        self.assertEqual(wizard.size_words(gib - mib), '1023 MB')
-        self.assertEqual(wizard.size_words(5 * mib), '5 MB')
-        self.assertEqual(wizard.size_words(mib), '1 MB')
-        self.assertEqual(wizard.size_words(mib - 1), 'less than 1 MB')
-        self.assertEqual(wizard.size_words(0), 'less than 1 MB')
-
     def test_a_new_folder_is_on_the_drive_of_the_nearest_folder_that_exists(self):
         self.assertEqual(wizard.standing_folder(self.tmp / 'restore' / 'photos'), self.tmp)
         self.assertEqual(wizard.standing_folder(self.tmp), self.tmp)

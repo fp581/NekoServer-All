@@ -91,3 +91,23 @@ def listed(items, how='and'):
 def number(n):
     """A whole number with the language's thousands separator: 12,345."""
     return f'{n:,}'
+
+
+# A size: its units above the byte, each 1000 times the one before, as a drive's box counts.
+SIZE_UNITS = ('KB', 'MB', 'GB', 'TB', 'PB')
+BYTES = {'one': '{count} byte', 'other': '{count} bytes'}
+
+
+def size_words(count):
+    """A number of bytes as the box of a drive says it: "500 GB", "2.0 TB" (1 KB is 1000
+    bytes). The one form of a size, for every text a person sees: the dashboard (`bytes` in
+    dashboard/app.js) and the runtime (`size_words` in runtime/src/nest/mod.rs) round the
+    same way. None, a size that could not be read, is "0 bytes"."""
+    left = int(count or 0)
+    if left < 1000:
+        return counted(left, BYTES)
+    for unit in SIZE_UNITS:
+        left /= 1000
+        if left < 1000 or unit == SIZE_UNITS[-1]:
+            break
+    return f'{left:.0f} {unit}' if left >= 100 else f'{left:.1f} {unit}'

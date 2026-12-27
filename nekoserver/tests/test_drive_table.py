@@ -126,15 +126,15 @@ class TableTests(DriveListCase):
         self.assertEqual(
             [(row['number'], row['name'], drive_table.words(row)) for row in table],
             [
-                (1, 'nvme0n1', 'WD SN770, 477 GB NVMe SSD'),
-                (2, 'sda1', 'Samsung SSD 870, 466 GB SSD, named "apps"'),
-                (3, 'sdb1', 'WDC WD20EZRZ, 1.8 TB HDD, named "media"'),
-                (4, 'sdc1', 'SanDisk Ultra, 29 GB USB drive, named "BACKUP"'),
-                (5, 'sdd1', 'Cruzer Blade, 15 GB USB drive, named "stick"'),
-                (6, 'sde', 'ST1000DM010, 932 GB HDD'),
-                (7, 'sdf', 'Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media"'),
-                (8, 'nvme1n1p1', 'KINGSTON SNV2S250G, 233 GB NVMe SSD'),
-                (9, 'sdg1', 'Crucial MX500, 238 GB SSD, named "Windows"'),
+                (1, 'nvme0n1', 'WD SN770, 512 GB NVMe SSD'),
+                (2, 'sda1', 'Samsung SSD 870, 500 GB SSD, named "apps"'),
+                (3, 'sdb1', 'WDC WD20EZRZ, 2.0 TB HDD, named "media"'),
+                (4, 'sdc1', 'SanDisk Ultra, 30.8 GB USB drive, named "BACKUP"'),
+                (5, 'sdd1', 'Cruzer Blade, 16.0 GB USB drive, named "stick"'),
+                (6, 'sde', 'ST1000DM010, 1.0 TB HDD'),
+                (7, 'sdf', 'Synology LUN, 4.0 TB network disk (iSCSI), named "nas-media"'),
+                (8, 'nvme1n1p1', 'KINGSTON SNV2S250G, 250 GB NVMe SSD'),
+                (9, 'sdg1', 'Crucial MX500, 256 GB SSD, named "Windows"'),
             ],
         )
         # The main line never says what a home user would not know: Linux's names, the
@@ -171,7 +171,7 @@ class TableTests(DriveListCase):
         # The disk Linux runs from (1) can hold the apps or the media, never the offline backup.
         self.assertEqual(can('data_ssd'), [1, 2, 3, 8])
         self.assertEqual(can('media_hdd'), [1, 2, 3, 7, 8])
-        # A disk on the NAS may hold the backup; the 15 GB stick (5) is too small for it.
+        # A disk on the NAS may hold the backup; the 16.0 GB stick (5) is too small for it.
         self.assertEqual(can('usb'), [2, 3, 4, 7, 8])
         self.assertEqual(drive_table.verdict(table[0], 'usb', config), drive_table.SYSTEM_NOT_OFFLINE)
         why = {row['number']: drive_table.verdict(row, 'data_ssd', config) for row in table}
@@ -179,7 +179,7 @@ class TableTests(DriveListCase):
         self.assertTrue(why[4].startswith('it is formatted exFAT, which Linux apps can'), why[4])
         self.assertEqual(
             why[5],
-            'it is too small, because the apps drive needs a drive of at least 22 GB (20 GB free once formatted)',
+            'it is too small, because the apps drive needs a drive of at least 23 GB (20 GB free once formatted)',
         )
         self.assertTrue(why[6].startswith('it has no filesystem yet. To use it, format it as ext4 yourself'), why[6])
         self.assertIn('sudo mkfs.ext4 /dev/sde  (this erases what is on it; setup never formats a drive)', why[6])
@@ -224,7 +224,7 @@ class TableTests(DriveListCase):
         drive_table.told_apart(rows)
         self.assertEqual(
             [drive_table.words(row) for row in rows],
-            ['WD Red, 3.6 TB HDD, ID ending aaaa', 'WD Red, 3.6 TB HDD, ID ending bbbb', 'Samsung, 466 GB SSD'],
+            ['WD Red, 4.0 TB HDD, ID ending aaaa', 'WD Red, 4.0 TB HDD, ID ending bbbb', 'Samsung, 500 GB SSD'],
         )
         # IDs that end alike: as much of the end as tells them apart.
         twins = [dict(rows[0], uuid='hdd-uuid-0001'), dict(rows[1], uuid='hdd-second-0001')]
@@ -276,7 +276,7 @@ class TableTests(DriveListCase):
     def test_lsblk_is_asked_whether_a_disk_spins(self):
         with mock.patch.object(storage, 'call', return_value='{"blockdevices": []}') as call:
             storage.inventory_now()
-        self.assertIn('ROTA', call.call_args[0][0][3].split(','))
+        self.assertIn('ROTA', call.call_args[0][0][-1].split(','))
 
 
 class Conversation:
@@ -345,13 +345,13 @@ class QuestionTests(DriveListCase):
         config = self.first_run(talk)
         said = [line for line in talk.lines if 'drive 2' in line.lower() or 'drive 5' in line.lower()]
         self.assertIn(
-            'Drive 5 (Cruzer Blade, 15 GB USB drive, named "stick") cannot be the apps drive: it is too small, because '
-            'the apps drive needs a drive of at least 22 GB (20 GB free once formatted). Choose another one from the list.',
+            'Drive 5 (Cruzer Blade, 16.0 GB USB drive, named "stick") cannot be the apps drive: it is too small, because '
+            'the apps drive needs a drive of at least 23 GB (20 GB free once formatted). Choose another one from the list.',
             said,
         )
         # The choice is said back in words; no name is typed (choosing changes nothing on a drive).
         self.assertIn(
-            'Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.',
+            'Drive 2 (Samsung SSD 870, 500 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.',
             said,
         )
         self.assertFalse([line for line in talk.lines if 'to confirm' in line])
@@ -361,15 +361,15 @@ class QuestionTests(DriveListCase):
         self.assertEqual(
             rerun.lines,
             [
-                'Last time you chose drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") as the apps drive. '
+                'Last time you chose drive 2 (Samsung SSD 870, 500 GB SSD, named "apps") as the apps drive. '
                 'It is used again.',
-                'Last time you chose drive 3 (WDC WD20EZRZ, 1.8 TB HDD, named "media") as the media drive. '
+                'Last time you chose drive 3 (WDC WD20EZRZ, 2.0 TB HDD, named "media") as the media drive. '
                 'It is used again.',
             ],
         )
         # A later error names it the same way (a disk on the NAS saved as the apps drive).
         nas = {**FOLDERS, 'storage': {'data_ssd': {'uuid': 'nas-0001', 'fstype': 'ext4'}}}
-        with self.assertRaisesRegex(RuntimeError, r'^Drive 7 \(Synology LUN, 3\.6 TB network disk \(iSCSI\)'):
+        with self.assertRaisesRegex(RuntimeError, r'^Drive 7 \(Synology LUN, 4\.0 TB network disk \(iSCSI\)'):
             storage.resolve_storage_identity(nas, INVENTORY, True, True, rerun.ask, rerun.out)
         # No message is a Linux name alone: none starts with one.
         self.assertFalse([line for line in talk.lines if line.startswith(('sd', 'nvme', '/dev/'))])
@@ -418,7 +418,7 @@ class QuestionTests(DriveListCase):
         the apps stay on Linux's SSD rather than go to the USB drive, and the USB drive is left
         for the offline backup. Found on a test server's install."""
         system = INVENTORY['blockdevices'][2]  # the NVMe SSD Linux runs from
-        internal = INVENTORY['blockdevices'][4]  # a 1.8 TB hard disk on SATA
+        internal = INVENTORY['blockdevices'][4]  # a 2.0 TB hard disk on SATA
         for size in ('1.8T', '3.6T'):
             with self.subTest(usb_size=size):
                 usb = disk('sdh', size, 'WD Elements', 'usb', True, part('sdh1', 'ext4', 'usb-hdd-01', size, 'big'))
@@ -626,7 +626,7 @@ class WindowFormTests(DriveListCase):
             {
                 'number': 2,
                 'name': 'sda1',
-                'what': 'Samsung SSD 870, 466 GB SSD, named "apps"',
+                'what': 'Samsung SSD 870, 500 GB SSD, named "apps"',
                 'state': 'ready to use',
                 'details': 'Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full',
                 'about': 'sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full',
@@ -765,9 +765,9 @@ class StoragePageTests(DriveListCase):
                 self.assertIn(role['in_sentence'], (f'the {title}', f'the {title[0].lower()}{title[1:]}'))
             # Each role's drives with why one cannot be it: the capacity is said in numbers.
             ssd = page['roles'][0]
-            self.assertTrue(ssd['needs'].startswith('It needs at least 20 GB free (a drive of 22 GB or more). 100 GB'))
+            self.assertTrue(ssd['needs'].startswith('It needs at least 20 GB free (a drive of 23 GB or more). 100 GB'))
             self.assertIn(
-                'it is too small, because the apps drive needs a drive of at least 22 GB', ssd['rows'][4]['why']
+                'it is too small, because the apps drive needs a drive of at least 23 GB', ssd['rows'][4]['why']
             )
             self.assertEqual(ssd['rows'][1]['why'], '')
             self.assertEqual([place['key'] for place in page['places']], ['photos', 'movies', 'music', 'cloud'])
@@ -798,7 +798,7 @@ class StoragePageTests(DriveListCase):
             )
             self.assertEqual(
                 page['places'][0]['options'][2][1],
-                'On a separate drive: 2 · Samsung SSD 870, 466 GB SSD, named "apps"',
+                'On a separate drive: 2 · Samsung SSD 870, 500 GB SSD, named "apps"',
             )
             self.assertIn('SMB) cannot be used here yet', page['network'])
             # The window sends every line with the first question's answer.
@@ -823,7 +823,7 @@ class StoragePageTests(DriveListCase):
             self.assertEqual(ctx.config['photos']['external_backup_uuid'], 'USB0-0001')
         self.assertIsNone(setup_progress.page_shown())
         self.assertIn(
-            'Drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.',
+            'Drive 2 (Samsung SSD 870, 500 GB SSD, named "apps") is the apps drive. Choosing it changes nothing on it.',
             said,
         )
 
@@ -842,13 +842,13 @@ class StoragePageTests(DriveListCase):
             # The terminal: 1 and 2 are the two roles' drives, 3 onward the others (rows 7 and 8).
             storage.choose_locations(ctx, lambda prompt='': '4', True, inventory=INVENTORY)
         self.assertIn(
-            '  3) a separate drive: drive 7 (Synology LUN, 3.6 TB network disk (iSCSI), named "nas-media")',
+            '  3) a separate drive: drive 7 (Synology LUN, 4.0 TB network disk (iSCSI), named "nas-media")',
             said,
         )
         self.assertEqual(ctx.config['locations'], {'photos': 'd3'})
         self.assertEqual(ctx.config['storage']['d3'], {'uuid': 'nvme-0002', 'fstype': 'xfs'})
         self.assertIn(
-            "Immich's photos and videos: on drive 8 (KINGSTON SNV2S250G, 233 GB NVMe SSD), a separate drive",
+            "Immich's photos and videos: on drive 8 (KINGSTON SNV2S250G, 250 GB NVMe SSD), a separate drive",
             said,
         )
         # It is mounted like the two (neko_common.drives_in_use), and is no longer free for another role.

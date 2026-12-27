@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from stat import S_ISREG
 import neko_common
-from translatable import as_given, counted, filled, listed, number, technical
+from translatable import as_given, counted, filled, listed, number, size_words, technical
 from neko_common import (
     without_stop,
     UnreadableEntries,
@@ -45,14 +45,6 @@ class SourceGone(RuntimeError):
 class NotMountedYet(SourceGone):
     """A network share set up to be mounted when it is first opened (automount) that did
     not connect when the import opened it (the NAS off or asleep, say)."""
-
-
-def size_words(count):
-    """A number of bytes as people say it: "1.5 GB"."""
-    for unit, size in (('TB', 1000**4), ('GB', 1000**3), ('MB', 1000**2), ('kB', 1000)):
-        if count >= size:
-            return f'{count / size:.1f} {unit}'
-    return f'{count} bytes'
 
 
 class Said(RuntimeError):

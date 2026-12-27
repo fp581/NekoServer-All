@@ -161,7 +161,7 @@ class DataLayoutTests(Erase):
 
     def test_the_smallest_size_is_the_releases_unless_one_is_given(self):
         self.disk = self.loop('loop7', size=8 * GB)
-        self.assertEqual(self.refused(size=8 * GB), ('small', 'It is too small. It needs at least 16 GB.'))
+        self.assertEqual(self.refused(size=8 * GB), ('small', 'It is too small. It needs at least 16.0 GB.'))
         self.erase(size=8 * GB, minimum_bytes=0)
         self.assertTrue(self.writes())
 
@@ -379,7 +379,7 @@ class DescribeTests(unittest.TestCase):
         sdc = disk('sdc', children=[named])
         self.assertEqual(storage_jobs.describe(world(sdc, holders={'sdc1': ['md0']}))[0]['holders'], ['md0'])
 
-    def test_sizes_in_the_words_a_box_uses(self):
+    def test_the_sizes_typed_to_confirm_an_erase_keep_their_form(self):
         for size, words in (
             (10**12, '1 TB'),
             (10 * 10**9, '10 GB'),
@@ -389,7 +389,7 @@ class DescribeTests(unittest.TestCase):
             (None, '0 bytes'),
         ):
             with self.subTest(size=size):
-                self.assertEqual(storage_jobs.size_words(size), words)
+                self.assertEqual(' '.join(storage_jobs.box_size(size)), words)
 
 
 if __name__ == '__main__':

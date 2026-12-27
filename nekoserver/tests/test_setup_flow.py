@@ -601,11 +601,11 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual(seen['posts'][0][1], {'seq': 9, 'text': '1 3 5', 'fields': {'choice': '1 3 5'}})
 
     def test_the_terminals_numbered_lines_can_be_clicked(self):
-        context = ['Now choose the SSD.', '  1) sdb: 232 GB, Samsung (ext4)', '  2) sdc: 1.8 TB, WD Red (ext4)']
+        context = ['Now choose the SSD.', '  1) sdb: 232 GB, Samsung (ext4)', '  2) sdc: 2.0 TB, WD Red (ext4)']
         seen = self.page([self.asked('Number of the SSD (Enter alone stops setup here): ', context=context, choose=2)])
         self.assertEqual(
             [option[:2] for option in seen['options']],
-            [['1', 'sdb: 232 GB, Samsung (ext4)'], ['2', 'sdc: 1.8 TB, WD Red (ext4)']],
+            [['1', 'sdb: 232 GB, Samsung (ext4)'], ['2', 'sdc: 2.0 TB, WD Red (ext4)']],
         )
         self.assertEqual(seen['options'][1][2], 'option picked')
         self.assertEqual(seen['posts'], [['api/answer', {'seq': 9, 'text': '2'}]])
@@ -801,16 +801,16 @@ class SetupWindowTests(unittest.TestCase):
 
     DRIVES = [
         {
-            'number': 1, 'name': 'nvme0n1', 'what': 'WD SN770, 477 GB NVMe SSD', 'state': 'the system drive (the drive Linux runs from)',
+            'number': 1, 'name': 'nvme0n1', 'what': 'WD SN770, 512 GB NVMe SSD', 'state': 'the system drive (the drive Linux runs from)',
             'details': 'Details: nvme0n1', 'role': '',
             'why': 'it is the system drive, which NekoServer never uses for your files',
         },
         {
-            'number': 2, 'name': 'sda1', 'what': 'Samsung SSD 870, 466 GB SSD, named "apps"', 'state': 'ready to use',
+            'number': 2, 'name': 'sda1', 'what': 'Samsung SSD 870, 500 GB SSD, named "apps"', 'state': 'ready to use',
             'details': 'Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full', 'role': '', 'why': '',
         },
         {
-            'number': 3, 'name': 'sdb1', 'what': 'WDC WD20EZRZ, 1.8 TB HDD, named "media"',
+            'number': 3, 'name': 'sdb1', 'what': 'WDC WD20EZRZ, 2.0 TB HDD, named "media"',
             'state': 'chosen as the media drive', 'details': 'Details: sdb1 on sdb, ext4, UUID hdd-0001, not open',
             'role': 'Chosen as the media drive',
             'why': 'it is already the media drive',
@@ -823,7 +823,7 @@ class SetupWindowTests(unittest.TestCase):
         page = {
             'form': 'drives', 'fields': {'choice': ''}, 'asking': 'choice', 'rows': self.DRIVES, 'skippable': False,
             'what': 'Choose the drive for your apps, photos and music (the apps drive).',
-            'needs': 'It needs at least 20 GB free (a drive of 22 GB or more). 100 GB or more is recommended.',
+            'needs': 'It needs at least 20 GB free (a drive of 23 GB or more). 100 GB or more is recommended.',
             'names': names,
         }  # fmt: skip
         question = (
@@ -840,17 +840,17 @@ class SetupWindowTests(unittest.TestCase):
             [
                 # In plain words; the filesystem and the ID are in each card's Details only.
                 {
-                    'name': '1 · WD SN770, 477 GB NVMe SSD',
+                    'name': '1 · WD SN770, 512 GB NVMe SSD',
                     'facts': ['Can’t be used for this: it is the system drive, which NekoServer never uses for your files'],
                     'details': 'nvme0n1', 'off': True, 'radioHidden': False,
                 },
                 {
-                    'name': '2 · Samsung SSD 870, 466 GB SSD, named "apps"',
+                    'name': '2 · Samsung SSD 870, 500 GB SSD, named "apps"',
                     'facts': ['ready to use'],
                     'details': 'sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full', 'off': False, 'radioHidden': False,
                 },
                 {
-                    'name': '3 · WDC WD20EZRZ, 1.8 TB HDD, named "media"',
+                    'name': '3 · WDC WD20EZRZ, 2.0 TB HDD, named "media"',
                     'facts': ['Can’t be used for this: it is already the media drive'],
                     'details': 'sdb1 on sdb, ext4, UUID hdd-0001, not open', 'off': True, 'radioHidden': False,
                 },
@@ -943,10 +943,10 @@ class SetupWindowTests(unittest.TestCase):
             lists[0]['options'],
             [
                 ['', 'Select a drive…', False],
-                ['1', '1 · WD SN770, 477 GB NVMe SSD (can’t be used: it is the system drive, which '
+                ['1', '1 · WD SN770, 512 GB NVMe SSD (can’t be used: it is the system drive, which '
                  'NekoServer never uses for your files)', True],
-                ['2', '2 · Samsung SSD 870, 466 GB SSD, named "apps"', False],
-                ['3', '3 · WDC WD20EZRZ, 1.8 TB HDD, named "media" (can’t be used: it is already the media drive)', True],
+                ['2', '2 · Samsung SSD 870, 500 GB SSD, named "apps"', False],
+                ['3', '3 · WDC WD20EZRZ, 2.0 TB HDD, named "media" (can’t be used: it is already the media drive)', True],
             ],
         )  # fmt: skip
         # The drive chosen: how it stands under its line, its filesystem and ID behind Details.
@@ -979,7 +979,7 @@ class SetupWindowTests(unittest.TestCase):
         seen = self.page([self.asked(question, ready)])
         self.assertEqual((seen['storage'][0]['value'], seen['storage'][1]['value']), ('2', ''))
         self.assertEqual(
-            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 466 GB SSD, named "apps" (recommended)'
+            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 500 GB SSD, named "apps" (recommended)'
         )
         # Nothing chosen for a line that needs a drive: said, not sent.
         seen = self.page([self.asked(question, page, leave=True)])
@@ -997,7 +997,7 @@ class SetupWindowTests(unittest.TestCase):
         before = {**page, 'roles': [{**page['roles'][0], 'recommended': '2', 'before': True}, *page['roles'][1:]]}
         seen = self.page([self.asked(question, before)])
         self.assertEqual(
-            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 466 GB SSD, named "apps" (chosen before)'
+            seen['storage'][0]['options'][2][1], '2 · Samsung SSD 870, 500 GB SSD, named "apps" (chosen before)'
         )
         # The apps and the backups on one drive: sent (setup says what that means).
         both = {'ask-page-data_ssd': '2', 'ask-page-media_hdd': '2'}
@@ -1038,7 +1038,7 @@ class SetupWindowTests(unittest.TestCase):
         }  # fmt: skip
         seen = self.page([self.asked('Number: ', page)])
         apps, photos = seen['storage']
-        self.assertEqual(apps['options'][1][1], '1 · WD SN770, 477 GB NVMe SSD (can’t be used: the system one)')
+        self.assertEqual(apps['options'][1][1], '1 · WD SN770, 512 GB NVMe SSD (can’t be used: the system one)')
         self.assertEqual((apps['note'], apps['details']), ('Achtung: Systemplatte.', 'sda1 on sda'))
         self.assertEqual(photos['options'][1][1:], ['On a separate drive: 2 (already die Apps-Platte)', True])
         # A drive card of its own page shows the same details.
@@ -1620,7 +1620,7 @@ class DriveLayoutTests(unittest.TestCase):
         [row] = drive_table.rows(inventory, config)
         self.assertEqual(
             drive_table.verdict(row, 'media_hdd', config),
-            'it is too small, because the media drive needs a drive of at least 54 GB (50 GB free once formatted)',
+            'it is too small, because the media drive needs a drive of at least 58 GB (50 GB free once formatted)',
         )
         with self.assertRaisesRegex(RuntimeError, 'No drive here can be the media drive'):
             storage.choose_new(config, [row], 'media_hdd', lambda q: '', lambda s: None)

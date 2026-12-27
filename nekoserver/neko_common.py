@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from translatable import as_given, counted, filled, listed, technical
+from translatable import as_given, counted, filled, listed, size_words, technical
 
 # What a setup step says when it is run without administrator rights.
 NEEDS_ROOT = 'This part of setup needs administrator rights. Run  sudo bash install.sh .'
@@ -3457,17 +3457,10 @@ def ensure_room(folder, need, what='This restore'):
     reserve = room_to_keep(usage)
     if need + reserve > usage.free:
         raise RuntimeError(
-            f'There is not enough free space. {what} needs {size_said(need)}, and the drive must keep {size_said(reserve)} '
-            f'free (5 GB, or 5% of it), but it has only {size_said(usage.free)} free. Free up space on it, or choose a folder '
+            f'There is not enough free space. {what} needs {size_words(need)}, and the drive must keep {size_words(reserve)} '
+            f'free for the apps that write there, but it has only {size_words(usage.free)} free. Free up space on it, or choose a folder '
             'on another drive.'
         )
-
-
-def size_said(size):
-    """A size in words: GB from 1 GB up, MB below (never "0.0 GB")."""
-    if size >= GIB:
-        return f'{size / GIB:.1f} GB'
-    return f'{max(1, round(size / 1024**2))} MB'
 
 
 FILES = {'one': '{count} file', 'other': '{count} files'}

@@ -52,7 +52,7 @@ Also included: shared folders on your home network (Samba) and, if you want them
 | --- | --- | --- | --- |
 | **Apps** (the apps drive) | NekoServer, the apps' settings and databases, and photos and music unless you place them elsewhere | At least 20 GB free; 100 GB or more recommended | The fastest drive you have. |
 | **Media and backups** (the media drive) | Films, shows, Nextcloud files, backups | At least 50 GB free; 500 GB or more recommended | The biggest drive you have. Can be the same drive as the apps. |
-| **USB backup drive** (optional) | The weekly USB copy: your photos, Nextcloud files, the app settings and the list of app passwords | At least 16 GB, and room for those files | A drive you can unplug and keep elsewhere: exFAT or ext4. **None for now** is an answer too. |
+| **USB backup drive** (optional) | The weekly USB copy: your photos, Nextcloud files, the app settings and the list of app passwords | At least 18 GB, and room for those files | A drive you can unplug and keep elsewhere: exFAT or ext4. **None for now** is an answer too. |
 
 Immich's photos, the films and shows, the music and Nextcloud's files can each go on a different drive. The apps themselves are installed together on the apps drive. Setup checks the sizes when you pick the drives, before it opens a drive or saves anything. If a drive is too small, setup tells you at once, with the numbers, and you pick another one. If a backup would be on the same drive as what it protects, setup tells you so, once.
 

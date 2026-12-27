@@ -23,7 +23,7 @@ from pathlib import Path
 
 from neko_common import SHARED, without_stop
 from setup_progress import LOG_FINISHED, LOG_NEEDS_SETUP, LOG_PASS, LOG_UNAVAILABLE, STEP_MARKERS
-from translatable import counted, filled, listed as said_list, number
+from translatable import counted, filled, listed as said_list, number, size_words
 
 # Disks are told apart by their names under /dev/disk/by-id, never by /dev/sdX alone.
 BY_ID = Path('/dev/disk/by-id')
@@ -475,7 +475,9 @@ def refused(code, words):
 
 
 def box_size(size):
-    """A size the way a disk's box says it, as (number, unit): ('4', 'TB'), ('256', 'GB'), ('1.5', 'TB')."""
+    """A size as the words that confirm an erase hold it, as (number, unit): ('4', 'TB'),
+    ('256', 'GB'), ('1.5', 'TB'). A format of its own (CONFIRM_ERASE below), kept as it was;
+    every other text says a size with size_words."""
     size = int(size or 0)
     for unit, scale in (('TB', 10**12), ('GB', 10**9), ('MB', 10**6)):
         if size >= scale:
@@ -483,11 +485,6 @@ def box_size(size):
             shown = f'{value:.1f}' if value < 10 else f'{value:.0f}'
             return shown.removesuffix('.0'), unit
     return str(size), 'bytes'
-
-
-def size_words(size):
-    """A size as people are told it: 4 TB, 256 GB, 1.5 TB."""
-    return ' '.join(box_size(size))
 
 
 # ---- the words a person types to confirm an erase or a delete --------------------------------

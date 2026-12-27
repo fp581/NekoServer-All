@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import known_fixes
-from translatable import counted, filled, listed, technical
+from translatable import counted, filled, listed, size_words, technical
 from neko_common import (
     NEEDS_ROOT,
     app_named,
@@ -68,10 +68,21 @@ def call(argv, timeout=30):
 
 
 def inventory_now():
-    """Every disk and partition, as lsblk JSON (one command, used by all drive pickers)."""
-    return json.loads(
-        call(['lsblk', '-J', '-o', 'NAME,SIZE,TYPE,FSTYPE,UUID,MOUNTPOINT,MOUNTPOINTS,MODEL,RM,TRAN,LABEL,WWN,ROTA'])
-    )
+    """Every disk and partition, as lsblk JSON (one command, used by all drive pickers),
+    each size exact ("16000900661248B")."""
+    columns = 'NAME,SIZE,TYPE,FSTYPE,UUID,MOUNTPOINT,MOUNTPOINTS,MODEL,RM,TRAN,LABEL,WWN,ROTA'
+    found = json.loads(call(['lsblk', '-J', '-b', '-o', columns]))
+    return {**found, 'blockdevices': [with_exact_size(row) for row in found.get('blockdevices', [])]}
+
+
+def with_exact_size(row):
+    """An lsblk row and the rows in it, each size in bytes with its unit: lsblk -b gives the
+    bare number (as text in older releases), which size_bytes would not know as bytes."""
+    size = str(row.get('size', ''))
+    exact = {**row, 'size': size + 'B'} if size.isdigit() else dict(row)
+    if 'children' in row:
+        exact['children'] = [with_exact_size(child) for child in row['children']]
+    return exact
 
 
 # What can hold a filesystem: a disk or partition, an opened encrypted drive (LUKS), an
@@ -222,7 +233,7 @@ def pool_size(group, mountpoint):
     when the profile can't be read, only its smallest drive, to be safe (and said so)."""
     members = {r['name']: size_bytes(r.get('size')) for r in group}
     sizes = sorted(s for s in members.values() if s)
-    named = {'sizes': ' + '.join(size_words(f'{s}B') for s in sizes)}
+    named = {'sizes': ' + '.join(size_words(s) for s in sizes)}
     usable = mounted_capacity(mountpoint) if mountpoint else None
     if usable is not None:
         return {'size': f'{usable}B', 'size_note': counted(len(members), POOL_REPORTED, **named)}
@@ -509,15 +520,11 @@ def size_bytes(text):
     return int(float(match[1].replace(',', '.')) * 1024 ** UNITS[match[2]])
 
 
-def size_words(text):
-    """A size as people read it on a box: "16 GB", "1.8 TB" (lsblk's own words when unknown)."""
+def drive_size_words(text):
+    """lsblk's size as it stands on the drive's box: "16.0 GB", "2.0 TB" (lsblk's own words
+    when they say no size)."""
     found = size_bytes(text)
-    if found is None:
-        return str(text or 'size unknown')
-    gib = found / GIB
-    if gib < 1:
-        return f'{found / 1024**2:.0f} MB'
-    return f'{gib / 1024:.1f} TB' if gib >= 1024 else f'{gib:.0f} GB'
+    return str(text or 'size unknown') if found is None else size_words(found)
 
 
 def sizes(key):
@@ -542,11 +549,18 @@ def big_enough(device, smallest):
     return found is None or found >= smallest * GIB * OVERHEAD
 
 
+def gb_on_box(size):
+    """A drive's smallest size, in bytes, in the whole GB of a drive's box: rounded up, so a
+    drive with that number on its box is never too small."""
+    return math.ceil(size / 10**9)
+
+
 def drive_needed(smallest):
-    """The drive size that has `smallest` GB free once formatted, in the GB `size_words`
-    shows drives in: said with the minimum, so a 20 GB drive is never refused as "too
-    small: it needs at least 20 GB"."""
-    return math.ceil(smallest * OVERHEAD)
+    """The drive size that has `smallest` GB free once formatted, in the GB of a drive's box
+    (size_words): said with the minimum, so a 23 GB drive is never refused as "too small: it
+    needs at least 23 GB". The free space itself is counted in units of 1024, as the drive
+    space step and the "minimum_free_gb" settings count it."""
+    return gb_on_box(smallest * GIB * OVERHEAD)
 
 
 def local_ssd(key, device):
@@ -1622,7 +1636,9 @@ def disk_words(disk):
     """One drive in disk_line: its name, size and model, and whether Linux runs from it."""
     shown = technical(
         ' '.join(
-            str(part).strip() for part in (disk.get('name'), size_words(disk.get('size')), disk.get('model')) if part
+            str(part).strip()
+            for part in (disk.get('name'), drive_size_words(disk.get('size')), disk.get('model'))
+            if part
         )
     )
     return filled('{drive} (the system drive)', drive=shown) if holds_system(disk) else shown

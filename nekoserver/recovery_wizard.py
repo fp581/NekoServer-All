@@ -38,7 +38,7 @@ import backup_origin
 import nfs_exports
 import setup_progress
 from neko_restore import read_at_most
-from translatable import counted, filled, technical
+from translatable import counted, filled, size_words, technical
 from translatable import listed as listing  # this file's own listed() reads integrity sections
 from neko_common import typed_folder as typed_folder_named
 
@@ -319,14 +319,6 @@ def cloud_users(usb):
     if not folder.is_dir():
         return []
     return sorted(p.name for p in folder.iterdir() if (p / 'files').is_dir() and not p.is_symlink())
-
-
-def size_words(size):
-    """A number of bytes as people say it: "512 MB", "3.4 GB"."""
-    for unit, step in (('TB', 1 << 40), ('GB', 1 << 30)):
-        if size >= step:
-            return f'{size / step:.1f} {unit}'
-    return f'{round(size / (1 << 20))} MB' if size >= 1 << 20 else 'less than 1 MB'
 
 
 def standing_folder(path):
