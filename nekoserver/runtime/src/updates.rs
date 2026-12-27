@@ -212,7 +212,7 @@ impl Version {
 const LABEL: &str = "label";
 const BUILD_DATE: &str = "build_date";
 /// The major version of a saved version (a version found, or the one installed): the
-/// leading number of its label, none for a build day. A version saved by 2.0.0-rc.14 or
+/// leading number of its label, none for a build day. A version saved by 2.0.0-rc.13 or
 /// earlier has no kind: its words alone, read as those releases read them (a label begins
 /// with its number, a build day's words with a letter, "new build of ...").
 fn major_of(saved: &Value) -> Option<u64> {
@@ -504,7 +504,7 @@ fn pre_release(tag: &str) -> bool {
 /// draft, never a tag outside the channels, and on the stable channel never a beta (nor
 /// a release GitHub marks as a pre-release). Only a newer rank is offered (release_rank):
 /// from 2.0.0 each beta and release candidate is numbered and keeps its own folder
-/// (`installer/releases/v2.0.0-rc.14`, the way back), so a server on 2.0.0-beta.1 is
+/// (`installer/releases/v2.0.0-rc.13`, the way back), so a server on 2.0.0-beta.1 is
 /// offered 2.0.0-beta.2, then 2.0.0-rc.1, then 2.0.0. The betas before 2.0.0 were not
 /// numbered and shared their release's folder: of an old beta and the release of the
 /// same numbers, the release is chosen, and neither is offered to a server on them.
@@ -898,7 +898,7 @@ mod tests {
             "sonarr",
             &Version::label("5.0.0").saved()
         ));
-        // A version saved by 2.0.0-rc.14 or earlier, with no kind: its words, as then.
+        // A version saved by 2.0.0-rc.13 or earlier, with no kind: its words, as then.
         let old = |words: &str| json!({"version": words});
         assert!(!major_jump(
             &found,

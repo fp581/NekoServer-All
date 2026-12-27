@@ -1181,7 +1181,7 @@ class SetupWindowTests(unittest.TestCase):
         self.assertEqual([step['on'] for step in seen['part']], [True, True, False])
 
     def test_a_mark_an_earlier_window_kept_by_the_title_is_taken_over(self):
-        # A window of 2.0.0-rc.14 or earlier kept the marks under the part's title. Reloaded
+        # A window of 2.0.0-rc.13 or earlier kept the marks under the part's title. Reloaded
         # as this release's window, the mark is still on and moves to the part's id.
         question = self.PART['question'] + ' [yes/no]: '
         page = {**self.PART, 'id': 'phone_ready'}

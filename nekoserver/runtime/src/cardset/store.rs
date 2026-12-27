@@ -355,10 +355,10 @@ const VOLUME_COLUMNS: &str = "volume_id, backup_set_id, sequence_number, label, 
 /// beside it (`last_recheck_damaged`).
 pub const RECHECK_OK: &str = "ok";
 pub const RECHECK_DAMAGED: &str = "damaged";
-/// How releases up to 2.0.0-rc.14 wrote a check that found damage: "<count> damaged",
+/// How releases up to 2.0.0-rc.13 wrote a check that found damage: "<count> damaged",
 /// which their inventory reader refused. Never written any more; read as damaged.
 const OLD_DAMAGED_SUFFIX: &str = " damaged";
-/// The count of damaged copies in a result as releases up to 2.0.0-rc.14 wrote it
+/// The count of damaged copies in a result as releases up to 2.0.0-rc.13 wrote it
 /// (OLD_DAMAGED_SUFFIX); None for anything else.
 pub fn old_damaged_count(result: &str) -> Option<u64> {
     let count = result.strip_suffix(OLD_DAMAGED_SUFFIX)?;

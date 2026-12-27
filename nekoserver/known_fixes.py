@@ -182,7 +182,7 @@ FIX_OF = {fix['id']: fix for fix in FIXES}
 FIX_OF[RATE_LIMITED] = FIX_OF['tailscale_certificate']
 REASON_IDS = frozenset(FIX_OF) | {OWN_CODE}
 
-# NekoServer's own reasons as the releases up to 2.0.0-rc.14 worded them, before each
+# NekoServer's own reasons as the releases up to 2.0.0-rc.13 worded them, before each
 # step's reason was saved with its id: a step that failed before an upgrade keeps only
 # these words in setup's saved state. Frozen: never reworded, whatever the reasons say now.
 OLD_OWN_WORDS = MappingProxyType(
@@ -194,7 +194,7 @@ OLD_OWN_WORDS = MappingProxyType(
             r'The drive with ID \S+ is not connected',  # modules/storage.py validate_device
             r'Drive UUID \S+ not found',
             r'Drive check failed: .* nothing is mounted there',
-            r'External drive missing',  # the Rust backup's USB_MISSING (backup.rs) up to 2.0.0-rc.14
+            r'External drive missing',  # the Rust backup's USB_MISSING (backup.rs) up to 2.0.0-rc.13
             r'The USB backup drive you chose at setup is not connected',  # the same since: still words only
         ),
         'app_silent': (r'did not answer on this PC \(',),  # gateway_tools.no_answer

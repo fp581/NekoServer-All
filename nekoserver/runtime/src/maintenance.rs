@@ -6703,7 +6703,7 @@ fn way_back_failed(
     )
 }
 /// Whether a failed run's report says that putting things back failed too: its flag
-/// ("way_back_failed"); for a report written by 2.0.0-rc.14 or earlier, which has none,
+/// ("way_back_failed"); for a report written by 2.0.0-rc.13 or earlier, which has none,
 /// the words that joined the two failures in its reason (OLD_THEN).
 fn way_back_failed_in(report: &Value) -> bool {
     match report["way_back_failed"].as_bool() {
@@ -6713,7 +6713,7 @@ fn way_back_failed_in(report: &Value) -> bool {
             .is_some_and(|reason| reason.contains(OLD_THEN)),
     }
 }
-/// How releases up to 2.0.0-rc.14 joined a failure and the failure of putting things back
+/// How releases up to 2.0.0-rc.13 joined a failure and the failure of putting things back
 /// in a report's reason, with no flag beside it. Never reworded.
 const OLD_THEN: &str = "; then: ";
 /// The night reads as "undone, everything runs as before" only when every one of its
@@ -6811,7 +6811,7 @@ fn standing_failures(report: &Value, app: &str) -> Standing {
 }
 /// The app or part each of a report's failure `lines` is about: the report's
 /// "failure_apps", which update_apps saves beside them, when it still matches them line
-/// for line (a report cut to fit keeps fewer lines); else, as in a report of 2.0.0-rc.14 or
+/// for line (a report cut to fit keeps fewer lines); else, as in a report of 2.0.0-rc.13 or
 /// earlier, which has none, each line's first word (old_line_app).
 fn lines_apps(report: &Value, lines: &[&str]) -> Vec<String> {
     let saved: Vec<&str> = report[FAILURE_APPS]
@@ -6827,7 +6827,7 @@ fn lines_apps(report: &Value, lines: &[&str]) -> Vec<String> {
 }
 /// The report's list of the app or part each failure line is about (update_apps).
 const FAILURE_APPS: &str = "failure_apps";
-/// The app a failure line of 2.0.0-rc.14 or earlier is about: those releases began each
+/// The app a failure line of 2.0.0-rc.13 or earlier is about: those releases began each
 /// one with the app's id, followed by a space or ":".
 fn old_line_app(line: &str) -> String {
     line.split([' ', ':']).next().unwrap_or("").to_string()
@@ -10538,7 +10538,7 @@ pub(crate) mod tests {
         let part = "Ollama (Ask Neko) 1.1: its model did not answer. Then its previous version failed its check too (Docker refused). The next update check puts it back again";
         let jellyfin = "jellyfin: the night ended first, so it is updated on the next update night";
         let failed = json!({"status": "fail", "reason": "…", "failures": [sonarr, part, jellyfin]});
-        // A report of rc.14 or earlier: each line's first word names its app.
+        // A report of rc.13 or earlier: each line's first word names its app.
         assert_eq!(
             standing_failures(&failed, "jellyfin").lines.lines,
             [sonarr, part]
@@ -10854,7 +10854,7 @@ pub(crate) mod tests {
             0,
             "a first failure"
         );
-        // A report as 2.0.0-rc.14 and earlier wrote it: its retry_at sentence says so.
+        // A report as 2.0.0-rc.13 and earlier wrote it: its retry_at sentence says so.
         assert_eq!(
             retries_made(
                 &json!({"status": "fail", "retries": 2, "retry_at": "It tries again on 2026-11-03 02:30:00"})
@@ -12026,7 +12026,7 @@ pub(crate) mod tests {
         assert_eq!(said.to_string(), "refused");
         assert!(!said.is(ErrorKind::WayBackFailed));
         // A way back that failed is known by the report's flag, whatever its reason says;
-        // a report of 2.0.0-rc.14 or earlier, without one, by its words.
+        // a report of 2.0.0-rc.13 or earlier, without one, by its words.
         for (saved, failed) in [
             (json!({"reason": "Reworded", "way_back_failed": true}), true),
             (

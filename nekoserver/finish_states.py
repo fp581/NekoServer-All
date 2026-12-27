@@ -201,7 +201,7 @@ def account(facts, app):
 
 # browser_signin.FIREFOX_OPEN, as the browser sign-in report's reason_codes say it.
 FIREFOX_OPEN = 'firefox_open'
-# What a report written up to 2.0.0-rc.14 says instead, as the app's reason: those
+# What a report written up to 2.0.0-rc.13 says instead, as the app's reason: those
 # reports have no reason_codes. Frozen: never reworded.
 OLD_FIREFOX_OPEN = 'Firefox is open'
 

@@ -1173,7 +1173,7 @@ fn asks_restart(line: &str) -> bool {
     line == RESTART_LATER || line == RESTART_STILL || line.starts_with(RESTART_REFUSED)
 }
 
-/// Whether a line of a system updates report written by 2.0.0-rc.14 or earlier, which
+/// Whether a line of a system updates report written by 2.0.0-rc.13 or earlier, which
 /// names no "restart_lines", asks for the restart: by its first words, as those releases
 /// wrote them (OLD_RESTART_LINES).
 pub(crate) fn old_asks_restart(line: &str) -> bool {
@@ -1181,7 +1181,7 @@ pub(crate) fn old_asks_restart(line: &str) -> bool {
         .iter()
         .any(|start| line.starts_with(start))
 }
-/// How the lines that ask for the restart began in the reports of 2.0.0-rc.13 and rc.14,
+/// How the lines that ask for the restart began in the reports of 2.0.0-rc.13,
 /// and of the releases before rc.13. Never shown, never reworded.
 const OLD_RESTART_LINES: [&str; 6] = [
     "Your server needs a restart",
@@ -2061,7 +2061,7 @@ mod tests {
         let unscheduled = restart_scheduled(1, "Access denied").unwrap_err();
         for line in [RESTART_LATER, RESTART_STILL, &unscheduled] {
             assert!(asks_restart(line), "{line}");
-            // ... as a report of rc.14 says it too.
+            // ... as a report of rc.13 says it too.
             assert!(old_asks_restart(line), "{line}");
         }
         assert!(!asks_restart(

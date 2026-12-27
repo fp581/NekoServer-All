@@ -9,7 +9,7 @@
 //!
 //! The USB backup drive is not connected most of the time, so its reports are judged by the
 //! drive's UUID, which each report records ("drive"); for a report without one (written by
-//! 2.0.0-rc.14 or earlier), by the drive its file checks name (`old_usb_drive`).
+//! 2.0.0-rc.13 or earlier), by the drive its file checks name (`old_usb_drive`).
 //!
 //! Only names in the job's own folder are read, never a file tree: the collector asks every
 //! minute.

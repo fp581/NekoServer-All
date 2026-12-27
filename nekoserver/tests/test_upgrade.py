@@ -604,7 +604,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertIs(self.refused_for_a_terminal(4, 'Made-up words: run setup in a terminal'), False)
 
     def test_an_older_releases_refusal_for_a_terminal_is_known_by_its_frozen_words(self):
-        """host.py's sentence, as 2.0.0-rc.14 and earlier end setup with it (exit code 2)."""
+        """host.py's sentence, as 2.0.0-rc.13 and earlier end setup with it (exit code 2)."""
         words = (
             'ERROR: NekoServer needs packages this system does not have yet (samba). On Arch new packages come only '
             'with a full system update, which the dashboard never does. Run  sudo bash install.sh  in a terminal: it '

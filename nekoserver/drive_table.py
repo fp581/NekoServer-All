@@ -855,7 +855,7 @@ def window_card(row, key, config):
     put them together without reading them: the details without their heading (`about`),
     the reason it cannot have the role as a list names it (`why_short`), and whether the
     caution says already how it stands (`state_in_caution`). `details` is the terminal's
-    line, for a window of 2.0.0-rc.14 or earlier."""
+    line, for a window of 2.0.0-rc.13 or earlier."""
     why = verdict(row, key, config)
     stands = state(row, config)
     # What choosing it means, said before it is chosen (the disk Linux runs from).

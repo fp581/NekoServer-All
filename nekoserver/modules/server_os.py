@@ -609,7 +609,7 @@ def hdd_policy_on(context, policy):
         }
     # What the service did: the timer it set, or why the drive keeps its own settings
     # (in a USB case, an SSD, encrypted): nothing for anyone to do then. Read from its line
-    # for programs; a runtime of 2.0.0-rc.14 or earlier writes only the line for people.
+    # for programs; a runtime of 2.0.0-rc.13 or earlier writes only the line for people.
     result = hdd_result()
     said = result['said'] if result else hdd_service_said(OLD_HDD_SAID)
     if said:
@@ -639,7 +639,7 @@ HDD_NOT_STARTED_BECAUSE = (
 # How the runtime's HDD policy service begins its line for programs (os_policy.rs
 # RESULT_LINE): JSON with "applied" and "said". A format, never reworded.
 HDD_RESULT = 'NekoServer HDD policy result: '
-# How a runtime of 2.0.0-rc.14 or earlier began its line for people, the only one it wrote.
+# How a runtime of 2.0.0-rc.13 or earlier began its line for people, the only one it wrote.
 OLD_HDD_SAID = 'Drive power settings:'
 
 

@@ -448,7 +448,7 @@ fn smart_said(r: &mut Value, code: &str) {
     r["reason_code"] = json!(code);
     r["reason"] = json!(words);
 }
-/// The SMART finding a reading names: its "reason_code"; for one saved by 2.0.0-rc.14 or
+/// The SMART finding a reading names: its "reason_code"; for one saved by 2.0.0-rc.13 or
 /// earlier, which has none, its words as those releases wrote them (the same words then).
 fn smart_code(reading: &Value) -> Option<&'static str> {
     let found = |hit: &dyn Fn(&(&str, &str)) -> bool| {
@@ -2173,7 +2173,7 @@ fn restart_done(saved: &mut Value, booted: f64) {
         return;
     };
     // The lines that ask for the restart: as the report names them, or for a report of
-    // 2.0.0-rc.14 or earlier, which does not, by their words.
+    // 2.0.0-rc.13 or earlier, which does not, by their words.
     let asked = saved["restart_lines"].as_array();
     let asks = |line: &Value| match asked {
         Some(asked) => asked.contains(line),
@@ -2577,7 +2577,7 @@ fn usb_was_away(saved: &Value) -> bool {
     }
 }
 /// The weekly copy's reason for a USB drive not plugged in, as releases up to
-/// 2.0.0-rc.14 saved it in its report with no "reason_id": such a report is still read
+/// 2.0.0-rc.13 saved it in its report with no "reason_id": such a report is still read
 /// as the drive away until the next weekly run writes its own. Never shown, never
 /// reworded.
 const OLD_USB_MISSING: &str = "External drive missing: the USB backup drive you chose at setup is not plugged in. Plug it in. If you replaced it with a new one, remove \"external_backup_uuid\" under \"photos\" in my-config.json, then run setup again to choose it: sudo bash install.sh";
@@ -3554,7 +3554,7 @@ fn page_steps<'a>(step: &Value, lines: &[&'a str]) -> Vec<&'a str> {
         .map(|(_, line)| *line)
         .collect()
 }
-/// How setup's "press Retry" step began in the reports of 2.0.0-rc.14 and earlier, which
+/// How setup's "press Retry" step began in the reports of 2.0.0-rc.13 and earlier, which
 /// do not number it. Never shown, never reworded.
 const OLD_RETRY_STEP: &str = "Then press Retry";
 /// What Needs attention says of a setup step that failed: its reason, the fix when
@@ -8359,7 +8359,7 @@ mod os_tests {
         let cfg = json!({"data_mount": data.to_string_lossy(), "photos": {"external_backup_uuid": "0000dead-0000-4000-8000-00000000beef"}, "nextcloud": {"enabled": true}});
         let usb_said = |reason: &str, id: Option<&str>| {
             // As the weekly copy records a failure (backup.rs settled_report); releases up
-            // to rc.14 saved no reason_id.
+            // to rc.13 saved no reason_id.
             let mut saved = json!({"status": "fail", "stage": "checking the USB backup drive", "reason": common::sanitize(reason), "started_at": 900.0});
             if let Some(id) = id {
                 saved["reason_id"] = json!(id);
@@ -11267,7 +11267,7 @@ mod replaced_drive_tests {
             json!({"at": now - 60.0, "replaced": true})
         );
         assert!(other["last_success"].is_null());
-        // A report of 2.0.0-rc.14 or earlier names no drive: its file checks do.
+        // A report of 2.0.0-rc.13 or earlier names no drive: its file checks do.
         copied(Value::Null);
         assert!(row(&cfg, now, "external")["earlier"].is_null(), "not known");
         let checks = json!({"format": "neko-integrity-v1",

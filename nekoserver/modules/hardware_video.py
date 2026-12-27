@@ -563,7 +563,7 @@ def words(app, state):
     )
 
 
-# The words 2.0.0-rc.14 and earlier saved in reports/hardware-video.json for each state,
+# The words 2.0.0-rc.13 and earlier saved in reports/hardware-video.json for each state,
 # with no code beside them. A file format now: never reworded, only read back.
 OLD_ON = re.compile(r'on \((\w+)\)(, decoding only)?')
 OLD_KEPT = re.compile(r'kept your setting \((.*)\)')

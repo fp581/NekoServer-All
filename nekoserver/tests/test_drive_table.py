@@ -655,7 +655,7 @@ class WindowFormTests(DriveListCase):
 
 
 def split_as_before(text):
-    """A verdict cut at its first ". ", as 2.0.0-rc.14 cut it: (why, how to make it usable)."""
+    """A verdict cut at its first ". ", as 2.0.0-rc.13 cut it: (why, how to make it usable)."""
     why, _, how = str(text).partition('. ')
     return why, how
 

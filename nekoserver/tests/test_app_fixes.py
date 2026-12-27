@@ -240,7 +240,7 @@ class ChipTakenOutTests(unittest.TestCase):
         self.assertEqual(self.jellyfin.accel, 'vaapi')
 
     def test_an_old_report_without_codes_is_read_by_its_frozen_words(self):
-        """A report as 2.0.0-rc.14 wrote it: only the words, no codes beside them."""
+        """A report as 2.0.0-rc.13 wrote it: only the words, no codes beside them."""
         self.report.write_text(
             json.dumps({'apps': {'jellyfin': 'off: you switched hardware video off in the app, so it is left off'}})
         )

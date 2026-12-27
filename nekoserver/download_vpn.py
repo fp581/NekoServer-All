@@ -427,7 +427,7 @@ def report(config, on, message='', asked_at=None, unchanged=False, prowlarr_pend
 
 
 NOTHING_CHANGED = 'Nothing was changed'  # how the card's message starts when a change was not set up
-# How a report written by 2.0.0-rc.14 or earlier, with no `unchanged` field, starts its
+# How a report written by 2.0.0-rc.13 or earlier, with no `unchanged` field, starts its
 # message when the change was not set up. A file format now: never reworded.
 OLD_NOTHING_CHANGED = 'Nothing was changed'
 

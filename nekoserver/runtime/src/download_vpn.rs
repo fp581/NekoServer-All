@@ -435,7 +435,7 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
     }))
 }
 /// The change asked for was not set up (the report's `unchanged`, download_vpn.py), so a
-/// VPN file kept with it is not used; for a report written by 2.0.0-rc.14 or earlier,
+/// VPN file kept with it is not used; for a report written by 2.0.0-rc.13 or earlier,
 /// with no such field, its message's first words (OLD_NOTHING_CHANGED).
 fn unchanged(report: &Value) -> bool {
     match report["unchanged"].as_bool() {
@@ -445,7 +445,7 @@ fn unchanged(report: &Value) -> bool {
             .is_some_and(|m| m.starts_with(OLD_NOTHING_CHANGED)),
     }
 }
-/// How a report written by 2.0.0-rc.14 or earlier, with no `unchanged` field, begins its
+/// How a report written by 2.0.0-rc.13 or earlier, with no `unchanged` field, begins its
 /// message when the change was not set up. Never shown, never reworded.
 const OLD_NOTHING_CHANGED: &str = "Nothing was changed";
 /// The VPN container as Docker sees it: "up" (running, its own health check passes: the
@@ -731,7 +731,7 @@ mod tests {
             "unchanged": false, "message": "Nothing was changed yet: a backup was still running"});
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
         assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], false);
-        // A report as 2.0.0-rc.14 wrote it, without `unchanged`: read by its words.
+        // A report as 2.0.0-rc.13 wrote it, without `unchanged`: read by its words.
         let report = json!({"on": true, "wanted": true, "applied_at": 250.0,
             "message": "Nothing was changed yet: a backup was still running"});
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();

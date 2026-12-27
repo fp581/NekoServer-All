@@ -914,7 +914,7 @@ class ApplyTests(unittest.TestCase):
             self.assertTrue(download_vpn.change_waits(self.folder))
 
     def test_a_report_without_the_field_is_read_by_its_frozen_words(self):
-        """A report as 2.0.0-rc.14 wrote it: only the message says the change waits."""
+        """A report as 2.0.0-rc.13 wrote it: only the message says the change waits."""
         path = Path(self.folder, 'reports/download-vpn.json')
         for message, waits in (
             ('Nothing was changed yet: a backup or an app update was still running after 15 minutes.', True),

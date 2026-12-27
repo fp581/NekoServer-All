@@ -148,7 +148,7 @@ ANSWERS = (ANSWER_YES, ANSWER_NO, ANSWER_OPEN, ANSWER_CHECK)
 # the last one); a ruled line; the finishing screen's title; a drive's details in Linux's
 # names; a line about typing in the terminal; a numbered choice the window shows as a
 # button. A line printed outside lines_as has no kind (None): the window reads it from
-# its words, as setup 2.0.0-rc.14's window did.
+# its words, as setup 2.0.0-rc.13's window did.
 SAID, ECHO, HEADING, RULE, TITLE = 'said', 'echo', 'heading', 'rule', 'title'
 DETAILS, TERMINAL, CHOICE = 'details', 'terminal', 'choice'
 _line_kind = None  # the kind of the lines printed now (lines_as)
@@ -306,7 +306,7 @@ def context_for(shown, fresh):
 def question(text, secret=False):
     """A question setup is asking; the window may answer it (answer_from_window). The
     window is told its form when it was said (asked_as), and each line before it with its
-    kind (lines_as); `context` has the lines' words alone, for a window of 2.0.0-rc.14."""
+    kind (lines_as); `context` has the lines' words alone, for a window of 2.0.0-rc.13."""
     global _pending
     # A hidden entry's own words are shown too ("PIN:", "Same PIN again:"): only its answer is secret.
     shown = str(text).strip()[:300]

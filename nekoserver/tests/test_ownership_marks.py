@@ -57,7 +57,7 @@ class OwnershipMarkTests(unittest.TestCase):
         self.assertEqual(
             recovery_wizard.LOST_MISSING + recovery_wizard.ACCEPTED, 'missing, accepted as lost in the recovery menu'
         )
-        # A reason as 2.0.0-rc.14 and earlier wrote it is read back.
+        # A reason as 2.0.0-rc.13 and earlier wrote it is read back.
         self.assertIn(
             '/srv/usb/neko-damaged/20261201T010203Z/photos/a.jpg',
             recovery_wizard.lost_note('/srv/usb', 'photos/a.jpg', damaged),

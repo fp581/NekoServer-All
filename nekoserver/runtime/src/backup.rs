@@ -4019,7 +4019,7 @@ pub(crate) fn note_report(
 /// night (maintenance.rs retry_next_night).
 pub(crate) const RETRYING: &str = "retrying";
 /// Whether a failed run's report says it was set to try again: its flag (RETRYING); for
-/// a report written by 2.0.0-rc.14 or earlier, which has none, the sentence it noted then
+/// a report written by 2.0.0-rc.13 or earlier, which has none, the sentence it noted then
 /// ("retry_at") being there.
 pub(crate) fn set_to_retry(report: &Value) -> bool {
     match report[RETRYING].as_bool() {

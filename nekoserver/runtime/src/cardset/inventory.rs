@@ -455,7 +455,7 @@ fn source_entry(m: &Map<String, Value>) -> Res<SourceRow> {
 }
 
 /// A volume entry's check result and its count of damaged copies. A count is a number
-/// within the copies a card can hold; a result as releases up to 2.0.0-rc.14 wrote it
+/// within the copies a card can hold; a result as releases up to 2.0.0-rc.13 wrote it
 /// ("<count> damaged") is read as damaged with that count.
 fn recheck_entry(m: &Map<String, Value>) -> Res<(Option<String>, Option<u64>)> {
     let count = match m.get("last_recheck_damaged") {

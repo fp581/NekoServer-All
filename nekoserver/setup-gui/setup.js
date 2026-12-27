@@ -106,7 +106,7 @@
   const NOT_RECEIVED = 'Setup didn’t receive your answer. Try again here or answer in the terminal.';
   // A skip button with no label of its own (a setup of an earlier release sends none).
   const SKIP_FOR_NOW = 'Skip for now';
-  // A group's words as setup 2.0.0-rc.14 and earlier sent them, with no state beside them:
+  // A group's words as setup 2.0.0-rc.13 and earlier sent them, with no state beside them:
   // what a window of this release shows such a group by (an upgrade, or its way back).
   // Frozen: never reworded or translated with the words above.
   const OLD_GROUP_WORDS = {
@@ -949,7 +949,7 @@
     return value === true;
   }
 
-  /* A mark a window of 2.0.0-rc.14 or earlier kept under the part's title (a page of that
+  /* A mark a window of 2.0.0-rc.13 or earlier kept under the part's title (a page of that
      setup has no id): moved over to the part's id, and its value. */
   function keptByTitle(page, step, key) {
     if (page.id == null) return null;
@@ -1275,7 +1275,7 @@
   }
 
   /* A drive's details (Linux's name for it, its filesystem and ID), folded away under its
-     line. A setup of 2.0.0-rc.14 or earlier sends them with the terminal's heading only. */
+     line. A setup of 2.0.0-rc.13 or earlier sends them with the terminal's heading only. */
   function driveDetails(drive) {
     return el(
       'details',
@@ -1303,7 +1303,7 @@
   }
 
   /* Whether a drive's caution says how it stands already (setup says so; a setup of
-     2.0.0-rc.14 or earlier does not, and its words are compared). */
+     2.0.0-rc.13 or earlier does not, and its words are compared). */
   function stateInCaution(drive) {
     if (typeof drive.state_in_caution === 'boolean') return drive.state_in_caution;
     return !!(drive.state && drive.caution?.includes(drive.state));
@@ -1719,7 +1719,7 @@
      words for the window, its choices, what an empty answer takes) and the kind of each
      line before it (setup_progress.lines_as), so the window draws its own buttons and
      lists and leaves the terminal's own lines out. What setup says nothing about is read
-     from its words, as the window of 2.0.0-rc.14 read them (unsaidForm, unsaidLineKind). */
+     from its words, as the window of 2.0.0-rc.13 read them (unsaidForm, unsaidLineKind). */
 
   // The kinds of line that are about the terminal alone. A numbered choice is one too,
   // where the window shows it as a button.
@@ -1874,7 +1874,7 @@
   }
 
   /* ---- a question setup says nothing about: read from the terminal's words, exactly as
-     the window of 2.0.0-rc.14 read them. Asked by setup of that release or earlier (an
+     the window of 2.0.0-rc.13 read them. Asked by setup of that release or earlier (an
      upgrade, or its way back), or by a program that does not say its questions' form.
      Frozen: these follow the terminal's English of that release, never a later wording. */
   const OLD_ECHO = /\(from the setup window\)\s*$/;
@@ -2056,7 +2056,7 @@
   const opened = {}; // the groups opened or closed here by the person, by id: kept over each poll
 
   /* A group's state, for its mark and colour: the key setup sends (setup_stages.grouped),
-     or the words alone from a setup of 2.0.0-rc.14 or earlier. */
+     or the words alone from a setup of 2.0.0-rc.13 or earlier. */
   function groupState(group) {
     if (Object.hasOwn(MARKS, group.state ?? '')) return group.state;
     return OLD_GROUP_WORDS[group.status] || 'pending';
@@ -2479,7 +2479,7 @@
   }
 
   /* The finishing screen's lines, each {text, kind}: the kinds setup says (finish_kinds).
-     From a setup of 2.0.0-rc.14 or earlier, which says none, its ruled lines and its title
+     From a setup of 2.0.0-rc.13 or earlier, which says none, its ruled lines and its title
      are read from their words, as that release's window read them. */
   function finishLines(state, title) {
     const kinds = state.finish_kinds;

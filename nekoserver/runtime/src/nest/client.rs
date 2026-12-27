@@ -455,16 +455,16 @@ fn waits_for_a_person(status: &Value) -> bool {
     hold_of(status).is_some_and(Hold::waits_for_a_person)
 }
 
-/// The words of the holds as releases up to 2.0.0-rc.14 wrote them into status.json,
+/// The words of the holds as releases up to 2.0.0-rc.13 wrote them into status.json,
 /// with no "hold" id beside them: a status left in them by an earlier release is still
 /// known as its hold. Never shown, never reworded.
 const OLD_HOLD_WORDS: [(Hold, &str); 5] = [
-    // 2.0.0-rc.14 and earlier.
+    // 2.0.0-rc.13 and earlier.
     (
         Hold::RestoreAtWork,
         "A restore is running. Back up once it has finished.",
     ),
-    // 2.0.0-rc.13 and rc.14.
+    // 2.0.0-rc.13.
     (
         Hold::SetupRestore,
         "Backups wait: setup's restore did not finish putting the folders back in their own places. A backup now would save half-restored folders as your newest backup. Run setup again on your server to finish that restore, or answer No to it there: sudo bash install.sh",
@@ -2467,7 +2467,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A hold as 2.0.0-rc.14 and earlier wrote it: its words, with no id beside them.
+    /// A hold as 2.0.0-rc.13 and earlier wrote it: its words, with no id beside them.
     fn old_words(hold: Hold) -> &'static str {
         OLD_HOLD_WORDS.iter().find(|(h, _)| *h == hold).unwrap().1
     }

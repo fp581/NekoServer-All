@@ -130,7 +130,7 @@ STORAGE_AHEAD = 'Where should NekoServer store your apps and files?'
 def question_shown(question):
     """The question setup is waiting on, as the window is told it; None when there is none.
     `window` is its form and `lines` the lines before it with their kinds (setup_progress);
-    `kind` and `context` say the same for a window of 2.0.0-rc.14 or earlier."""
+    `kind` and `context` say the same for a window of 2.0.0-rc.13 or earlier."""
     if question is None:
         return None
     return {

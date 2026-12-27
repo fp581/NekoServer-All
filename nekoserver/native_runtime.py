@@ -241,7 +241,7 @@ NO_SUCCESS = ' No success recorded.'
 
 
 # How the runtime names a failure's id on a line of its own, before the reason's line
-# (runtime/src/main.rs REASON_ID_LINE). A runtime of 2.0.0-rc.14 or earlier writes none.
+# (runtime/src/main.rs REASON_ID_LINE). A runtime of 2.0.0-rc.13 or earlier writes none.
 REASON_ID_LINE = 'NekoServer runtime reason id: '
 
 

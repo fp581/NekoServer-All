@@ -1446,7 +1446,7 @@ class WindowAddressTests(unittest.TestCase):
 
 class NoTerminalWordsTests(unittest.TestCase):
     """setup.js in Node (skipped without Node): a question setup says nothing about (setup
-    2.0.0-rc.14 or earlier, or a program that does not say its form) is read from the
+    2.0.0-rc.13 or earlier, or a program that does not say its form) is read from the
     terminal's words, as that release's window read them: its questions and lines without
     the keys to press or the lines it shows as buttons."""
 

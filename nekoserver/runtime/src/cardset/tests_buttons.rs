@@ -171,7 +171,7 @@ fn an_inventory_written_after_a_check_found_damage_is_read() {
     assert_eq!(again, inventory::Checkpoint::Unchanged(first));
 }
 
-/// A snapshot as releases up to 2.0.0-rc.14 wrote it after a check found damage
+/// A snapshot as releases up to 2.0.0-rc.13 wrote it after a check found damage
 /// ("1 damaged" as the result) is read again: damaged, with its count.
 #[test]
 fn a_snapshot_with_the_old_damage_count_in_words_is_read() {

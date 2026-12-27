@@ -464,7 +464,7 @@ def same_apps_waiting(record, earlier):
 
 
 def old_same_reason(record, earlier):
-    """For a record of 2.0.0-rc.14 or earlier, which keeps only the words: the same words."""
+    """For a record of 2.0.0-rc.13 or earlier, which keeps only the words: the same words."""
     return record.get('reason') == earlier.get('reason')
 
 

@@ -90,7 +90,7 @@ class SensorGroupTests(unittest.TestCase):
         cpu_now, cpu_old, none = page(
             # A live service that sends ids: the group's name may be in any words.
             ('processorTemperature', {'sensors': [self.sensor(61, 'Prozessor', 'cpu'), self.sensor(90, 'GPU', 'gpu')]}),
-            # One from before the ids (2.0.0-rc.14 and earlier) sends the English name only.
+            # One from before the ids (2.0.0-rc.13 and earlier) sends the English name only.
             ('processorTemperature', {'sensors': [self.sensor(58, 'Processor'), self.sensor(90, 'Graphics')]}),
             ('processorTemperature', {'sensors': [self.sensor(90, 'Graphics', 'gpu')]}),
         )
@@ -201,7 +201,7 @@ class ThemesRememberedTests(unittest.TestCase):
         )
 
     def test_a_server_that_sends_no_flag_is_read_by_its_old_name(self):
-        # The runtime of 2.0.0-rc.14 and earlier answers with the name only.
+        # The runtime of 2.0.0-rc.13 and earlier answers with the name only.
         self.assertEqual(self.said(who='this server'), self.ON_SERVER)
         self.assertIn('for amy@example.com,', self.said(who='amy@example.com'))
 
@@ -296,7 +296,7 @@ class DesktopProgramTests(unittest.TestCase):
                 'desktopAction',
                 {'actions': [closing], 'row': {'pid': 12, 'desktop': 'Firefox', 'desktop_path': self.FIREFOX_B}},
             ),
-            # A live service of 2.0.0-rc.14 or earlier sends the app's name only.
+            # A live service of 2.0.0-rc.13 or earlier sends the app's name only.
             ('desktopAction', {'actions': [closing], 'row': {'pid': 12, 'desktop': 'Firefox'}}),
         )
         self.assertEqual(same, 'desktop:a')

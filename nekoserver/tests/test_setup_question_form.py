@@ -1,7 +1,7 @@
 """The setup window draws a question from what setup says about it (its kind, its words for
 the window, its choices, what an empty answer takes, the kind of each line before it), not
 from the terminal's English. The terminal's own words stay as they are. A setup that says
-nothing of the form (2.0.0-rc.14 or earlier, or a program that does not say it) is read
+nothing of the form (2.0.0-rc.13 or earlier, or a program that does not say it) is read
 from its words, as the window of that release read them."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
@@ -287,7 +287,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(seen['said'], 'Danke.')
 
     def test_a_question_from_an_earlier_setup_is_read_from_its_words(self):
-        # No form and no line kinds: 2.0.0-rc.14 or earlier (or a program that says nothing).
+        # No form and no line kinds: 2.0.0-rc.13 or earlier (or a program that says nothing).
         question = {
             'text': 'Number of the SSD (Enter for 2, the recommended one): ',
             'kind': 'text',

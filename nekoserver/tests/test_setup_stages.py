@@ -72,7 +72,7 @@ class GroupStatusTests(unittest.TestCase):
 
     def test_a_groups_state_is_a_key_and_its_words_are_apart(self):
         # The window takes the group's mark, colour and words from `state`, never from the
-        # words; `status` carries the frozen words a window of 2.0.0-rc.14 reads its state from.
+        # words; `status` carries the frozen words a window of 2.0.0-rc.13 reads its state from.
         steps = [{'id': 'a', 'status': 'success'}, {'id': 'b', 'status': 'failed'}]
         groups = setup_stages.grouped((('Ready', ('a', 'b')),), steps)
         self.assertEqual(
@@ -555,7 +555,7 @@ class WindowPageTests(unittest.TestCase):
 
     def test_a_groups_mark_comes_from_its_state_and_not_its_words(self):
         # The words are for people and may change; the mark, the colour and the words shown
-        # follow the state key (the old words a window of 2.0.0-rc.14 read are not shown).
+        # follow the state key (the old words a window of 2.0.0-rc.13 read are not shown).
         state = self.running()
         state['groups'] = [
             {
@@ -582,7 +582,7 @@ class WindowPageTests(unittest.TestCase):
         )
 
     def test_a_group_from_an_earlier_setup_is_marked_by_its_words(self):
-        # A window of this release on the setup of 2.0.0-rc.14 or earlier (an upgrade, or its
+        # A window of this release on the setup of 2.0.0-rc.13 or earlier (an upgrade, or its
         # way back): the group comes with its words alone, and those words still mark it.
         words = {
             'completed': 'success',

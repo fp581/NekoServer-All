@@ -6705,7 +6705,7 @@ const SENSOR_GROUPS = {
   cooling: 'Cooling',
   other: 'Other'
 };
-/* A live service of 2.0.0-rc.14 or earlier sends no group_id, only the group's name in
+/* A live service of 2.0.0-rc.13 or earlier sends no group_id, only the group's name in
  * group, in these words. A format: kept as they are for that older service. */
 const OLD_SENSOR_GROUP_IDS = {
   Processor: 'cpu',
@@ -8972,7 +8972,7 @@ function desktopAction(row) {
   return appActions().find(a => a.kind === 'desktop' && (a.pid === row.pid || closingItsApp(a, row))) || null;
 }
 /* Whether a close at work is for the desktop app a process row belongs to: the same app
- * path (the control service's target). A live service of 2.0.0-rc.14 or earlier sends
+ * path (the control service's target). A live service of 2.0.0-rc.13 or earlier sends
  * no desktop_path, only the app's name, so then the names are compared. */
 function closingItsApp(action, row) {
   if (action.state !== 'running') return false;
@@ -9051,7 +9051,7 @@ function desktopMenu(r, name) {
   };
 }
 /* Whether a desktop program is another program started from the app it belongs to: the
- * live service's desktop_own, or for one of 2.0.0-rc.14 or earlier, which does not send
+ * live service's desktop_own, or for one of 2.0.0-rc.13 or earlier, which does not send
  * it, a guess from the program's and the app's names. */
 function startedFromApp(r, name, label) {
   if (typeof r.desktop_own === 'boolean') return !r.desktop_own;
@@ -9373,7 +9373,7 @@ function arrayLine(a) {
  * one word in a list such as "faulty,write_mostly"). */
 const MD_FAULTY = 'faulty';
 /* Whether a drive array member failed: the runtime's `faulty`, or for a runtime of
- * 2.0.0-rc.14 or earlier, which sends only the state, md's word in it. */
+ * 2.0.0-rc.13 or earlier, which sends only the state, md's word in it. */
 function memberFaulty(m) {
   if (typeof m.faulty === 'boolean') return m.faulty;
   return text(m.state)
@@ -11042,7 +11042,7 @@ function whoIsAsking(answer) {
   PREFS.local = askedOnServer(answer);
   PREFS.kept = answer.kept === true;
 }
-/* The name a runtime of 2.0.0-rc.14 or earlier gives the browser on the server itself, the
+/* The name a runtime of 2.0.0-rc.13 or earlier gives the browser on the server itself, the
  * only way it says so (it sends no `local`). Kept as it was for that older runtime. */
 const OLD_LOCAL_WHO = 'this server';
 /* Whether the preferences answer is for the browser on the server itself. */
@@ -12185,7 +12185,7 @@ function withoutEndSlashes(path) {
   const kept = start === 0 || LINE_BREAKS.has(path[start - 1]) ? start + 1 : start;
   return path.slice(0, Math.min(kept, path.length));
 }
-/* The place the music backup question names in the words of a server of 2.0.0-rc.14 or
+/* The place the music backup question names in the words of a server of 2.0.0-rc.13 or
  * earlier, which sends no hint_made, and the words the form puts in its place for a new
  * folder. Kept as they were for that older server. */
 const OLD_SHARE_PLACE = 'on the network share';

@@ -474,7 +474,7 @@ REFUSED = f'{ITS_SETUP} {REFUSED_WORDS}'
 # install.sh's exit code when only setup run in a terminal can go on (NEKOSERVER_KEEP_SYSTEM:
 # Arch's new packages, openSUSE's Python needing a system update). A protocol code.
 NEEDS_TERMINAL = 4
-# host.py's sentence (ARCH_NEW_PACKAGES) as 2.0.0-rc.14 and earlier end setup with it (exit
+# host.py's sentence (ARCH_NEW_PACKAGES) as 2.0.0-rc.13 and earlier end setup with it (exit
 # code 2) when Arch needs new packages: the release upgraded to or put back may be one of
 # them. A format now: never reworded.
 OLD_ARCH_NEW_PACKAGES = (

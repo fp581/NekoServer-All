@@ -103,7 +103,7 @@ def page_opened(form, output):
 # WORDS): "Action required" when the person must act, "Waiting" when another step must
 # finish first.
 STATES = ('success', 'running', 'needs_setup', 'failed', 'blocked', 'pending', 'unavailable')
-# A group's words as a window of 2.0.0-rc.14 or earlier reads its state from them (that
+# A group's words as a window of 2.0.0-rc.13 or earlier reads its state from them (that
 # window has no state key): sent beside the state, so such a window still shows the group
 # rightly. Frozen: never reworded or translated with the window's WORDS.
 OLD_STATUS_WORDS = {
@@ -176,7 +176,7 @@ def grouped(table, steps, asking=None):
                 'id': ids.get(title, title),
                 'title': title,
                 'state': state,
-                # The state as a window of 2.0.0-rc.14 or earlier reads it (the window of this
+                # The state as a window of 2.0.0-rc.13 or earlier reads it (the window of this
                 # release shows WORDS by `state`).
                 'status': OLD_STATUS_WORDS[state],
                 # A failure is the person's to look at as well.

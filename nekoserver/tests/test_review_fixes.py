@@ -3132,7 +3132,7 @@ class HddPolicyTests(unittest.TestCase):
         self.assertEqual(
             result(journal), {'applied': False, 'said': 'left to the drive itself, as it is connected by USB'}
         )
-        # A runtime of 2.0.0-rc.14 or earlier writes no such line: none is made up.
+        # A runtime of 2.0.0-rc.13 or earlier writes no such line: none is made up.
         self.assertIsNone(result('Drive power settings: left to the drive itself, as it is connected by USB\n'))
         self.assertIsNone(result('NekoServer HDD policy result: not json\n'))
         self.assertEqual(server_os.HDD_RESULT, 'NekoServer HDD policy result: ')
