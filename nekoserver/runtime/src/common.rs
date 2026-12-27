@@ -1454,7 +1454,7 @@ fn job_in_words(command: &[&str]) -> Option<String> {
             "weekly" => "the weekly USB copy".to_string(),
             "music-backup" => "the music backup".to_string(),
             "app-snapshot" | "app-resume" => "the app backup".to_string(),
-            "host-snapshot" | "host-resume" => "the settings backup".to_string(),
+            "host-snapshot" | "host-resume" => "the server settings backup".to_string(),
             "drive-return" => "starting the apps after a drive came back".to_string(),
             "" => ANOTHER_JOB.to_string(),
             other => filled(

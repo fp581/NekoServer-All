@@ -104,7 +104,7 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
     ),
     (
         "host",
-        "Host and user snapshot",
+        "Server settings backup",
         "nekoserver-host-backup",
         172800.0,
     ),
@@ -138,13 +138,13 @@ pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
     // monthly kind each run as their own service and keep their own report.
     (
         "system_updates",
-        "System updates",
+        "Linux updates",
         "nekoserver-system-update@security",
         f64::MAX,
     ),
     (
         "system_updates_monthly",
-        "Monthly system updates",
+        "Monthly Linux updates",
         "nekoserver-system-update@all",
         f64::MAX,
     ),
@@ -1432,14 +1432,14 @@ pub(crate) const STARTUP: &[(&str, &str)] = &[
     ),
     (
         "nekoserver-host-resume.service",
-        "Finish a host backup that stopped half way",
+        "Finish a server settings backup that stopped half way",
     ),
     (
         "nekoserver-maintenance-resume.service",
         "Finish an app update or monthly check that stopped half way",
     ),
     ("nekoserver-app-backup.timer", "Nightly app backup"),
-    ("nekoserver-host-backup.timer", "Nightly host backup"),
+    ("nekoserver-host-backup.timer", "Server settings backup"),
     ("nekoserver-music-backup.timer", "Music backup"),
     ("nekoserver-photo-backup.timer", "Weekly USB copy"),
     ("nekoserver-maintenance.timer", "Monthly check"),
@@ -1546,18 +1546,13 @@ fn retired(cfg: &Value, key: &str) -> Option<&'static str> {
     use crate::system_update::{wanted, Kind};
     let immich = common::immich_wanted(cfg);
     match key {
-        // Music on a drive of its own is copied whatever the switch says
-        // (neko_common.music_backed_up).
-        "music"
-            if cfg["music"]["backup_enabled"] == false
-                && !cfg["locations"]["music"]
-                    .as_str()
-                    .is_some_and(|d| d != "ssd" && d != "media") =>
-        {
-            Some("Off, because the music backup is turned off in your settings")
-        }
         "music" if !common::media_group(cfg, "music") => {
             Some("Off, because Music (Navidrome) is not set up")
+        }
+        // Setup's answer to whether the job runs at all, by the rule its schedule is made
+        // by (neko_common.music_backed_up): never worked out a second time here.
+        "music" if cfg["music"]["backup_enabled"] == false => {
+            Some("Off, because the music backup is turned off in your settings")
         }
         // The nightly app backup covers the media apps and Nextcloud: off when none of the
         // media apps is set up (their groups off, or a list of apps that is empty) and
@@ -2845,7 +2840,7 @@ fn scope(cfg: &Value) -> &str {
 }
 fn manual(key: &str) -> Option<&'static str> {
     match key {
-        "host_restore" => Some("Restore test of the server settings and user files"),
+        "host_restore" => Some("Restore test of the server settings backup"),
         "outage_delivery" => Some("Outage warnings"),
         "server_idle" => Some("Server idle and drive policy"),
         "notification_delivery" => Some("Phone alert delivery"),
@@ -7145,13 +7140,21 @@ mod os_tests {
         }
     }
     #[test]
-    fn music_on_a_drive_of_its_own_is_backed_up_whatever_the_switch() {
+    fn the_music_backup_is_off_only_when_setup_says_it_does_not_run() {
         let off = json!({"music": {"backup_enabled": false}});
-        assert!(retired(&off, "music").is_some());
-        let own = json!({"music": {"backup_enabled": false}, "locations": {"music": "d3"}});
-        assert!(retired(&own, "music").is_none());
-        let beside = json!({"music": {"backup_enabled": false}, "locations": {"music": "media"}});
-        assert!(retired(&beside, "music").is_some());
+        assert_eq!(
+            retired(&off, "music"),
+            Some("Off, because the music backup is turned off in your settings")
+        );
+        // Setup answers for all of it: the switch, a drive of its own, the person's folders
+        // (tests/test_music_coverage.py).
+        let runs = json!({"music": {"backup_enabled": true}, "locations": {"music": "media"}});
+        assert_eq!(retired(&runs, "music"), None);
+        let no_music = json!({"music": {"backup_enabled": false}, "media_apps": {"music": false}});
+        assert_eq!(
+            retired(&no_music, "music"),
+            Some("Off, because Music (Navidrome) is not set up")
+        );
     }
     #[test]
     fn a_monthly_record_left_for_hours_is_said_on_its_row() {
@@ -9736,7 +9739,7 @@ mod behaviour_pins {
         "critical", "critical", "critical", "warning", "warning", "warning", "critical", "warning",
         "warning", "warning",
     ];
-    const PINNED_WORDS: &str = "7a5d4e8cba370f107e87d3568c062266cbedb054524dabaecb07fcdf5eb0669c";
+    const PINNED_WORDS: &str = "32ff333663d6edb4fae248c24a653b1e7498760b6fb69534a168f1ff35eed352";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]

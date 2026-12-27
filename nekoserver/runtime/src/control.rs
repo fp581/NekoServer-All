@@ -3105,7 +3105,7 @@ mod tests {
             crate::testkit::temp_dir().join(format!("neko-ask-follow-{}", std::process::id()));
         let spoken = ["Blue", "-Horse-", "77"].concat();
         let earlier = json!({"question": format!("Why did the backup fail? my password is {spoken}"),
-            "answer": "The Host and user snapshot failed: the HDD is full."});
+            "answer": "The Server settings backup failed: the HDD is full."});
         let ready = ask(
             &json!({}),
             &data,
@@ -3124,7 +3124,7 @@ mod tests {
             .starts_with("Why did the backup fail?"));
         assert_eq!(
             m[2]["content"],
-            "The Host and user snapshot failed: the HDD is full."
+            "The Server settings backup failed: the HDD is full."
         );
         let new = m[3]["content"].as_str().unwrap();
         assert!(

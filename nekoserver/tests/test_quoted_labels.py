@@ -34,6 +34,8 @@ LABEL_FILES = (
     'modules/heartbeat.py',
     'modules/notifications.py',
 )
+# What an earlier release wrote, kept to know its records by and never said any more.
+FROZEN = re.compile(r'^(?:pub )?const OLD_HOLD_WORDS\b.*?^\];$', re.M | re.S)
 RUST_STRING_JSON = re.compile(r'"([^"\\]+)"')
 RUST_STRING = re.compile(r'^[ \t]*//[^\n]*$|"((?:\\.|[^"\\])*)"', re.M | re.S)
 
@@ -67,6 +69,8 @@ ELSEWHERE = {
     'Select': "Radarr's and Sonarr's lists",
     'Test': "Prowlarr's form for a source",
     'Upload': "Immich's page",
+    'Administration': "Nextcloud's settings",
+    'Security': "a page of Nextcloud's settings",
     'Discover': "the Streamyfin app's search",
     'Grant access': "Nextcloud's sign-in page",
     'Log in': "the Nextcloud app's first page",
@@ -109,9 +113,24 @@ def script_texts(path):
             yield text.replace("\\'", "'").replace('\\n', '\n')
 
 
+def without_tests(source):
+    """A Rust file without what it builds for its tests only. That may stand anywhere in the file:
+    each item marked #[cfg(test)] goes, up to the line that closes it, and what follows stays."""
+    kept, lines = [], iter(source.split('\n'))
+    for line in lines:
+        if not line.lstrip().startswith('#[cfg(test)]'):
+            kept.append(line)
+            continue
+        indent = line[: len(line) - len(line.lstrip())]
+        item = next((text for text in lines if not text.lstrip().startswith(('#[', '//'))), '')
+        if not item.rstrip().endswith((';', ',')):
+            next((text for text in lines if re.fullmatch(re.escape(indent) + r'[}\])]+[;,]?', text.rstrip())), None)
+    return '\n'.join(kept)
+
+
 def rust_texts(path):
-    """The strings of a Rust file up to its tests, a line broken with a backslash joined again."""
-    source = path.read_text(encoding='utf-8').split('#[cfg(test)]')[0]
+    """The strings of a Rust file without its tests, a line broken with a backslash joined again."""
+    source = FROZEN.sub('', without_tests(path.read_text(encoding='utf-8')))
     for found in RUST_STRING.finditer(source):
         if found[1]:
             yield re.sub(r'\\\n\s*', '', found[1]).replace('\\"', '"').replace('\\n', '\n')
@@ -179,7 +198,15 @@ class Known:
             for cut in ('', '.', ',', ')', '),', ').', ':', ';', '?')
             if text[:end].endswith(cut)
         }
-        return any(self.has(text[:end]) and AFTER.match(text[end:]) for end in ends)
+        return any(
+            self.has(text[:end]) and AFTER.match(text[end:]) and not self.longer_one_meant(text, end) for end in ends
+        )
+
+    def longer_one_meant(self, text, end):
+        """Whether the text goes on as a longer label does, and then differs from it: "Restore from a
+        Family Nest" means "Restore from Family Nest", never a button "Restore"."""
+        begun = re.match(re.escape(text[:end]) + r' [a-z]+ ', text)
+        return bool(begun) and any(label.startswith(begun[0]) for label in self.whole)
 
 
 def named(text):
@@ -220,9 +247,14 @@ class QuotedLabelTests(unittest.TestCase):
             'Select Delete the old copy to go on.',
             'The Backup drives page shows it.',
             'See Server health → Checks & monitoring.',
+            'Run setup again and choose Restore from a Family Nest (sudo bash install.sh).',
         ):
             with self.subTest(text=text):
                 self.assertEqual(len(list(unknown([text], known))), 1)
+
+    def test_what_a_rust_file_says_after_a_test_item_is_read(self):
+        source = 'const A: &str = "a";\n#[cfg(test)]\nmod tests {\n    "b"\n}\n#[cfg(test)]\nuse x;\nfn c() { "c" }'
+        self.assertEqual(without_tests(source), 'const A: &str = "a";\nfn c() { "c" }')
 
     def test_python_and_the_pages_name_what_is_there(self):
         known = Known()

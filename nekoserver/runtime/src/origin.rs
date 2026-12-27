@@ -120,7 +120,7 @@ pub(crate) fn system_at(machine_id: &Path) -> Result<Origin> {
     let id = String::from_utf8_lossy(&text).trim().to_string();
     if id.len() < 16 {
         return Err(Error::new(&filled(
-            "The settings backup can't tell this Linux installation apart from another one, because {file} holds no machine ID",
+            "The server settings backup can't tell this Linux installation apart from another one, because {file} holds no machine ID",
             &[("file", &Technical(machine_id.display()))],
         )));
     }

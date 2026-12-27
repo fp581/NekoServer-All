@@ -160,8 +160,8 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
     const WHAT: [(&str, &str); 7] = [
         (APP_UPDATE, "NekoServer finishes it, or undoes it if it failed, on its own, and tries again every hour until that is done. The Updates page shows how it went."),
         ("An app backup is still running, or stopped half way.", ON_ITS_OWN),
-        ("The backup of server settings and user files is still running, or stopped half way.", ON_ITS_OWN),
-        ("The weekly photo backup is still running, or stopped half way.", ON_ITS_OWN),
+        ("The server settings backup is still running, or stopped half way.", ON_ITS_OWN),
+        ("The weekly USB copy is still running, or stopped half way.", ON_ITS_OWN),
         ("A NekoServer upgrade is still running, or stopped half way.", "The NekoServer upgrade section of the Updates page shows its progress, and what to do if it couldn't finish."),
         ("A move of the apps drive or the media drive to a new drive (started in a terminal) is still running, or stopped half way.", "If it stopped half way, finish it with this command in the NekoServer folder: sudo python3 migrate.py resume"),
         ("A change on the Drives page is still running, or stopped half way.", "The Drives page shows its progress. If it stopped half way, press Retry there. For a drive that is lost for good, press Finish without that drive."),
@@ -1055,7 +1055,7 @@ mod tests {
         fs::write(&files[4], "{}").unwrap();
         assert!(said().contains("Updates page"));
         fs::write(&files[3], "{}").unwrap();
-        assert!(said().starts_with("The weekly photo backup"));
+        assert!(said().starts_with("The weekly USB copy"));
         assert!(said().contains("on its own"));
         fs::write(&files[0], "{}").unwrap();
         assert!(said().starts_with("An app update (the update night"));

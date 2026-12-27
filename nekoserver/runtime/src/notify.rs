@@ -125,7 +125,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
             "database" => "Immich database backup",
             "external" => "External photo backup",
             "applications" => "Media apps backup",
-            "host" => "Server settings and home folders backup",
+            "host" => "Server settings backup",
             "music" => "Music library backup",
             "maintenance" => "Monthly check and snapshot",
             "updates" => "Weekly app updates",

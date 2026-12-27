@@ -18,7 +18,9 @@ const LOCK: &str = "/run/nekoserver-host-snapshot.lock";
 fn command(args: &[&str]) -> Result<String> {
     let (code, text) = common::command(args, 90)?;
     if code != 0 {
-        return Err(Error::new("A system command of the settings backup failed"));
+        return Err(Error::new(
+            "A system command of the server settings backup failed",
+        ));
     }
     Ok(text.trim().into())
 }
@@ -26,7 +28,7 @@ fn command(args: &[&str]) -> Result<String> {
 pub(crate) const SAMBA_UNITS: [&str; 2] = ["smb.service", "smbd.service"];
 /// Said when setup's settings for this backup cannot be used.
 const SETTINGS_DAMAGED: &str =
-    "The saved settings of the settings backup are damaged. Run setup again: sudo bash install.sh";
+    "The saved settings of the server settings backup are damaged. Run setup again: sudo bash install.sh";
 /// The installed Samba unit ("" when Samba is absent) and whether it runs.
 fn samba_state() -> Result<(&'static str, String)> {
     let text = command(&[
@@ -66,17 +68,17 @@ fn resume() -> Result<()> {
     let row = common::json(path, 64000);
     if row["format"] != "neko-host-resume-v1" || !row["smb_was_active"].is_boolean() {
         return Err(Error::new(
-            "NekoServer's record of what to start again after the settings backup is damaged",
+            "NekoServer's record of what to start again after the server settings backup is damaged",
         ));
     }
     if row["smb_was_active"] == true {
         let (unit, _) = samba_state()?;
         if unit.is_empty() {
-            return Err(Error::new("Samba, which runs the shared folders, did not start again after the settings backup"));
+            return Err(Error::new("Samba, which runs the shared folders, did not start again after the server settings backup"));
         }
         command(&["systemctl", "start", unit])?;
         if samba_state()?.1 != "active" {
-            return Err(Error::new("Samba, which runs the shared folders, did not start again after the settings backup"));
+            return Err(Error::new("Samba, which runs the shared folders, did not start again after the server settings backup"));
         }
     }
     backup::finish_journal(path)
@@ -108,7 +110,7 @@ fn probe_absent(args: &[&str]) -> Result<()> {
             .collect::<Vec<_>>()
             .join(" ");
         return Err(Error::new(&filled(
-            "A Samba program that NekoServer doesn't manage is running ({programs}). The settings backup works only with NekoServer's own Samba. Stop that program and switch it off, then run setup again. To stop it: sudo systemctl disable --now winbind nmbd",
+            "A Samba program that NekoServer doesn't manage is running ({programs}). The server settings backup works only with NekoServer's own Samba. Stop that program and switch it off, then run setup again. To stop it: sudo systemctl disable --now winbind nmbd",
             &[
                 ("programs", &Technical(if names.is_empty() { args.last().copied().unwrap_or("?") } else { &names })),
             ],
@@ -145,7 +147,7 @@ fn steam_open(cfg: &Value) -> Result<bool> {
 fn steam_still_closed(cfg: &Value, steam_included: bool) -> Result<()> {
     if steam_included && steam_open(cfg)? {
         return Err(Error::new(
-            "Steam was started while the settings backup was running",
+            "Steam was started while the server settings backup was running",
         ));
     }
     Ok(())
@@ -173,11 +175,11 @@ const STEAM_LEFT_OUT: &str = "Steam was open, so its settings and saves were not
 /// snapshot holds, and Steam's are the bigger part.
 const STEAM_TOO_BIG: &str = "Steam's settings and saves were not backed up, because Steam's game folders hold too many files (Steam keeps a Windows folder for each Proton game). Everything else was backed up. Uninstall games you no longer play, or add the save folders you want to keep to \"extra_paths\" under \"host_backup\" in my-config.json";
 /// What they say when the other folders (mostly "extra_paths") are the bigger part.
-const EXTRAS_TOO_BIG: &str = "Steam's settings and saves were not backed up, because the extra folders in the settings backup hold too many files. Everything else was backed up. Take very big folders out of \"extra_paths\" under \"host_backup\" in my-config.json";
+const EXTRAS_TOO_BIG: &str = "Steam's settings and saves were not backed up, because the extra folders in the server settings backup hold too many files. Everything else was backed up. Take very big folders out of \"extra_paths\" under \"host_backup\" in my-config.json";
 /// Most files, folders and links one snapshot holds (snapshot_restore.py refuses more);
 /// small in tests, so a test can pass it.
 const MOST_ENTRIES: usize = if cfg!(test) { 100 } else { 200000 };
-const TOO_MANY: &str = "The folders of the settings backup hold more files than one backup can hold. Take very big folders out of \"extra_paths\" under \"host_backup\" in my-config.json";
+const TOO_MANY: &str = "The folders of the server settings backup hold more files than one backup can hold. Take very big folders out of \"extra_paths\" under \"host_backup\" in my-config.json";
 /// Why Steam's sources are left out tonight, if they are. Too many files comes first,
 /// because it holds on the nights Steam is closed as well; it blames whichever part,
 /// Steam's or the rest, holds more files.
@@ -251,14 +253,14 @@ fn walk(
     if let Some(reason) = reason {
         if relative.components().count() <= 1 {
             return Err(Error::new(
-                "A folder or file of the settings backup is not a normal one, so the backup can't copy it",
+                "A folder or file of the server settings backup is not a normal one, so the backup can't copy it",
             ));
         }
         skipped.push(json!({"path":relative.to_str().unwrap_or("?"),"reason":reason}));
         return Ok(());
     }
     if m.is_file() && m.mode() & 0o6000 != 0 {
-        return Err(Error::new("A file in the settings backup has special rights (setuid or setgid), so the backup doesn't copy it"));
+        return Err(Error::new("A file in the server settings backup has special rights (setuid or setgid), so the backup doesn't copy it"));
     }
     let kind = if m.is_dir() {
         "directory"
@@ -333,7 +335,7 @@ fn sources(cfg: &Value, media: &Path) -> Result<Vec<Source>> {
             || source.starts_with(&backup)
             || backup.starts_with(&source)
         {
-            return Err(Error::new("A folder of the settings backup is not a full path, or holds the backups themselves. Check \"extra_paths\" under \"host_backup\" in my-config.json"));
+            return Err(Error::new("A folder of the server settings backup is not a full path, or holds the backups themselves. Check \"extra_paths\" under \"host_backup\" in my-config.json"));
         }
         let optional = row["optional"]
             .as_bool()
@@ -409,7 +411,7 @@ fn inventory(selected: &[Source]) -> Result<Inventory> {
     }
     if files.is_empty() {
         return Err(Error::new(
-            "The settings backup found none of its folders and files",
+            "The server settings backup found none of its folders and files",
         ));
     }
     Ok((files, missing, skipped))
@@ -427,7 +429,7 @@ fn short_of_space(drive: &str, have: u128, needed: u128, reserve: u64) -> String
         }
     };
     filled(
-        "The {drive} is too full for the nightly settings backup. It has {free} GB free, and about {needed} GB is needed for the settings files, plus {reserve} GB that always stays free (\"minimum_free_gb\" under \"host_backup\"). Free up space there",
+        "The {drive} is too full for the nightly server settings backup. It has {free} GB free, and about {needed} GB is needed for the settings files, plus {reserve} GB that always stays free (\"minimum_free_gb\" under \"host_backup\"). Free up space there",
         &[
             ("drive", &drive),
             ("free", &gb(have)),
@@ -445,13 +447,13 @@ fn written(name: &str, files: &[Value], root: &Path, left_out: &[String]) -> Str
     });
     let forms = if left_out.is_empty() {
         Forms::new(
-            "Settings backup {name} was saved in {root}: {count} file, {size} MB. Each copy's checksum was noted.",
-            "Settings backup {name} was saved in {root}: {count} files, {size} MB. Each copy's checksum was noted.",
+            "Server settings backup {name} was saved in {root}: {count} file, {size} MB. Each copy's checksum was noted.",
+            "Server settings backup {name} was saved in {root}: {count} files, {size} MB. Each copy's checksum was noted.",
         )
     } else {
         Forms::new(
-            "Settings backup {name} was saved in {root}: {count} file, {size} MB. Each copy's checksum was noted. Left out of Steam's files: {left_out}",
-            "Settings backup {name} was saved in {root}: {count} files, {size} MB. Each copy's checksum was noted. Left out of Steam's files: {left_out}",
+            "Server settings backup {name} was saved in {root}: {count} file, {size} MB. Each copy's checksum was noted. Left out of Steam's files: {left_out}",
+            "Server settings backup {name} was saved in {root}: {count} files, {size} MB. Each copy's checksum was noted. Left out of Steam's files: {left_out}",
         )
     };
     counted(
@@ -498,20 +500,20 @@ fn managed_samba() -> Result<(bool, &'static str)> {
         return Ok((false, unit));
     }
     if common::bytes(main, 64000)? != b"[global]\n   include = /etc/samba/nekoserver.conf\n" {
-        return Err(Error::new("Samba's settings file (/etc/samba/smb.conf) was changed outside NekoServer, so the settings backup leaves Samba alone"));
+        return Err(Error::new("Samba's settings file (/etc/samba/smb.conf) was changed outside NekoServer, so the server settings backup leaves Samba alone"));
     }
     for parameter in ["state directory", "private dir"] {
         let value = command(&["testparm", "-s", &format!("--parameter-name={parameter}")])?;
         let path = common::safe(Path::new(&value))?;
         if !path.starts_with("/etc/samba") && !path.starts_with("/var/lib/samba") {
             return Err(Error::new(
-                "Samba keeps its accounts in a folder that the settings backup doesn't include",
+                "Samba keeps its accounts in a folder that the server settings backup doesn't include",
             ));
         }
     }
     if command(&["testparm", "-s", "--parameter-name=passdb backend"])? != "tdbsam" {
         return Err(Error::new(
-            "Samba stores its passwords in a way that the settings backup doesn't support",
+            "Samba stores its passwords in a way that the server settings backup doesn't support",
         ));
     }
     Ok((state == "active", unit))
@@ -524,7 +526,7 @@ fn never_set_up(state: &str, settings_there: bool) -> bool {
 fn room_for(cfg: &Value, root: &Path, files: &[Value]) -> Result<()> {
     let total = files.iter().try_fold(0u64, |n, r| {
         n.checked_add(r["size"].as_u64().unwrap_or(0))
-            .ok_or_else(|| Error::new("The settings backup is too large"))
+            .ok_or_else(|| Error::new("The server settings backup is too large"))
     })?;
     let reserve = cfg["host_backup"]["minimum_free_bytes"]
         .as_u64()
@@ -604,7 +606,7 @@ fn unchanged_while_copied(files: &[Value], missing: &[String], selected: &[Sourc
             .cloned(),
     );
     Err(Error::new(&filled(
-        "Files changed while the settings backup copied them ({files}), so this backup was not kept. The next one tries again",
+        "Files changed while the server settings backup copied them ({files}), so this backup was not kept. The next one tries again",
         &[("files", &listed_first(&changed, 3))],
     )))
 }
@@ -616,7 +618,7 @@ fn host_root(media: &Path) -> Result<PathBuf> {
     let m = fs::metadata(&root)?;
     if m.uid() != 0 || m.mode() & 0o077 != 0 {
         return Err(Error::new(
-            "Other accounts on this server can read the settings backup folder, so NekoServer does not use it",
+            "Other accounts on this server can read the folder of the server settings backups, so NekoServer does not use it",
         ));
     }
     common::clear_leftovers(&root, true)?;
@@ -737,7 +739,7 @@ mod tests {
         let said = written("snapshot-1-2", &files, root, &[]);
         assert_eq!(
             said,
-            "Settings backup snapshot-1-2 was saved in /mnt/nekoserver-media/backups/host-user: 2 files, 1.1 MB. Each copy's checksum was noted."
+            "Server settings backup snapshot-1-2 was saved in /mnt/nekoserver-media/backups/host-user: 2 files, 1.1 MB. Each copy's checksum was noted."
         );
         let steam = written("snapshot-1-2", &files, root, &["steam".into()]);
         assert!(
@@ -1115,7 +1117,7 @@ mod split_helpers {
         let huge = [json!({"size": u64::MAX}), json!({"size": 1})];
         assert_eq!(
             said(room_for(&cfg(json!(gib)), &root, &huge)),
-            "The settings backup is too large"
+            "The server settings backup is too large"
         );
         // More than any drive holds: the message names the drive.
         let big = [json!({"size": u64::MAX / 2})];
@@ -1163,7 +1165,7 @@ mod split_helpers {
             .unwrap_err()
             .to_string();
         assert!(
-            said.starts_with("Files changed while the settings backup copied them ("),
+            said.starts_with("Files changed while the server settings backup copied them ("),
             "{said}"
         );
         assert!(
