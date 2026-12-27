@@ -3897,6 +3897,8 @@ fn settled_report(
     }
     row
 }
+/// The id of an app backup not made because an app did not stop cleanly (`reason_id`).
+pub(crate) const APP_NOT_STOPPED: &str = "app_not_stopped";
 /// The id a failed job's report saves beside its reason ("reason_id") for a failure
 /// other programs act on: the dashboard's alerts (collect.rs) and setup's known fixes
 /// (known_fixes.py), whatever the reason's words. A format, never reworded.
@@ -3904,6 +3906,7 @@ pub(crate) fn reason_id(e: &Error) -> Option<&'static str> {
     match e.kind() {
         ErrorKind::UsbMissing => Some("usb_missing"),
         ErrorKind::DriveMissing => Some("drive_missing"),
+        ErrorKind::AppNotStopped => Some(APP_NOT_STOPPED),
         _ => None,
     }
 }

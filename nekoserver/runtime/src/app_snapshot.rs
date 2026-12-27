@@ -2,7 +2,8 @@
 //! A durable resume journal is committed before stopping any application.
 use crate::{
     backup,
-    common::{self, Error, Result},
+    clean_stop::{self, Ending},
+    common::{self, Error, ErrorKind, Result},
     nextcloud_nightly, origin,
     words::{counted, filled, listed, sentences, Forms, How, Technical},
     Args, VERSION,
@@ -189,7 +190,8 @@ fn restart(service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
             // would end after the start and leave the app stopped (Docker does not restart
             // an app it was asked to stop). The stop finishes first (nothing to do for an
             // app already stopped), then the app starts. An app already started again
-            // since then is left running.
+            // since then is left running. An app ended by force here only starts again:
+            // nothing is copied from it.
             if !running_since(&state, stopped_at) {
                 docker(&["stop", "--time", "60", id])?;
                 docker(&["start", id])?;
@@ -242,6 +244,7 @@ pub fn resume_command(a: &Args) -> Result<()> {
     let cloud = backup::resume_cloud_held(&job.cfg);
     let apps = resume();
     common::first_error(apps, cloud)?;
+    note_apps_started(&job)?;
     backup::mark_interrupted(&report, backup::INTERRUPTED)
 }
 /// Picture caches the apps fill again by themselves (Jellyfin's resized pictures, the
@@ -599,7 +602,7 @@ pub fn run(a: &Args) -> Result<()> {
         // their backup went well or not, and whose failure leaves theirs as it is. The
         // apps are stopped only when they may be started again (apps::Change::Start): a
         // drive move or Drives change left unfinished skips them tonight, and says why.
-        let apps = (!names.is_empty()).then(|| match crate::drive_return::drives_job() {
+        let apps = || match crate::drive_return::drives_job() {
             Some(job) => Ok(backup::Outcome {
                 partial: done_in_part(
                     Some(filled(
@@ -610,18 +613,56 @@ pub fn run(a: &Args) -> Result<()> {
                 ),
             }),
             None => snapshot(&job.cfgpath, &job.data, &job.media, &names),
-        });
-        let note = if cloud {
-            nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media)
-        } else {
-            Ok(None)
         };
-        with_cloud(apps, note)
+        let nextcloud = || {
+            if cloud {
+                nextcloud_nightly::run(&job.cfgpath, &job.data, &job.media)
+            } else {
+                Ok(None)
+            }
+        };
+        both_parts(
+            &common::stage,
+            (!names.is_empty()).then_some(apps),
+            nextcloud,
+        )
     });
     if result.is_ok() {
         record_docker_version(&job.data);
+        return result;
     }
-    result
+    common::first_error(result, note_apps_started(&job))
+}
+/// The step a failed media apps' part is reported at.
+const MEDIA_APPS_STEP: &str = "backing up the media apps";
+/// The media apps' part, then Nextcloud's, which runs whether theirs went well or not.
+fn both_parts(
+    stage: &dyn Fn(&str),
+    apps: Option<impl FnOnce() -> Result<backup::Outcome>>,
+    nextcloud: impl FnOnce() -> Result<Option<String>>,
+) -> Result<backup::Outcome> {
+    let apps = apps.map(|part| {
+        stage(MEDIA_APPS_STEP);
+        part()
+    });
+    let cloud = nextcloud();
+    with_cloud(apps, cloud)
+}
+/// The field of a failed run's report that says every app it stopped runs again.
+pub(crate) const APPS_STARTED: &str = "apps_started";
+/// Every app the backup stopped runs again: each record of stopped apps goes only when
+/// every app in it was seen running (`resume`).
+fn all_started(records: [&Path; 2]) -> bool {
+    !records.iter().any(|record| record.exists())
+}
+/// Says so in the report once it is a fact.
+fn note_apps_started(job: &backup::Job) -> Result<()> {
+    let nextcloud = Path::new(backup::NEXTCLOUD.journal());
+    if !all_started([Path::new(*JOURNAL), nextcloud]) {
+        return Ok(());
+    }
+    let started = (APPS_STARTED, json!(true));
+    backup::note_report(&job.cfgpath, &job.data, "applications", &["fail"], started)
 }
 /// The night's result with what became of Nextcloud's backup (`cloud`: Some(words) when
 /// it removed older ones for room). With media apps (`apps`), a Nextcloud backup that was
@@ -651,7 +692,7 @@ fn with_cloud(
                 partial: Some(json!(notes)),
             })
         }
-        Err(e) => Err(Error::new(&format!("{e}. Also: {missed}"))),
+        Err(e) => Err(e.reworded(&format!("{e}. Also: {missed}"))),
     }
 }
 /// The host checkpoint, setup's record for taking the apps over after Linux is
@@ -846,38 +887,51 @@ fn no_other_writer(containers: &[Value], names: &[String], data: &Path) -> Resul
     }
     Ok(())
 }
-/// The running apps stopped, and every app stopped cleanly (not killed, not out of memory).
-fn stop_cleanly(running: &[Value], containers: &[Value]) -> Result<()> {
-    // Two minutes to stop: on a slow PC a big Jellyfin or Arr database can take longer than
-    // 30 seconds, and an app killed at the limit (exit 137) fails the night's whole backup.
-    // A killed app is still refused below: never a copy of a half write.
-    for row in running {
-        let stopped = docker(&["stop", "--time", "120", row["id"].as_str().unwrap()]);
-        named(row["service"].as_str().unwrap_or(""), stopped)?;
+/// The running apps stopped, and every app checked to have stopped cleanly: never a copy of
+/// a half write. An app ended by force at the limit gets one second try first (clean_stop).
+fn stop_cleanly(
+    ctl: &dyn clean_stop::Control,
+    running: &[Value],
+    containers: &[Value],
+) -> Result<()> {
+    let apps: Vec<(&str, &str)> = running.iter().map(app_and_id).collect();
+    if let Some((app, ending)) = clean_stop::stop_all(ctl, &apps)? {
+        return Err(not_stopped(app, ending));
     }
+    // Every app once more, after the second tries: also those that did not run before.
     for row in containers {
-        let app = row["service"].as_str().unwrap_or("");
-        let v = named(app, inspect(row["id"].as_str().unwrap()))?;
-        if v["State"]["Running"] == true {
-            return Err(Error::new(&filled(
-                "{app} was still running after it was stopped",
-                &[("app", &crate::apps::app_name(app))],
-            )));
-        }
-        if row["was_running"] == true
-            && (v["State"]["ExitCode"] == 137 || v["State"]["OOMKilled"] == true)
-        {
-            return Err(Error::new(&filled(
-                "{app} did not shut down cleanly: it was ended by force, or it ran out of memory",
-                &[("app", &crate::apps::app_name(app))],
-            )));
+        let (app, id) = app_and_id(row);
+        let ending = clean_stop::ending(&named(app, ctl.state(id))?);
+        let ended_before = row["was_running"] != true && ending != Ending::StillRunning;
+        if ending != Ending::Clean && !ended_before {
+            return Err(not_stopped(app, ending));
         }
     }
     Ok(())
 }
+/// The app a row of the record names, and its container.
+fn app_and_id(row: &Value) -> (&str, &str) {
+    let text = |key: &str| row[key].as_str().unwrap_or("");
+    (text("service"), text("id"))
+}
+/// Why no media app is backed up when `app` did not stop cleanly. Short: the report keeps
+/// 300 characters, and an app that does not start again is said after it.
+fn not_stopped(app: &str, ending: Ending) -> Error {
+    let sentence = match ending {
+        Ending::StillRunning => "{app} was still running after it was stopped. The media apps were not backed up this time, and their earlier backups stay",
+        Ending::OutOfMemory => "{app} did not shut down cleanly: it ran out of memory. The media apps were not backed up this time, and their earlier backups stay",
+        Ending::NeverCameUp => "{app} did not shut down cleanly: it was ended by force. NekoServer started it for a second try, but it did not respond. The media apps were not backed up this time, and their earlier backups stay",
+        Ending::KilledTwice => "{app} did not shut down cleanly: it was ended by force, also on a second try. The media apps were not backed up this time, and their earlier backups stay",
+        Ending::Killed | Ending::Clean => "{app} did not shut down cleanly: it was ended by force. The media apps were not backed up this time, and their earlier backups stay",
+    };
+    Error::of(
+        ErrorKind::AppNotStopped,
+        &filled(sentence, &[("app", &crate::apps::app_name(app))]),
+    )
+}
 /// `result`, with the app it is about named before its error, so the dashboard says
 /// which app to look at.
-fn named<T>(app: &str, result: Result<T>) -> Result<T> {
+pub(crate) fn named<T>(app: &str, result: Result<T>) -> Result<T> {
     result.map_err(|e| {
         Error::new(&filled(
             "{app}: {error}",
@@ -899,6 +953,16 @@ fn copy_listed(files: &mut [Value], data: &Path, payload: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// The record of the apps the backup stops, for the resume. The resume leaves an app
+/// running that was started after the record was written, so the record is written again
+/// before the apps started for a second try are stopped once more: cut off there, they may
+/// still be stopping, and they are started again like the others.
+fn note_stopped(running: &[Value]) -> Result<()> {
+    common::atomic_json(
+        Path::new(*JOURNAL),
+        &json!({"format": RESUME_FORMAT, "containers": running}),
+    )
+}
 fn snapshot(
     cfgpath: &Path,
     data: &Path,
@@ -918,10 +982,7 @@ fn snapshot(
     }
     no_other_writer(&containers, names, data)?;
     common::directory(Path::new("/etc/nekoserver-backups"), 0o700)?;
-    common::atomic_json(
-        Path::new(*JOURNAL),
-        &json!({"format": RESUME_FORMAT, "containers": running}),
-    )?;
+    note_stopped(&running)?;
     // A resume that failed on an earlier record is not this one's: cleared, so the
     // dashboard's buttons start the resume for this record (apps::waits_for).
     common::probe(
@@ -929,7 +990,11 @@ fn snapshot(
         15,
     );
     let result = (|| {
-        stop_cleanly(&running, &containers)?;
+        let docker = clean_stop::Docker {
+            docker,
+            before_second_stop: &|| note_stopped(&running),
+        };
+        stop_cleanly(&docker, &running, &containers)?;
         backup::guard(cfgpath, data, media)?;
         // A HDD that drops out mid-run stops it (see common::expect_drive).
         let _hdd = common::expect_drive(media)?;
@@ -1007,6 +1072,7 @@ fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clean_stop::fake::*;
     use std::os::unix::fs::DirBuilderExt;
     /// Apps or Samba a cut-off run left stopped are started inside the night's run, so
     /// one that does not start is written in the report instead of leaving it "running".
@@ -1025,7 +1091,7 @@ mod tests {
     fn a_new_record_clears_an_old_failed_resume() {
         let source = include_str!("app_snapshot.rs");
         let body = &source[source.find("\nfn snapshot(").unwrap()..];
-        let written = body.find("RESUME_FORMAT").unwrap();
+        let written = body.find("note_stopped(&running)?;").unwrap();
         let cleared = body
             .find(r#"["systemctl", "reset-failed", "nekoserver-app-resume.service"]"#)
             .unwrap();
@@ -1133,11 +1199,142 @@ mod tests {
     /// An app that stops the night's backup is named, so the person knows which to look at.
     #[test]
     fn an_app_that_stops_the_night_is_named() {
-        let row = json!({"id": "not-a-container", "service": "sonarr", "was_running": false});
+        let row = json!({"id": "gone", "service": "sonarr", "was_running": false});
         assert_eq!(
-            stop_cleanly(&[], &[row]).unwrap_err().to_string(),
-            "Sonarr: Docker gave NekoServer a container ID it doesn't understand"
+            stop_cleanly(&FakeDocker::default(), &[], &[row])
+                .unwrap_err()
+                .to_string(),
+            "Sonarr: Docker doesn't know this container any more"
         );
+    }
+    fn app(service: &str) -> Value {
+        json!({"id": service, "service": service, "was_running": true})
+    }
+    /// One forced stop no longer costs the night's backup; a second one does, and nothing
+    /// is copied from an app whose last stop was not clean.
+    #[test]
+    fn only_an_app_that_does_not_stop_cleanly_in_the_end_fails_the_backup() {
+        let rows = [app("sonarr"), app("bazarr")];
+        let stopped = |endings: &[Value], silent: &[&str]| {
+            let mut docker = FakeDocker::ending(&[("bazarr", endings)]);
+            docker.silent = silent.iter().map(|id| id.to_string()).collect();
+            stop_cleanly(&docker, &rows, &rows)
+        };
+        assert!(stopped(&[], &[]).is_ok());
+        assert!(stopped(&[killed()], &[]).is_ok());
+        let kept = "The media apps were not backed up this time, and their earlier backups stay";
+        for (endings, silent, why) in [
+            (
+                vec![killed(), killed()],
+                vec![],
+                "Bazarr did not shut down cleanly: it was ended by force, also on a second try",
+            ),
+            (
+                vec![out_of_memory()],
+                vec![],
+                "Bazarr did not shut down cleanly: it ran out of memory",
+            ),
+            (
+                vec![killed()],
+                vec!["bazarr"],
+                "Bazarr did not shut down cleanly: it was ended by force. NekoServer started it for a second try, but it did not respond",
+            ),
+        ] {
+            let error = stopped(&endings, &silent).unwrap_err();
+            assert_eq!(error.to_string(), format!("{why}. {kept}"));
+            assert!(error.is(ErrorKind::AppNotStopped));
+        }
+    }
+    /// The last look is at every app, after the second tries. An app that did not run
+    /// before is only checked not to run now: how it ended back then is not this backup's.
+    #[test]
+    fn every_app_is_looked_at_again_after_the_second_tries() {
+        let off = json!({"id": "radarr", "service": "radarr", "was_running": false});
+        let rows = [app("bazarr"), off];
+        let running = &rows[..1];
+        let with_radarr = |state: Value| {
+            let docker = FakeDocker::ending(&[("bazarr", &[killed()])]);
+            docker.states.borrow_mut().insert("radarr".into(), state);
+            stop_cleanly(&docker, running, &rows)
+        };
+        assert!(with_radarr(killed()).is_ok());
+        let error = with_radarr(json!({"Running": true})).unwrap_err();
+        assert!(error
+            .to_string()
+            .starts_with("Radarr was still running after it was stopped"));
+    }
+    /// Cut off during the second stop, the app looks started since the record was written,
+    /// and the resume would leave it to a stop Docker is still finishing. So the record is
+    /// newer than that start.
+    #[test]
+    fn the_record_is_written_again_before_an_app_is_stopped_a_second_time() {
+        let docker = FakeDocker::ending(&[("bazarr", &[killed()])]);
+        stop_cleanly(&docker, &[app("bazarr")], &[app("bazarr")]).unwrap();
+        let asked = docker.asked();
+        let again = ["start bazarr", "wait for bazarr", "note", "stop bazarr"];
+        assert_eq!(asked[1..], again);
+        let source = include_str!("app_snapshot.rs");
+        let body = &source[source.find("\nfn snapshot(").unwrap()..];
+        assert!(body.contains("before_second_stop: &|| note_stopped(&running)"));
+    }
+    /// The report says the apps run again only when no record of stopped apps is left.
+    #[test]
+    fn the_apps_are_said_to_run_again_only_when_no_record_stands() {
+        let root = scratch("started");
+        let (apps, nextcloud) = (root.join("app.json"), root.join("nextcloud.json"));
+        assert!(all_started([&apps, &nextcloud]));
+        for record in [&apps, &nextcloud] {
+            fs::write(record, b"{}").unwrap();
+            assert!(!all_started([&apps, &nextcloud]));
+            fs::remove_file(record).unwrap();
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+    /// The report names the part that failed as its step, whichever part ran last.
+    #[test]
+    fn the_step_of_a_failed_night_is_the_part_that_failed() {
+        const NEXTCLOUD: &str = "backing up Nextcloud";
+        let step = std::cell::RefCell::new(String::new());
+        let stage = |what: &str| *step.borrow_mut() = what.to_string();
+        let killed = || Err(not_stopped("bazarr", Ending::KilledTwice));
+        let made = || Ok(backup::Outcome { partial: None });
+        let cloud = |result: Result<Option<String>>| {
+            stage(NEXTCLOUD);
+            result
+        };
+        let failed = both_parts(&stage, Some(killed), || cloud(Ok(None)));
+        assert!(failed.unwrap_err().is(ErrorKind::AppNotStopped));
+        assert_eq!(*step.borrow(), "backing up the media apps");
+        // Both failed: the media apps' failure is the reason said first, and its kind stays.
+        let both = both_parts(&stage, Some(killed), || cloud(Err(Error::new("disk full"))));
+        assert!(both.unwrap_err().is(ErrorKind::AppNotStopped));
+        assert_eq!(*step.borrow(), "backing up the media apps");
+        assert!(both_parts(&stage, Some(made), || cloud(Ok(None))).is_ok());
+        // Nextcloud alone on the server.
+        let none: Option<fn() -> Result<backup::Outcome>> = None;
+        assert!(both_parts(&stage, none, || cloud(Err(Error::new("no")))).is_err());
+        assert_eq!(*step.borrow(), NEXTCLOUD);
+    }
+    /// An app that did not start again either is still said within the 300 characters the
+    /// report keeps, whatever the first failure was.
+    #[test]
+    fn the_reason_leaves_room_for_an_app_that_did_not_start_again() {
+        for ending in [
+            Ending::StillRunning,
+            Ending::OutOfMemory,
+            Ending::Killed,
+            Ending::KilledTwice,
+            Ending::NeverCameUp,
+        ] {
+            let down = Error::new(&filled(
+                "Some apps that the backup stopped did not start again. {problems}. NekoServer tries again on its own",
+                &[("problems", &"qBittorrent: It did not start again")],
+            ));
+            let stopped: Result<()> = Err(not_stopped("qbittorrent", ending));
+            let error = common::first_error(stopped, Err(down)).unwrap_err();
+            let saved = common::sanitize(&error.to_string());
+            assert!(saved.contains("did not start again. "), "{saved}");
+        }
     }
     #[test]
     fn a_night_with_docker_stopped_says_so_and_what_to_do() {

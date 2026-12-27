@@ -6,6 +6,7 @@ mod backup;
 mod backup_here;
 mod cards;
 mod cardset;
+mod clean_stop;
 mod collect;
 mod common;
 mod control;

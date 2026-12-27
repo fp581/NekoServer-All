@@ -8261,6 +8261,50 @@ mod os_tests {
             );
         }
     }
+    /// A night without an app backup, because an app did not stop, says the step that failed
+    /// and what follows, each only when it is known.
+    #[test]
+    fn an_app_that_did_not_stop_is_said_with_what_follows() {
+        let data = crate::testkit::temp_dir().join(format!("neko-stop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(data.join("reports/jobs")).unwrap();
+        let cfg = json!({"data_mount": data.to_string_lossy()});
+        let now = 1_000_000.0;
+        let said = |more: Value, timer: Value| {
+            let mut saved = json!({"status": "fail", "started_at": now - 900.0,
+                "finished_at": now - 100.0, "stage": "backing up the media apps",
+                "reason": "Bazarr did not shut down cleanly: it ran out of memory"});
+            for (key, value) in more.as_object().unwrap() {
+                saved[key] = value.clone();
+            }
+            let report = data.join("reports/jobs/applications.json");
+            fs::write(report, saved.to_string()).unwrap();
+            let of = ("applications", "nekoserver-app-backup", 172800.0);
+            let mut job = JobSeen::read(&cfg, (now, true, true), of);
+            job.timer = timer;
+            job.verdict(now).1.unwrap()
+        };
+        let next = json!({"installed": true, "active": true, "next_run_at": now + 60_000.0});
+        let off = json!({"installed": true, "active": false, "next_run_at": null});
+        let failed = "It failed at this step: backing up the media apps. Reason: Bazarr did not shut down cleanly: it ran out of memory.";
+        let id = json!({"reason_id": "app_not_stopped"});
+        let started = json!({"reason_id": "app_not_stopped", "apps_started": true});
+        assert_eq!(
+            said(started.clone(), next.clone()),
+            format!("{failed} The apps are running again, and the next backup is tried at its usual time.")
+        );
+        assert_eq!(
+            said(started, off),
+            format!("{failed} The apps are running again.")
+        );
+        assert_eq!(
+            said(id, next.clone()),
+            format!("{failed} The next backup is tried at its usual time.")
+        );
+        // A report of an earlier release has no id: it reads as it did.
+        assert_eq!(said(json!({}), next), failed);
+        let _ = fs::remove_dir_all(&data);
+    }
     /// A job done in part every night (the settings backup with Steam open) is not
     /// overdue: the card keeps saying what was left out.
     #[test]
