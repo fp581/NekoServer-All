@@ -1,6 +1,7 @@
 [Unit]
 Description=NekoServer recover Samba after interrupted snapshot
 RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
+After=smb.service smbd.service nmb.service nmbd.service
 [Service]
 Type=oneshot
 UMask=0077

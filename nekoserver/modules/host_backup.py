@@ -68,6 +68,7 @@ PRIVATE = Path('/etc/nekoserver-backups/host.json')
 SETTINGS_BACKUPS = 'server settings backups'
 BACKUP_UNIT, BACKUP_TIMER = 'nekoserver-host-backup.service', 'nekoserver-host-backup.timer'
 RESUME_UNIT = 'nekoserver-host-resume.service'
+SAMBA_UNITS = 'smb.service smbd.service nmb.service nmbd.service'  # by every Linux's names for them
 OWN_UNITS = str(SYSTEMD_UNITS / 'nekoserver-')  # how the path of each of NekoServer's services starts
 
 
@@ -302,11 +303,11 @@ def definitions(config, binary, private):
     mounts = f'RequiresMountsFor={config["data_mount"]} {config["media_mount"]}\n'
     # A night missed while the PC was off is caught up at boot, when the resume service
     # runs too and holds the same job lock: the backup waits for it instead of failing.
-    # It also waits for Samba to finish starting, so it never finds Samba half started.
+    # Both wait for Samba to finish starting, so neither ever finds Samba half started.
     return {
         BACKUP_UNIT: '[Unit]\nDescription=NekoServer host and user snapshot\n'
         + mounts
-        + f'After={RESUME_UNIT} nekoserver-maintenance-resume.service smb.service smbd.service nmb.service nmbd.service\n'
+        + f'After={RESUME_UNIT} nekoserver-maintenance-resume.service {SAMBA_UNITS}\n'
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=6h\n'
         + f'ExecStart={binary} host-snapshot --config {private}\nExecStopPost={resume}\nTimeoutStopSec={RESUME_TIMEOUT}\n'
         + SANDBOX,
@@ -315,6 +316,7 @@ def definitions(config, binary, private):
         ),
         RESUME_UNIT: '[Unit]\nDescription=NekoServer recover Samba after interrupted snapshot\n'
         + mounts
+        + f'After={SAMBA_UNITS}\n'
         + f'[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec={RESUME_TIMEOUT}\n'
         + f'ExecStart={resume}\n'
         + SANDBOX
@@ -342,7 +344,7 @@ def run(context):
     write_units(units)
     for command in (
         ['systemctl', 'daemon-reload'],
-        ['systemctl', 'enable', '--now', RESUME_UNIT],
+        ['systemctl', 'enable', RESUME_UNIT],  # for the next start: modules/recovery.py finishes a cut-off one
         ['systemctl', 'enable', '--now', BACKUP_TIMER],
     ):
         subprocess.run(command, check=True, capture_output=True, timeout=300)
