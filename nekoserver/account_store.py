@@ -519,6 +519,13 @@ def restored_login(app, root=RESTORED):
     return None
 
 
+def listed_login(app, entry):
+    """The login a restored list of app passwords has for the app, when it is another one
+    than the saved login the app did not take; else None."""
+    found = restored_login(app)
+    return found if found != (entry.get('username'), entry.get('password')) else None
+
+
 LIST_IN_BACKUP = (
     '  A list of your app passwords is in a backup. To look this login up, run  sudo bash install.sh --recover  '
     'and choose "The list of app passwords". When you run setup again after that, it takes the login from there.'
@@ -664,7 +671,8 @@ def correct_unverified(config, app, entry, value, asking):
     the app really has (c), which is then saved. True when it was replaced."""
     prompt, password_prompt, output = asking
     output(filled("{app}: the saved login didn't work.", app=APPS[app][0]))
-    if entry['allow_create']:
+    from_list = listed_login(app, entry) is not None
+    if entry['allow_create'] and not from_list:
         # Making the account did not finish. Files in the app's folder do not show that it
         # has an account (every app writes its own as soon as it starts), so c is only
         # for an account the person knows the app has.
@@ -677,7 +685,9 @@ def correct_unverified(config, app, entry, value, asking):
             'login. Then enter that login. Setup does not change or reset the account in the app.',
         )
     while True:
-        if restored(entry):
+        if from_list:
+            answer = questions.ask('login_from_list', prompt, app=APPS[app][0]).strip().lower()
+        elif restored(entry):
             answer = questions.ask('login_restored', prompt, app=CATALOG[app][0]).strip().lower()
         else:
             answer = questions.ask('login_retry', prompt, app=APPS[app][0]).strip().lower()

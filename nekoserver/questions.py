@@ -222,13 +222,29 @@ Q = {
         'how': 'Press Enter alone to try again, or type c and press Enter to enter the new login.',
         'example': {'app': 'Jellyfin'},
     },
+    # The list of app passwords restored from a backup has a login for the app that has not
+    # been tried (account_store.listed_login).
+    'login_from_list': {
+        'screen': LOGINS,
+        'title': "NekoServer couldn't sign in to {app} with its saved login. What now?",
+        'hint': 'The list of app passwords you restored has a login for {app}. You do not need to type it.',
+        'kind': 'choice',
+        'choices': [
+            ('c', 'Use the login from the list of app passwords you restored (recommended)'),
+            ('', 'Try the saved login again'),
+        ],
+        'main': 'c',
+        'how': 'Type c and press Enter to use the login from the list, or press Enter alone to try the saved login again.',
+        'example': {'app': 'Jellyfin'},
+    },
     # After setup brought the app back from its backup (account_store.mark_restored).
     'login_restored': {
         'screen': LOGINS,
         'title': 'Which login did {app} have before?',
         'hint': 'Setup brought {app} back from its backup, with the accounts it had then. Setup does not change them.',
         'kind': 'choice',
-        'choices': [('c', 'Enter the login it had before'), ('', 'Try the saved login again')],
+        'choices': [('c', 'Enter the login it had before (recommended)'), ('', 'Try the saved login again')],
+        'main': 'c',
         'how': 'Type c and press Enter to enter the login it had before, or press Enter alone to try the saved login again.',
         'example': {'app': 'Nextcloud'},
     },

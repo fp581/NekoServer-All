@@ -127,10 +127,46 @@ class RestoredTests(unittest.TestCase):
             self.assertEqual(accounts.finish_pending(self.ctx, ['nextcloud']), ['nextcloud'])
         self.assertEqual((self.entry()['username'], self.entry()['allow_create']), ('neko-admin', False))
 
-    def test_the_question_offers_the_old_login_first(self):
-        asked = questions.words('login_restored', app='Nextcloud')
-        self.assertEqual(questions.Q['login_restored']['choices'][0][0], 'c')
-        self.assertIn('Nextcloud', asked['title'])
+    def test_the_old_login_is_the_first_and_the_main_answer(self):
+        for question in ('login_restored', 'login_from_list'):
+            shown = questions.window(question, app='Nextcloud')
+            self.assertEqual((shown['choices'][0]['answer'], shown['main']), ('c', 'c'))
+            self.assertIn('Nextcloud', shown['title'])
+
+    def asked_with(self, listed, **entry):
+        """(the question asked, what was said, the login saved) when c is answered."""
+        asked, said = [], []
+        self.entry().update(state='needs_setup', **entry)
+
+        def ask(key, prompt=None, choices=None, **values):
+            asked.append(key)
+            return 'c'
+
+        with (
+            mock.patch.object(account_store, 'restored_login', lambda app: listed),
+            mock.patch.object(account_store, 'ask_login', lambda *a, **k: ('typed', OLD)),
+            mock.patch.object(questions, 'ask', ask),
+        ):
+            advice = account_setup.what_to_do('nextcloud', self.entry())
+            account_store.ask_old_login(self.config, 'nextcloud', output=said.append)
+        return asked, advice, said, self.entry()['username']
+
+    def test_a_restored_list_with_the_login_is_offered_and_nothing_is_typed(self):
+        for entry in ({'allow_create': False}, {'allow_create': True}, {'allow_create': False, 'restored': True}):
+            with self.subTest(entry):
+                self.entry().update(username='neko-admin', password=NEW)
+                asked, advice, said, name = self.asked_with(('ana', OLD), **entry)
+                self.assertEqual((asked, name), (['login_from_list'], 'ana'))
+                self.assertIn('you do not need to type it', advice)
+                self.assertFalse([line for line in said if 'create its account' in line])
+
+    def test_without_a_list_or_with_the_refused_login_in_it_the_words_stay(self):
+        for listed in (None, ('neko-admin', NEW)):
+            with self.subTest(listed is None):
+                self.entry().update(username='neko-admin', password=NEW)
+                asked, advice, _, name = self.asked_with(listed, allow_create=False)
+                self.assertEqual((asked, name), (['login_retry'], 'typed'))
+                self.assertIn('type the login', advice)
 
 
 if __name__ == '__main__':

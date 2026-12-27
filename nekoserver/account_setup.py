@@ -920,6 +920,8 @@ def what_to_do(app, entry, answered=True):
     name = store.APPS[app][0]
     if not answered:
         return filled(ONCE_IT_ANSWERS, app=name)
+    if store.listed_login(app, entry):
+        return filled(IN_RESTORED_LIST, app=name)
     if store.restored(entry):
         return filled(OLD_LOGIN, app=name)
     if not entry.get('allow_create'):
@@ -931,6 +933,11 @@ def what_to_do(app, entry, answered=True):
 
 # What to do about a saved login an app did not take (what_to_do).
 ONCE_IT_ANSWERS = 'Run  sudo bash install.sh  again once {app} answers: setup then tries its saved login again.'
+# One the list of app passwords restored from a backup has a login for (account_store.listed_login).
+IN_RESTORED_LIST = (
+    'The list of app passwords you restored has a login for {app}, so you do not need to type it: run  sudo bash '
+    'install.sh  again and choose c when it asks about {app}. Setup then uses the login from that list.'
+)
 # One setup brought back from its backup (account_store.mark_restored).
 OLD_LOGIN = (
     'It needs the login it had before: run  sudo bash install.sh  again, choose c when it asks about {app}, and type '
