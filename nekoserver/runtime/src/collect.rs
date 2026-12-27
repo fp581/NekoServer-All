@@ -5435,6 +5435,36 @@ pub fn job_states(a: &Args) -> Result<()> {
     println!("{states}");
     Ok(())
 }
+/// The dashboard's graphs show the last two hours: older readings are dropped (seconds).
+const HISTORY_SECONDS: f64 = 7200.0;
+/// The most earlier readings kept: with the one just taken 120, two hours at one a minute.
+const EARLIER_READINGS: usize = 119;
+/// The earlier readings the graphs still show, oldest first; a value that can't be right
+/// is null.
+fn recent_history(earlier: &Value, now: f64) -> Vec<Value> {
+    let mut history: Vec<Value> = earlier
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .take(EARLIER_READINGS)
+        .filter(|v| {
+            num(&v["at"], 0.0, now)
+                .as_f64()
+                .is_some_and(|at| now - at <= HISTORY_SECONDS)
+        })
+        .map(|v| {
+            json!({
+                "at": v["at"],
+                "cpu": num(&v["cpu"], 0.0, 100.0),
+                "memory": num(&v["memory"], 0.0, 100.0),
+                "temperature": num(&v["temperature"], -10.0, 150.0),
+            })
+        })
+        .collect();
+    history.reverse();
+    history
+}
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfg = common::json(&a.path("config")?, 2_000_000);
@@ -5491,8 +5521,7 @@ pub fn run(a: &Args) -> Result<()> {
             .unwrap_or(1800.0),
     );
     let (host, cpu) = metrics(&previous["cpu"]);
-    let mut history=previous["history"].as_array().map(|rows|rows.iter().rev().take(119).filter_map(|v|{let t=num(&v["at"],0.0,now).as_f64()?;if now-t>7200.0{return None}Some(json!({"at":v["at"],"cpu":num(&v["cpu"],0.0,100.0),"memory":num(&v["memory"],0.0,100.0),"temperature":num(&v["temperature"],-10.0,150.0)}))}).collect::<Vec<_>>()).unwrap_or_default();
-    history.reverse();
+    let mut history = recent_history(&previous["history"], now);
     history.push(json!({"at":now,"cpu":host["cpu_percent"],"memory":host["memory_percent"],"temperature":host["temperature"]}));
     let report = media_report(&cfg, now, ok);
     let away = away_drive(ok, media_ok);
@@ -10771,7 +10800,7 @@ mod split_tests {
     }
 
     /// Only a paired nest's restore counts: the first nest's old record, once it is no
-    /// longer paired, and a removed nest's, say nothing (bug 926).
+    /// longer paired, and a removed nest's, say nothing.
     #[test]
     fn a_nest_no_longer_paired_says_nothing_about_restores() {
         let root =
@@ -10809,7 +10838,7 @@ mod split_tests {
     }
 
     /// Each paired nest is judged by its own last restore: one nest that worked never hides
-    /// another that failed, or one never restored from (bug 926).
+    /// another that failed, or one never restored from.
     #[test]
     fn each_nest_counts_by_its_own_last_restore() {
         let nest = |word: Value| json!({"restore": word});
