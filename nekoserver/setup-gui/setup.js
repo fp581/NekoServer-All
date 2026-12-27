@@ -2198,6 +2198,7 @@
   function renderRunning(state) {
     progress(state);
     const waiting = state.question;
+    // The badge says how setup stands; the notice under it, only what to do (index.html).
     badge(waiting ? 'Action required' : 'Working…', waiting ? 'waiting' : '', waiting ? 'waiting' : 'working');
     // A menu of its own (the recovery menu, the uninstaller) has a name, no steps.
     const current = state.session ? { title: state.session.title } : state.steps.find(s => s.id === state.current);
