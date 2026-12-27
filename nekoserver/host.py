@@ -368,6 +368,27 @@ APT_WAIT = ['-o', 'DPkg::Lock::Timeout=600']
 
 # The package managers: never killed when they run out of time (run_command).
 PACKAGE_TOOLS = frozenset({'pacman', 'apt-get', 'dpkg', 'dnf', 'zypper'})
+# The commands that download, by program: the arguments that make a run of it a download. A
+# package manager's trial run (`apt-get -s install`) downloads nothing.
+DOWNLOADS = MappingProxyType(
+    {
+        'docker': frozenset(('pull', '--pull')),
+        'apt-get': frozenset(('update', 'install')),
+        'dnf': frozenset(('install', 'repoquery')),
+        'zypper': frozenset(('install', 'search')),
+        'pacman': frozenset(('-S',)),
+    }
+)
+TRIAL_RUN = '-s'
+
+
+def downloads(command):
+    """Whether a command (its words, or one text as subprocess.TimeoutExpired.cmd may be) is
+    a download, so that a slow connection can be why it did not finish in time."""
+    program, *arguments = [str(word) for word in command] if isinstance(command, (list, tuple)) else [str(command)]
+    return bool(DOWNLOADS.get(Path(program).name, frozenset()) & set(arguments)) and TRIAL_RUN not in arguments
+
+
 # How long a package manager asked to stop (as Ctrl+C asks) gets before it is asked
 # again with SIGTERM; after that it is waited for however long it takes.
 STOP_GRACE = 300

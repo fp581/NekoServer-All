@@ -16,7 +16,6 @@ For words, the first entry that matches is the one shown, so the order below mat
 a reason has two kinds of words in it (a site not reached because the connection timed
 out is "could not reach a site")."""
 
-import os
 import re
 from types import MappingProxyType
 
@@ -193,28 +192,6 @@ OLD_OWN_WORDS = MappingProxyType(
 )
 OLD_NOT_BEFORE = 'allows the next one after'  # gateway_tools.rate_limit_why
 OLD_OWN_CODE = 'unexpected problem in its own code'  # installer.code_error_reason
-
-
-# The commands that download, by program: the arguments that make a run of it a download. A
-# package manager's trial run (`apt-get -s install`) downloads nothing.
-DOWNLOADS = MappingProxyType(
-    {
-        'docker': frozenset(('pull', '--pull')),
-        'apt-get': frozenset(('update', 'install')),
-        'dnf': frozenset(('install', 'repoquery')),
-        'zypper': frozenset(('install', 'search')),
-        'pacman': frozenset(('-S',)),
-    }
-)
-TRIAL_RUN = '-s'
-
-
-def timeout_id(command):
-    """The kind of a command that did not finish in time, by the command itself
-    (subprocess.TimeoutExpired.cmd): a download that was slow, or a slow server."""
-    program, *arguments = [str(word) for word in command] if isinstance(command, (list, tuple)) else [str(command)]
-    downloads = DOWNLOADS.get(os.path.basename(program), frozenset()) & set(arguments)
-    return 'download_timeout' if downloads and TRIAL_RUN not in arguments else 'server_slow'
 
 
 class KnownFailure(RuntimeError):

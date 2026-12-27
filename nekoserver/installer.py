@@ -247,7 +247,7 @@ def failed_record(exc, log_path):
         exc = code_error_reason(exc, log_path)
     record = {'status': 'failed', 'reason': failure_reason(exc)}
     if isinstance(exc, subprocess.TimeoutExpired):
-        reason_id = known_fixes.timeout_id(exc.cmd)
+        reason_id = 'download_timeout' if host.downloads(exc.cmd) else 'server_slow'
     else:
         reason_id = known_fixes.reason_id_of(exc)
     if reason_id:
