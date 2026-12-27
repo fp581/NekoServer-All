@@ -749,12 +749,15 @@ FACTS = SHARED.get('storage_jobs', {})
 FORMAT = 'neko-storage-v1'
 STATE = Path(FACTS.get('state', '/etc/nekoserver-backups/storage'))
 KINDS = ('backups', 'photos', 'movies', 'music', 'cloud')
+# Named after the app, so its capital letter stays inside a sentence too. (CONFIRM_KINDS has the
+# words a person types, which stay when these change.)
+NEXTCLOUD_FILES = 'Nextcloud files'
 KIND_WORDS = {
     'backups': 'backups',
     'photos': 'photos',
     'movies': 'films and shows',
     'music': 'music',
-    'cloud': 'Nextcloud files',
+    'cloud': NEXTCLOUD_FILES,
 }
 # A kind's name as a sentence says it, the same as its card on the Drives page (storage.rs kind_name):
 # a name, so no sentence changes its grammar for it ("everything in Photos", "Move Music to …").
@@ -763,7 +766,7 @@ KIND_NAMES = {
     'photos': 'Photos',
     'movies': 'Films and shows',
     'music': 'Music',
-    'cloud': 'Nextcloud files',
+    'cloud': NEXTCLOUD_FILES,
 }
 
 
@@ -4942,7 +4945,7 @@ def docker_starting():
         shown = run(['systemctl', 'show', 'docker.service', '--property=ActiveState,Job'], timeout=30)
     except (OSError, RuntimeError):
         return False
-    found = dict(line.split('=', 1) for line in shown.splitlines() if '=' in line)
+    found = {name: value for name, value in (line.split('=', 1) for line in shown.splitlines() if '=' in line)}
     return found.get('ActiveState') == 'activating' or found.get('Job', '0') not in ('', '0')
 
 

@@ -78,6 +78,7 @@ def inventory_now():
 # LVM volume or a software RAID array. The last three sit on top of one or more disks.
 VOLUME_KINDS = ('part', 'disk', 'crypt', 'lvm', 'raid0', 'raid1', 'raid4', 'raid5', 'raid6', 'raid10', 'md')
 DEV = '/dev/'  # where Linux shows drives
+MAPPER = DEV + 'mapper/'  # and the unlocked encrypted ones, by the name they were opened with
 BY_UUID = DEV + 'disk/by-uuid/'  # each filesystem by its UUID
 # Where Linux keeps itself: the root and the boot folders (Arch often mounts the EFI
 # partition at /efi). A disk holding any of them is the system disk.
@@ -100,7 +101,7 @@ def holds_system(dev):
 def device_sub_uuid(name):
     """A Btrfs device's own UUID (UUID_SUB): each device of a pool has its own, a cloned
     drive the same as its original. None when it can't be read."""
-    for path in (DEV + name, DEV + 'mapper/' + name):
+    for path in (DEV + name, MAPPER + name):
         if os.path.exists(path):
             try:
                 return call(['blkid', '-s', 'UUID_SUB', '-o', 'value', path]) or None
@@ -187,7 +188,7 @@ def data_profiles(names):
     (`btrfs inspect-internal dump-tree -t chunk`, which needs root and the btrfs tool),
     or None when they can't be read. More than one while a conversion is unfinished."""
     for name in names:
-        path = DEV + name if os.path.exists(DEV + name) else DEV + 'mapper/' + name
+        path = DEV + name if os.path.exists(DEV + name) else MAPPER + name
         if not os.path.exists(path):
             continue
         try:
@@ -303,7 +304,7 @@ def boot_unlock_problem(device, crypttab=CRYPTTAB):
         '{drive} is an encrypted drive that you unlocked by hand. NekoServer needs it at every start, so Linux must '
         'unlock it then. Add it to /etc/crypttab (with a key file, or a password asked at start-up), restart, and run '
         'setup again.',
-        drive=technical(DEV + 'mapper/' + locked[0]),
+        drive=technical(MAPPER + locked[0]),
     )
 
 
@@ -479,9 +480,12 @@ def empty_disk(dev):
     )
 
 
+# The two drive roles as a sentence names them.
+THE_APPS_DRIVE = 'the apps drive'
+THE_MEDIA_DRIVE = 'the media drive'
 # The drives setup asks for: (settings key, what it is for, its short name).
 # The two drive roles of the settings, each with its short name.
-DRIVES = (('data_ssd', 'the apps drive'), ('media_hdd', 'the media drive'))
+DRIVES = (('data_ssd', THE_APPS_DRIVE), ('media_hdd', THE_MEDIA_DRIVE))
 
 
 def drive_label(config, key, short):
@@ -2684,8 +2688,8 @@ PAGE_ROLES = {
 # Each role as a sentence names it, where the window says a drive is taken ("already the apps
 # drive"; setup.js takenDrives). The words the window made from the title before 2.0.0-rc.15.
 PAGE_ROLES_IN_SENTENCE = {
-    'data_ssd': 'the apps drive',
-    'media_hdd': 'the media drive',
+    'data_ssd': THE_APPS_DRIVE,
+    'media_hdd': THE_MEDIA_DRIVE,
     'usb': 'the USB backup drive (optional)',
 }
 PAGE_PLACES = {
@@ -3152,7 +3156,7 @@ def free_gb(folder):
     return found.f_bavail * found.f_frsize // 10**9
 
 
-DRIVE_WORDS = {'ssd': 'the apps drive', 'media': 'the media drive'}
+DRIVE_WORDS = {'ssd': THE_APPS_DRIVE, 'media': THE_MEDIA_DRIVE}
 OTHER_DRIVE_TOO = {
     'ssd': 'The apps drive holds another folder of these files too. NekoServer leaves it alone and does not back it up.',
     'media': (

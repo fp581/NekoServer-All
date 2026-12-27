@@ -139,7 +139,7 @@ def refused(exc):
     if exc.code != 429 and not (exc.code == 403 and exc.headers.get('x-ratelimit-remaining') == '0'):
         return filled(REFUSED, code=exc.code)
     ends = exc.headers.get('x-ratelimit-reset') or ''
-    if not re.fullmatch(r'[0-9]{1,11}', ends):
+    if not re.fullmatch(r'\d{1,11}', ends, re.ASCII):
         return LIMITED
     return filled(LIMITED_UNTIL, time=time.strftime('%H:%M', time.localtime(int(ends))))
 
