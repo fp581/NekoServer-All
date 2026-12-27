@@ -21,6 +21,7 @@ folders belong to a row, and which rows share a drive; it changes nothing by its
 """
 
 from neko_common import (
+    JOB_NAMES,
     nextcloud_enabled,
     APP_GROUPS,
     DOWNLOADS,
@@ -30,6 +31,7 @@ from neko_common import (
     extra_drives,
     media_group,
 )
+from translatable import filled
 
 # The two drives every server before 0.50.0 has, by the names the table uses for them,
 # and where each is in the settings ("storage") and mounted.
@@ -48,7 +50,7 @@ ROWS = (
     ('music', 'Music (Navidrome)', True, 'its music'),
     (CLOUD, 'Nextcloud', True, 'its files'),
     (BACKUP, 'Backup', False, 'the backup copies'),
-    (OFFLINE, 'Weekly USB copy (optional)', False, 'a copy on a drive you can unplug'),
+    (OFFLINE, filled('{backup} (optional)', backup=JOB_NAMES['external']), False, 'a copy on a drive you can unplug'),
 )
 INSTALL, DATA = 'install', 'data'
 

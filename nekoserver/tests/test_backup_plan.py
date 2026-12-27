@@ -449,8 +449,8 @@ class TableTests(unittest.TestCase):
         films, music = rows['not_copied_movies'], rows['not_copied_music']
         self.assertEqual((films['when'], films['kept'], films['covers']), ('never', None, None))
         self.assertIn('downloaded again', films['note'])
-        self.assertIn('music copy is switched off', music['note'])
-        # With the music copy on, the music is no longer listed; with Music off, neither.
+        self.assertIn('music backup is switched off', music['note'])
+        # With the music backup on, the music is no longer listed; with Music off, neither.
         config['music']['backup_enabled'] = True
         self.assertNotIn('not_copied_music', self.rows(config))
         config['media_apps'] = {'photos': True, 'movies': False, 'music': False}

@@ -548,6 +548,11 @@ pub static APPS: std::sync::LazyLock<Vec<App>> = std::sync::LazyLock::new(|| {
         })
         .collect()
 });
+/// The one name of a backup, check or update, by its report's id (shared.json, which setup
+/// reads too); "" for an id that has none.
+pub fn job_name(id: &str) -> &'static str {
+    SHARED["job_names"][id].as_str().unwrap_or("")
+}
 /// The media apps (one Compose project, their own setup checks).
 pub static MEDIA_APPS: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
     SHARED["apps"]

@@ -27,8 +27,8 @@ Finishing screen (`finishing_screen`, wizard.py:430; `headline`, wizard.py:337):
 - `Your apps:` with the home address and the Tailscale links (`show_addresses`, wizard.py:371).
 
 First checkup (first_checkup.py:16 `JOBS`, run in that order): `App health check ...`
-`done`, then `App settings and databases`, `Server settings backup`, `Photos and the
-Immich database, to the media drive`, `Photos and files, to the USB backup drive`, each `done` (the
+`done`, then `Nightly app backup (the apps pause for a few minutes)`, `Server settings backup`,
+`Immich database backup`, `Weekly USB copy`, each `done` (the
 music backup is off by default); then `Checkup: N checks passed.` and no `Needs attention:` line.
 
 Units and times (template `backup_times` 04:15 / Sun 03:00 / 02:30; `job_times`,

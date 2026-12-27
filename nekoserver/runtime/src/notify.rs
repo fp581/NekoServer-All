@@ -126,22 +126,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
             "os" => "System drive",
             _ => return None,
         },
-        "backup" => match key {
-            "archive" => "Photo archive backup",
-            "database" => "Immich database backup",
-            "external" => "Weekly USB copy",
-            "applications" => "Nightly app backup",
-            "host" => "Server settings backup",
-            "music" => "Music library backup",
-            "maintenance" => "Monthly check and snapshot",
-            "updates" => "Weekly app updates",
-            "update_check" => "Daily check for app updates",
-            "upgrade" => "NekoServer upgrade",
-            "system_updates" => "Linux updates",
-            "system_updates_monthly" => "Monthly Linux updates",
-            "cards" => "Backup cards",
-            _ => return None,
-        },
+        "backup" => Some(common::job_name(key)).filter(|name| !name.is_empty())?,
         "app" => match key {
             "jellyfin" => "Jellyfin",
             "navidrome" => "Navidrome",
@@ -295,7 +280,7 @@ fn watched_ids() -> BTreeSet<String> {
         .map(|(id, ..)| format!("app:{id}"));
     let jobs = crate::collect::JOBS
         .iter()
-        .chain([&crate::collect::CARDS_JOB])
+        .chain([&*crate::collect::CARDS_JOB])
         .map(|(id, ..)| format!("backup:{id}"));
     let drives = ["data_ssd", "media_hdd", "os"]
         .iter()
@@ -1176,7 +1161,7 @@ mod tests {
     #[test]
     fn every_monitored_app_and_job_can_notify() {
         // Alerts without a label are dropped, so every id the dashboard can raise needs one.
-        for (job, ..) in crate::collect::JOBS {
+        for &(job, ..) in crate::collect::JOBS.iter() {
             assert!(label(&format!("backup:{job}")).is_some(), "backup:{job}");
         }
         for &(app, ..) in crate::collect::APPS.iter() {
@@ -1198,7 +1183,7 @@ mod tests {
         }
         assert_eq!(
             label("backup:maintenance").unwrap(),
-            "Monthly check and snapshot: the latest run didn't fully complete, or is overdue."
+            "Monthly check: the latest run didn't fully complete, or is overdue."
         );
         assert_eq!(
             label("array-lost:md-md0").unwrap(),
@@ -1447,7 +1432,7 @@ mod tests {
     #[test]
     fn service_alerts_notify_and_recover_only_with_evidence() {
         // Every service the collector watches can raise both of its alerts.
-        for (unit, _) in crate::collect::STARTUP {
+        for (unit, _) in crate::collect::STARTUP.iter() {
             assert!(
                 label(&format!("startup:{unit}")).is_some(),
                 "startup:{unit}"
@@ -1579,7 +1564,7 @@ mod tests {
         let mut s = snapshot(2000., json!([]));
         s["applications"] = json!([]);
         let (_, unknown, _) = observations(&s, 2000.);
-        for (job, ..) in crate::collect::JOBS {
+        for &(job, ..) in crate::collect::JOBS.iter() {
             assert!(unknown.contains(&format!("backup:{job}")), "{job}");
         }
         for &(app, ..) in crate::collect::APPS.iter() {

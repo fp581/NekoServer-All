@@ -144,20 +144,20 @@ def healthy_status(now):
         }
 
     backups = [
-        job('applications', 'Nightly app snapshot (media apps and Nextcloud)', 'nekoserver-app-backup.service',
+        job('applications', 'Nightly app backup', 'nekoserver-app-backup.service',
             now - 9 * hour, tonight(2, 15), ['app_restore']),
         job('host', 'Server settings backup', 'nekoserver-host-backup.service',
             now - 8 * hour, tonight(3, 15), ['host_restore']),
-        job('database', 'Immich database', 'nekoserver-immich-db-backup.service',
+        job('database', 'Immich database backup', 'nekoserver-immich-db-backup.service',
             now - 10 * hour, tonight(1, 15), ['independent_restore']),
-        job('archive', 'Photo archive', 'nekoserver-immich-db-backup.service',
+        job('archive', 'Photo copy to the media drive', 'nekoserver-immich-db-backup.service',
             now - 10 * hour, tonight(1, 15), ['independent_restore']),
         job('external', 'Weekly USB copy', 'nekoserver-photo-backup.service',
             now - 7 * hour, tonight(4, 0), ['independent_restore', 'cloud_restore']),
-        job('music', 'Music library backup', 'nekoserver-music-backup.service',
+        job('music', 'Music backup', 'nekoserver-music-backup.service',
             now - 9 * hour, tonight(2, 45), ['independent_restore']),
         job('cards', 'Backup cards', 'nekoserver-cards.service', now - 20 * hour, tonight(5, 0)),
-        job('maintenance', 'Monthly check and snapshot', 'nekoserver-maintenance.service',
+        job('maintenance', 'Monthly check', 'nekoserver-maintenance.service',
             now - 12 * day, now + 18 * day),
         job('update_check', 'Daily update check', 'nekoserver-update-check.service',
             now - 5 * hour, tonight(6, 0)),
@@ -218,7 +218,7 @@ def healthy_status(now):
             'integrity': [
                 {
                     'id': 'photos',
-                    'name': 'Photo archive',
+                    'name': 'Photo copy on the media drive',
                     'at': now - 10 * hour,
                     'full_at': now - 12 * day,
                     'files': 48_211,

@@ -319,7 +319,7 @@ def offline_row(config, times, row):
 
 
 def music_row(config, times, drive, row):
-    """The nightly music copy's row (with the person's own folder on a share when asked)."""
+    """The music backup's row (with the person's own folder on a share when asked)."""
     import existing_media
 
     # Each folder of the person's the copy takes too: on a NAS, or made on an Extra drive.
@@ -353,7 +353,7 @@ DOWNLOADABLE = (
     'and Sonarr found can be downloaded again; keep your own copy of anything else.'
 )
 MUSIC_NOT_COPIED = (
-    'Not backed up: the nightly music copy is switched off on this server. What Lidarr found can be '
+    'Not backed up: the music backup is switched off on this server. What Lidarr found can be '
     'downloaded again; keep your own copy of anything else.'
 )
 

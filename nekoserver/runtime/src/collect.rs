@@ -87,81 +87,41 @@ fn made_on_this_drive(id: &str, s: &Value, cfg: &Value, look: bool) -> bool {
         usb => drive == Some(usb),
     }
 }
-/// Every monitored job; notify.rs names an alert for each (checked by a test).
-pub(crate) const JOBS: [(&str, &str, &str, f64); 12] = [
-    (
-        "music",
-        "Music library backup",
-        "nekoserver-music-backup",
-        172800.0,
-    ),
-    (
-        "archive",
-        "Photo archive",
-        "nekoserver-photo-preservation",
-        10800.0,
-    ),
-    (
-        "database",
-        "Immich database",
-        "nekoserver-immich-db-backup",
-        172800.0,
-    ),
-    (
-        "external",
-        "Weekly USB copy",
-        "nekoserver-photo-backup",
-        864000.0,
-    ),
-    (
-        "applications",
-        "Nightly app snapshot (media apps and Nextcloud)",
-        "nekoserver-app-backup",
-        172800.0,
-    ),
-    (
-        "host",
-        "Server settings backup",
-        "nekoserver-host-backup",
-        172800.0,
-    ),
-    (
-        "maintenance",
-        "Monthly check and snapshot",
-        "nekoserver-maintenance",
-        3024000.0,
-    ),
-    (
-        "updates",
-        "Weekly app updates",
-        "nekoserver-updates",
-        777600.0,
-    ),
-    (
-        "update_check",
-        "Daily update check",
-        "nekoserver-update-check",
-        216000.0,
-    ),
+/// A monitored job: its report's id, its name (shared.json), its service, and after how many
+/// seconds without a success it is overdue.
+pub(crate) type Job = (&'static str, &'static str, &'static str, f64);
+fn monitored(id: &'static str, service: &'static str, overdue: f64) -> Job {
+    (id, common::job_name(id), service, overdue)
+}
+/// Every monitored job; notify.rs sends an alert for each (checked by a test).
+pub(crate) static JOBS: std::sync::LazyLock<Vec<Job>> = std::sync::LazyLock::new(|| {
+    JOB_SERVICES
+        .iter()
+        .map(|&(id, service, overdue)| monitored(id, service, overdue))
+        .collect()
+});
+const JOB_SERVICES: [(&str, &str, f64); 12] = [
+    ("music", "nekoserver-music-backup", 172800.0),
+    ("archive", "nekoserver-photo-preservation", 10800.0),
+    ("database", "nekoserver-immich-db-backup", 172800.0),
+    ("external", "nekoserver-photo-backup", 864000.0),
+    ("applications", "nekoserver-app-backup", 172800.0),
+    ("host", "nekoserver-host-backup", 172800.0),
+    ("maintenance", "nekoserver-maintenance", 3024000.0),
+    ("updates", "nekoserver-updates", 777600.0),
+    ("update_check", "nekoserver-update-check", 216000.0),
     // Started by you only: never overdue.
-    (
-        "upgrade",
-        "NekoServer upgrade",
-        "nekoserver-upgrade",
-        f64::MAX,
-    ),
+    ("upgrade", "nekoserver-upgrade", f64::MAX),
     // Started by the update nights (system_update.rs), with no schedule of its own, and
     // only when updates are waiting: never overdue. The weekly security kind and the
     // monthly kind each run as their own service and keep their own report.
     (
         "system_updates",
-        "Linux updates",
         "nekoserver-system-update@security",
         f64::MAX,
     ),
     (
         "system_updates_monthly",
-        "Monthly Linux updates",
         "nekoserver-system-update@all",
         f64::MAX,
     ),
@@ -1433,45 +1393,60 @@ fn parse_nvidia(out: &str) -> Vec<Value> {
 }
 /// What starts by itself when the computer boots, in people's words. Only units
 /// that are installed are listed.
-pub(crate) const STARTUP: &[(&str, &str)] = &[
-    ("docker.service", "Apps (Docker)"),
-    ("tailscaled.service", "Phone access (Tailscale)"),
-    ("nekoserver-dashboard.service", "This dashboard"),
-    ("nekoserver-dashboard-collect.timer", "Dashboard readings"),
-    ("nekoserver-control.service", "Fan & light control"),
-    ("nekoserver-openrgb.service", "RGB lighting (OpenRGB)"),
-    // Arch's name and Debian/Ubuntu's; only the installed one is listed.
-    ("smb.service", "Shared folders (Samba)"),
-    ("smbd.service", "Shared folders (Samba)"),
-    ("nekoserver-hdd-policy.service", "Drive power settings"),
-    (
-        "nekoserver-gateway-lan.service",
-        "Home network gateway (HTTPS)",
-    ),
-    (
-        "nekoserver-app-resume.service",
-        "Restart apps after a backup stopped half way",
-    ),
-    (
-        "nekoserver-host-resume.service",
-        "Finish a server settings backup that stopped half way",
-    ),
-    (
-        "nekoserver-maintenance-resume.service",
-        "Finish an app update or monthly check that stopped half way",
-    ),
-    ("nekoserver-app-backup.timer", "Nightly app backup"),
-    ("nekoserver-host-backup.timer", "Server settings backup"),
-    ("nekoserver-music-backup.timer", "Music backup"),
-    ("nekoserver-photo-backup.timer", "Weekly USB copy"),
-    ("nekoserver-maintenance.timer", "Monthly check"),
-    ("nekoserver-updates.timer", "Weekly app updates"),
-    ("nekoserver-update-check.timer", "Daily update check"),
-    ("nekoserver-media-health.timer", "App health checks"),
-    ("nekoserver-favourite-shows.timer", "Favourite shows"),
-    ("nekoserver-heartbeat.timer", "Outage warnings"),
-    ("nekoserver-notifications.timer", "Phone alerts"),
-];
+pub(crate) static STARTUP: std::sync::LazyLock<Vec<(&str, &str)>> =
+    std::sync::LazyLock::new(|| {
+        vec![
+            ("docker.service", "Apps (Docker)"),
+            ("tailscaled.service", "Phone access (Tailscale)"),
+            ("nekoserver-dashboard.service", "This dashboard"),
+            ("nekoserver-dashboard-collect.timer", "Dashboard readings"),
+            ("nekoserver-control.service", "Fan & light control"),
+            ("nekoserver-openrgb.service", "RGB lighting (OpenRGB)"),
+            // Arch's name and Debian/Ubuntu's; only the installed one is listed.
+            ("smb.service", "Shared folders (Samba)"),
+            ("smbd.service", "Shared folders (Samba)"),
+            ("nekoserver-hdd-policy.service", "Drive power settings"),
+            (
+                "nekoserver-gateway-lan.service",
+                "Home network gateway (HTTPS)",
+            ),
+            (
+                "nekoserver-app-resume.service",
+                "Restart apps after a backup stopped half way",
+            ),
+            (
+                "nekoserver-host-resume.service",
+                "Finish a server settings backup that stopped half way",
+            ),
+            (
+                "nekoserver-maintenance-resume.service",
+                "Finish an app update or monthly check that stopped half way",
+            ),
+            (
+                "nekoserver-app-backup.timer",
+                common::job_name("applications"),
+            ),
+            ("nekoserver-host-backup.timer", common::job_name("host")),
+            ("nekoserver-music-backup.timer", common::job_name("music")),
+            (
+                "nekoserver-photo-backup.timer",
+                common::job_name("external"),
+            ),
+            (
+                "nekoserver-maintenance.timer",
+                common::job_name("maintenance"),
+            ),
+            ("nekoserver-updates.timer", common::job_name("updates")),
+            (
+                "nekoserver-update-check.timer",
+                common::job_name("update_check"),
+            ),
+            ("nekoserver-media-health.timer", "App health checks"),
+            ("nekoserver-favourite-shows.timer", "Favourite shows"),
+            ("nekoserver-heartbeat.timer", "Outage warnings"),
+            ("nekoserver-notifications.timer", "Phone alerts"),
+        ]
+    });
 /// Services that run all the time once started (not one-shot resume services or
 /// timers): "inactive" means they are down, not finished.
 pub(crate) fn stays_running(unit: &str) -> bool {
@@ -1552,13 +1527,13 @@ fn failed_advice(unit: &str) -> &'static str {
 /// The backup cards' job, listed only while they are switched on: a server without them
 /// shows the jobs it always had. Never overdue: it writes only when a card is plugged in,
 /// and a set left unwritten has its own reminder (alerts).
-pub(crate) const CARDS_JOB: (&str, &str, &str, f64) =
-    ("cards", "Backup cards", "nekoserver-cards", f64::MAX);
+pub(crate) static CARDS_JOB: std::sync::LazyLock<Job> =
+    std::sync::LazyLock::new(|| monitored("cards", "nekoserver-cards", f64::MAX));
 /// Every monitored job of this server: JOBS, and the cards' job when it is on.
-pub(crate) fn jobs_of(cfg: &Value) -> Vec<(&'static str, &'static str, &'static str, f64)> {
+pub(crate) fn jobs_of(cfg: &Value) -> Vec<Job> {
     let mut all = JOBS.to_vec();
     if crate::cards::enabled(cfg) {
-        all.push(CARDS_JOB);
+        all.push(*CARDS_JOB);
     }
     all
 }
@@ -8935,7 +8910,7 @@ mod user_panel_tests {
     /// the upgrade's row and the update jobs' do not.
     #[test]
     fn only_a_backup_says_this_backup_while_a_drive_is_missing() {
-        for (key, ..) in JOBS {
+        for &(key, ..) in JOBS.iter() {
             let said = blocked_words(key, "media drive");
             assert!(
                 said.starts_with("The media drive is not connected, so "),
@@ -11301,7 +11276,7 @@ mod replaced_drive_tests {
         );
         let detail = text(&told["detail"]);
         for part in [
-            "yet: Photo archive, Immich database and Monthly check and snapshot. ",
+            "yet: Photo copy to the media drive, Immich database backup and Monthly check. ",
             "The weekly USB copy from 2026-12-1",
             "sudo bash install.sh --recover",
             "If Immich doesn't start, restore its photos first.",

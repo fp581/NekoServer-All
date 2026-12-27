@@ -695,7 +695,7 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual(ctx.config['backup_times']['daily'], '02:30')
 
     def test_enter_everywhere_on_a_server_set_up_before_keeps_its_own_times(self):
-        # Saved as backup_times, the times shown would still have moved the music copy to
+        # Saved as backup_times, the times shown would still have moved the music backup to
         # 22:30 and the copy of this PC's settings to 00:00, their fixed distances from
         # the daily time, without a word.
         ctx = Ctx(self.before_0_48())
@@ -721,8 +721,8 @@ class SetupQuestionTests(unittest.TestCase):
         )
         self.assertEqual(ctx.saved, 1)
         self.assertIn(
-            "With these times, the music copy moves from 03:45 to 22:00, the copy of this server's own settings moves "
-            "from 02:00 to 23:30 and Immich's database copy moves from Fri 21:00 to Fri 21:15.",
+            "With these times, the music backup moves from 03:45 to 22:00, the server settings backup moves "
+            "from 02:00 to 23:30 and the Immich database backup moves from Fri 21:00 to Fri 21:15.",
             printed,
         )
         # From the setup window the same: here only the weekly time changed, yet three jobs move.
@@ -732,8 +732,8 @@ class SetupQuestionTests(unittest.TestCase):
         guided_setup.choose_backup_times(ctx, prompt=self.window_prompt('23:00', page), output=printed.append)
         self.assertEqual(ctx.config['backup_times'], page)
         self.assertIn(
-            "With these times, the music copy moves from 03:45 to 22:30, the copy of this server's own settings moves "
-            "from 02:00 to 00:00 and Immich's database copy moves from Fri 21:00 to Fri 19:15.",
+            "With these times, the music backup moves from 03:45 to 22:30, the server settings backup moves "
+            "from 02:00 to 00:00 and the Immich database backup moves from Fri 21:00 to Fri 19:15.",
             printed,
         )
         # A server whose settings have backup_times has no times of its own to lose: nothing to say
@@ -916,7 +916,7 @@ if __name__ == '__main__':
 
 
 class OnlyWhatTheServerHasTests(unittest.TestCase):
-    """The page names only the jobs the server has: no music copy with Music off, and no
+    """The page names only the jobs the server has: no music backup with Music off, and no
     weekly USB copy's day and time on a server with no USB drive, no Immich and no
     Nextcloud."""
 
@@ -930,14 +930,14 @@ class OnlyWhatTheServerHasTests(unittest.TestCase):
     def test_the_daily_words_name_only_the_jobs_there_are(self):
         films_only = {'media_apps': {'movies': True, 'music': False}}
         self.assertNotIn('music', guided_setup.daily_words(films_only))
-        self.assertIn("the media apps' snapshot", guided_setup.daily_words(films_only))
+        self.assertIn("the nightly app backup", guided_setup.daily_words(films_only))
         both = {'media_apps': {'movies': True, 'music': True}}
-        self.assertIn('the music copy 30 minutes before it', guided_setup.daily_words(both))
+        self.assertIn('the music backup 30 minutes before it', guided_setup.daily_words(both))
         neither = {'media_apps': {'movies': False, 'music': False}}
         # It runs an hour after the time chosen (job_times), media apps or not.
         self.assertEqual(
             guided_setup.daily_words(neither),
-            "the copy of this server's own settings an hour after the time you choose",
+            "the server settings backup an hour after the time you choose",
         )
         self.assertEqual(neko_common.minutes_later('23:00', 60), job_times(settings(daily='23:00'))['host'])
 
@@ -958,7 +958,7 @@ class OnlyWhatTheServerHasTests(unittest.TestCase):
 
         guided_setup.choose_backup_times(ctx, prompt=changing(prompt), output=printed.append)
         self.assertFalse([q for q in asked if 'weekly USB copy' in q or 'on that day' in q], asked)
-        self.assertFalse([line for line in printed if 'USB copy' in line or 'music copy' in line], printed)
+        self.assertFalse([line for line in printed if 'USB copy' in line or 'music backup' in line], printed)
         # The weekly times stay what they were.
         self.assertEqual(
             (ctx.config['backup_times']['weekly_day'], ctx.config['backup_times']['weekly']), ('Sun', '03:00')

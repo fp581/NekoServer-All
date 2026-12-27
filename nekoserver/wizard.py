@@ -26,6 +26,7 @@ import setup_gui
 import setup_progress
 import setup_stages
 from neko_common import (
+    JOB_NAMES,
     VERSION,
     atomic_json,
     dashboard_port,
@@ -53,8 +54,8 @@ STEPS = {
     'recovery_checkpoint': 'Recovery checkpoint',
     'media': 'Media apps',
     'photos': 'Immich (photos)',
-    'photo_preservation': 'Weekly photo copy to the media drive',
-    'photo_backup': 'Weekly USB copy',
+    'photo_preservation': JOB_NAMES['archive'],
+    'photo_backup': JOB_NAMES['external'],
     'nextcloud': 'Nextcloud (files)',
     'accounts': 'App accounts',
     'hardware_video': 'Video using the graphics chip',
@@ -69,10 +70,10 @@ STEPS = {
     'dashboard': 'Dashboard',
     'tv': 'Steam on your TV',
     'desktop': 'Desktop shortcuts',
-    'app_backup': 'Nightly app backup',
+    'app_backup': JOB_NAMES['applications'],
     'notifications': 'Phone alerts',
     'heartbeat': 'Outage warnings',
-    'host_backup': 'Server settings backup',
+    'host_backup': JOB_NAMES['host'],
     'maintenance': 'Weekly app updates and a monthly backup check',
     'backup_cards': 'Backup cards',
     'family_nest': 'Family Nest',

@@ -484,11 +484,11 @@ def original_date(name, folder, changed):
 KEPT_OFF = {
     'one': (
         "{count} file ({examples}) is not on this USB backup drive, because its filesystem (exFAT) can't store its "
-        "name. The media drive's weekly photo copy holds it: restore it from there."
+        "name. The photo copy on the media drive holds it: restore it from there."
     ),
     'other': (
         "{count} files (for example {examples}) are not on this USB backup drive, because its filesystem (exFAT) "
-        "can't store their names. The media drive's weekly photo copy holds them: restore them from there."
+        "can't store their names. The photo copy on the media drive holds them: restore them from there."
     ),
 }
 UNVERIFIED = {
@@ -1818,7 +1818,7 @@ def restore_photos(config, prompt, output):
     archive = media / config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
     with usb_if_free(config, output) as usb:
         places = {
-            'hdd': f'The media drive: the weekly photo copy in {archive}',
+            'hdd': f'The media drive: the photo copy in {archive}',
             'usb': f'The USB backup drive: the weekly USB copy in {usb}',
         }
         found = {'hdd': archive if archive.is_dir() else None, 'usb': usb}

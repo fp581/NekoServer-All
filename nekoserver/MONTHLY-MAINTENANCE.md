@@ -185,7 +185,7 @@ sudo journalctl -u nekoserver-maintenance.service
 sudo systemctl start nekoserver-maintenance-resume.service
 ```
 
-The **Monthly check and snapshot** row on the dashboard's **Backups** page, and the usual alerts, show the result. A monthly check or update night whose note has stood for 4 hours (it did not finish, and is tried again every hour) shows as failed on the **Backups** page and on the **Alerts** page. It shows the step it stopped at, what waits for it (the nightly backups and setup) and its log command. The server check needs a switched-on timer and a recent real successful check.
+The **Monthly check** row on the dashboard's **Backups** page, and the usual alerts, show the result. A monthly check or update night whose note has stood for 4 hours (it did not finish, and is tried again every hour) shows as failed on the **Backups** page and on the **Alerts** page. It shows the step it stopped at, what waits for it (the nightly backups and setup) and its log command. The server check needs a switched-on timer and a recent real successful check.
 
 For disaster recovery, choose a checked backups/monthly/RUN folder on the media drive. The Python helper that comes with NekoServer checks every archive, and can unpack files to a separate folder without replacing live data:
 

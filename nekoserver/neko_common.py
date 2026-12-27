@@ -198,6 +198,9 @@ def unknown_zone(value):
 # copy, so the two can never disagree.
 SHARED = json.loads((Path(__file__).resolve().parent / 'runtime/src/shared.json').read_text())
 
+# The one name of each backup, check and update, by the id of its report (reports/jobs).
+JOB_NAMES = {job: name for job, name in SHARED['job_names'].items() if job != '_about'}
+
 # A release's number as the code and its folders name it: 2.0.0, or a numbered pre-release
 # from 2.0.0 on, 2.0.0-beta.2 or 2.0.0-rc.1 (shared.json "release_number"; a tag adds "v").
 RELEASE_NUMBER = SHARED['release_number']

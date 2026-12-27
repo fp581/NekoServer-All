@@ -324,9 +324,10 @@ class SetupWindowTests(unittest.TestCase):
             'weekdays': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
             'night_end': 6,
             # What runs at each time, as guided_setup sends it for a server with every job.
-            'daily_said': "Every night: the media apps' snapshot at the time you choose, the music copy 30 minutes "
-            "before it and the copy of this server's own settings an hour after it.",
-            'weekly_said': "Every week, onto the USB drive: your photos, your Nextcloud files, the password list and the app settings, with Immich's database copy 45 minutes before it.",
+            'daily_said': "Every night: the nightly app backup at the time you choose, the music backup 30 minutes "
+            "before it and the server settings backup an hour after it.",
+            'weekly_name': 'Weekly USB copy',
+            'weekly_said': "Every week, onto the USB drive: your photos, your Nextcloud files, the password list and the app settings, with the Immich database backup 45 minutes before it.",
             'monthly_said': 'On the 1st of each month, NekoServer checks every backup. It must start at night, before 06:00.',
             'skip_label': 'Keep suggested times',
             'kept': 'suggested',
@@ -362,8 +363,8 @@ class SetupWindowTests(unittest.TestCase):
             [row[0] for row in seen['rows']], ['Daily backups', 'Weekly USB copy', 'Monthly check and updates']
         )
         self.assertEqual([row[1] for row in seen['rows']], [['23:30'], ['Sat', '21:00'], ['01:00']])
-        self.assertIn('music copy 30 minutes before', seen['rows'][0][2])
-        self.assertIn("Immich's database copy 45 minutes before", seen['rows'][1][2])
+        self.assertIn('music backup 30 minutes before', seen['rows'][0][2])
+        self.assertIn("the Immich database backup 45 minutes before", seen['rows'][1][2])
         self.assertIn('before 06:00', seen['rows'][2][2])
         self.assertEqual((seen['pageHidden'], seen['answerHidden']), (False, True))
         self.assertEqual(seen['prompt'], 'When should backups run? Times use your server’s clock.')

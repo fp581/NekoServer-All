@@ -766,8 +766,8 @@ def manual_tests(modules, config):
         out += [
             (
                 'photo_preservation',
-                'The weekly photo copy keeps deleted photos',
-                'Take a few test photos on your phone and let them upload to Immich. After the weekly photo copy, delete them on the phone and in Immich, and check that the copy on the media drive still has them. Use test photos only.',
+                'The photo copy to the media drive keeps deleted photos',
+                'Take a few test photos on your phone and let them upload to Immich. After the next photo copy to the media drive, delete them on the phone and in Immich, and check that the copy on the media drive still has them. Use test photos only.',
             ),
             (
                 'independent_restore',

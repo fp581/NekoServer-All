@@ -19,7 +19,7 @@ import guided_setup
 import phone_guide
 import wizard
 from install_state import below, read_object
-from neko_common import with_stop
+from neko_common import JOB_NAMES, with_stop
 from translatable import filled, technical
 
 
@@ -239,17 +239,9 @@ def list_note(items):
 
 # What is left, named by its kind (item_name): a step, a backup, the app menu, an app's
 # address; anything else is the app itself ('login:prowlarr').
-# Each backup by its report's name (finish_states.BACKUPS).
-BACKUP_NAMES = {
-    'applications': 'App backup',
-    'host': 'Server settings backup',
-    'music': 'Music backup',
-    'database': 'Photo database copy',
-    'external': 'Weekly USB copy',
-}
 ITEM_NAMES = {
     'step': wizard.title,
-    'backup': lambda what: BACKUP_NAMES.get(what, what),
+    'backup': lambda what: JOB_NAMES[what],
     'portal': lambda _: 'The app menu at home',
 }
 ADDRESS_NAMES = {'home': "{app}'s home address", 'remote': "{app}'s Tailscale address"}
@@ -315,7 +307,7 @@ def backups_shown(summary):
     """Each backup as its last run went, said as that: a backup that has not run is not
     verified, and a restore nobody tried says nothing about one that ran."""
     found = summary.get('backups') or []
-    shown = [state_shown(ITEM_NAMES['step'](backup['step']), backup) for backup in found]
+    shown = [state_shown(JOB_NAMES[backup['id']], backup) for backup in found]
     for item, backup in zip(shown, found):
         item['words'] = wizard.backup_said(backup)
     if not found:

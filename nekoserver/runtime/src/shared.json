@@ -417,6 +417,22 @@
       "tailnet": 8447
     }
   ],
+  "job_names": {
+    "_about": "The one name of each backup, check and update, by the id of its report: setup's steps, the finishing page, the server check, the dashboard, Ask Neko and the phone alerts all say it (neko_common.JOB_NAMES, common.rs job_name). A name is true for every schedule the settings allow. The glossary (WRITING-GLOSSARY.md) lists them.",
+    "music": "Music backup",
+    "archive": "Photo copy to the media drive",
+    "database": "Immich database backup",
+    "external": "Weekly USB copy",
+    "applications": "Nightly app backup",
+    "host": "Server settings backup",
+    "maintenance": "Monthly check",
+    "updates": "Weekly app updates",
+    "update_check": "Daily update check",
+    "upgrade": "NekoServer upgrade",
+    "system_updates": "Linux updates",
+    "system_updates_monthly": "Monthly Linux updates",
+    "cards": "Backup cards"
+  },
   "fan_programs": {
     "_about": "Programs that set the fans of an Intel Mac. While one runs, the control service leaves those fans alone (runtime/src/fan_programs.rs). When a person lets NekoServer control a fan, the program is switched off and how it was is kept in \"record\" under /etc/nekoserver-control; the control service, or the uninstaller, puts it back like that. needs_manual: it sets a fan only while the fan is switched to manual, which it does when it starts.",
     "record": "fan-programs.json",

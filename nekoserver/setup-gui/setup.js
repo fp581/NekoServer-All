@@ -692,7 +692,7 @@
      its inputs keep their times. */
   function weeklyRow(page, day) {
     if (page.weekly_copy === false) return null;
-    return row('Weekly USB copy', [day, pageInputs.weekly], page.weekly_said);
+    return row(page.weekly_name, [day, pageInputs.weekly], page.weekly_said);
   }
 
   function buildBackupTimes(page) {
