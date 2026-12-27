@@ -7,7 +7,7 @@ from pathlib import Path
 from neko_common import safe_path, relative_path, atomic_write, host_timezone, forget_last_run, immich_wanted, job_times
 
 DEPENDENCIES = ['photos']
-DESCRIPTION = 'Copy your photos and the Immich database to the media and backups drive every week'
+DESCRIPTION = 'Copy your photos and the Immich database to the media drive every week'
 
 
 def command_line(binary, guard, data, media, age, archive, keep):

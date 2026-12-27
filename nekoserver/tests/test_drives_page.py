@@ -385,7 +385,7 @@ class DrivesPageTests(unittest.TestCase):
         # "Try again" once every drive it needs is there; "Finish without that drive" when one is away (or the
         # job names none).
         needs = [
-            {'place': 'media', 'words': 'Media and backups drive', 'away': None},
+            {'place': 'media', 'words': 'Media drive', 'away': None},
             {'place': 'd3', 'words': 'Extra drive d3', 'away': 'missing'},
             {'place': 'd4', 'words': 'Extra drive d4', 'away': 'other'},
         ]
@@ -394,7 +394,7 @@ class DrivesPageTests(unittest.TestCase):
             said[0],
             {
                 'lines': [
-                    'Media and backups drive: connected',
+                    'Media drive: connected',
                     'Extra drive d3: not connected',
                     'Extra drive d4: a different drive is connected in its place',
                 ],
@@ -428,7 +428,7 @@ class DrivesPageTests(unittest.TestCase):
         self.assertIn('beside_ok: true', source)
 
     def test_an_old_copy_is_not_offered_for_deletion_while_the_files_now_are_out_of_reach(self):
-        why = 'Media and backups drive is not connected. Your photos are on it, so the old copy may be the only copy.'
+        why = 'Media drive is not connected. Your photos are on it, so the old copy may be the only copy.'
         said = page(
             ('oldCopyWhyNot', {'copy': 'a', 'delete_why_not': why}),
             ('oldCopyWhyNot', {'copy': 'a', 'delete_why_not': None}),
@@ -513,7 +513,7 @@ def kind_row(old_copy=None, targets=()):
         'kind': 'photos',
         'words': 'Photos',
         'place': 'media',
-        'place_words': 'Media and backups drive',
+        'place_words': 'Media drive',
         'bytes': 1e9,
         'measured_at': NOW,
         'old_copies': [] if old_copy is None else [old_copy],
@@ -724,7 +724,7 @@ class DrivesNewWordsTests(unittest.TestCase):
                 self.assertIn(newer, gone['window'])
 
     def test_with_the_files_drive_away_the_switch_back_uses_the_older_copy_and_says_what_it_lacks(self):
-        away = 'Media and backups drive is not connected: your server finds nothing at /srv/media.'
+        away = 'Media drive is not connected: your server finds nothing at /srv/media.'
         use = 'Use the older copy on Extra drive d3'
         said = drives({'data_kinds': [kind_row(an_old_copy(here_away=away))]}, steps=[('press', use)])
         self.assertEqual(said['title'], use + '?')

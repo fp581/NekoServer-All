@@ -767,7 +767,7 @@ KIND_NAMES = {
 }
 
 
-PLACE_WORDS = {'ssd': 'Apps drive', 'media': 'Media and backups drive'}
+PLACE_WORDS = {'ssd': 'Apps drive', 'media': 'Media drive'}
 # Room left free on the new drive beyond what is moved (as migrate.MARGIN).
 MARGIN = 1.05
 OLD_COPY = re.compile(r'nekoserver-old-(backups|photos|movies|music|cloud)-([0-9a-f]{16})')

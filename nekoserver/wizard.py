@@ -52,7 +52,7 @@ STEPS = {
     'recovery_checkpoint': 'Recovery checkpoint',
     'media': 'Media apps',
     'photos': 'Immich (photos)',
-    'photo_preservation': 'Weekly photo backup to the media and backups drive',
+    'photo_preservation': 'Weekly photo backup to the media drive',
     'photo_backup': 'Weekly USB copy',
     'nextcloud': 'Nextcloud (files)',
     'accounts': 'App accounts',

@@ -326,7 +326,7 @@ def library_folder(target, uid, gid, log=print, root=0):
 
 
 SAME_DRIVE = (
-    'The apps drive and the media and backups drive are open as one and the same, so this part of setup stops here. Check that both are '
+    'The apps drive and the media drive are open as one and the same, so this part of setup stops here. Check that both are '
     'connected and that "data_mount" and "media_mount" in my-config.json name two folders, then run setup again.'
 )
 
@@ -342,7 +342,7 @@ def mounts_checked(context, data, media):
     if src_data == src_media:
         raise RuntimeError(SAME_DRIVE)
     verify_storage(context.config)
-    context.log(f'The apps drive ({src_data}) and the media and backups drive ({src_media}) are open.')
+    context.log(f'The apps drive ({src_data}) and the media drive ({src_media}) are open.')
 
 
 def checked_ids(config, settings):

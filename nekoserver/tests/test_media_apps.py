@@ -192,7 +192,7 @@ class QuestionTests(unittest.TestCase):
     def test_the_drives_are_described_by_what_goes_on_them(self):
         self.assertIn('films and shows', storage.drive_label(settings(), 'media_hdd', storage.DRIVES[1][1]))
         hdd = storage.drive_label(settings(False), 'media_hdd', storage.DRIVES[1][1])
-        self.assertEqual(hdd, 'the media and backups drive (your Nextcloud files and the backups)')
+        self.assertEqual(hdd, 'the media drive (your Nextcloud files and the backups)')
         self.assertNotIn('photos', storage.drive_label(settings(False), 'data_ssd', storage.DRIVES[0][1]))
 
     def test_downloads_are_named_only_with_their_download_apps_on(self):

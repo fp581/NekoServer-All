@@ -97,13 +97,13 @@ class DriveRoleTests(unittest.TestCase):
     def test_the_roles_are_named_by_what_they_are_for(self):
         self.assertEqual(
             [drive_table.role(key) for key in ('data_ssd', 'media_hdd', 'usb')],
-            ['the apps drive', 'the media and backups drive', 'the USB backup drive'],
+            ['the apps drive', 'the media drive', 'the USB backup drive'],
         )
         self.assertEqual(
             list(storage.PAGE_ROLES.values()),
-            ['Apps drive', 'Media and backups drive', 'USB backup drive (optional)'],
+            ['Apps drive', 'Media drive', 'USB backup drive (optional)'],
         )
-        self.assertEqual(storage.PAGE_PLACES, {'ssd': 'Apps drive', 'media': 'Media and backups drive'})
+        self.assertEqual(storage.PAGE_PLACES, {'ssd': 'Apps drive', 'media': 'Media drive'})
 
     def test_ssd_and_hdd_are_left_only_as_a_drives_kind(self):
         roles = [

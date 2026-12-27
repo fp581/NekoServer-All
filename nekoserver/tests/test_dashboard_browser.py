@@ -124,7 +124,7 @@ def drives_snapshot():
             'kind': 'photos',
             'words': 'Photos',
             'place': 'media',
-            'place_words': 'Media and backups drive',
+            'place_words': 'Media drive',
             'bytes': 4e11,
             'measured_at': time.time() - 600,
             'old_copies': [],
@@ -143,7 +143,7 @@ def drives_snapshot():
             'targets': [
                 {
                     'to': 'media',
-                    'words': 'Media and backups drive',
+                    'words': 'Media drive',
                     'ok': True,
                     'beside': ['music'],
                     'beside_words': beside,
@@ -179,7 +179,7 @@ def drives_to_press():
         'kind': 'music', 'words': 'Music', 'place': 'ssd', 'place_words': 'Apps drive', 'bytes': 3e10,
         'measured_at': time.time() - 600, 'same_drive': False, 'targets': [],
         'old_copies': [{'copy': '70d5306d30f68726', 'id': '1a2b3c4d5e6f7081', 'place': 'media',
-                        'place_words': 'Media and backups drive', 'bytes': 3e10, 'at': time.time() - 3600,
+                        'place_words': 'Media drive', 'bytes': 3e10, 'at': time.time() - 3600,
                         'delete_words': 'delete music'}],
     }  # fmt: skip
     status = {
@@ -511,7 +511,7 @@ class DrivesInBrowserTests(unittest.TestCase):
     browse = DashboardInBrowserTests.browse
 
     def test_a_move_beside_the_backups_is_ticked_first_in_both_looks_at_phone_width(self):
-        # The tick before "Move Music to Media and backups drive", the card's "same drive as its backup", and the tick
+        # The tick before "Move Music to Media drive", the card's "same drive as its backup", and the tick
         # reaching the job through serve.rs.
         for look in ('neko', 'professional'):
             for width in (390, 320):
@@ -521,7 +521,7 @@ class DrivesInBrowserTests(unittest.TestCase):
                     self.assertEqual(answer['errors'], [])
                     self.assertEqual(answer['wide'], [], 'nothing wider than the phone')
                     photos, music = answer['cards']
-                    self.assertEqual(photos['badge'], 'Media and backups drive')
+                    self.assertEqual(photos['badge'], 'Media drive')
                     self.assertIn(
                         'Its backup is on this same drive. That backup protects you from a mistake, but not from '
                         'losing the drive. Only the weekly USB copy is on a different drive.',
@@ -561,7 +561,7 @@ STUCK_JOB = {
         'kind': 'photos',
         'committed': True,
         'needs': [
-            {'place': 'media', 'words': 'Media and backups drive', 'away': None},
+            {'place': 'media', 'words': 'Media drive', 'away': None},
             {'place': 'd3', 'words': 'Extra drive d3', 'away': 'missing'},
         ],
     },
@@ -593,7 +593,7 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 (answer,) = self.browse(('drivesButtons', {'width': width, 'look': look}))
                 self.assertEqual(answer['errors'], [])
                 for name in ('Use this drive', 'Erase and prepare', 'Use for films, shows or music',
-                             'Stop using this drive', 'Switch Music back to Media and backups drive', 'Delete old copy'):  # fmt: skip
+                             'Stop using this drive', 'Switch Music back to Media drive', 'Delete old copy'):  # fmt: skip
                     self.assertIn(name, answer['buttons'])
                 self.assertEqual(answer['use'], {'title': 'Use WDC WD5000?', 'typed': False, 'wide': False})
                 self.assertEqual(
@@ -603,11 +603,11 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 # The button waits for the server's own words; case and runs of spaces do not matter.
                 self.assertEqual((answer['eraseOffWrong'], answer['eraseOffRight']), (True, False))
                 self.assertEqual(answer['release']['title'], 'Stop using Extra drive d4?')
-                self.assertEqual(answer['back']['title'], 'Switch Music back to Media and backups drive?')
+                self.assertEqual(answer['back']['title'], 'Switch Music back to Media drive?')
                 self.assertEqual(
                     answer['remove'],
                     {
-                        'title': 'Permanently delete the old copy of Music on Media and backups drive?',
+                        'title': 'Permanently delete the old copy of Music on Media drive?',
                         'typed': True,
                         'wide': False,
                     },
@@ -649,9 +649,7 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
                     self.assertEqual(answer['errors'], [])
                     shown = answer['shown']
                     self.assertEqual(shown['title'], 'Stopped half way')
-                    self.assertEqual(
-                        shown['needs'], ['Media and backups drive: connected', 'Extra drive d3: not connected']
-                    )
+                    self.assertEqual(shown['needs'], ['Media drive: connected', 'Extra drive d3: not connected'])
                     self.assertEqual(shown['buttons'], [['Retry', True], ['Finish without that drive', False]])
                     self.assertEqual(shown['keys'], [['data-retry', True], ['data-give-up', False]])
                     self.assertFalse(shown['wide'], shown['out'])

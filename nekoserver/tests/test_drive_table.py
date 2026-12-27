@@ -209,7 +209,7 @@ class TableTests(DriveListCase):
         named['sda1']['mountpoint'] = None
         self.assertEqual(
             drive_table.verdict(named['sda1'], 'data_ssd', config),
-            'it is on the same disk as the media and backups drive',
+            'it is on the same disk as the media drive',
         )
 
     def test_two_drives_of_one_model_and_size_are_told_apart(self):
@@ -239,7 +239,7 @@ class TableTests(DriveListCase):
         self.assertEqual(drive_table.brief(row), 'drive 10 (a folder the NAS shares (/volume1/media))')
         self.assertEqual(drive_table.details(row), 'Details: the NAS shares it at nas.lan:/volume1/media')
         self.assertEqual(drive_table.role_of(row, config), 'media_hdd')
-        self.assertEqual(drive_table.verdict(row, 'usb', config), 'it is already the media and backups drive')
+        self.assertEqual(drive_table.verdict(row, 'usb', config), 'it is already the media drive')
 
     def test_what_is_no_drive_is_left_out_and_a_disk_of_reserved_partitions_is_never_one_to_format(self):
         inventory = {
@@ -308,7 +308,7 @@ class QuestionTests(DriveListCase):
 
     def test_the_whole_conversation_is_the_golden_text(self):
         talk = Conversation(['5', '2', '3', '9', '4', '1', '1'])
-        talk.heading('A first run: the list, then the apps drive, the media and backups drive and the USB backup drive')
+        talk.heading('A first run: the list, then the apps drive, the media drive and the USB backup drive')
         config = self.first_run(talk)
         photo_backup.select_external(config, INVENTORY, talk.ask, talk.out)
         self.assertEqual(config['storage']['data_ssd'], {'uuid': 'ssd-0001', 'fstype': 'ext4'})
@@ -363,7 +363,7 @@ class QuestionTests(DriveListCase):
             [
                 'Last time you chose drive 2 (Samsung SSD 870, 466 GB SSD, named "apps") as the apps drive. '
                 'It is used again.',
-                'Last time you chose drive 3 (WDC WD20EZRZ, 1.8 TB HDD, named "media") as the media and backups drive. '
+                'Last time you chose drive 3 (WDC WD20EZRZ, 1.8 TB HDD, named "media") as the media drive. '
                 'It is used again.',
             ],
         )
@@ -546,7 +546,7 @@ class QuestionTests(DriveListCase):
         said = '\n'.join(talk.lines)
         self.assertIn('named "apps", about 1 % full  (recommended)', said)
         self.assertIn('(the apps drive) (Enter for 2, the recommended one): []', said)
-        self.assertIn('(the media and backups drive) (Enter for 3, the recommended one): []', said)
+        self.assertIn('(the media drive) (Enter for 3, the recommended one): []', said)
         best = drive_table.recommended(self.table(), dict(FOLDERS))
         self.assertEqual({key: row['number'] for key, row in best.items()}, {'data_ssd': 2, 'media_hdd': 3, 'usb': 4})
         # Where no drive can have the role there is nothing to recommend, and Enter stops.
@@ -714,7 +714,7 @@ class StoragePageTests(DriveListCase):
                 [(role['key'], role['title'], role['optional']) for role in page['roles']],
                 [
                     ('data_ssd', 'Apps drive', False),
-                    ('media_hdd', 'Media and backups drive', False),
+                    ('media_hdd', 'Media drive', False),
                     ('usb', 'USB backup drive (optional)', True),
                 ],
             )
@@ -731,13 +731,13 @@ class StoragePageTests(DriveListCase):
             self.assertEqual(ssd['rows'][1]['why'], '')
             self.assertEqual([place['key'] for place in page['places']], ['photos', 'movies', 'music', 'cloud'])
             # Backups are a line of their own; files kept beside their backup are told so.
-            self.assertEqual(page['roles'][1]['holds'], storage.BACKUPS_HOLD)
+            self.assertEqual(page['roles'][1]['said'], storage.MEDIA_DRIVE_SAID)
             # Each line names the recommended place first, chosen when the page opens: nothing
             # is left for setup to decide unseen. No drive is the apps' yet, so that is the backups'.
             self.assertEqual(
                 page['places'][0]['options'][:2],
                 [
-                    ['media', 'Recommended: media and backups drive'],
+                    ['media', 'Recommended: media drive'],
                     ['ssd', 'Apps drive'],
                 ],
             )

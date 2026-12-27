@@ -28,7 +28,7 @@ class DriveLabelTests(unittest.TestCase):
             labels,
             [
                 'the apps drive (' + drive_holds(config, 'data_ssd') + ')',
-                'the media and backups drive (' + drive_holds(config, 'media_hdd') + ')',
+                'the media drive (' + drive_holds(config, 'media_hdd') + ')',
             ],
         )
 

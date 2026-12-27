@@ -220,7 +220,7 @@ class DrivePickingTests(unittest.TestCase):
                 out_fn=lambda s: None,
             )
         message = str(caught.exception)
-        self.assertIn('No drive here can be the media and backups drive', message)
+        self.assertIn('No drive here can be the media drive', message)
         # Every drive by the number and words the list gave it, with its reason.
         self.assertIn('drive 3 (drive, ID ending win-0001): it is formatted NTFS (Windows)', message)
         self.assertIn('drive 4 (drive, ID ending old-0001): it is in use at /mnt/films', message)
@@ -228,7 +228,7 @@ class DrivePickingTests(unittest.TestCase):
         # The apps' drive could hold the backups too, but not at 40 GB.
         self.assertIn('it is too small for both', message)
         self.assertIn(
-            'drive 1 (NVMe SSD): it has too little room: 0 GB free, and the media and backups drive needs at least 50 GB there',
+            'drive 1 (NVMe SSD): it has too little room: 0 GB free, and the media drive needs at least 50 GB there',
             message,
         )
         self.assertNotIn('nvme0n1p1', message)  # the system disk's boot partition
@@ -1649,7 +1649,7 @@ class UsbPickerTests(unittest.TestCase):
 
         shown = []
         config = copy.deepcopy(self.CONFIG)
-        answers = iter(['3', '4', 'sdc1'])  # 3: the second partition of the media and backups drive, refused
+        answers = iter(['3', '4', 'sdc1'])  # 3: the second partition of the media drive, refused
         photo_backup.select_external(config, self.INVENTORY, input_fn=lambda q='': next(answers), out_fn=shown.append)
         self.assertEqual(config['photos']['external_backup_uuid'], 'usb-uuid-0001')
         offered = '\n'.join(shown)
@@ -1659,9 +1659,7 @@ class UsbPickerTests(unittest.TestCase):
             'Drive 3 (drive, ID ending second-0001) cannot be the USB backup drive: it must be a drive of its own',
             offered,
         )
-        self.assertIn(
-            '  2) drive, ID ending uuid-0001  - not this one: it is already the media and backups drive', offered
-        )
+        self.assertIn('  2) drive, ID ending uuid-0001  - not this one: it is already the media drive', offered)
         self.assertNotIn('nvme0n1p3', offered)  # spare partition of the system disk: the disk is one row
         # Worded as the SSD and HDD lists are, not as UUIDs and mount points.
         self.assertIn('  4) 1.0 TB drive', shown)

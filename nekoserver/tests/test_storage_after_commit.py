@@ -509,7 +509,7 @@ class UndoAfterTheSwitch(AfterCommit):
         [kept] = self.d3.glob('nekoserver-new-*')
         rows = storage_jobs.kept_rows(self.config, self.root / 'state', measure=lambda _p: 0)
         self.assertIn(str(kept), [r['path'] for r in rows])
-        self.assertIn('was copied back to Media and backups drive', message)
+        self.assertIn('was copied back to Media drive', message)
         self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
     def test_a_save_between_the_copy_back_and_the_delete_is_kept_and_named(self):
@@ -589,7 +589,7 @@ class TrueWordsAndWaysOut(AfterCommit):
         self.assertEqual(self.run_job('back', kind='movies', copy=ID, id='e' * 16), 1)
         message = last_result(self.root)['message']
         self.assertFalse(promises_nothing_changed(last_result(self.root)))
-        self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
+        self.assertIn('The old copy on Media drive was being brought up to date', message)
         self.assertIn('Your settings were not changed', message)
         self.assertIn(last_result(self.root)['promise'], ('settings_kept', 'files_and_settings_kept'))
 

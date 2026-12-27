@@ -1357,7 +1357,7 @@
       select.addEventListener('change', () => driveFacts(role, select, facts));
       driveFacts(role, select, facts);
       // How the drive stands ("ready to use", Details) goes inside its line, not apart under it.
-      const line = row(role.title, [select], [filled('For {what}.', { what: role.holds }), role.needs]);
+      const line = row(role.title, [select], [role.said, role.needs]);
       line.append(facts);
       rows.push(line);
       select.addEventListener('change', () => offTaken(page));

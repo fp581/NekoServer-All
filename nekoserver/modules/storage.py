@@ -481,7 +481,7 @@ def empty_disk(dev):
 
 # The drives setup asks for: (settings key, what it is for, its short name).
 # The two drive roles of the settings, each with its short name.
-DRIVES = (('data_ssd', 'the apps drive'), ('media_hdd', 'the media and backups drive'))
+DRIVES = (('data_ssd', 'the apps drive'), ('media_hdd', 'the media drive'))
 
 
 def drive_label(config, key, short):
@@ -554,7 +554,7 @@ def local_ssd(key, device):
         raise RuntimeError(
             f"{drive_table.said(device, first=True)} is a disk on the NAS. The apps drive must be connected to "
             'this server (by USB 3, or inside it): it holds the databases and setup\'s own records, and is what makes '
-            'the apps fast. Choose the NAS disk for the media and backups drive, then run setup again. Nothing was changed.'
+            'the apps fast. Choose the NAS disk for the media drive, then run setup again. Nothing was changed.'
         )
     return device
 
@@ -629,7 +629,7 @@ def role_drive(config, key, label, found, asking):
 # One filesystem saved for both roles as if it were two drives (one drive for both is saved
 # with a folder for each, on_one_drive_both).
 SAME_FILESYSTEM = (
-    'my-config.json names the same drive as the apps drive and as the media and backups drive, without a folder for each, '
+    'my-config.json names the same drive as the apps drive and as the media drive, without a folder for each, '
     'so setup stops here. Take "media_hdd" out of "storage" in my-config.json and run  sudo bash install.sh  again: it '
     'asks for that drive anew, and you may choose the same one.'
 )
@@ -1127,7 +1127,7 @@ def own_disks(uuid, items, taken, apply):
     physical = set(next(v['physical_disks'] for v in items if v['uuid'] == uuid))
     if physical & taken:
         raise RuntimeError(
-            'The apps drive and the media and backups drive are two parts of one physical drive, so setup stops here. Run '
+            'The apps drive and the media drive are two parts of one physical drive, so setup stops here. Run '
             ' sudo bash install.sh  again and choose either a second drive, or the same part for both. If '
             'my-config.json already names them, take "media_hdd" out of "storage" there first.'
         )
@@ -1135,7 +1135,7 @@ def own_disks(uuid, items, taken, apply):
         name = next((v['name'] for v in items if v['uuid'] == uuid), uuid)
         raise RuntimeError(
             f'Setup cannot tell which physical drive /dev/{name} is on, so it cannot make sure the apps drive and '
-            'the media and backups drive are two different drives. It stops here. Run setup again and choose a part of '
+            'the media drive are two different drives. It stops here. Run setup again and choose a part of '
             'a real drive instead. (Linux lists no disk under it, as with a loop device or a disk image.)'
         )
     return physical
@@ -2494,7 +2494,7 @@ def free_on(row):
     return int((size_bytes(row['size']) or 0) * (100 - (row['full'] or 0)) / 100) // 10**9
 
 
-PLACE_SAID = {'ssd': 'on the apps drive', 'media': 'on the media and backups drive'}
+PLACE_SAID = {'ssd': 'on the apps drive', 'media': 'on the media drive'}
 ONE_PLACE_SAID = 'on the one drive of this server, with the apps and the backups'
 
 
@@ -2666,29 +2666,29 @@ PAGE_HINT = (
 # How the page names the drive roles and the places (the terminal's own words are drive_table's).
 PAGE_ROLES = {
     'data_ssd': 'Apps drive',
-    'media_hdd': 'Media and backups drive',
+    'media_hdd': 'Media drive',
     'usb': 'USB backup drive (optional)',
 }
 # Each role as a sentence names it, where the window says a drive is taken ("already the apps
 # drive"; setup.js takenDrives). The words the window made from the title before 2.0.0-rc.15.
 PAGE_ROLES_IN_SENTENCE = {
     'data_ssd': 'the apps drive',
-    'media_hdd': 'the media and backups drive',
+    'media_hdd': 'the media drive',
     'usb': 'the USB backup drive (optional)',
 }
 PAGE_PLACES = {
     'ssd': 'Apps drive',
-    'media': 'Media and backups drive',
+    'media': 'Media drive',
 }
 PAGE_PLACES_RECOMMENDED = {
     'ssd': 'Recommended: apps drive',
-    'media': 'Recommended: media and backups drive',
+    'media': 'Recommended: media drive',
 }
 # What the Backups line holds, as the page says it: your files are there too unless their
 # own line names another drive.
-BACKUPS_HOLD = (
-    'the backups NekoServer makes (all but the weekly USB copy), and your files where a line below says "Media and backups '
-    'drive"'
+MEDIA_DRIVE_SAID = (
+    'The media drive holds the backups NekoServer makes (all but the weekly USB copy), and those of your films and shows, '
+    'photos, music and Nextcloud files whose line below says "Media drive".'
 )
 SAME_DRIVE_AS_BACKUP = (
     'The backup is then on the same drive: it protects against a mistake, not against losing that drive. For a copy '
@@ -2739,7 +2739,9 @@ def storage_page(context, inventory, again=False):
             'key': key,
             'title': PAGE_ROLES[key],
             'in_sentence': PAGE_ROLES_IN_SENTENCE[key],
-            'holds': BACKUPS_HOLD if key == 'media_hdd' else drive_table.holds(config, key),
+            'said': MEDIA_DRIVE_SAID
+            if key == 'media_hdd'
+            else filled('For {what}.', what=drive_table.holds(config, key)),
             'needs': drive_table.needs(key),
             'optional': key == 'usb',
             'rows': drive_table.for_window(table, key, config),
@@ -3138,12 +3140,11 @@ def free_gb(folder):
     return found.f_bavail * found.f_frsize // 10**9
 
 
-DRIVE_WORDS = {'ssd': 'the apps drive', 'media': 'the media and backups drive'}
+DRIVE_WORDS = {'ssd': 'the apps drive', 'media': 'the media drive'}
 OTHER_DRIVE_TOO = {
     'ssd': 'The apps drive holds another folder of these files too. NekoServer leaves it alone and does not back it up.',
     'media': (
-        'The media and backups drive holds another folder of these files too. NekoServer leaves it alone and does not back '
-        'it up.'
+        'The media drive holds another folder of these files too. NekoServer leaves it alone and does not back it up.'
     ),
 }
 # The roles by the names a place has ("ssd", "media").
@@ -3225,7 +3226,7 @@ def choose_locations(context, input_fn=None, interactive=None, inventory=None):
 # Said when the photos are on the media drive: its weekly photo archive is on that drive
 # too (backup.rs), so only the USB copy is on another drive.
 PHOTOS_ON_MEDIA = (
-    "Immich's photos are on the media and backups drive, and so is their weekly archive copy. The archive keeps older "
+    "Immich's photos are on the media drive, and so is their weekly archive copy. The archive keeps older "
     'versions, but losing that drive loses both.'
 )
 PHOTOS_ON_ONE_DRIVE = (
@@ -3270,7 +3271,7 @@ def backed_up_beside(config):
 
 
 MUSIC_ON_MEDIA = (
-    'The music is on the media and backups drive, and so is its backup. The backup protects against a mistake, not '
+    'The music is on the media drive, and so is its backup. The backup protects against a mistake, not '
     'against losing that drive.'
 )
 
@@ -3349,7 +3350,7 @@ def where_kept(context, what, words, kept):
     if len(kept) > 1:
         raise RuntimeError(
             filled(
-                "Setup found {files} on both the apps drive and the media and backups drive, and can't tell which ones "
+                "Setup found {files} on both the apps drive and the media drive, and can't tell which ones "
                 'the app uses, so it stops here. Look in both folders, then say which one it is: put '
                 '{setting} (or "media") in my-config.json and run setup again. The other folder is left as it is. '
                 '{promise}',
@@ -3404,12 +3405,12 @@ def same_place(context, what, words, chosen, kept):
 # The media drive as a choice in the terminal's list: {on the NAS: {whether it has the most room: words}}.
 MEDIA_CHOICE = {
     False: {
-        'most': 'the media and backups drive: {free} GB free, the most room',
-        'some': 'the media and backups drive: {free} GB free',
+        'most': 'the media drive: {free} GB free, the most room',
+        'some': 'the media drive: {free} GB free',
     },
     True: {
-        'most': 'the media and backups drive (on the NAS): {free} GB free, the most room',
-        'some': 'the media and backups drive (on the NAS): {free} GB free',
+        'most': 'the media drive (on the NAS): {free} GB free, the most room',
+        'some': 'the media drive (on the NAS): {free} GB free',
     },
 }
 

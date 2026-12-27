@@ -407,7 +407,7 @@ class StorageGuideTests(unittest.TestCase):
         for a PC with one drive (only the USB backup drive must be a drive of its own)."""
         printed = (ROOT / 'tests/golden/drive-questions.txt').read_text()
         self.assertIn(
-            'the system drive (the drive Linux runs from)\n       Can be the apps drive or the media and backups drive.',
+            'the system drive (the drive Linux runs from)\n       Can be the apps drive or the media drive.',
             printed,
         )
         text = doc('STORAGE.md')

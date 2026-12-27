@@ -28,7 +28,7 @@ DESCRIPTION = 'Back up the settings of your apps and Nextcloud every night'
 # The one case an app backup is removed before a new one has succeeded (runtime,
 # backup::make_room), in the words every place that states the rule uses (backup_plan.rule).
 ROOM_EXCEPTION = (
-    'when the media and backups drive is too full for the next backup, the oldest ones are deleted first to make room '
+    'when the media drive is too full for the next backup, the oldest ones are deleted first to make room '
     '(never the newest, and none when that would not make enough room)'
 )
 
@@ -148,12 +148,12 @@ def definitions(config, binary, guard):
 KEPT_FROM_BEFORE = {
     'one': (
         'Nightly app backup: {count} backup of the app settings from before the apps drive was replaced is kept on '
-        'the backup drive, beside the new ones, until you restore from it or say it may go. To bring your settings '
+        'the media drive, beside the new ones, until you restore from it or say it may go. To bring your settings '
         'back: sudo bash install.sh --recover, then "App settings, from a nightly backup".'
     ),
     'other': (
         'Nightly app backup: {count} backups of the app settings from before the apps drive was replaced are kept '
-        'on the backup drive, beside the new ones, until you restore from them or say they may go. To bring your '
+        'on the media drive, beside the new ones, until you restore from them or say they may go. To bring your '
         'settings back: sudo bash install.sh --recover, then "App settings, from a nightly backup".'
     ),
 }
@@ -197,7 +197,7 @@ def run(context):
         subprocess.run(command, check=True, capture_output=True, timeout=1200)
     context.log(
         filled(
-            'Nightly app backup: on, every night at {time}, to the media and backups drive. It saves the settings and '
+            'Nightly app backup: on, every night at {time}, to the media drive. It saves the settings and '
             'databases of your media apps and Nextcloud, and each app stops for a short time while it is copied. {kept}',
             time=job_times(config)['app'],
             kept=retention(keep_snapshots(config)),

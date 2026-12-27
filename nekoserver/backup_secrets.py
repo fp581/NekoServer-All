@@ -426,7 +426,7 @@ APP_ARCHIVE_KEY = 'archive-key.cms'
 APP_ENC_ARGS = ['-aes-256-ctr', '-pbkdf2', '-iter', '100000', '-salt']
 APP_COPY_DAMAGED = (
     'The copy of the app settings on the USB backup drive is damaged ({what} does not match its checksum); '
-    'nothing was restored. Use a nightly backup on the backup drive, or the next weekly USB copy'
+    'nothing was restored. Use a nightly backup on the media drive, or the next weekly USB copy'
 )
 
 

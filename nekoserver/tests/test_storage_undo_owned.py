@@ -356,7 +356,7 @@ class UndoOwnedTests(Owned):
         message = last_result(self.root)['message']
         self.assertTrue(message.startswith('The change stopped.'), message)
         self.assertFalse(promises_nothing_changed(last_result(self.root)))
-        self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
+        self.assertIn('The old copy on Media drive was being brought up to date', message)
         self.assertEqual((old / 'library/tv/show.mkv').read_text(), 'show')
         self.assertEqual((old / 'library/downloads/a.part').read_text(), 'dl')
         self.assertEqual((old / 'library/tv').stat().st_mode, mode)

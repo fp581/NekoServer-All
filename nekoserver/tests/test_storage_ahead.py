@@ -183,8 +183,8 @@ class AskedAheadTests(unittest.TestCase):
             chosen['lines'],
             [
                 'Apps drive: the drive chosen before',
-                'Media and backups drive: the drive chosen before',
-                "Immich's photos and videos: on the media and backups drive. " + storage.SAME_DRIVE_AS_BACKUP,
+                'Media drive: the drive chosen before',
+                "Immich's photos and videos: on the media drive. " + storage.SAME_DRIVE_AS_BACKUP,
                 'USB backup drive: none for now',
             ],
         )
@@ -387,9 +387,7 @@ class StepTests(unittest.TestCase):
         """A drive from an earlier server: the choice made before it was open gives way."""
         drive_table.PLACES_AHEAD.update(photos='ssd')
         self.assertEqual(self.places(settings(), kept=['media'], before=True), {'photos': 'media'})
-        self.assertIn(
-            "Immich's photos and videos: kept on the media and backups drive, where the files already are", self.said
-        )
+        self.assertIn("Immich's photos and videos: kept on the media drive, where the files already are", self.said)
 
     def test_the_step_opens_no_page_for_what_was_chosen_ahead(self):
         config = settings(

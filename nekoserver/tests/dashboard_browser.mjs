@@ -247,9 +247,9 @@ const CHECKS = {
     await press('Stop using this drive');
     seen.release = await said();
     await confirm('Stop using this drive');
-    await press('Switch Music back to Media and backups drive');
+    await press('Switch Music back to Media drive');
     seen.back = await said();
-    await confirm('Switch Music back to Media and backups drive');
+    await confirm('Switch Music back to Media drive');
     await press('Delete old copy');
     seen.remove = await said();
     await page.fill('#drive-confirm', 'delete music');

@@ -645,12 +645,12 @@ class DriveStepTests(unittest.TestCase):
     def test_a_saved_nas_disk_must_be_the_same_one(self):
         record = {'uuid': 'nas-1', 'network': {'transport': 'iscsi', 'wwn': '0xaaa'}}
         with self.assertRaisesRegex(RuntimeError, 'another NAS disk than before'):
-            storage.same_nas_disk(record, {'network': True, 'wwn': '0xbbb'}, 'the media and backups drive')
-        storage.same_nas_disk(record, {'network': True, 'wwn': '0xaaa'}, 'the media and backups drive')
+            storage.same_nas_disk(record, {'network': True, 'wwn': '0xbbb'}, 'the media drive')
+        storage.same_nas_disk(record, {'network': True, 'wwn': '0xaaa'}, 'the media drive')
         old = {'uuid': 'nas-1'}  # a record from an older setup, with no network part
-        storage.same_nas_disk(old, {'network': True, 'wwn': '0xaaa'}, 'the media and backups drive')
+        storage.same_nas_disk(old, {'network': True, 'wwn': '0xaaa'}, 'the media drive')
         self.assertEqual(old['network'], {'transport': 'iscsi', 'wwn': '0xaaa'})
-        storage.same_nas_disk(old, {'network': False}, 'the media and backups drive')
+        storage.same_nas_disk(old, {'network': False}, 'the media drive')
         self.assertNotIn('network', old)
 
     def test_the_nas_check_is_never_killed_by_a_limit_of_its_own(self):
@@ -666,9 +666,9 @@ class DriveStepTests(unittest.TestCase):
 
         for record in ({'uuid': 'nas-1', 'network': {'transport': 'iscsi', 'wwn': '0xaaa'}}, {'uuid': 'nas-1'}):
             with self.assertRaisesRegex(
-                RuntimeError, 'The media and backups drive is on a NAS disk without an identifier of its own'
+                RuntimeError, 'The media drive is on a NAS disk without an identifier of its own'
             ):
-                storage.same_nas_disk(record, {'network': True, 'wwn': ''}, 'the media and backups drive')
+                storage.same_nas_disk(record, {'network': True, 'wwn': ''}, 'the media drive')
         for photos in ({'external_backup_network': {'wwn': '0x6001'}}, {}):
             with self.assertRaisesRegex(RuntimeError, 'without an identifier of its own'):
                 photo_backup.same_nas_disk(photos, '')
@@ -1216,7 +1216,7 @@ class LocationTests(unittest.TestCase):
             self.config['locations'], {'photos': 'media', 'movies': 'media', 'music': 'ssd', 'cloud': 'media'}
         )
         said = '\n'.join(ctx.lines)
-        self.assertIn('the media and backups drive: 1800 GB free, the most room  (recommended)', said)
+        self.assertIn('the media drive: 1800 GB free, the most room  (recommended)', said)
         self.assertIn('The backups follow wherever you choose', said)
         # Photos on the media drive have their archive copy there too.
         self.assertIn('so is their weekly archive copy', said)
@@ -1233,7 +1233,7 @@ class LocationTests(unittest.TestCase):
         with mock.patch.object(storage, 'free_gb', lambda f: 26 if f.endswith('srv') else 24):
             storage.choose_locations(ctx, lambda prompt='': '', True)
         said = '\n'.join(ctx.lines)
-        self.assertIn('the media and backups drive: 24 GB free  (recommended)', said)
+        self.assertIn('the media drive: 24 GB free  (recommended)', said)
         self.assertNotIn('the most room', said)
 
     def test_a_server_set_up_before_keeps_its_layout_when_no_one_is_asked(self):
@@ -1280,9 +1280,7 @@ class LocationTests(unittest.TestCase):
         """With photos on both drives, setup stops instead of choosing one without a word."""
         for drive in ('srv', 'mnt'):
             (self.root / drive / 'photos/immich-library/upload').mkdir(parents=True)
-        with self.assertRaisesRegex(
-            RuntimeError, 'on both the apps drive and the media and backups drive, and can.t tell which'
-        ):
+        with self.assertRaisesRegex(RuntimeError, 'on both the apps drive and the media drive, and can.t tell which'):
             self.ask(['', ''])
         self.assertNotIn('photos', self.config.get('locations', {}))
         # Once the settings say which one, it is used, and the other is named as left alone.

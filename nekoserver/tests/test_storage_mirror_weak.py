@@ -78,7 +78,7 @@ class MoveTests(base.Jobs):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
         said = last_result(self.root)['message']
-        self.assertIn('Media and backups drive is a mirror that is being rebuilt', said)
+        self.assertIn('Media drive is a mirror that is being rebuilt', said)
         self.assertIn('made the rebuild slower', said)
 
     def test_the_look_names_the_mirror_before_a_move_onto_or_off_it(self):

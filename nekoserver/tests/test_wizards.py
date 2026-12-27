@@ -981,7 +981,7 @@ class CapacityTests(unittest.TestCase):
         stop, _ = self.assess(10, 4000)
         self.assertTrue(stop and 'apps drive has only 10 GB free' in stop[0])
         stop, _ = self.assess(500, 30)
-        self.assertTrue(stop and 'media and backups drive' in stop[0])
+        self.assertTrue(stop and 'media drive' in stop[0])
 
     def test_below_recommended_warns(self):
         stop, warn = self.assess(60, 300)

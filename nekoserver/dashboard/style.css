@@ -2257,7 +2257,7 @@ body.tv {
 .drive-section-title {
   margin: 18px 0 10px;
 }
-/* A drive's long name ("Media and backups drive") in a badge, beside a card's title on a
+/* A drive's long name in a badge, beside a card's title on a
  * phone at 320 px: the badge goes under the title, and wraps (the browser test). */
 .drive-kind .card-heading,
 .drive-disk .card-heading {

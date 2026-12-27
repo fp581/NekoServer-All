@@ -494,7 +494,7 @@ def _run(ctx):
     media = Path(cfg['media_mount'])
     if data == media or checked_mount(data) == checked_mount(media):
         raise RuntimeError(
-            f'The apps drive and the media and backups drive are open as one and the same ({data} and {media}), so this part of setup '
+            f'The apps drive and the media drive are open as one and the same ({data} and {media}), so this part of setup '
             'stops here. Check that both are connected, then run setup again.'
         )
     verify_storage(cfg)

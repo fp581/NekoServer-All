@@ -124,13 +124,13 @@ Setup first shows **everything connected to this server**, numbered. For each dr
 ```text
 Everything connected to this server:
   1) WD SN770, 477 GB NVMe SSD - the system drive (the drive Linux runs from)
-       Can be the apps drive or the media and backups drive.
+       Can be the apps drive or the media drive.
        Details: nvme0n1
   2) Samsung SSD 870, 466 GB SSD, named "apps" - ready to use
-       Can be the apps drive, the media and backups drive or the USB backup drive.
+       Can be the apps drive, the media drive or the USB backup drive.
        Details: sda1 on sda, ext4, UUID ssd-0001, not open, about 1 % full
   3) WDC WD20EZRZ, 1.8 TB HDD, named "media" - has files: kept as they are
-       Can be the apps drive, the media and backups drive or the USB backup drive.
+       Can be the apps drive, the media drive or the USB backup drive.
        Details: sdb1 on sdb, ext4, UUID hdd-0001, open at /run/media/neko/media, about 40 % full, holds files
   6) ST1000DM010, 932 GB HDD - can't be used: it has no filesystem yet
 ```

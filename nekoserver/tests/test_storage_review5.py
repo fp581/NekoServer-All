@@ -274,7 +274,7 @@ class AResultAtEveryEntry(Review5):
         with mock.patch.object(storage_jobs.os, 'rename', rename):
             self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS)
         message = last_result(self.root)['message']
-        self.assertIn('Media and backups drive cannot be written to right now', message)
+        self.assertIn('Media drive cannot be written to right now', message)
         self.assertEqual(message.count('Read-only file system'), 1)
         self.assertIn('Technical detail:', message)
 
@@ -329,7 +329,7 @@ class CancelBeforeSetup(Review5):
             self.job('retry', ID2)
         self.job('give_up', ID3)
         message = last_result(self.root)['message']
-        self.assertIn('still use the old folders on Media and backups drive', message)
+        self.assertIn('still use the old folders on Media drive', message)
         self.assertEqual(storage_jobs.waiting(self.state), [])
         self.job('look', ID4)
         self.assertEqual((self.root / 'media/library/movies/Party (2026)/party.mkv').read_text(), 'saved after the cut')
@@ -543,7 +543,7 @@ class FifthRoundChecksHeld(Review5):
             self.finish()
         message = last_result(self.root)['message']
         self.assertFalse(promises_nothing_changed(last_result(self.root)))
-        self.assertIn('was copied back to Media and backups drive', message)
+        self.assertIn('was copied back to Media drive', message)
 
 
 if __name__ == '__main__':

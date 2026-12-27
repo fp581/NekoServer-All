@@ -26,7 +26,7 @@ from translatable import filled, technical
 # the apps this server has and where its files are placed.
 ROLES = {
     'data_ssd': ('the apps drive',),
-    'media_hdd': ('the media and backups drive',),
+    'media_hdd': ('the media drive',),
     'usb': ('the USB backup drive',),
 }
 NAMES_CHANGE = (
@@ -72,7 +72,7 @@ SPACE_ACCEPTED = {}
 
 
 def role(key):
-    """'the apps drive', 'the media and backups drive' or 'the offline backup drive'."""
+    """'the apps drive', 'the media drive' or 'the offline backup drive'."""
     return ROLES[key][0]
 
 
@@ -751,7 +751,7 @@ def backup_verdict(row, config):
         return busy
     return (
         'it must be a drive of its own: this one is on the same disk as the system, the apps drive or '
-        'the media and backups drive, and one disk failing would then lose both copies'
+        'the media drive, and one disk failing would then lose both copies'
     )
 
 

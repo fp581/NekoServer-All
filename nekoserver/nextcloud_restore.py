@@ -71,7 +71,7 @@ STOP_ON_ERROR = 'ON_ERROR_STOP=1'  # psql -v: stop at the first error (and exit 
 
 NONE_YET = (
     'No backup of Nextcloud\'s settings exists yet, so this server\'s Nextcloud cannot be brought back: the '
-    'nightly backup saves them first in the first night after setup, and the backup drive holds none. Your files stay '
+    'nightly backup saves them first in the first night after setup, and the media drive holds none. Your files stay '
     'as they are in {files}: start a new, empty Nextcloud as said above, make its accounts again and copy your '
     'files into Nextcloud'
 )
@@ -345,7 +345,7 @@ def found_backup(config, ids, log):
     files = cloud_files(config)
     if not nightly and not monthly:
         return None, NONE_YET.format(files=files)
-    log('Nextcloud: looking at its backup on the backup drive. This can take a few minutes.')
+    log('Nextcloud: looking at its backup on the media drive. This can take a few minutes.')
     damaged = []
     newest = own_backup(media, nightly, ids, log, damaged)
     if newest is None or could_be_newer(media, monthly, newest.made):
@@ -403,7 +403,7 @@ def offered(ctx, app, ask=None, interactive=None, run=None):
         return False, said
     if not (guided_setup.interactive(ctx) if interactive is None else interactive):
         return False, (
-            f'This server\'s Nextcloud backup of {backup.date} is on the backup drive. Setup brings it back only when you '
+            f'This server\'s Nextcloud backup of {backup.date} is on the media drive. Setup brings it back only when you '
             'run it yourself in a terminal:  sudo bash install.sh'
         )
     lines, asked = question(files, backup)
@@ -412,7 +412,7 @@ def offered(ctx, app, ask=None, interactive=None, run=None):
     if not (ask or guided_setup.yes_no)(asked):
         return (
             False,
-            f'This server\'s Nextcloud backup of {backup.date} is on the backup drive. You chose not to bring it back.',
+            f'This server\'s Nextcloud backup of {backup.date} is on the media drive. You chose not to bring it back.',
         )
     try:
         restore(ctx, backup, ids, app, run or subprocess.run)
