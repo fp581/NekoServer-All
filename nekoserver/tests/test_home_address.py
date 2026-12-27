@@ -114,7 +114,7 @@ class SetupTests(unittest.TestCase):
         import storage_jobs
         import upgrade
 
-        seen = {}
+        seen, said = {}, []
 
         def setup(run, bundle, settings, account, log, failing, subject):
             seen['umask'], seen['subject'] = os.umask(0o077), subject
@@ -131,11 +131,12 @@ class SetupTests(unittest.TestCase):
                 mock.patch.object(upgrade, 'setup_problem', setup),
                 mock.patch.object(storage_jobs, 'system_umask', return_value=0o022),
             ):
-                home_address.setup_again({'data_mount': '/srv/x'}, 'kept.json', 'log', out=lambda line: None)
+                home_address.setup_again({'data_mount': '/srv/x'}, 'kept.json', 'log', out=said.append)
                 self.assertEqual(os.umask(0o077), 0o077)  # the job's own again afterwards
         finally:
             os.umask(before)
         self.assertEqual(seen, {'umask': 0o022, 'setup': upgrade.run_setup, 'subject': 'setup'})
+        self.assertIn('Some apps may restart briefly', said[0])
 
     def test_a_step_failing_before_the_run_does_not_fail_it(self):
         """A step that already failed (an image that cannot be downloaded) failing again is

@@ -22,7 +22,7 @@ import failure_card  # noqa: E402
 import gateway_tools  # noqa: E402
 import installer  # noqa: E402
 import known_fixes  # noqa: E402
-from modules import onboarding, storage  # noqa: E402
+from modules import gateway_lan, gateway_tailnet, onboarding, storage  # noqa: E402
 
 REWORDED = 'Something else entirely, said in other words. And a second sentence.'
 OWN_CODE_OLD = (
@@ -134,6 +134,67 @@ class RaisedWithIdTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as stopped:
                 storage.validate_device('1a2b-3c4d', 'ext4')
         self.assertId(stopped.exception, 'drive_missing')
+
+    def silent_app(self):
+        """Immich's NotReady when it resets the connection, as setup saw it on a slow server."""
+        opener = mock.Mock()
+        opener.open.side_effect = ConnectionResetError(104, 'Connection reset by peer')
+        with mock.patch.object(gateway_tools, 'unverified_containers', return_value=[]):
+            return gateway_tools.app_trouble({}, 'immich', opener)
+
+    def assertSaysToWaitForImmich(self, record):
+        self.assertIn('Immich does not answer on this server', record['reason'])
+        self.assertIn('http://127.0.0.1:2283: [Errno 104] Connection reset by peer', record['reason'])
+        self.assertNotIn('step above', record['reason'])
+        self.assertEqual(record['reason_id'], 'app_silent')
+        steps = ' '.join(known_fixes.fix_of(record)['steps'])
+        self.assertIn('Wait until it opens', steps)
+        self.assertIn('an alert about that app', steps)
+        self.assertNotIn('download', steps)
+
+    def test_an_app_that_does_not_answer_yet_is_no_download_that_was_cut_off(self):
+        no_account = gateway_tools.NotReady('Jellyfin has no account yet.', itself=False, waits=False)
+        only = {'immich': self.silent_app()}
+        for left in (only, {'jellyfin': no_account, **only}):
+            with self.subTest(list(left)):
+                config = {'gateway': {'services': list(left), 'confirmed_services': list(left)}}
+                with (
+                    mock.patch.object(gateway_tools, 'selected', return_value=list(left)),
+                    mock.patch.object(gateway_tools.host, 'snap_docker', return_value=False),
+                    mock.patch.object(gateway_tools, 'app_trouble', lambda config, app, opener: left[app]),
+                    self.assertRaises(RuntimeError) as stopped,
+                ):
+                    gateway_tools.readiness(config, sleep=lambda _: None, clock=mock.Mock(side_effect=[0, 999]))
+                self.assertSaysToWaitForImmich(failed('gateway_lan', stopped.exception))
+
+    def test_both_address_steps_say_it_once_the_other_apps_have_their_addresses(self):
+        with mock.patch.object(gateway_tools, 'selected', return_value=['jellyfin']):
+            report = gateway_tools.left_out({'immich': self.silent_app()}, set(), {}, {'portal': 'https://x/'})
+        ctx = SimpleNamespace(config={'gateway': {'lan_ip': '192.168.1.5'}}, apply=True, log=lambda line: None)
+        for step in (gateway_lan, gateway_tailnet):
+            with (
+                self.subTest(step.__name__),
+                mock.patch.multiple(
+                    gateway_tools,
+                    no_apps=mock.Mock(return_value=False),
+                    selected=mock.Mock(),
+                    configure=mock.Mock(return_value=True),
+                    choose_lan_ports=mock.Mock(),
+                    apply_lan=mock.Mock(return_value=dict(report)),
+                ),
+                mock.patch.object(gateway_lan, 'follow_moves'),
+                mock.patch.multiple(
+                    gateway_tailnet,
+                    confirmed_links=mock.Mock(),
+                    keep_confirmed=mock.Mock(),
+                    secure_addresses=mock.Mock(return_value=dict(report)),
+                ),
+                self.assertRaises(RuntimeError) as stopped,
+            ):
+                step.run(ctx)
+            record = failed('gateway_lan', stopped.exception)
+            self.assertSaysToWaitForImmich(record)
+            self.assertIn('The addresses of your other apps are ready.', record['reason'])
 
     def test_docker_that_is_down(self):
         down = mock.Mock(return_value=SimpleNamespace(returncode=1, stdout='', stderr='Cannot connect'))

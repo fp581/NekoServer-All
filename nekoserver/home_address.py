@@ -36,7 +36,7 @@ def setup_again(config, settings, log_file, out=print):
     import storage_jobs
 
     with storage_jobs.system_umask_held():
-        said = 'Home address: setup is running (a few minutes); the apps keep running meanwhile'
+        said = 'Home address: setup is running (a few minutes). Some apps may restart briefly'
         migrate.setup_again(config, settings, log_file, out, said)
 
 

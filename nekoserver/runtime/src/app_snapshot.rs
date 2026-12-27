@@ -17,6 +17,8 @@ use std::{
 };
 pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("app"));
+/// The resume journal's format.
+const RESUME_FORMAT: &str = "neko-app-resume-v1";
 const LOCK: &str = "/run/nekoserver-app-snapshot.lock";
 use crate::common::MEDIA_APPS as SERVICES;
 fn docker(args: &[&str]) -> Result<String> {
@@ -72,25 +74,22 @@ fn identity(v: &Value, service: &str, id: &str) -> bool {
         && v["Config"]["Labels"]["com.docker.compose.project"] == format!("neko-{service}")
         && v["Config"]["Labels"]["com.docker.compose.service"] == service
 }
+/// The apps the resume journal says to start again: at most one row for each media app.
+fn journal_rows(journal: &Value) -> Result<&Vec<Value>> {
+    journal["containers"]
+        .as_array()
+        .filter(|rows| journal["format"] == RESUME_FORMAT && rows.len() <= SERVICES.len())
+        .ok_or_else(|| {
+            Error::new("NekoServer's list of apps to start again after the backup is damaged")
+        })
+}
 fn resume() -> Result<()> {
     let path = Path::new(*JOURNAL);
     if !path.exists() {
         return Ok(());
     }
     let v = common::json_from(path, 64000)?;
-    if v["format"] != "neko-app-resume-v1" {
-        return Err(Error::new(
-            "NekoServer's list of apps to start again after the backup is damaged",
-        ));
-    }
-    let rows = v["containers"].as_array().ok_or_else(|| {
-        Error::new("NekoServer's list of apps to start again after the backup is damaged")
-    })?;
-    if rows.len() > 8 {
-        return Err(Error::new(
-            "NekoServer's list of apps to start again after the backup is damaged",
-        ));
-    }
+    let rows = journal_rows(&v)?;
     // Written once, just before the backup stopped the apps.
     let stopped_at = fs::metadata(path)?.modified()?;
     // A drive move or Drives change at work holds the operation lock, which the backups'
@@ -921,7 +920,7 @@ fn snapshot(
     common::directory(Path::new("/etc/nekoserver-backups"), 0o700)?;
     common::atomic_json(
         Path::new(*JOURNAL),
-        &json!({"format":"neko-app-resume-v1","containers":running}),
+        &json!({"format": RESUME_FORMAT, "containers": running}),
     )?;
     // A resume that failed on an earlier record is not this one's: cleared, so the
     // dashboard's buttons start the resume for this record (apps::waits_for).
@@ -1026,11 +1025,23 @@ mod tests {
     fn a_new_record_clears_an_old_failed_resume() {
         let source = include_str!("app_snapshot.rs");
         let body = &source[source.find("\nfn snapshot(").unwrap()..];
-        let written = body.find("neko-app-resume-v1").unwrap();
+        let written = body.find("RESUME_FORMAT").unwrap();
         let cleared = body
             .find(r#"["systemctl", "reset-failed", "nekoserver-app-resume.service"]"#)
             .unwrap();
         assert!(written < cleared && cleared < body.find("stop_cleanly(").unwrap());
+    }
+    /// A server with every media app has them all started again after its backup.
+    #[test]
+    fn a_journal_that_names_every_media_app_is_not_damaged() {
+        let row = |app: &&str| json!({"service": app, "id": "a".repeat(64), "was_running": true});
+        let mut rows: Vec<Value> = SERVICES.iter().map(row).collect();
+        let journal = |rows: &[Value]| json!({"format": RESUME_FORMAT, "containers": rows});
+        assert_eq!(journal_rows(&journal(&rows)).unwrap(), &rows);
+        // More rows than there are apps, or another format, is no journal of the backup's.
+        rows.push(rows[0].clone());
+        assert!(journal_rows(&journal(&rows)).is_err());
+        assert!(journal_rows(&json!({"format": "other", "containers": []})).is_err());
     }
     /// Never in the middle of a drive move or Drives change, nor at a boot after one was
     /// cut off: those jobs are not refused while the record is there. So the night's run

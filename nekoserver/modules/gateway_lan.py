@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import gateway_tools
+import known_fixes
 from neko_common import SYSTEMD_UNITS, VERSION, check_units, safe_path, write_units
 
 DEPENDENCIES = ['storage', 'recovery']
@@ -105,5 +106,5 @@ def run(ctx):
         )
     )
     if 'left_out' in result:
-        raise RuntimeError(result['left_out'])
+        raise known_fixes.failure_of(result['left_out'])
     return result

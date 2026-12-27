@@ -263,7 +263,10 @@ def upgrade_test(root, key):
         root.joinpath(*record).unlink(missing_ok=True)
     schemas = {str(s.get('name')): s for s in json.loads(prowlarr_get(key, '/api/v1/indexer/schema'))}
     profiles = connect.listed('prowlarr', key, '/appprofile')
-    by_hand = ['1337x', 'EZTV', 'The Pirate Bay']
+    # Only those in Prowlarr's list today: it is read from Prowlarr's site, and a source can
+    # leave it (EZTV was gone on 2026-12-27).
+    by_hand = [name for name in ('1337x', 'EZTV', 'The Pirate Bay') if name in schemas]
+    check(by_hand, "a site to add by hand is in Prowlarr's list")
     for name in by_hand:
         entry = connect.prepared(schemas[name], profiles)
         entry['tags'] = []

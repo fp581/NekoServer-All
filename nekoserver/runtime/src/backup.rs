@@ -5537,6 +5537,8 @@ pub(crate) fn pause_app(
     }
     Ok(writers)
 }
+/// The most containers one paused app's record names: more than Immich or Nextcloud has.
+const MOST_PAUSED: usize = 8;
 /// Start what `journal` names again, then remove it. Nothing to do without one. A
 /// container that would not start keeps the journal (the next try starts it).
 pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> Result<()> {
@@ -5551,7 +5553,7 @@ pub(crate) fn resume_app(app: &Paused, ctl: &dyn Containers, journal: &Path) -> 
     })?;
     let rows = saved["containers"]
         .as_array()
-        .filter(|r| saved["format"] == app.format && r.len() <= 8)
+        .filter(|r| saved["format"] == app.format && r.len() <= MOST_PAUSED)
         .ok_or_else(|| {
             Error::new(&filled(
                 "NekoServer's record of {app}'s pause is damaged",

@@ -1339,6 +1339,13 @@ details.more summary span {
   border: 1px solid var(--line);
   border-radius: 13px;
   padding: 15px 16px;
+  min-width: 0;
+}
+/* A long label wraps inside its tile. */
+.protection-item > .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .protection-item > small {
   font-size: 12px;
@@ -2772,6 +2779,14 @@ body.tv {
   .glance,
   .summary-strip {
     grid-template-columns: 1fr;
+  }
+  /* A backup's long label ("No backup on this drive yet") goes under its title. */
+  #backups .card-heading {
+    flex-wrap: wrap;
+  }
+  #backups .card-heading .badge {
+    max-width: 100%;
+    white-space: normal;
   }
 }
 /* A phone at 200% zoom (about 195 px): a page's cat goes above its title and a card's
