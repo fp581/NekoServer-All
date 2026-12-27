@@ -39,7 +39,12 @@ unit (`nekoserver-app-backup.service`), and restores it into new folders: the ap
 with `app-recovery.py restore`, as the recovery menu runs it, and Nextcloud's nightly backup
 with the functions setup brings Nextcloud back with (`nextcloud_restore.py`; nothing restores
 it into a new folder for a person). The playlist must be in the restored Navidrome database
-and the file's row in the restored Nextcloud database. It does not prove: the bytes of a
+and the file's row in the restored Nextcloud database. Then `lab/restored_nextcloud.py` makes
+Nextcloud what it is on a server rebuilt after everything was lost: its accounts are the
+earlier server's, and the administrator the settings name is not one of them. The monthly
+check must pass like that, setup run again must take the real name into its settings without
+making Nextcloud's container again, and the health check's script is tried with each kind of
+administrator and each way it can fail. The job does not prove: the bytes of a
 person's Nextcloud files or Immich's photos coming back (neither is in the nightly backup:
 the weekly USB copy and Immich's own snapshots hold them, and a runner has no USB drive), a
 restored app started and used, Nextcloud brought back in place on a new apps drive, Nextcloud's
