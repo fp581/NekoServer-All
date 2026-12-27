@@ -1165,6 +1165,19 @@ details.more summary span {
   color: var(--mint);
 }
 
+/* The Alerts page with none: the page's cat and the one line stand together, as one small
+ * panel, in place of a heading's empty room. */
+.panel:has(> #attention-list > .calm) {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.panel:has(> #attention-list > .calm) > .section-head {
+  display: block;
+  flex: none;
+  margin: 0;
+}
+
 /* ---------- apps ---------- */
 .app-controls,
 .process-controls {
