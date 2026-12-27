@@ -18,12 +18,12 @@
 | 🎬 **Films and shows** | [Jellyfin](https://jellyfin.org), with optional requests and downloads (Seerr, Sonarr, Radarr, Prowlarr, qBittorrent) and automatic subtitles (Bazarr) |
 | 🎵 **Music** | [Navidrome](https://www.navidrome.org), with optional downloads (Lidarr) |
 | ☁️ **Files** | [Nextcloud](https://nextcloud.com): your files on all your devices |
-| 🛡️ **Backups** | Of your photos, files and app settings, every night and every week, with a monthly check of every copy and a restore test. Films and shows are not backed up, and music only when you switch that on |
+| 🛡️ **Backups** | App settings every night and photos every week, onto your media drive; with a USB backup drive, your photos, files and app settings every week onto that too. A monthly check compares every copy and tests a restore. Films and shows are not backed up, and music only when you switch that on |
 | 🔄 **Updates** | App updates that wait a week, take a snapshot first, and are undone if they fail; your Linux's own updates too (security fixes weekly, the rest monthly) |
 | 🪺 **Family Nest** | Your folders backed up every night to the NekoServer of someone you trust, in another house, encrypted before they leave, with what the apps need to come back; a Recovery Kit brings them back onto a new server |
 | 👪 **Sharing with family** | Films, shows and music shared with family members, each seeing only what you choose, with their own logins and requests you approve |
 | 📊 **Dashboard** | Apps, drives, backups, updates and hardware in one place, on the server and your phone |
-| 📱 **Remote access** | A private address for each app through [Tailscale](https://tailscale.com), on your own devices only |
+| 📱 **Remote access** | A private address for each everyday app through [Tailscale](https://tailscale.com), on your own devices only |
 
 Optional extras: Steam on your TV, phone alerts, outage warnings when your server stops, downloads through a VPN, a local AI assistant (Ask Neko), backup cards (SD cards or USB sticks you store somewhere else), and network storage (NAS). Switch on any combination. You can also choose none of the apps.
 
