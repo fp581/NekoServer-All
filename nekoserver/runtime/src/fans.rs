@@ -238,6 +238,23 @@ impl Inventory {
     }
 }
 
+/// "pwm2" of the file "pwm2", "fan1" of "fan1_input": a chip's file name less `suffix`,
+/// when it is `prefix`, a number and `suffix`.
+fn numbered(file: &str, prefix: &str, suffix: &str) -> Option<String> {
+    file.strip_prefix(prefix)?
+        .strip_suffix(suffix)
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .map(|n| format!("{prefix}{n}"))
+}
+/// The name the chip gives a channel (60 characters at most), or `default_label`.
+fn label_of(dir: &Path, base: &str, default_label: String) -> String {
+    let label = read(&dir.join(format!("{base}_label")));
+    if label.is_empty() {
+        default_label
+    } else {
+        label.chars().take(60).collect()
+    }
+}
 /// Every controllable output, fan sensor and temperature under `hwmon` (/sys/class/hwmon).
 pub fn discover(hwmon: &Path) -> Inventory {
     let mut inv = Inventory::default();
@@ -263,38 +280,27 @@ pub fn discover(hwmon: &Path) -> Inventory {
         files.sort_by_key(|f| (f.len(), f.clone()));
         let mut pwms = vec![];
         for file in files {
-            let digits = |prefix: &str, suffix: &str| {
-                file.strip_prefix(prefix)?
-                    .strip_suffix(suffix)
-                    .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                    .map(|n| format!("{prefix}{n}"))
-            };
-            let (list, base, default_label) = if let Some(base) = digits("pwm", "") {
+            let (list, base, default_label) = if let Some(base) = numbered(&file, "pwm", "") {
                 if !dir.join(format!("{base}_enable")).exists() {
                     continue; // no automatic/manual switch: not safely controllable
                 }
                 let n = base.trim_start_matches("pwm").to_string();
                 (&mut pwms, base, format!("Fan output {n}"))
-            } else if let Some(base) = digits("fan", "_input") {
+            } else if let Some(base) = numbered(&file, "fan", "_input") {
                 let n = base.trim_start_matches("fan").to_string();
                 (&mut inv.fans, base, format!("Fan {n}"))
-            } else if let Some(base) = digits("temp", "_input") {
+            } else if let Some(base) = numbered(&file, "temp", "_input") {
                 let n = base.trim_start_matches("temp").to_string();
                 (&mut inv.temps, base, format!("Sensor {n}"))
             } else {
                 continue;
             };
-            let label = read(&dir.join(format!("{base}_label")));
             list.push(Channel {
                 id: format!("{chip}@{}/{base}", device.display()),
                 dir: dir.clone(),
                 device: device.clone(),
                 file: base.clone(),
-                label: if label.is_empty() {
-                    default_label
-                } else {
-                    label.chars().take(60).collect()
-                },
+                label: label_of(&dir, &base, default_label),
                 chip: chip.clone(),
             });
         }
