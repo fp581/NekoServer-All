@@ -8,7 +8,7 @@ Purpose: A NAS that shares folders over NFS can hold the media drive and the bac
 Preconditions: NekoDebian VM at clean-debian13-desktop; the apps drive connected; an NFS server on
   the test network with three exports: media (rw, no_root_squash), backup (rw,
   no_root_squash) and squashed (rw, root_squash)
-Actions: switch on "My media and backup drives are in a network storage box (NAS)"; give the
+Actions: switch on "My media and backup drives are in a NAS (a storage device on my home network)"; give the
   server's address; (a) choose the squashed export for the media drive; (b) run setup again
   and choose the media and backup exports; (c) run the weekly copy; (d) restart the VM with
   the NFS server stopped, then start the server

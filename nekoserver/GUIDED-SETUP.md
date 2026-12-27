@@ -15,7 +15,7 @@ Have these ready:
   - One drive can also hold everything, even the system drive (the drive Linux runs from).
 - **Your phone**, with its app store working.
 - **About an hour**, and the server connected to the internet.
-- **Only if you want to choose your own logins:** a PIN you will remember (6 to 8 digits) for the dashboard. With the recommended choice, setup makes every password and the PIN for you.
+- **A backup password** you choose now and write down (8 characters or more). It opens the saved app logins in your backups if you ever rebuild the server ([step 6](#6-app-passwords)). Setup makes every other password and the dashboard PIN for you, unless you want to choose your own.
 
 Then start setup:
 
@@ -255,7 +255,7 @@ In the setup window the phone is **one page**. It has a card for each app, with 
    ```
 
    It shows the username and password on the server's screen, with a QR code you can scan with the phone to copy the password. Press Enter to hide it again. (Your server may store its files somewhere other than `/srv/nekoserver`, so copy the command exactly as the step shows it.)
-4. **A test away from home.** Turn off Wi-Fi on the phone, keep Tailscale on, and open one of the apps. If it works on mobile data, it works anywhere. Turn Wi-Fi back on.
+4. **A test away from home.** Turn off Wi-Fi on the phone, keep Tailscale on, and open one of the apps. If it works on mobile data, your phone reaches the server from outside your home. Turn Wi-Fi back on.
 
 **One question at the end.** The phone steps are one part. The terminal lists them all in order and asks once: `Is your phone set up?` That means the apps open on the phone, also with Wi-Fi off. Answer `yes` when all of it worked. `no` (or Ctrl+D) leaves the phone part for the next run of setup.
 
@@ -273,7 +273,6 @@ Home network: using your cable connection, 192.168.1.20
 
 With more than one (a cable and Wi-Fi, say), it takes the cable. Other devices at home can then open the apps without Tailscale too. Tip: in your router, reserve this address for the server (often called "DHCP reservation" or "static lease"), so it doesn't change after a restart. If the router does give the server another address later, NekoServer moves the home addresses to it by itself within about ten minutes. Or run `sudo bash install.sh` to do it at once.
 
-
 ### 13. Phone alerts and outage warnings (optional)
 
 Only the ones you switched on on the first page. Nothing else depends on them. For each, setup explains what to set up on the phone or website, and asks for a private address: your alerts topic, or your check-in address. **Set up phone alerts later** and **Set up outage warnings later** leave them for another day. See [NOTIFICATIONS.md](NOTIFICATIONS.md) and [HEARTBEAT.md](HEARTBEAT.md).
@@ -282,7 +281,7 @@ Only the ones you switched on on the first page. Nothing else depends on them. F
 
 Monthly backups lock the list of app passwords with a **backup password**. You choose it on the accounts page before the review ([step 6](#6-app-passwords)) and type it twice (8 characters or more; your login password is fine too). This step makes the backup key with it, and asks nothing. **Write it down somewhere safe**: you need it to get the password list back from a backup. You are asked only this once. Only when it was not chosen there (typed wrong three times, or a run that did not show the accounts page) does this step ask for it, twice.
 
-**Forgot it?** The password lists already in your backups cannot be opened without it, and nobody can open them for you. While the server still works, you can still read them there: `account-setup.py show` still shows every app's login ([Seeing an app's password](#seeing-an-apps-password)). Choose a new backup password for the backups from now on. In a terminal in the NekoServer folder, run:
+**Forgot it?** The password lists already in your backups cannot be opened without it, and nobody can open them for you. While the server still works, the logins themselves are not lost: `account-setup.py show` still shows each app's login ([Seeing an app's password](#seeing-an-apps-password)). Choose a new backup password for the backups from now on. In a terminal in the NekoServer folder, run:
 
 ```bash
 sudo python3 backup_secrets.py --new-password

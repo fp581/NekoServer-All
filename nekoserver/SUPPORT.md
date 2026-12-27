@@ -33,7 +33,7 @@ Setup follows the same list. Its first page says how well your Linux is supporte
 | **Arch Linux** / **CachyOS** / **Nyarch**, other Debian- or Ubuntu-based systems | **Experimental** | The automatic tests cover their package handling. The maintainer's own server runs CachyOS; no test machine runs every release on them. |
 | **Fedora** | **Tested** | A Fedora 45 test machine runs every release candidate of 2.0: each one is installed as an upgrade from its dashboard, the monthly check runs with its system updates, and its Family Nest backup goes to a Debian 12 nest and is restored from there. SELinux may stay enforcing: setup adds the rules NekoServer needs (SERVER-OS.md, "SELinux"). |
 | **RHEL** (Rocky, AlmaLinux, CentOS Stream), **openSUSE Leap** | **Experimental** | The automatic tests cover their package handling. They share Fedora's and Tumbleweed's code, and PORTING.md says how each one is handled. Not tried end to end with 2.0. |
-| **openSUSE Tumbleweed** / **Slowroll** | **Experimental** | Tumbleweed was the test rig the recordings on the front page come from, but **2.0 has not been run end to end on openSUSE yet**. The automatic tests cover only its package handling. Try it on a spare computer first, and tell us what happens. |
+| **openSUSE Tumbleweed** / **Slowroll** | **Experimental** | **2.0 has not been run end to end on openSUSE yet.** The automatic tests cover only its package handling. Try it on a spare computer first, and tell us what happens. |
 | Anything else, or a processor that isn't x86-64 | **Not supported** | Setup checks this first and stops before changing anything. |
 
 ## When something moves between levels
