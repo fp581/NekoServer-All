@@ -293,8 +293,8 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
         return (
             f'This copy of migrate.py comes with NekoServer {VERSION}, but your server runs another version '
             f'({behind[0]} shows it). Update this folder first: run git pull, or download the version the '
-            'dashboard shows. To move the media drive, you can also run the copy saved in installer/releases '
-            'on the apps drive'
+            'dashboard shows. To move the media drive, you can also run the copy saved on the apps drive:  '
+            'sudo python3 <apps drive>/installer/releases/v<version the dashboard shows>/migrate.py'
         )
     return held_lock_reason(
         [

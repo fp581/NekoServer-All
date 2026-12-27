@@ -1633,9 +1633,10 @@ class CatCompanionTests(unittest.TestCase):
         )
         self.assertIn('An upgrade is running', going_back)
         self.assertNotIn('An upgrade is running', back_failed)
-        # Both failed: what is paused, then the real folder and the command, nothing else to do.
+        # Both failed: what is paused, then the one command, by its full path (an ordinary
+        # account cannot open the folder it is in).
         self.assertIn('App updates and the monthly check are paused', back_failed)
-        self.assertIn('open /srv/nekoserver/v8.0.0 and run  sudo bash install.sh  there.', back_failed)
+        self.assertIn('run  sudo bash /srv/nekoserver/v8.0.0/install.sh .', back_failed)
         # Waiting for a restart (or for stuck services to be stopped): what to do, not "at work".
         self.assertNotIn('An upgrade is running', back_waits)
         at_work = [
@@ -1645,9 +1646,9 @@ class CatCompanionTests(unittest.TestCase):
         self.assertEqual(at_work, [True, False, False])
         # Waiting: the upgrade's own reason (here a restart), never setup's command.
         self.assertIn('needs another step: restart the computer, and the way back finishes', back_waits)
-        self.assertNotIn('run  sudo bash install.sh  there', back_waits)
+        self.assertNotIn('/install.sh', back_waits)
         # The general update error keeps the command out.
-        self.assertNotIn('sudo bash install.sh  there', going_back)
+        self.assertNotIn('/install.sh', going_back)
 
     def test_the_nekoserver_tab_distinguishes_first_check_from_no_release_listed(self):
         unchecked, checked = page(
