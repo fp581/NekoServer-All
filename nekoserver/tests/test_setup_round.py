@@ -1037,7 +1037,7 @@ class DocsTests(unittest.TestCase):
         self.assertNotIn('A few seconds after you start', text)
         self.assertNotIn('Before changing anything, setup also lists', text)
         self.assertNotIn('Four drives', text)
-        self.assertIn('Once you start, it first lists what it found on this computer', text)
+        self.assertIn('Once you start, it first lists what it found on the server', text)
         self.assertIn('opens again', text)
         install_start = text.index('## Install\n')
         review_start = text.index('### Choose apps and review the plan\n')
