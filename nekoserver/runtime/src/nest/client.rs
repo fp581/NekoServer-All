@@ -348,7 +348,7 @@ pub const CUT_OFF: &str =
 
 /// What to do once setup's restore into the folders' own places has stopped: only setup
 /// finishes it, never a restore from the page into a new folder.
-pub const FINISH_IN_SETUP: &str = "Backups wait until setup's restore has put the folders back in their original places. Run setup again on your server to finish it, or answer No to it there: sudo bash install.sh";
+pub const FINISH_IN_SETUP: &str = "Backups wait until setup's restore has put the folders back in their original places. Run setup again on your server to finish it, or choose Continue without restoring there: sudo bash install.sh";
 
 /// What a restore from a restore point the nest no longer has says (its tidy-up removed it
 /// after the page listed it).
@@ -367,7 +367,7 @@ fn restore_reason(stderr: &str, invite: &Invite) -> String {
 pub const RESTORE_AT_WORK: &str = "A restore is running. You can back up when it has finished.";
 
 /// Why the backups wait while setup's restore into the folders' own places is unfinished.
-pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait, because setup's restore did not finish putting the folders back in their original places. A backup now would save half-restored folders as your newest backup. Run setup again on your server to finish that restore, or answer No to it there: sudo bash install.sh";
+pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait, because setup's restore did not finish putting the folders back in their original places. A backup now would save half-restored folders as your newest backup. Run setup again on your server to finish that restore, or choose Continue without restoring there: sudo bash install.sh";
 
 /// Why no backup may start now, if one may not. Not while a restore from any nest is at
 /// work: setup's restore puts the snapshot's folders in the settings before it has
@@ -448,7 +448,7 @@ pub fn hold_of(status: &Value) -> Option<Hold> {
 
 /// Why the backups to a nest wait while its slot holds restore points from before this
 /// server was paired with it (pairing.json "held").
-pub const OLD_POINTS_HELD: &str = "Backups to this nest wait. It holds backups from before your server was paired with it, for example from the server this one replaces. New backups would make the nest's clean-up delete those older backups. Restore them first: run setup again and choose Restore from a Family Nest (sudo bash install.sh), or restore folders on the Family Nest page. If you don't need them, press Start new backups on the Family Nest page.";
+pub const OLD_POINTS_HELD: &str = "Backups to this nest wait. It holds backups from before your server was paired with it, for example from the server this one replaces. New backups would make the nest's clean-up delete those older backups. Restore them first: run setup again and choose Restore from Family Nest (sudo bash install.sh), or restore folders on the Family Nest page. If you don't need them, press Start new backups on the Family Nest page.";
 
 /// Whether `status` is held until a person ends the hold (`Hold::waits_for_a_person`).
 fn waits_for_a_person(status: &Value) -> bool {
