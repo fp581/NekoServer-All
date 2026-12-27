@@ -302,7 +302,7 @@ class UsbAwayCardTests(unittest.TestCase):
 
     def test_the_card_says_the_usb_drive_was_not_plugged_in(self):
         away = {'id': 'external', 'status': 'fail', 'usb_away': True, 'timer': {'installed': True}}
-        self.assertEqual(backup_badge(away), ['warning', 'USB drive not connected'])
+        self.assertEqual(backup_badge(away), ['warning', 'USB backup drive not connected'])
         other = {'id': 'external', 'status': 'fail', 'timer': {'installed': True}}
         self.assertEqual(backup_badge(other), ['fail', 'Failed'])
 

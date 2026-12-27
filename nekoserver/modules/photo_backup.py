@@ -165,7 +165,7 @@ WRONG_FORMAT = {
 }
 NO_FITTING_DRIVE = (
     'No drive connected now can be the USB backup drive: it must be a formatted drive of its own (a USB drive, for '
-    'example), not the system drive, the apps drive or the media and backups drive. Plug one in first.'
+    'example), not the system drive, the apps drive or the media drive. Plug one in first.'
 )
 
 
@@ -259,7 +259,7 @@ def shared_backup_folder(config):
     export = nfs_exports.checked_record(record, '"external_backup_uuid" (and "external_backup_network") under "photos"')
     if export and record['uuid'] == config.get('storage', {}).get('media_hdd', {}).get('uuid'):
         raise RuntimeError(
-            f'The backup drive and the media drive are the same shared folder ({export}). A backup stored with '
+            f'The USB backup drive and the media drive are the same shared folder ({export}). A backup stored with '
             'what it protects is lost with it. Share a second folder on the NAS for the backup, take "backup" '
             'out of "nfs" under "network_storage" in my-config.json, and run setup again.'
         )

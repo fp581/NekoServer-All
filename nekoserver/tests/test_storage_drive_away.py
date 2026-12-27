@@ -181,17 +181,17 @@ class BeforeTheStartTests(Jobs):
         )
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('Media and backups drive is not connected', result['message'])
+        self.assertIn('Media drive is not connected', result['message'])
         self.assertIn('may be the only copy of it you can reach', result['message'])
         self.assertIn('Nothing was deleted.', result['message'])
         self.assertEqual(result['promise'], 'nothing_deleted', 'by its code too')
-        self.assertIn('Plug Media and backups drive back in', result['advice'])
+        self.assertIn('Plug Media drive back in', result['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
         # The page is told before anyone presses the button, and a Move back says what it can
         # not bring (storage_jobs.back: the old copy as it is).
         shown = self.look_at_old_copies()[0]
         self.assertIn('may be the only copy of it you can reach', shown['delete_why_not'])
-        self.assertIn('Media and backups drive is not connected', shown['here_away'])
+        self.assertIn('Media drive is not connected', shown['here_away'])
         self.plug_in('media')
         shown = self.look_at_old_copies()[0]
         self.assertEqual((shown['delete_why_not'], shown['here_away']), (None, None))
@@ -275,7 +275,7 @@ class LostDriveBackTests(Jobs):
         self.assertEqual(self.run_job('back', kind='movies', copy=ID), 0)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'done')
-        self.assertIn('older copy of Films and shows on Media and backups drive again, as it was', result['message'])
+        self.assertIn('older copy of Films and shows on Media drive again, as it was', result['message'])
         self.assertIn('are not in that copy', result['message'])
         self.assertEqual((films / 'old.mkv').read_text(), 'from before')
         self.assertFalse((films / 'new.mkv').exists())
@@ -301,7 +301,7 @@ class LostDriveBackTests(Jobs):
             self.assertEqual(self.run_job('back', kind='movies', copy=ID), 1)  # done, with what setup said
         result = last_result(self.root)
         self.assertEqual(result['state'], 'problem')
-        self.assertIn('is on Media and backups drive now', result['message'])
+        self.assertIn('is on Media drive now', result['message'])
         self.assertEqual(self.saved()['locations']['movies'], 'media')
         self.assertIsNone(saved_journal(self.root))
 
@@ -476,7 +476,7 @@ class AtTheStartTests(Jobs):
         # Setup never ran for the new place, so the apps still use the old folders: nothing waits to
         # move them aside (the fifth review, 912).
         self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
-        self.assertIn('still use the old folders on Media and backups drive', said)
+        self.assertIn('still use the old folders on Media drive', said)
 
     def test_a_job_the_start_could_not_finish_is_tried_again_once_its_drive_is_back(self):
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})

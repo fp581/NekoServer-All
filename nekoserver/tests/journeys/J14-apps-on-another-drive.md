@@ -7,7 +7,7 @@ Purpose: The apps of a group keep their settings and databases on a spare drive,
   update's rollback, the start with the drive away, the uninstaller
 Preconditions: NekoDebian VM at clean-debian13-desktop with the app drive, the backups' drive
   and one more local drive (ext4, 20 GB or more)
-Actions: sudo bash install.sh; the default first page; on the storage page, Movies and shows
+Actions: sudo bash install.sh; the default first page; on the storage page, Films and shows
   "Installed on": the spare drive; Install; fire the nightly app backup; fire the monthly
   update with Jellyfin's new image made to fail its health check; detach the spare drive and
   restart; run setup; attach it again; sudo bash uninstall.sh with the drive mounts chosen
@@ -60,7 +60,7 @@ Cleanup: restore the snapshot
 
 | # | Do | Pass |
 |---|---|---|
-| E1 | Install with Movies and shows on the spare drive | `findmnt /srv/nekoserver/appdata/jellyfin` shows the spare drive's folder; the apps run |
+| E1 | Install with Films and shows on the spare drive | `findmnt /srv/nekoserver/appdata/jellyfin` shows the spare drive's folder; the apps run |
 | E2 | Fire `nekoserver-app-backup` | the manifest lists `appdata/jellyfin/...` with files; `skipped` has no "nested filesystem" for it |
 | E3 | Fire the monthly snapshot | `tar -t` of data.tar lists files under `appdata/jellyfin/` |
 | E4 | Monthly update with Jellyfin's image failing its health check | rolled back; Jellyfin's settings as before; `appdata/jellyfin.neko-failed-<run>` is on the spare drive; the mount shows the folder put back |

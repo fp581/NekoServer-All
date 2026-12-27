@@ -148,7 +148,7 @@ class CommandsTests(unittest.TestCase):
         self.assertIn('sudo bash install.sh --recover', ran.out)
         ran = Ran(self)
         ran('reattach', '--help')
-        self.assertIn('With --apply: the UUID of the app SSD', ' '.join(ran.out.split()))
+        self.assertIn('With --apply: the UUID of the apps drive', ' '.join(ran.out.split()))
         ran = Ran(self)
         ran('restore-test', '--help')
         self.assertIn('With --apply: the word RESTORE-ISOLATED', ' '.join(ran.out.split()))

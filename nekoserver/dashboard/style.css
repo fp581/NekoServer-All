@@ -148,7 +148,8 @@ html [hidden][hidden] {
   width: 248px;
   background: var(--side);
   border-inline-end: 1px solid var(--line);
-  padding: 28px 18px 20px;
+  --menu-foot: 20px; /* its own space under the last entry */
+  padding: 28px 18px var(--menu-foot);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -217,11 +218,11 @@ html [hidden][hidden] {
  * large text) makes it longer than the window: the entries above scroll under them. */
 .nav:is([data-route='attention'], [data-route='help']) {
   position: sticky;
-  bottom: 0;
+  bottom: calc(-1 * var(--menu-foot));
   z-index: 1;
 }
 .nav[data-route='attention'] {
-  bottom: var(--nav-height);
+  bottom: calc(var(--nav-height) - var(--menu-foot));
 }
 .nav:is([data-route='attention'], [data-route='help']):not(.active, :hover) {
   background: var(--side);
@@ -1162,6 +1163,19 @@ details.more summary span {
 .calm > span {
   font-size: 24px;
   color: var(--mint);
+}
+
+/* The Alerts page with none: the page's cat and the one line stand together, as one small
+ * panel, in place of a heading's empty room. */
+.panel:has(> #attention-list > .calm) {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.panel:has(> #attention-list > .calm) > .section-head {
+  display: block;
+  flex: none;
+  margin: 0;
 }
 
 /* ---------- apps ---------- */
@@ -2256,7 +2270,7 @@ body.tv {
 .drive-section-title {
   margin: 18px 0 10px;
 }
-/* A drive's long name ("Media and backups drive") in a badge, beside a card's title on a
+/* A drive's long name in a badge, beside a card's title on a
  * phone at 320 px: the badge goes under the title, and wraps (the browser test). */
 .drive-kind .card-heading,
 .drive-disk .card-heading {
@@ -2327,7 +2341,8 @@ body.tv {
 /* ---------- a low window: every entry of the menu in sight at once ---------- */
 @media (min-width: 1101px) and (max-height: 1040px) {
   .sidebar {
-    padding-block: 16px 12px;
+    --menu-foot: 12px;
+    padding-top: 16px;
   }
   .nav-list {
     --nav-height: 38px;
@@ -2346,7 +2361,7 @@ body.tv {
 @media (max-width: 1100px) {
   .sidebar {
     width: 92px;
-    padding: 20px 8px;
+    padding: 20px 8px var(--menu-foot);
     align-items: center;
   }
   .brand {

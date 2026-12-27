@@ -1439,9 +1439,7 @@ NO_SETTINGS_HELP = (
 
 
 # What --config is, in every tool's --help.
-SETTINGS_HELP = (
-    'Your settings file. Left out: my-config.json in this folder (in the copy setup keeps on the SSD: its config.json)'
-)
+SETTINGS_HELP = 'Your settings file. Left out: my-config.json in this folder (in the copy setup keeps on the apps drive: its config.json)'
 
 
 def default_settings(folder):
@@ -1520,7 +1518,7 @@ def extra_drives(config):
 # owner used the Drives page has one. The SSD and the media drive are not in it: a new SSD
 # is the settings file's own.
 PLACES_RECORD = Path('/etc/nekoserver-os/places.json')
-PLACE_NAMES = {'ssd': 'the apps drive', 'media': 'the media and backups drive'}
+PLACE_NAMES = {'ssd': 'the apps drive', 'media': 'the media drive'}
 NEXTCLOUD_FILES = 'Nextcloud files'
 KIND_NAMES = {
     'backups': 'backups',

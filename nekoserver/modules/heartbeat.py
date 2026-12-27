@@ -152,7 +152,7 @@ def form_lines(config):
     """What to do at the monitoring service, said with the form."""
     timing = schedule(config)
     return [
-        '1. Open an account at a monitoring service outside your home, such as Healthchecks.io (free).',
+        '1. Open an account at a check-in service outside your home, such as Healthchecks.io (free).',
         f"2. Add a check there. Period: {timing['interval_words']}. Grace time: {timing['grace_words']}. This server "
         f"checks in every {timing['interval_words']}; the service warns you when no check-in came for about "
         f"{timing['warns_after_words']}.",
@@ -192,21 +192,21 @@ def monitor_form(context, ask=None):
 
 # What each answer of the monitor means, in the person's words (send_test_checkin).
 TEST_SAID = {
-    'accepted': 'The monitor accepted a check-in. Open the check at the monitor and look for it in its log. '
+    'accepted': 'The outside service accepted a check-in. Open the check on its website and look for it in its log. '
     'Whether its warning reaches you is not tested yet: switch this server off for a while, or use the '
-    "monitor's own test, to see it.",
-    'wrong_address': "The monitor has no check at this address (it answered \"not found\"). Copy the Ping URL from "
+    "service's own test, to see it.",
+    'wrong_address': "The outside service has no check at this address (it answered \"not found\"). Copy the Ping URL from "
     "the check's details again (not the web page's address), then enter it again.",
-    'rejected': 'The monitor refused the check-in. Retry this step in a few minutes. If it keeps happening, look at '
-    "the check's settings on the monitor's website.",
-    'busy': 'The monitor is busy now. Your address is fine. Retry this step in a few minutes.',
-    'server_error': 'The monitor has a problem now: it answered with an error. Your address is fine. Retry this step later.',
+    'rejected': 'The outside service refused the check-in. Retry this step in a few minutes. If it keeps happening, look at '
+    "the check's settings on its website.",
+    'busy': 'The outside service is busy now. Your address is fine. Retry this step in a few minutes.',
+    'server_error': 'The outside service has a problem now: it answered with an error. Your address is fine. Retry this step later.',
     'redirected': 'This address leads to another address, and NekoServer does not follow it. Use the Ping URL itself.',
-    'timed_out': 'The monitor did not answer in time. Check that this server is connected to the internet, then retry this '
+    'timed_out': 'The outside service did not answer in time. Check that this server is connected to the internet, then retry this '
     'step.',
-    'unreachable': 'NekoServer could not reach the monitor. Check that this server is connected to the internet, then retry '
+    'unreachable': 'NekoServer could not reach the outside service. Check that this server is connected to the internet, then retry '
     'this step.',
-    'untrusted': "The monitor's security certificate could not be checked, so nothing was sent.",
+    'untrusted': "The outside service's security certificate could not be checked, so nothing was sent.",
     'not_sent': 'No test check-in was sent: the address is not one NekoServer can send to.',
 }
 
@@ -326,7 +326,9 @@ def asked_if_needed(context, private, address):
     wrong = bool(address) and outside_request.wrong_address(private)
     if (wrong or not address) and sys.stdin.isatty():
         if wrong:
-            context.log('Outage warnings: the monitor has no check at the saved address, so setup asks for it again.')
+            context.log(
+                'Outage warnings: the outside service has no check at the saved address, so setup asks for it again.'
+            )
         return monitor_form(context)
     return address
 

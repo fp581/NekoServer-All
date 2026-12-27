@@ -19,6 +19,7 @@ import guided_setup
 import phone_guide
 import wizard
 from install_state import below, read_object
+from neko_common import with_stop
 from translatable import filled, technical
 
 
@@ -36,8 +37,22 @@ def test_shown(test):
         'title': wizard.test_title(test['id']),
         **wizard.test_asked(test['id']),
         'state': test.get('state', ''),
-        'words': wizard.state_said(test),
+        'words': TEST_SAID.get(test.get('reason')) or TEST_SAID.get(test.get('state'), ''),
     }
+
+
+# How a test stands, a line of its own under its question: by its reason, else its state.
+TEST_SAID = {
+    'nobody_tried_yet': 'Not tested yet.',
+    'you_chose_later': 'Not tested yet.',
+    'not_installed_yet': 'You can test it once it is installed.',
+    'empty_library': 'Not tested yet. Your library is empty: add a video or a song you own, then test it.',
+    'you_said_it_did_not_work': "You said it didn't work.",
+    'done': 'You said it works.',
+    'failed': "You said it didn't work.",
+    'not_tested': 'Not tested yet.',
+    'waiting': 'Not tested yet.',
+}
 
 
 # Each address of an app, apart: (its key in the summary, its state, its label).
@@ -143,10 +158,10 @@ def app_shown(config, app, tests, elsewhere=False):
 # What is left to do, by the action finish_states names for it, in plain words.
 TODO_SAID = {
     'finish_step': (
-        'This step needs something only you can do. Try it again now, or run setup again later: '
-        'setup then asks you for what it needs.'
+        'This step needs something only you can do. To continue, press Try this step again: setup asks you for what '
+        'it needs.'
     ),
-    'retry_step': "Try this step again. If it doesn't finish, its reason says what to check first.",
+    'retry_step': "Press Try this step again. If it doesn't finish, its reason says what to check first.",
     'restart_app': 'Restart the app on the dashboard, then check again in a minute.',
     'enter_login': "Run setup again: it asks for this app's login and checks it.",
     'run_backup': 'It runs at its usual time. To run it now, run setup again: its first checkup makes a backup.',
@@ -158,23 +173,62 @@ TODO_SAID = {
         'stay finished.'
     ),
 }
+# The two actions that run a step of setup: its own reason says what is missing (step_todo).
+STEP_ACTIONS = ('finish_step', 'retry_step')
+CONTINUE_HERE = '{why} To continue now, press Try this step again.'
+# The action for a reason that came without one.
+ACTION_FOR = {
+    'step_waits_for_you': 'finish_step',
+    'account_step_not_finished': 'finish_step',
+    'step_did_not_finish': 'retry_step',
+    'container_missing': 'retry_step',
+    'container_not_running': 'restart_app',
+    'saved_login_refused': 'enter_login',
+    'no_answer': 'restart_app',
+    'no_answer_here': 'open_again',
+}
+# Said once over the list, when something in it has no button and no next step of its own.
+RUN_SETUP_AGAIN = (
+    'To continue with something that has no button here, run setup again, as "Coming back later" on this page explains. '
+    'Setup then asks you for what it needs.'
+)
 # What is left that runs or waits without the person (no action of theirs is needed): the
 # finishing page lists it apart from what the person must do (pending_split).
 RUNS_BY_ITSELF = ('step_waits_for_another', 'still_starting', 'running_now', 'has_not_run_yet')
 
 
-def item_shown(item, names, retryable=()):
+def step_todo(do, why, has_button):
+    """What to do about a step: its own reason (`why`, what is missing), and its button when
+    it has one here. Without a button the list says once how to continue (RUN_SETUP_AGAIN)."""
+    if not has_button:
+        return with_stop(why) if why else ''
+    return filled(CONTINUE_HERE, why=with_stop(why)) if why else TODO_SAID[do]
+
+
+def item_shown(item, names, retryable=(), reasons=None):
     """Something that still waits or needs fixing: its name, how it stands in the
     terminal's words, what is left to do, and the step "Try this step again" runs (None
-    when setup cannot run it from here)."""
-    name = item_name(str(item.get('id', '')), names)
+    when setup cannot run it from here). `reasons`: each step's own reason in words."""
+    item_id = str(item.get('id', ''))
+    name = item_name(item_id, names)
     action = item.get('action') or {}
-    step = action.get('step') if action.get('do') in ('retry_step', 'finish_step') else None
+    do = action.get('do') or ACTION_FOR.get(item.get('reason'))
+    step = (action.get('step') or item_id.partition('step:')[2]) if do in STEP_ACTIONS else None
+    retry = step if step in retryable else None
+    # A step that waits for the person stands under "Action required": its name says the rest.
+    named_only = item.get('reason') == 'step_waits_for_you'
+    todo = step_todo(do, (reasons or {}).get(step), bool(retry)) if step else TODO_SAID.get(do, '')
     return {
-        'text': filled('{name}: {state}', name=name, state=wizard.state_said(item)),
-        'todo': TODO_SAID.get(action.get('do'), ''),
-        'retry': step if step in retryable else None,
+        'text': name if named_only else filled('{name}: {state}', name=name, state=wizard.state_said(item)),
+        'todo': todo,
+        'retry': retry,
+        'run_setup': not retry and (bool(step) or not todo),
     }
+
+
+def list_note(items):
+    """How to continue with the steps of a list that have no button, said once; else ''."""
+    return RUN_SETUP_AGAIN if any(item.get('run_setup') for item in items) else ''
 
 
 # What is left, named by its kind (item_name): a step, a backup, the app menu, an app's
@@ -264,11 +318,12 @@ def backups_shown(summary):
     return shown + [{**state_shown(wizard.RESTORE_TEST, restore), 'words': wizard.restore_said(restore)}]
 
 
-def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=False):
+def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=False, reasons=None):
     """The finishing page from the judged facts (finish_states.summary); None without them.
     `judged`: the run's one outcome (wizard.judge), which the heading says; `retryable`:
     the steps setup can try again from this page; `elsewhere`: it is seen on another
-    computer (through the SSH tunnel), where an address on the server itself does not open."""
+    computer (through the SSH tunnel), where an address on the server itself does not open;
+    `reasons`: {step: why it did not finish, in its own words}."""
     if not summary:
         return None
     tests = {test['id']: test_shown(test) for test in summary.get('tests', [])}
@@ -278,6 +333,11 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
     heading, subheading = wizard.finish_heading(summary, judged)
     waiting, running, optional = pending_split(summary.get('pending', []))
     portal = summary.get('portal')
+
+    def shown(items):
+        return [item_shown(item, names, retryable, reasons) for item in items]
+
+    attention, waits = shown(summary.get('attention', [])), shown(waiting)
     return {
         'heading': heading,
         'subheading': subheading,
@@ -288,14 +348,15 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
         'backups': backups_shown(summary),
         # The tests that belong to no app's card (the TV, a restore).
         'tests': [test for name, test in tests.items() if name not in in_apps],
-        'attention': [item_shown(item, names, retryable) for item in summary.get('attention', [])],
+        'attention': attention,
+        'attention_note': list_note(attention),
         # What waits for the person, and each group set up again with empty settings on the
         # drive that replaced its lost one; apart from it, what finishes without them.
-        'waiting': [item_shown(item, names, retryable) for item in waiting]
-        + [{'text': line, 'todo': '', 'retry': None} for line in wizard.started_empty_lines()],
-        'running': [item_shown(item, names, retryable) for item in running],
+        'waiting_note': list_note(waits),
+        'waiting': waits + [{'text': line, 'todo': '', 'retry': None} for line in wizard.started_empty_lines()],
+        'running': shown(running),
         # The optional extras left over: listed below, they hold nothing up.
-        'optional': [item_shown(item, names, retryable) for item in optional],
+        'optional': shown(optional),
         'dashboard': dashboard_shown(config, pin_set, elsewhere),
         # The server's own secrets chosen on the accounts page, each with Show login.
         'secrets': secrets_shown(config),

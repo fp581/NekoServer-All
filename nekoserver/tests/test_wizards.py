@@ -792,7 +792,7 @@ class FinishingScreenTests(unittest.TestCase):
         self.config['profiles'] = {'full': ['system', 'storage', 'media']}
         complete, text = self.screen({'system': {'status': 'success'}, 'storage': {'status': 'success'}})
         self.assertFalse(complete)
-        self.assertIn('Movie, TV and music apps: did not run', text)
+        self.assertIn('Media apps: did not run', text)
         complete, text = self.screen(
             {'system': {'status': 'success'}, 'storage': {'status': 'success'}, 'media': {'status': 'success'}}
         )
@@ -832,7 +832,7 @@ class CapacityTests(unittest.TestCase):
     def test_usb_counts_free_space_not_drive_size(self):
         # A big but nearly full drive warns; files the drive already has need no new room.
         _, warn = self.assess(500, 4000, usb=10, photos=100)
-        self.assertTrue(any('offline backup drive has 10 GB free' in w for w in warn))
+        self.assertTrue(any('USB backup drive has 10 GB free' in w for w in warn))
         _, warn = self.assess(500, 4000, usb=30, photos=100, pending=0)
         self.assertEqual(warn, [])
 
@@ -981,7 +981,7 @@ class CapacityTests(unittest.TestCase):
         stop, _ = self.assess(10, 4000)
         self.assertTrue(stop and 'apps drive has only 10 GB free' in stop[0])
         stop, _ = self.assess(500, 30)
-        self.assertTrue(stop and 'media and backups drive' in stop[0])
+        self.assertTrue(stop and 'media drive' in stop[0])
 
     def test_below_recommended_warns(self):
         stop, warn = self.assess(60, 300)
@@ -990,7 +990,7 @@ class CapacityTests(unittest.TestCase):
 
     def test_usb_must_fit_photos_and_cloud_with_room(self):
         _, warn = self.assess(500, 4000, usb=128, photos=100, cloud=20)
-        self.assertTrue(any('offline backup drive has 128 GB free' in w for w in warn))
+        self.assertTrue(any('USB backup drive has 128 GB free' in w for w in warn))
         _, warn = self.assess(500, 4000, usb=256, photos=100, cloud=20)
         self.assertEqual(warn, [])
 
@@ -1119,13 +1119,15 @@ class RecoveryWizardTests(unittest.TestCase):
         """The weekly copy can hold the USB drive for hours; a photo restore from the HDD's
         archive does not need that drive, so it goes ahead."""
         self.write('hdd/photos/archive/library/b.heic', b'photo2')
-        busy = RuntimeError('the weekly backup is using the USB drive right now')
+        busy = RuntimeError('the weekly USB copy is using the USB backup drive right now')
         with mock.patch.object(recovery_wizard.Usb, '__enter__', side_effect=busy):
             out = []
             recovery_wizard.restore_photos(self.config, answers('1', '2', '1', 'yes'), out.append)
         restored = next((self.media / 'restored').iterdir())
         self.assertEqual((restored / 'library/b.heic').read_bytes(), b'photo2')
-        self.assertIn('The USB drive is not looked at: the weekly backup is using the USB drive', out[0])
+        self.assertIn(
+            'The USB backup drive is not looked at: the weekly USB copy is using the USB backup drive', out[0]
+        )
 
     def test_the_rebuild_command_follows_photos_on_the_media_drive(self):
         """When setup put Immich's library on the media drive, the rebuild command sends the
@@ -1762,7 +1764,7 @@ class RecoveryWizardTests(unittest.TestCase):
         self.assertIn(
             '2 files (for example library/u1/colon:a.jpg and library/u1/img_0001.jpg) are not on this USB', said
         )
-        self.assertIn("The media drive's weekly copy holds them", said)
+        self.assertIn("The media drive's weekly photo copy holds them", said)
         self.assertIn('Done: 1 file copied', said)
         self.assertFalse((self.root / 'ssd/reports/integrity.json').exists())
 
@@ -1820,7 +1822,7 @@ class RecoveryWizardTests(unittest.TestCase):
             (cloud['missing'], cloud['checksums']), ([f'alice/files/{dated}'], {f'alice/files/{dated}': sha})
         )
         out, left = self.repair(self.root / 'usb')
-        self.assertIn(f'alice/files/{dated}: The copy on the USB drive was repaired.', '\n'.join(out))
+        self.assertIn(f'alice/files/{dated}: The copy on the USB backup drive was repaired.', '\n'.join(out))
         self.assertEqual((self.root / 'usb/nextcloud/alice/files' / dated).read_bytes(), b'version two')
         self.assertEqual(left['usb_nextcloud']['missing'], [])
 
@@ -1848,7 +1850,7 @@ class RecoveryWizardTests(unittest.TestCase):
 
         hdd, usb = self.disagreeing()
         out, left = self.repair(usb, '2')  # the USB copy
-        self.assertIn('matches the checksum list on the USB drive', '\n'.join(out))
+        self.assertIn('matches the checksum list on the USB backup drive', '\n'.join(out))
         self.assertEqual((hdd / 'upload/a.jpg').read_bytes(), b'usb version')
         good = hashlib.sha256(b'usb version').hexdigest()
         # Both ledgers now agree with the files: neither copy fails its own check.
@@ -2227,7 +2229,7 @@ class RecoveryWizardTests(unittest.TestCase):
             out = []
             recovery_wizard.restore_passwords(self.config, answers('1', 'yes'), out.append)
         said = '\n'.join(out)
-        self.assertIn('(copy on the USB drive)', said)
+        self.assertIn('(copy on the USB backup drive)', said)
         self.assertEqual(restored[0], (usb / 'passwords/100-1', self.root / 'out'))
 
     def test_a_sealed_password_lists_password_is_asked_where_the_window_sees_it(self):
@@ -2295,13 +2297,13 @@ class RecoveryWizardTests(unittest.TestCase):
             mock.patch.object(
                 recovery_wizard.Usb,
                 '__enter__',
-                side_effect=RuntimeError('the weekly backup is using the USB drive right now'),
+                side_effect=RuntimeError('the weekly USB copy is using the USB backup drive right now'),
             ),
             mock.patch.object(backup_secrets, 'asked_restore', side_effect=lambda *a, **k: restored.append(a)),
             mock.patch.object(recovery_wizard, 'new_folder', return_value=self.root / 'out'),
         ):
             recovery_wizard.restore_passwords(self.config, answers('1', 'yes'), out.append)
-        self.assertIn('The USB drive is not looked at', out[0])
+        self.assertIn('The USB backup drive is not looked at', out[0])
         self.assertEqual(restored[0][0], self.media / 'backups/monthly/1700000000000000-4')
 
     def test_a_mount_check_that_does_not_answer_is_said_in_words(self):
@@ -2309,7 +2311,7 @@ class RecoveryWizardTests(unittest.TestCase):
         hung = recovery_wizard.subprocess.TimeoutExpired(['findmnt'], 30)
         with (
             mock.patch.object(recovery_wizard.subprocess, 'run', side_effect=hung) as run,
-            self.assertRaisesRegex(RuntimeError, 'did not say within 30 seconds whether the USB drive is open'),
+            self.assertRaisesRegex(RuntimeError, 'did not say within 30 seconds whether the USB backup drive is open'),
         ):
             usb.open()
         self.assertEqual(run.call_args.kwargs['timeout'], 30)
@@ -2348,7 +2350,7 @@ class RecoveryWizardTests(unittest.TestCase):
             lock = Path(d) / 'photo-backup.lock'
             with open(lock, 'w') as held, mock.patch.object(recovery_wizard, 'USB_LOCK', lock):
                 fcntl.flock(held, fcntl.LOCK_EX)
-                with self.assertRaisesRegex(RuntimeError, 'the weekly backup is using the USB drive'):
+                with self.assertRaisesRegex(RuntimeError, 'the weekly USB copy is using the USB backup drive'):
                     with recovery_wizard.Usb(config):
                         pass
 
@@ -2401,7 +2403,7 @@ class RecoveryWizardTests(unittest.TestCase):
         ):
             out = []
             recovery_wizard.restore_passwords(self.config, answers(), out.append)
-        self.assertIn('No password list was found on the media drive, nor on the USB drive', out[-1])
+        self.assertIn('No password list was found on the media drive, nor on the USB backup drive', out[-1])
 
     def test_a_drive_that_fills_up_mid_restore_says_what_is_there(self):
         import errno

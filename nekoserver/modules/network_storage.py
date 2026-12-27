@@ -1069,7 +1069,7 @@ def apart(exports):
     media, backup = exports['media'], exports['backup']
     if media == backup or media.startswith(backup + '/') or backup.startswith(media + '/'):
         raise RuntimeError(
-            f'The media drive ({media}) and the backup drive ({backup}) must be two separate shared folders, '
+            f'The media drive ({media}) and the USB backup drive ({backup}) must be two separate shared folders, '
             'neither inside the other: a backup stored with what it protects is lost with it. Share a second folder '
             f'on the NAS (on other disks of it, when it has them), then run setup again. {NOTHING_TOUCHED}'
         )

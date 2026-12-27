@@ -536,7 +536,7 @@ class PinnedImagesTests(unittest.TestCase):
             with self.subTest(backup):
                 kept, told = self.brought_back(backup, gone=True)
                 self.assertFalse(kept)
-                self.assertIn('the monthly update pins them again', told)
+                self.assertIn('the next app update notes them again', told)
 
     def test_pins_to_images_this_pc_has_are_kept(self):
         for backup in ('monthly', 'nightly'):

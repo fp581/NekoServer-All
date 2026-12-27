@@ -307,7 +307,7 @@ TOO_LITTLE = {
         'it, or choose a bigger drive.'
     ),
     'media': (
-        'The media and backups drive has only {free} free, and NekoServer needs at least {least} GB there for {purpose}. '
+        'The media drive has only {free} free, and NekoServer needs at least {least} GB there for {purpose}. '
         'Free up space on it, or choose a bigger drive.'
     ),
     'one': (
@@ -321,7 +321,7 @@ LESS_ROOM = {
         'of {better} GB or more is recommended for {purpose}.'
     ),
     'media': (
-        'The media and backups drive has {free} free. That is more than the {least} GB NekoServer needs, but it may fill up '
+        'The media drive has {free} free. That is more than the {least} GB NekoServer needs, but it may fill up '
         'soon: a drive of {better} GB or more is recommended for {purpose}.'
     ),
     'one': (

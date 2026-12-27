@@ -107,7 +107,7 @@ class NulByteTests(unittest.TestCase):
             connect.mounted_ssd(parser, args, {'data_mount': NUL})
         self.assertEqual(caught.exception.code, 2)
         said = ''.join(call.args[0] for call in stderr.write.call_args_list)
-        self.assertIn('Data SSD must be mounted at --data-root', said)
+        self.assertIn('The apps drive must be open at --data-root', said)
 
     def test_no_release_folders_and_no_library_folder(self):
         self.assertEqual(native_runtime.release_folders(Path(NUL)), [])

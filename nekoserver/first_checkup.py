@@ -22,7 +22,7 @@ JOBS = (
     ('nekoserver-app-backup', 'App settings and databases (the apps pause for a few minutes)', 'applications'),
     ('nekoserver-host-backup', 'System and user settings', 'host'),
     ('nekoserver-music-backup', 'Music library', 'music'),
-    ('nekoserver-immich-db-backup', 'Photos and the Immich database, to the media and backups drive', 'database'),
+    ('nekoserver-immich-db-backup', 'Photos and the Immich database, to the media drive', 'database'),
     ('nekoserver-photo-backup', 'Photos and files, to the USB backup drive', 'external'),
 )
 

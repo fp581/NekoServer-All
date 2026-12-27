@@ -228,8 +228,8 @@ class AcceptedAndPresentTests(TempCase):
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "4 files (for example p/a.jpg, p/b.jpg and p/c.jpg) are not on this USB drive, because its "
-                "filesystem (exFAT) can't store their names. The media drive's weekly copy holds them: restore them "
+                "4 files (for example p/a.jpg, p/b.jpg and p/c.jpg) are not on this USB backup drive, because its "
+                "filesystem (exFAT) can't store their names. The media drive's weekly photo copy holds them: restore them "
                 "from there."
             ),
         )
@@ -237,8 +237,8 @@ class AcceptedAndPresentTests(TempCase):
         self.assertEqual(
             checked.kept_off_note(),
             (
-                "1 file (p/a.jpg) is not on this USB drive, because its filesystem (exFAT) can't store its name. "
-                "The media drive's weekly copy holds it: restore it from there."
+                "1 file (p/a.jpg) is not on this USB backup drive, because its filesystem (exFAT) can't store its name. "
+                "The media drive's weekly photo copy holds it: restore it from there."
             ),
         )
 

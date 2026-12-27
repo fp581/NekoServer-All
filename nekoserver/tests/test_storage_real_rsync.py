@@ -309,7 +309,7 @@ class UndoAfterTheSwitch(RealRsync):
         self.assertEqual(self.saved()['locations']['movies'], 'media')
         self.assertEqual(self.started[-1], ['nekoserver-immich.service'])
         self.assertIsNone(saved_journal(self.root))
-        self.assertIn('Media and backups drive is full', message)
+        self.assertIn('Media drive is full', message)
         [kept] = list(self.d3.glob('nekoserver-new-*'))
         self.assertEqual(
             (kept / 'library/movies/Big [4K]/big.mkv').read_text(), 'a recording far longer than ten bytes'

@@ -15,7 +15,7 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Back up your music every night to the media and backups drive, when you switch that on'
+DESCRIPTION = 'Back up your music every night to the media drive, when you switch that on'
 
 
 def definitions(config, binary, guard):

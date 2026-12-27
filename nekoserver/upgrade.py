@@ -264,7 +264,7 @@ def finish_monthly_update(tag, work, log_file, get=fetch, run=subprocess.run, ma
         ).returncode
     if code or Path(maintenance or MAINTENANCE_JOURNAL).exists():
         return project, (
-            f'The unfinished monthly update could not be finished by {tag} (what happened is in {log_file})'
+            f'The app update that stopped half way could not be finished by {tag} (what happened is in {log_file})'
         )
     return project, None
 
@@ -800,12 +800,12 @@ def upgrade_held(
     # words skipped the finish (and went on with the upgrade over the unfinished update)
     # whenever something else, a lock taken meanwhile, came first in its answer.
     if Path(MAINTENANCE_JOURNAL).exists():
-        out(f'A monthly update is not finished; {tag} finishes it first (this can take a while)...')
+        out(f'An app update stopped half way. {tag} finishes it first (this can take a while)...')
         downloaded, problem = finish_monthly_update(tag, work, upgrade_log(work, tag), get, run=finish_run)
         if problem:
             out(problem + '; the upgrade did not start. Try again later.')
             return 2
-        out('The monthly update is finished; the upgrade goes on.')
+        out('The app update is finished. The upgrade goes on.')
     account = owner(config)
     before, failing = steps_done(config), steps_failed(config)
     log_file = upgrade_log(work, tag)
@@ -861,7 +861,7 @@ def upgrade_held(
 # terminal can clear (Arch's new packages, openSUSE's Python): said with the command.
 NOT_STARTED = 'The upgrade to {tag} did not start: {problem}. Nothing was changed; this server stays on {version}'
 NOT_STARTED_AFTER_MONTHLY = (
-    'The upgrade to {tag} did not start: {problem}. {tag} finished the monthly update, and nothing else was '
+    'The upgrade to {tag} did not start: {problem}. {tag} finished the app update that had stopped half way, and nothing else was '
     'changed; this server stays on {version}'
 )
 TERMINAL_FIRST = (
@@ -870,7 +870,7 @@ TERMINAL_FIRST = (
     '{problem}'
 )
 TERMINAL_FIRST_AFTER_MONTHLY = (
-    'The upgrade to {tag} needs setup run in a terminal first. {tag} finished the monthly update, and nothing else '
+    'The upgrade to {tag} needs setup run in a terminal first. {tag} finished the app update that had stopped half way, and nothing else '
     'was changed; this server stays on {version}. On the server, run  sudo bash install.sh  in a terminal, then '
     'start the upgrade again. What setup said: {problem}'
 )

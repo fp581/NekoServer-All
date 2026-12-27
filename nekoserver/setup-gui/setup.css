@@ -223,7 +223,7 @@ button:disabled {
   }
 }
 
-/* "Setup is working" or "Setup needs an answer": both in one cell, the one not shown
+/* What happens next while setup works, or that a question waits: both in one cell, the one not shown
    kept invisible, so the strip is always as tall as the taller and the page under it
    never jumps. */
 .notices {
@@ -251,17 +251,13 @@ button:disabled {
 /* The words wrap on a narrow screen (a phone, a longer translation): both notices share
    one cell of the strip (.notices), so it is as tall as the longer one and does not jump
    when the other is shown. */
-.notice > span:last-child {
+.notice > :last-child {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .notice.calm {
   background: var(--surface);
   border-color: var(--line);
-}
-.notice.calm strong {
-  color: var(--text);
-  font-weight: 600;
 }
 .pulse,
 .dot {

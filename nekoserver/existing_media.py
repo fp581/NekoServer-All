@@ -1604,7 +1604,7 @@ def sources_file(config):
     root = os.path.realpath(config['data_mount'])
     path = os.path.realpath(os.path.join(root, 'config', 'media-sources.json'))
     if not path.startswith(root + os.sep):
-        raise RuntimeError('The source list would be outside the app SSD')
+        raise RuntimeError('The source list would be outside the apps drive')
     return Path(path)
 
 

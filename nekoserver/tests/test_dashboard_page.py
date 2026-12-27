@@ -485,7 +485,7 @@ class DashboardPageTests(unittest.TestCase):
         # Once the backups have run and the check is done, the note goes away.
         done = status(backups=[{**j, 'status': 'pass', 'last_success': 1.0} for j in new])
         start, words = page(('gettingStarted', done), ('companionWords', ['resting', done, []]))
-        self.assertEqual((start, words[0]), ([], 'All well'))
+        self.assertEqual((start, words[:2]), ([], ['', 'No active alerts']))
 
     def test_both_looks_say_the_same_and_only_the_cat_look_greets(self):
         """A status reads the same in every look (WRITING.md): the hero's words are the same in
@@ -1072,7 +1072,19 @@ class CatCompanionTests(unittest.TestCase):
         gone = self.readings()
         gone['storage'][0]['status'] = 'missing'
         self.assertEqual(self.moods(gone)['health'], 'grooming')
-        self.assertTrue(page(('panelAlerts', gone))[0]['health'])
+        # The drives' own panel is outlined, by the alert's id; the health checks' only for theirs.
+        outlined = page(('panelAlerts', gone))[0]
+        self.assertEqual([outlined[k] for k in ('drives', 'startup', 'health')], [True, False, False])
+        for alert, panel in (
+            ('startup:docker.service:failed', 'startup'),
+            ('media-failure', 'health'),
+            ('heartbeat:delivery', 'health'),
+            ('smart:media_hdd', 'drives'),
+            ('array-lost:md0', 'drives'),
+        ):
+            told = {**self.readings(), 'alerts': [{'id': alert, 'level': 'warning', 'title': 'x', 'detail': 'y'}]}
+            outlined = page(('panelAlerts', told))[0]
+            self.assertEqual([k for k in ('drives', 'startup', 'health') if outlined[k]], [panel], alert)
         unreachable = self.moods(self.readings(), cooling=True, processes=True)
         self.assertEqual((unreachable['cooling'], unreachable['processes']), ('breezy', 'playful'))
         # The backup cat plays while a job runs and is happy once it has finished.
@@ -1147,7 +1159,7 @@ class CatCompanionTests(unittest.TestCase):
         ]
         issues = page(('collectIssues', held))[0]
         self.assertEqual([i['id'] for i in issues], ['nas:hold', 'app:seerr'])
-        self.assertTrue(page(('panelAlerts', held))[0]['health'])
+        self.assertTrue(page(('panelAlerts', held))[0]['drives'])
         # The page no longer works the hold out itself: without the collector's word, a
         # stopped app is an item of its own.
         held['applications'][0]['held'] = False
@@ -1287,7 +1299,7 @@ class CatCompanionTests(unittest.TestCase):
         def item(state):
             return {
                 'id': 'media_movies',
-                'title': 'Movies and shows',
+                'title': 'Films and shows',
                 'state': state,
                 'way': 'add',
                 'choice': {'label': 'Also find and download new ones', 'default': True},

@@ -472,9 +472,7 @@ def media_checks(config, run=None):
     run = run or subprocess.run  # looked up now, so a test's stand-in is the one used
     quiet = {'capture_output': True, 'text': True, 'check': False}
     if run(['systemctl', 'cat', MEDIA_CHECK], timeout=30, **quiet).returncode != 0:
-        return media_audit(
-            'needs_setup', 'The app connection checks are not set up yet. Run setup again: it sets them up.'
-        )
+        return media_audit('needs_setup', 'The app health checks are not set up yet. Run setup again: it sets them up.')
     started = time.time()
     ran = run(['systemctl', 'start', MEDIA_CHECK], timeout=360, **quiet)
     try:
@@ -1278,10 +1276,10 @@ def timer_rows(check):
     if 'media_monitor' in modules and config.get('monitoring', {}).get('enabled', True):
         check.judged(
             'media:timer',
-            'Schedule of the app connection checks',
+            'Schedule of the app health checks',
             'pass' if service('nekoserver-media-health.timer') else 'needs_setup',
-            'The app connection checks are scheduled.',
-            'The app connection checks are not scheduled. Run setup again: it schedules them.',
+            'The app health checks are scheduled.',
+            'The app health checks are not scheduled. Run setup again: it schedules them.',
         )
     for module, enabled, unit in (
         ('media_monitor', config.get('monitoring', {}).get('enabled', True), 'nekoserver-media-health.timer'),
@@ -1560,7 +1558,7 @@ def record_manual(report, prompt=input):
         passed, failed = technical('PASS ' + check['id']), technical('FAIL ' + check['id'])
         asked = filled(MANUAL_ASKED, passed=passed, failed=failed)
         with setup_progress.asked_as('text', asked):
-            value = prompt(asked + ', or press Enter if you have not tested it yet: ').strip()
+            value = prompt(asked + ', or press Enter to answer it later: ').strip()
         if value in ('PASS ' + check['id'], 'FAIL ' + check['id']):
             check.update(
                 status='pass' if value.startswith('PASS ') else 'fail',

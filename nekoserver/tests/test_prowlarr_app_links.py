@@ -240,7 +240,7 @@ class DataDriveTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     connect.mounted_ssd(parser, args, {})
                 parser.error.assert_called_once_with(
-                    'Data SSD must be mounted at --data-root (its real path: no links, no //)'
+                    'The apps drive must be open at --data-root (its real path: no links, no //)'
                 )
                 self.assertEqual(connect.mounted_ssd(parser, mock.Mock(data_root=str(drive)), {}), drive)
 
@@ -252,7 +252,7 @@ class DataDriveTests(unittest.TestCase):
             with mock.patch.object(connect.os.path, 'ismount', return_value=False):
                 with self.assertRaises(SystemExit):
                     connect.mounted_ssd(parser, mock.Mock(data_root=tmp), {})
-            parser.error.assert_called_once_with('Data SSD must be mounted at --data-root')
+            parser.error.assert_called_once_with('The apps drive must be open at --data-root')
 
     def test_the_connector_checks_the_drive_before_any_step(self):
         settings = {'data_mount': '/nowhere/nekoserver', 'media': {'services': ['prowlarr', 'sonarr']}}
@@ -264,7 +264,7 @@ class DataDriveTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 connect.main(['--config', '/x/my-settings.json', '--applications'])
         chosen.assert_not_called()
-        self.assertIn('Data SSD must be mounted at --data-root', said.getvalue())
+        self.assertIn('The apps drive must be open at --data-root', said.getvalue())
 
 
 class StepTests(unittest.TestCase):

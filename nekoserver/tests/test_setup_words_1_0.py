@@ -97,13 +97,13 @@ class DriveRoleTests(unittest.TestCase):
     def test_the_roles_are_named_by_what_they_are_for(self):
         self.assertEqual(
             [drive_table.role(key) for key in ('data_ssd', 'media_hdd', 'usb')],
-            ['the apps drive', 'the media and backups drive', 'the offline backup drive'],
+            ['the apps drive', 'the media drive', 'the USB backup drive'],
         )
         self.assertEqual(
             list(storage.PAGE_ROLES.values()),
-            ['Apps drive', 'Media and backups drive', 'Offline backup drive (optional)'],
+            ['Apps drive', 'Media drive', 'USB backup drive (optional)'],
         )
-        self.assertEqual(storage.PAGE_PLACES, {'ssd': 'Apps drive', 'media': 'Media and backups drive'})
+        self.assertEqual(storage.PAGE_PLACES, {'ssd': 'Apps drive', 'media': 'Media drive'})
 
     def test_ssd_and_hdd_are_left_only_as_a_drives_kind(self):
         roles = [
@@ -125,7 +125,7 @@ class DriveRoleTests(unittest.TestCase):
         ]
         for words in roles:
             with self.subTest(words=words):
-                self.assertNotRegex(words, r'\b(SSD|HDD)\b|USB (backup|drive)')
+                self.assertNotRegex(words, r'\b(SSD|HDD)\b|[Oo]ffline backup')
 
 
 class FinishStateTests(unittest.TestCase):
@@ -164,7 +164,7 @@ class QuestionWordsTests(unittest.TestCase):
 class CardAndAccessWordsTests(unittest.TestCase):
     def test_the_movies_and_music_cards(self):
         cards = {entry['id']: entry['explanation'] for entry in explanations.EXTRAS}
-        self.assertEqual(cards['media_movies'], 'Watch your movies and shows.')
+        self.assertEqual(cards['media_movies'], 'Watch your films and shows.')
         self.assertEqual(cards['media_music'], 'Stream your music collection.')
 
     def test_tailscale_is_access_over_the_internet_through_the_private_network(self):
@@ -174,7 +174,7 @@ class CardAndAccessWordsTests(unittest.TestCase):
         self.assertIn('access through your private Tailscale network are always set up', ' '.join(WINDOW.split()))
 
     def test_the_alerts_address_is_the_ntfy_address_the_phone_subscribes_to(self):
-        said = 'Your ntfy notification address: the address your phone subscribes to for server alerts'
+        said = 'The address of your alerts topic in ntfy, where your phone gets its alerts'
         self.assertIn(said, Path(notifications.__file__).read_text(encoding='utf-8'))
         self.assertEqual(explanations.ASKED_DURING['notifications'], said)
 

@@ -125,7 +125,7 @@ function sentences(...said) {
 /* A reason the server gave, without its last full stop, for a sentence that quotes it and
  * ends or goes on after it ("Still to do: {what}."). An ellipsis stays. */
 function withoutStop(reason) {
-  return reason.replace(/(?<!\.)\.$/, '');
+  return reason.replace(/([^.])\.$/, '$1');
 }
 /* ---------- words for people ----------
  * So that every sentence can be translated as one whole (WRITING.md, "Writing for
@@ -1112,6 +1112,7 @@ function driveIssues(s, add) {
     }
   }
 }
+const NOT_RUN_YET = 'Not run yet';
 /* How a job's last run ended. One that ran is "Completed": "Passed" is for a check or a
  * restore test, and a finished backup is neither. A monthly update put back as it was (the
  * apps work on their previous version) is "done in part", said as what happened. */
@@ -1119,7 +1120,9 @@ function jobLabel(job) {
   return firstOf(
     [
       [job.rolled_back === true, 'Update undone'],
-      [job.status === 'pass', 'Completed']
+      [job.status === 'pass', 'Completed'],
+      // No result to show: never run yet, or how the last run ended is not known.
+      [job.status === 'unknown', numeric(job.last_success) ? LABELS.ambiguous : NOT_RUN_YET]
     ],
     LABELS[job.status]
   );
@@ -1241,8 +1244,8 @@ function otherIssues(s, add) {
   if (s.media?.status === 'stale') {
     add(
       'media-stale',
-      'App checks are out of date',
-      s.media.reason || 'The last detailed app check is overdue.',
+      'App health checks are out of date',
+      s.media.reason || 'The last app health check is overdue.',
       'apps'
     );
   }
@@ -1687,8 +1690,9 @@ function renderHome() {
   if (!s) {
     return;
   }
-  // The count of the alerts. With none, the words beside it say how the server is already.
-  $('overall').hidden = !state.issues.length;
+  // The words over it name the alerts and count them. Only when the readings are old as
+  // well is there something left to say.
+  $('overall').hidden = !(state.issues.length && readingsOld());
   setBadge('overall', ...heroStatus());
   $('updated').textContent = lastUpdated(s);
   renderSummaries(s);
@@ -1810,12 +1814,17 @@ function panelMoods(s, issues, now = {}) {
   }
   return moods;
 }
-/* The pages with something wrong on them: their panel is outlined (data-alert). */
+/* Alerts that Server health's two other panels are about: a service, and a health check. */
+const STARTUP_ISSUE = /^startup:/;
+const CHECK_ISSUE = /^(media-stale|media-failure|heartbeat:delivery|notifications:delivery)$/;
+/* The panels with something wrong in them, which are outlined (data-alert): each page's own
+ * panel by its cat (data-cat), and Server health's others by name (data-alert-for). */
 function panelAlerts(s, issues) {
   if (!s) {
     return {};
   }
-  const warm = hot(s);
+  const warm = hot(s),
+    about = kind => issues.some(i => kind.test(i.id));
   return {
     attention: issues.length > 0,
     home: warm,
@@ -1823,22 +1832,18 @@ function panelAlerts(s, issues) {
     backups: list(s.backups).some(j => ['fail', 'partial', 'stale'].includes(j.status)),
     hardware: warm,
     sensors: warm,
-    health: issues.some(i => STORAGE_ISSUE.test(i.id))
+    drives: about(STORAGE_ISSUE),
+    startup: about(STARTUP_ISSUE),
+    health: about(CHECK_ISSUE)
   };
 }
-/* The words beside the cat: [state, title, text, action, where it leads]. They are the
- * same in every look: only the cat look's greeting (index.html, hero-greeting) and its
- * picture are its own. */
+/* The words beside the cat: [state, title, text, action, where it leads]. The state is said
+ * only where the title does not say it already (''). They are the same in every look: only
+ * the cat look's greeting (index.html, hero-greeting) and its picture are its own. */
 const VIEW_BACKUPS = 'View backups';
 function companionWords(mood, s, issues) {
   if (!s) {
-    return [
-      'Checking',
-      ERRORS.E10[0],
-      'This usually takes up to a minute after your server starts.',
-      'Open Help',
-      '#help'
-    ];
+    return ['', ERRORS.E10[0], 'This usually takes up to a minute after your server starts.', 'Open Help', '#help'];
   }
   const start = mood === 'resting' ? gettingStarted(s) : [];
   if (start.length) {
@@ -1866,7 +1871,7 @@ const COMPANION = {
     ];
   },
   curious: s => [
-    'Out of date',
+    '',
     ERRORS.E12[0],
     filled('Last updated {time}. Your server’s status may have changed since then.', { time: ago(s.generated_at) }),
     'Open Help',
@@ -1875,7 +1880,7 @@ const COMPANION = {
   playful: s => {
     const jobs = runningJobs(s);
     return [
-      'In progress',
+      '',
       jobs.length === 1
         ? filled('{task} in progress', { task: asGiven(jobName(jobs[0])) })
         : counted(jobs.length, { one: '{count} task in progress', other: '{count} tasks in progress' }),
@@ -1888,13 +1893,13 @@ const COMPANION = {
     ];
   },
   happy: () => [
-    'Finished',
+    '',
     filled('{task} finished', { task: asGiven(jobName(finished)) }),
     'Its newest backup is from just now.',
     VIEW_BACKUPS,
     '#backups'
   ],
-  resting: () => ['All well', NO_ALERTS, '', 'View server health', '#health']
+  resting: () => ['', NO_ALERTS, '', 'View server health', '#health']
 };
 /* Still pictures instead of animations: the setting, or the device's "reduce motion". */
 function stillCats() {
@@ -2007,6 +2012,7 @@ function renderCats() {
   const [label, title, words, action, where] = companionWords(mood, s, issues);
   $('hero-greeting').hidden = professional();
   $('hero-state').textContent = label;
+  $('hero-state').hidden = !label;
   $('hero-title').textContent = title;
   $('hero-text').textContent = words;
   $('hero-text').hidden = !words;
@@ -2014,6 +2020,9 @@ function renderCats() {
   $('hero-action').setAttribute('href', where);
   const moods = panelMoods(s, issues, { done: !!finished, stale });
   const alerts = panelAlerts(s, issues);
+  for (const panel of document.querySelectorAll('[data-alert-for]')) {
+    panel.toggleAttribute('data-alert', !!alerts[panel.dataset.alertFor]);
+  }
   for (const head of document.querySelectorAll('[data-cat]')) {
     const key = head.dataset.cat;
     // This page's own cat only; on Home also the issues list's, while it lists some. A
@@ -3380,7 +3389,7 @@ function integrityRow(check, fresh, monthlyAt) {
 }
 /* The server check's result, by its status (collect.rs acceptance): an old complete check
  * still passed, and its age is said beside it. */
-const SERVER_CHECK = { complete: LABELS.pass, stale: LABELS.pass, failed: LABELS.fail, unknown: 'Not run yet' };
+const SERVER_CHECK = { complete: LABELS.pass, stale: LABELS.pass, failed: LABELS.fail, unknown: NOT_RUN_YET };
 function restoreBox(s) {
   const box = el('div', 'callout');
   const shown = SERVER_CHECK[s.acceptance.status] || LABELS[s.acceptance.status] || SERVER_CHECK.unknown;
@@ -9248,14 +9257,14 @@ function monitorCard(guide, value, old) {
 }
 function readinessNote(media) {
   const notes = {
-    disabled: () => 'Detailed app checks are switched off. The monthly update still checks your apps.',
+    disabled: () => 'App health checks are off. The monthly check still tests your apps.',
     current: () =>
       numeric(media.age_seconds)
-        ? filled('Detailed app checks · last run {time}', { time: ago(nowSeconds() - media.age_seconds) })
-        : 'Detailed app checks · last run unknown',
-    stale: () => 'The detailed app checks are overdue.'
+        ? filled('App health checks last ran {time}.', { time: ago(nowSeconds() - media.age_seconds) })
+        : 'App health checks run, but the time of the last one is not known.',
+    stale: () => 'The app health checks are overdue.'
   };
-  return (notes[media.status] || (() => 'No detailed app check has run yet.'))();
+  return (notes[media.status] || (() => 'No app health check has run yet.'))();
 }
 function readinessRow(check, trusted) {
   const row = el('div', 'row');
@@ -9433,7 +9442,7 @@ function jobLine(label, job) {
   if (!numeric(job.last_success) && !['running', 'fail', 'partial', 'stale'].includes(job.status)) {
     return filled('{job}: not run yet', { job: label });
   }
-  const named = { job: label, state: text(jobLabel(job), LABELS.unknown), why: text(job.reason) };
+  const named = { job: label, state: text(jobLabel(job), LABELS.ambiguous), why: text(job.reason) };
   return job.reason ? filled('{job}: {state} ({why})', named) : filled('{job}: {state}', named);
 }
 function updateCard(u) {
@@ -10029,7 +10038,7 @@ const GUIDES = {
     title: 'Find out what needs attention',
     intro: 'Start with the first urgent item. Leave your files as they are while you look.',
     steps: [
-      'Check whether a backup or the monthly update is running. Apps being down for a short while during those is normal.',
+      'Check whether a backup, an update or the monthly check is running. Apps being down for a short while during those is normal.',
       'Open Server health for missing drives, full storage or stopped apps.',
       'If the server’s status is out of date, follow “Server status is out of date” in Help.'
     ],
@@ -10055,7 +10064,7 @@ const GUIDES = {
   },
   apps: {
     title: 'An app is stopped or not responding',
-    intro: 'First check whether a backup or monthly update explains it.',
+    intro: 'First check whether a backup, an update or the monthly check explains it.',
     steps: [
       'Open Backups and look for a task that is running. Let it finish.',
       'Try the app again. On a phone, turn on Tailscale.',
@@ -10118,10 +10127,10 @@ const GUIDES = {
   },
   recovery: {
     title: 'Get your files back',
-    intro: 'The recovery helper restores into a separate folder first, so it overwrites nothing.',
+    intro: 'The recovery menu restores into a separate folder first, so it overwrites nothing.',
     steps: [
       'Connect the backup drive you want to use.',
-      'On the server, open a terminal window and start the recovery helper below.',
+      'On the server, open a terminal window and start the recovery menu with the command below.',
       'Pick the backup and a new folder. Check the files before replacing anything.',
       USB_COMES_BACK
     ],
@@ -10133,11 +10142,11 @@ const GUIDES = {
       'When a backup copy fails the file check (its SHA-256 checksum no longer matches), you need another copy that still passes. Never delete the other copies.',
     steps: [
       'Connect the USB backup drive if you have one, so both copies are checked.',
-      filled('Start the recovery helper below and choose “{menu}”, then “{choice}”.', {
+      filled('Start the recovery menu with the command below and choose “{menu}”, then “{choice}”.', {
         menu: MENU_DRIVES,
         choice: MENU_FIX_COPIES
       }),
-      'If no copy matches any more, the helper asks what to do. You can leave it as it is for now, or accept that this saved copy is lost (the helper then moves it to the folder neko-damaged). Until you decide, the monthly snapshot and updates wait.'
+      'If no copy matches any more, the menu asks what to do. You can leave it as it is for now, or accept that this saved copy is lost (the menu then moves it to the folder neko-damaged). Until you decide, the monthly snapshot and updates wait.'
     ],
     recover: true
   },
@@ -10170,7 +10179,7 @@ const GUIDES = {
     steps: [
       'Play something in each app, and try your phone if you use one.',
       'Run the checker below. It saves a report.',
-      'Test a restore with the recovery helper, then record that you did it with the second command (--manual).'
+      'Test a restore with the recovery menu, then record that you did it with the second command (--manual).'
     ],
     acceptance: true
   },

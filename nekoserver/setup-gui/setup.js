@@ -776,7 +776,7 @@
   /* Both fields, or only the second when the first was typed in the terminal. */
   function buildNewPassword(page) {
     const first = page.digits ? 'New PIN' : page.what;
-    const second = page.confirm || (page.digits ? 'Confirm PIN' : 'Confirm password');
+    const second = page.again_label || (page.digits ? 'Confirm PIN' : 'Confirm password');
     const again = hiddenInput('again', second);
     if (page.asking === 'again') {
       pageInputs = { again };
@@ -1357,7 +1357,7 @@
       select.addEventListener('change', () => driveFacts(role, select, facts));
       driveFacts(role, select, facts);
       // How the drive stands ("ready to use", Details) goes inside its line, not apart under it.
-      const line = row(role.title, [select], [filled('For {what}.', { what: role.holds }), role.needs]);
+      const line = row(role.title, [select], [role.said, role.needs]);
       line.append(facts);
       rows.push(line);
       select.addEventListener('change', () => offTaken(page));
@@ -2198,6 +2198,7 @@
   function renderRunning(state) {
     progress(state);
     const waiting = state.question;
+    // The badge says how setup stands; the notice under it, only what to do (index.html).
     badge(waiting ? 'Action required' : 'Working…', waiting ? 'waiting' : '', waiting ? 'waiting' : 'working');
     // A menu of its own (the recovery menu, the uninstaller) has a name, no steps.
     const current = state.session ? { title: state.session.title } : state.steps.find(s => s.id === state.current);
@@ -2394,8 +2395,8 @@
     // What needs fixing or waits for you comes first, above the apps' cards, so it is not
     // buried under every app.
     const first = [
-      itemList('Failed', page.attention),
-      itemList('Action required', page.waiting),
+      itemList('Failed', page.attention, page.attention_note),
+      itemList('Action required', page.waiting, page.waiting_note),
       itemList('Still in progress', page.running, 'These finish without you.')
     ];
     const more = [

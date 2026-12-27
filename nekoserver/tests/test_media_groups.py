@@ -1,5 +1,5 @@
 """The media apps in three groups, each chosen on its own:
-Photos (Immich); Movies and shows (Jellyfin, Seerr and the download apps); Music
+Photos (Immich); Films and shows (Jellyfin, Seerr and the download apps); Music
 (Navidrome). Any combination is allowed, none and photos alone included. A group
 switched off on a server that has it is stopped and keeps everything; a question that
 belongs to a group that is off is not asked."""
@@ -318,7 +318,7 @@ class WindowTests(unittest.TestCase):
                 shown,
                 {
                     'media_photos': ('Photos and phone backup - Immich', True, 'Apps'),
-                    'media_movies': ('Movies and shows - Jellyfin', True, 'Apps'),
+                    'media_movies': ('Films and shows - Jellyfin', True, 'Apps'),
                     'media_music': ('Music - Navidrome', True, 'Apps'),
                 },
             )

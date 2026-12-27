@@ -284,7 +284,7 @@ class CopyProgressTests(unittest.TestCase):
             progress = media_locations.CopyProgress(folder, '0123456789abcdef', said.append, clock=lambda: now[0])
             told = progress('tv', '/mnt/nas/shows')
             self.assertEqual(said, [media_locations.COPYING.format(source='/mnt/nas/shows')])
-            self.assertIn('Backups and monthly updates wait for the copy', said[0])
+            self.assertIn('Backups, updates and the monthly check wait for the copy', said[0])
             path = Path(folder) / 'progress.json'
             told(0, 0, 10, 1000)
             written = json.loads(path.read_text())
@@ -657,7 +657,7 @@ class MediaFoldersTests(unittest.TestCase):
         ):
             media_locations.jobs(config, out)
         self.assertEqual(json.loads(monitor.read_text()), config)
-        self.assertIn('App connection checks: brought up to date.', out['log'])
+        self.assertIn('App health checks: brought up to date.', out['log'])
 
     def test_a_drive_holding_only_a_made_folder_is_one_the_jobs_and_the_dashboard_watch(self):
         """An Extra drive with only a films folder on it is watched: pulled and plugged in
@@ -1231,7 +1231,7 @@ class MediaFoldersTests(unittest.TestCase):
         ((progress, result),) = seen
         self.assertEqual((progress['id'], progress['files_done'], progress['bytes_total']), (answer['id'], 1, 10))
         self.assertEqual(result['state'], 'working')
-        self.assertIn('Backups and monthly updates wait for the copy', result['message'])
+        self.assertIn('Backups, updates and the monthly check wait for the copy', result['message'])
         self.assertFalse((self.pc.control / 'progress.json').exists(), 'gone once the copy ended')
         self.assertNotIn(existing_page.COPIES, self.pc.settings(), 'copied: off the list')
         self.assertNotIn(existing_media.BEGIN, self.pc.fstab.read_text(), 'a copy connects nothing')

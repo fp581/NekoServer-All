@@ -116,7 +116,7 @@ def check(config):
     # The SSD's path comes from the settings file: the file is looked at only once it is
     # proved to lie on the SSD with every link followed.
     if not path.startswith(data + os.sep):
-        raise RuntimeError('Refusing a music monitor credential outside the SSD')
+        raise RuntimeError('Refusing a music check login outside the apps drive')
     if not os.path.exists(path):
         return {
             'status': 'needs_setup',

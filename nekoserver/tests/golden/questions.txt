@@ -1,5 +1,5 @@
 acceptance.py
-    Type {passed} if it worked or {failed} if it did not, or Enter to leave it untested:
+    Type {passed} if it worked or {failed} if it did not, or press Enter to answer it later:
 account-setup.py
     Press Enter to hide it (the screen is cleared).
     Type a number to show that login (press Enter to stop):
@@ -13,22 +13,21 @@ account_store.py
     {secret} (it is not shown while you type):
     Confirm PIN: | Confirm password:
     Backup password (at least {least} characters; it is not shown while you type):
-    Confirm password:
 backup_origin.py
     Type yes to allow deleting them:
 backup_secrets.py
     Backup password:
-    Same backup password again:
+    Confirm backup password:
     Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time):
 download_vpn.py
     What is the password for this VPN file? — Setup saves it with the VPN file, where only the system can read it.
     What is the username for this VPN file? — Your OpenVPN file asks for a username and password. Many providers give special ones for this (called "service credentials" or "manual setup"), not the ones you sign in to their website with.
-    Where is the file from your VPN provider? — On your VPN provider's website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, save it on this PC, and enter where it is, for example /home/you/Downloads/vpn.conf. Setup saves a copy that only the system can read. Without a file, the VPN stays off. You can add the file on the dashboard later.
+    Where is the file from your VPN provider? — On your VPN provider's website, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server, save it on this server, and enter where it is, for example /home/you/Downloads/vpn.conf. Setup saves a copy that only the system can read. Without a file, the VPN stays off. You can add the file on the dashboard later.
 drive_table.py
     Press Enter when the drive is ready and setup looks again (type stop to end setup):
 existing_page.py
     Save new films here too? — New downloads go into this folder. The files already there stay where they are. | Save new shows here too? — New downloads go into this folder. The files already there stay where they are. | Save new music here too? — New downloads go into this folder. The files already there stay where they are.
-    Do you already have films, shows or music that this server should use? — On this PC, on another drive, or on a NAS (a storage device on your home network) whose folder is connected to this PC. Nothing in your folder is changed.
+    Do you already have films, shows or music that this server should use? — On this server, on another drive, or on a NAS (a storage device on your home network) whose folder is connected to this server. Nothing in your folder is changed.
 guided_setup.py
     Show a login now? Type its number (Enter alone: go on):
     {asked['title']}
@@ -60,8 +59,8 @@ modules/dashboard.py
     PIN:
     Confirm PIN:
 modules/family_nest.py
-    This server keeps Family Nest backups for other homes — If you switch it off, its backup service stops. {slots} can then no longer back up here or restore from here until you switch it on again, so they cannot reach their copy away from home. Their backups stay on the media drive. Tell them first. Type switch off to go on. Anything else keeps Family Nest on.
-    Where is your Recovery Kit? — Choose the USB key it was saved on, or type the kit's text (it starts with NEST1-). A USB key plugged in just now shows after "Look again".
+    Switch off Family Nest? — This server keeps Family Nest backups for other homes: {slots}. If you switch it off, its backup service stops. They can then no longer back up here or restore from here until you switch it on again, so they cannot reach their copy away from home. Their backups stay on the media drive. Tell them first. Type switch off to go on. Anything else keeps Family Nest on.
+    Where is your Recovery Kit? — Choose the USB key it was saved on, or type the kit's text (it starts with NEST1-). A USB key plugged in just now shows after "Refresh USB keys".
     Is this server replacing one backed up to Family Nest? — Then you can restore its folders from the family member's server. You need the Recovery Kit of the server that was backed up: the USB key it was saved on, or the kit's text.
     Which backup should come back? — The newest is first, each with the folders it brings back. Choose one whose folders you know. Each folder comes back to its own place. A file already there stays as it is and is never overwritten.
 modules/gateway_tailnet.py
@@ -70,7 +69,7 @@ modules/heartbeat.py
     The check-in address (hidden; Enter alone sets this up later):
 modules/notifications.py
     Send alerts to the new topic? — Your settings name a different alerts topic from the one alerts go to now.
-    Your ntfy notification address: the address your phone subscribes to for server alerts (hidden; Enter alone sets alerts up later):
+    The address of your alerts topic in ntfy, where your phone gets its alerts (hidden; Enter alone sets alerts up later):
     Its access token (hidden; Enter alone when it has none):
     Did the test message arrive on your phone? — {said} Look at your phone now: a message called "NekoServer test" should be there.
 modules/samba.py
@@ -78,7 +77,7 @@ modules/samba.py
 modules/storage.py
     Is this drive permanently unavailable? — The drive that {apps} are installed on is not connected. If it is temporarily disconnected, reconnect it instead, then run setup again. If it is permanently unavailable, setup installs these apps again on the apps drive with empty settings, and the recovery menu (sudo bash install.sh --recover) can bring their settings back from a backup.
 modules/tv.py
-    Open Steam in Big Picture mode when this PC starts? — Big Picture is Steam's full-screen view, made for a TV and a controller.
+    Open Steam in Big Picture mode when this server starts? — Big Picture is Steam's full-screen view, made for a TV and a controller.
     Did everything work on the TV? — Steam, the controller, and the picture and sound.
 music-setup.py
     Listener username:

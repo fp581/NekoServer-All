@@ -19,7 +19,7 @@ STEP_EXPLANATIONS = {
     'recovery_checkpoint': 'Saves a note of how Docker is set up, so a reinstall can connect your apps again.',
     'media': 'Installs Jellyfin (films and shows), Navidrome (music), Seerr, Sonarr, Radarr, Bazarr (subtitles), Lidarr, Prowlarr and qBittorrent.',
     'photos': 'Installs Immich, your own photo backup and gallery, with an archive copy of every original.',
-    'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media and backups drive.',
+    'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media drive.',
     'photo_backup': 'Copies the app settings and the password list, and photos and files when set up, '
     'to the USB backup drive each week (no photo or file is deleted from it).',
     'nextcloud': 'Installs Nextcloud, your private cloud drive for files.',
@@ -160,7 +160,7 @@ EXTRAS = (
         'title': 'Films and shows - Jellyfin',
         'explanation': 'Watch your films and shows.',
         'small': 'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.',
-        'requires': 'Room on the media and backups drive for your films and shows.',
+        'requires': 'Room on the media drive for your films and shows.',
         'dashboard': 'add',
         'installs': (),
     },
@@ -189,7 +189,7 @@ EXTRAS = (
         'step': 'nextcloud',
         'title': 'Personal files - Nextcloud',
         'explanation': 'Access your files from your devices.',
-        'requires': 'Room on the media and backups drive for your files.',
+        'requires': 'Room on the media drive for your files.',
         'dashboard': 'add',
         'guide': 'NEXTCLOUD.md',
         'installs': (),
@@ -243,7 +243,7 @@ EXTRAS = (
         'check-ins stop, after a power cut for example, that service warns you.',
         'requires': 'A free account at an outside check-in service (Healthchecks.io, say), and its check-in address.',
         'dashboard': 'terminal',
-        'dashboard_why': 'Setup asks for the check-in address of your outage service, so outage warnings are added '
+        'dashboard_why': 'Setup asks for the check-in address of the outside service, so outage warnings are added '
         'by running setup again in a terminal on the server.',
         'guide': 'HEARTBEAT.md',
         'installs': (),
@@ -464,8 +464,8 @@ ALWAYS = (
 # gets there (this list shrinks as each gets a page of its own).
 # The drives are not among them any more: the storage page comes before the review.
 ASKED_DURING = {
-    'notifications': 'Your ntfy notification address: the address your phone subscribes to for server alerts',
-    'heartbeat': 'The check-in address of your outage service',
+    'notifications': 'The address of your alerts topic in ntfy, where your phone gets its alerts',
+    'heartbeat': 'The check-in address of the outside service that sends outage warnings',
     'assistant': 'Which AI model to use',
     'download_vpn': "Where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
     'phone': 'Signing in to Tailscale, and setting up your phone',

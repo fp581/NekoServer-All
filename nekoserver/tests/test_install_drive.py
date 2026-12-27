@@ -1,4 +1,4 @@
-"""An installation drive for a group: the apps of Photos, Movies and shows, Music or Nextcloud keep
+"""An installation drive for a group: the apps of Photos, Films and shows, Music or Nextcloud keep
 their settings and databases on another drive than the apps' own. The folders stay where they
 are for every other part of NekoServer: each app's folder on its drive is mounted at its usual
 place."""
@@ -46,7 +46,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(placement.table(config)['photos']['install'], 'd3')
         # The drive is one setup mounts and every job checks.
         self.assertEqual(neko_common.drives_in_use(config), ['d3'])
-        # Movies and shows takes the apps that find and download with it.
+        # Films and shows takes the apps that find and download with it.
         elsewhere = placement.apps_elsewhere(settings(install={'movies': 'd3'}))
         self.assertEqual(
             sorted(elsewhere), ['bazarr', 'jellyfin', 'prowlarr', 'qbittorrent', 'radarr', 'seerr', 'sonarr']

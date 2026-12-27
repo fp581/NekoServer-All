@@ -33,7 +33,7 @@ def refresh(config, log, target=None):
     """After every setup run: the installed monitor checks the apps set up now (an app
     added or taken out of media.services, say). Nothing happens when it is not installed."""
     return refresh_settings(
-        target or Path(config['data_mount']) / 'scripts' / 'config.json', config, log, 'App connection checks'
+        target or Path(config['data_mount']) / 'scripts' / 'config.json', config, log, 'App health checks'
     )
 
 
@@ -47,7 +47,7 @@ def retire_monitor(context):
             [SYSTEMD_UNITS / ('nekoserver-media-health.' + suffix) for suffix in ('timer', 'service')],
             subprocess.run,
         )
-    context.log('App connection checks: off.')
+    context.log('App health checks: off.')
 
 
 def run(context):
@@ -61,7 +61,7 @@ def run(context):
         retire_monitor(context)
         return
     if not context.apply:
-        context.log('This run only looked: the app connection checks were not changed.')
+        context.log('This run only looked: the app health checks were not changed.')
         return
     if os.geteuid() != 0:
         raise RuntimeError(NEEDS_ROOT)
@@ -117,8 +117,8 @@ def run(context):
         counted(
             interval,
             {
-                'one': 'App connection checks: on, every {count} minute. The latest result: {report}',
-                'other': 'App connection checks: on, every {count} minutes. The latest result: {report}',
+                'one': 'App health checks: on, every {count} minute. The latest result: {report}',
+                'other': 'App health checks: on, every {count} minutes. The latest result: {report}',
             },
             report=technical(str(report)),
         )

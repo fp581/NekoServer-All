@@ -40,7 +40,7 @@ class RebuiltServerPasswordWordsTests(unittest.TestCase):
         ):
             # The list, then "no" at the review: nothing is unpacked.
             recovery_wizard.restore_password_list(
-                {}, [(run, '2026-11-01 (copy on the USB drive)')], answers('1', 'no'), out.append
+                {}, [(run, '2026-11-01 (copy on the USB backup drive)')], answers('1', 'no'), out.append
             )
         said = ' '.join(' '.join(out).split())
         self.assertIn('the backup password of the server that made this list', said)

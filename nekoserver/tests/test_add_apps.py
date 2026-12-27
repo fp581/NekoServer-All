@@ -78,7 +78,7 @@ class CatalogueTests(unittest.TestCase):
         self.assertIsNone(listed['nextcloud']['choice'])
         self.assertEqual(listed['tv']['not_here'], 'No desktop on this PC')
         self.assertEqual(listed['movies_downloads']['under'], 'media_movies')
-        # Finding films waits for Movies and shows; the VPN for finding anything.
+        # Finding films waits for Films and shows; the VPN for finding anything.
         self.assertTrue(listed['movies_downloads']['needs'])
         self.assertTrue(listed['download_vpn']['needs'])
         self.assertEqual(listed['download_vpn']['way'], 'card')

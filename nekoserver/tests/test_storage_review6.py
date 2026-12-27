@@ -679,7 +679,7 @@ class MoveBackIntoFolderInTheWay(Review6):
         with mock.patch.object(migrate, 'differences', lambda *_a, **_k: ['>f+++++++++ differs']):
             self.assertEqual(self.job('back', ID2, kind='movies', copy=ID), 1)
         message = last_result(self.root)['message']
-        self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
+        self.assertIn('The old copy on Media drive was being brought up to date', message)
         self.assertNotIn('set aside', message)
         self.assertNotIn('Set-aside', message)
 
@@ -694,7 +694,7 @@ class MoveBackIntoFolderInTheWay(Review6):
         job.journal('copy', False, to='media', left=['/x/a'], left_count=1, changed=['/x/b'], changed_count=1)
         words = storage_jobs.left_words(job)
         self.assertNotIn('new place', words)
-        self.assertIn('On Media and backups drive, NekoServer found things it had not put there', words)
+        self.assertIn('On Media drive, NekoServer found things it had not put there', words)
 
 
 class Words(Review6):

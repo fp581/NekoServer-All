@@ -968,7 +968,7 @@ class RemoveTests(unittest.TestCase):
         """After uninstall the PC can suspend and hibernate again, and NekoServer's log limits
         are gone."""
         notes = '\n'.join(self.plan.groups['server']['notes'])
-        self.assertIn('The PC may sleep again', notes)
+        self.assertIn('This server may sleep again', notes)
         self.assertIn(
             'unmasked: sleep.target, suspend.target, hybrid-sleep.target and suspend-then-hibernate.target', notes
         )
@@ -2095,7 +2095,7 @@ class DockerDownTests(unittest.TestCase):
         code, asked, shown = self.main([])
         self.assertEqual((code, asked), (1, []))
         self.assertIn('Docker cannot start now', shown)
-        self.assertIn('Connect the missing drive and restart the computer', shown)
+        self.assertIn('Connect the missing drive and restart this server', shown)
         self.assertIn(f'sudo mv {self.RECORD} /root/', shown)
         # A Docker that runs: only the usual words (its resume service can finish the job).
         self.docker_failed = False
@@ -2113,7 +2113,7 @@ class DockerDownTests(unittest.TestCase):
         code, asked, shown = self.main([])
         self.assertEqual((code, asked), (1, []))
         self.assertIn('Docker cannot start now', shown)
-        self.assertIn('Connect the missing drive and restart the computer', shown)
+        self.assertIn('Connect the missing drive and restart this server', shown)
         self.assertIn(f'sudo mv {self.RECORD} /root/', shown)
         self.assertNotIn('docker.service failed', shown)  # it did not fail: it is not running
 

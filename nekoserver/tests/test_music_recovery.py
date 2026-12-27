@@ -95,7 +95,7 @@ class RestoreTests(unittest.TestCase):
     def test_a_damaged_object_stops_the_restore(self):
         checksum = hashlib.sha256(b'x').hexdigest()
         (self.backup / 'objects' / checksum[:2] / checksum).write_bytes(b'y')
-        with self.assertRaisesRegex(RuntimeError, 'does not match its fingerprint'):
+        with self.assertRaisesRegex(RuntimeError, 'does not match its checksum'):
             music.restore(self.backup, self.snapshot, self.dir / 'restored')
         self.assertFalse((self.dir / 'restored').exists())
 

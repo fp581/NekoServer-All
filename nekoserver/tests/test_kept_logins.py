@@ -186,7 +186,7 @@ class KeptSettingsTests(unittest.TestCase):
                     self.config, 'navidrome', entry, account_setup.HTTPFailure(code), lines.append, pending
                 )
             self.assertEqual(pending, ['navidrome'])
-            self.assertIn('it stopped answering part-way through', lines[0])
+            self.assertIn('it stopped answering half way through', lines[0])
             self.assertIn('setup then tries its saved login again', lines[0])
             self.assertNotIn('an account of its own', lines[0])
             self.assertEqual('HTTP' in lines[0], bool(code))  # the answer's number, when there was an answer
@@ -213,7 +213,7 @@ class KeptSettingsTests(unittest.TestCase):
         starts its database: said as an app that stopped answering, never as broken."""
         entry = {'username': 'neko-admin', 'password': 'x', 'state': 'verified', 'allow_create': False}
         for tries, said in (
-            ((0, 503, 500), 'it stopped answering part-way through (HTTP 500: it may be starting again'),
+            ((0, 503, 500), 'it stopped answering half way through (HTTP 500: it may be starting again'),
             ((500, 500, 500), 'answers with a server error (HTTP 500) on every try'),
         ):
             failures = iter(account_setup.HTTPFailure(code) for code in tries)

@@ -419,7 +419,7 @@ class WindowStateTests(unittest.TestCase):
         steps = {s['id']: s for s in state['steps']}
         card = dict(steps['docker']['card']['lines'])
         self.assertIn('The one step already finished is not affected', card['What still works'])
-        self.assertIn('Waiting for this step: Movie, TV and music apps and AI assistant', card['What still works'])
+        self.assertIn('Waiting for this step: Media apps and AI assistant', card['What still works'])
         self.assertEqual(steps['docker']['card']['log'], '/srv/neko/installer/state/install.log')
         self.assertEqual(state['log'], '/srv/neko/installer/state/install.log')
         self.assertTrue(steps['assistant']['optional'])

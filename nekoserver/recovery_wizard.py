@@ -1114,7 +1114,7 @@ def stale_list_options(listed, newest_run, output):
     """The choices when the newest backup has no list of its own: everything ever kept
     first (it has that backup's files), the older list named by its date."""
     output(
-        f'\nThe newest backup ({newest_run}) did not finish: it was cut off part-way (a power cut, a '
+        f'\nThe newest backup ({newest_run}) did not finish: it was cut off half way (a power cut, a '
         'restart), or its list of the files you had then could not be written. So it has no such list. '
         f'The newest complete list is from {listed[0][1]} and leaves out every file backed up after it.'
     )

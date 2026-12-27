@@ -121,7 +121,7 @@ def kept_words(keep, what, group=None):
     none ever goes: a kind that makes room on a full HDD (`group`) says so."""
     if keep != 0:
         return f'the newest {keep} {what}'
-    room = '; only a full backup drive removes the oldest, to make room' if group in MAKES_ROOM else ''
+    room = '; only a full media drive removes the oldest, to make room' if group in MAKES_ROOM else ''
     return f'every one of the {what} (none is removed to keep to a number{room})'
 
 

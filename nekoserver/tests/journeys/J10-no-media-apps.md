@@ -2,7 +2,7 @@
 
 ```
 ID: J10
-Purpose: Photos, Movies and shows and Music switched off on setup's first page give a
+Purpose: Photos, Films and shows and Music switched off on setup's first page give a
   complete server (Nextcloud, the dashboard, backups, Tailscale, shared folders) that asks
   for nothing it does not have; on later installs them as on any server; off on a server
   that has them deletes nothing

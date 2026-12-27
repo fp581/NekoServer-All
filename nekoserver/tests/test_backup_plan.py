@@ -150,7 +150,7 @@ class UpgradeTests(unittest.TestCase):
             'This server keeps the newest 14 nightly app backups. New servers keep 3, and the most that can be '
             'chosen from now on is 7. There are 14 now. If you change it to 3, the 11 oldest are removed, but only '
             'after the next backup that succeeds. Nothing is removed now, and the newest backup always stays. A '
-            'backup that fails removes nothing, with one exception: when the media and backups drive is too full for the next backup, '
+            'backup that fails removes nothing, with one exception: when the media drive is too full for the next backup, '
             'the oldest ones are deleted first to make room (never the newest, and none when that would not make '
             'enough room). Your photos, videos, films and music are not touched by this number.'
             '\nKeep the newest 3 nightly app backups from now on?',
@@ -159,7 +159,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('A backup that fails removes nothing. Your photos', asked[1])
         self.assertIn(
             'not the newest 14 nightly app backups. An older one is removed only after a new backup has succeeded, '
-            'with one exception: when the media and backups drive is too full',
+            'with one exception: when the media drive is too full',
             lines[0],
         )
         self.assertIn('the newest 30 nightly settings backups are still kept, as before', lines[1])
@@ -224,7 +224,7 @@ class ReviewTests(unittest.TestCase):
         # the count.
         self.assertIn(
             'This server keeps every one of the nightly app backups (none is removed to keep to a number; only a '
-            'full backup drive removes the oldest, to make room).',
+            'full media drive removes the oldest, to make room).',
             said,
         )
         self.assertIn('the 37 oldest are removed', said)
@@ -241,7 +241,7 @@ class ReviewTests(unittest.TestCase):
 
         config = template()
         app, host = (backup_plan.count_field(config, group) for group in ('app_backup', 'host_backup'))
-        exception = 'with one exception: when the media and backups drive is too full for the next backup, the oldest ones are deleted first'
+        exception = 'with one exception: when the media drive is too full for the next backup, the oldest ones are deleted first'
         self.assertIn(exception, app['rule'])
         self.assertEqual(host['rule'], 'An older one is removed only after a new backup has succeeded.')
         said = []
@@ -251,7 +251,7 @@ class ReviewTests(unittest.TestCase):
         self.assertIn(host['rule'], said[4])
         self.assertNotIn('exception', said[4])
         for keep in (0, 3):
-            self.assertIn('One exception: when the media and backups drive is too full', app_backup.retention(keep))
+            self.assertIn('One exception: when the media drive is too full', app_backup.retention(keep))
         self.assertNotIn('automatically', app_backup.retention(0))
         # The window shows the same sentences (count.said, guided_setup.count_said), not words of its own.
         self.assertIn(app['rule'], guided_setup.count_said(app))

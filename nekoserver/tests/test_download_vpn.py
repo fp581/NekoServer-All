@@ -214,11 +214,11 @@ class SetupQuestionTests(unittest.TestCase):
         self.assertEqual((extra['part'], extra['section'], extra['key']), ('extras', 'media', 'download_vpn'))
         self.assertFalse(extra['on_default'])
         self.assertEqual(extra['title'], 'Downloads through a VPN')
-        self.assertIn('Free plans usually forbid', extra['small'])
+        self.assertIn('Free VPN plans usually forbid', extra['small'])
         self.assertIn('Streaming in Jellyfin', extra['small'])
         on = {'media_apps': {'movies': True, 'movies_downloads': True}, 'media': {}}
         self.assertTrue(explanations.offered(on, extra))
-        # The downloads' own switch on while Movies and shows is off counts for nothing.
+        # The downloads' own switch on while Films and shows is off counts for nothing.
         off = {'media_apps': {'movies': False, 'movies_downloads': True, 'music': False}, 'media': {}}
         self.assertFalse(explanations.offered(off, extra))
         music = {'media_apps': {'movies': False, 'music': True, 'music_downloads': True}, 'media': {}}
@@ -236,7 +236,7 @@ class SetupQuestionTests(unittest.TestCase):
             said,
             [
                 '"Downloads through a VPN" needs one of these switched on first: Also find and download new ones '
-                '(in Movies and shows, or in Music).'
+                '(in Films and shows, or in Music).'
             ],
         )
 

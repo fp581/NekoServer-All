@@ -81,7 +81,12 @@ class HomeTests(unittest.TestCase):
         calm = self.home()
         self.assertEqual((calm['badge'], calm['alerts']), (False, False))
         alert = {'id': 'a', 'level': 'critical', 'title': 'A', 'detail': 'B', 'guide': 'general'}
-        self.assertEqual({k: self.home([alert])[k] for k in ('badge', 'alerts')}, {'badge': True, 'alerts': True})
+        # The headline names the first alert and counts the others: no badge counts them again.
+        for issues in ([alert], [alert, {**alert, 'id': 'b'}]):
+            said = self.home(issues)
+            self.assertEqual((said['badge'], said['alerts']), (False, True))
+        # That the readings are old is not in that headline, so the badge says it.
+        self.assertTrue(self.home([alert], generated_at=time.time() - 86400)['badge'])
 
     def test_no_sensor_is_said_only_when_the_server_reported_its_sensors(self):
         live = {'generated_at': time.time(), 'sensors': []}

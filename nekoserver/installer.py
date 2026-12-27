@@ -299,7 +299,7 @@ def atomic_json_write(path, data):
 # Settings every installation needs, with what they are for (shown when one is missing).
 REQUIRED = {
     'data_mount': 'where the apps drive is mounted',
-    'media_mount': 'where the media and backups drive is mounted',
+    'media_mount': 'where the media drive is mounted',
     'external_backup_mount': 'where the USB backup drive is mounted',
 }
 
