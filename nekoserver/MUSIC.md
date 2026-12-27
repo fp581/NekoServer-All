@@ -60,7 +60,7 @@ The nightly app backup and the monthly snapshot include Navidrome's playlists, a
 1. In `my-config.json` in the NekoServer folder, set `"backup_enabled": true` under `"music"`.
 2. Run `sudo bash install.sh`.
 
-It then copies new and changed music every night at 03:45 to the backups' drive. It keeps older versions and never deletes one, so it needs at least as much room there as your music takes. It also runs, without that setting, when your music is on an Extra drive, and for a folder you answered yes for at `Back this up too?`.
+It then copies new and changed music to the backups' drive every night, half an hour before the daily backup time (at 03:45 unless you chose another). It keeps older versions and never deletes one, so it needs at least as much room there as your music takes. It also runs, without that setting, when your music is on an Extra drive, and for a folder you answered yes for at `Back this up too?`.
 
 When the music itself is on the media drive, the backup saves older versions of your files, but it does not protect them if you lose that drive (or the NAS it is on). Music is not in the weekly USB copy. See STORAGE.md for schedules and version retention. To get music back from the backup, use the recovery menu (RECOVERY.md, "I deleted music by mistake, or lost it with its drive").
 
