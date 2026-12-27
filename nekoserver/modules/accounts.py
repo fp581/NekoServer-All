@@ -73,26 +73,26 @@ def old_login_works(ctx, app, verify):
     return False
 
 
+def left_for_later(ctx, app, failure, remaining):
+    """No page in the browser can finish this app's account now: its app never started, is not
+    ready (qBittorrent blocking this PC after wrong passwords, Immich waiting for its photos)
+    or did not answer (slow, restarting, its own server error), or its step needs an
+    administrator login still not right (one of `remaining`). `failure`: its error, or None."""
+    if account_setup.WAITS_FOR.get(app) in remaining or not account_setup.running(ctx.config, app):
+        return True
+    if failure is None or isinstance(failure, account_setup.WaitsForLogin):
+        return False
+    return not account_setup.answered(failure)
+
+
 def finish_pending(ctx, pending, failures=None):
     """Keep saved choices; open manual setup only for accounts the API could not finish.
     `failures`: each checked app's error, from provision."""
     remaining = []
     for app in pending:
-        failure = (failures or {}).get(app)
-        if (
-            account_setup.WAITS_FOR.get(app) in remaining
-            or not account_setup.running(ctx.config, app)
-            or (
-                failure is not None
-                and not account_setup.answered(failure)
-                and not isinstance(failure, account_setup.WaitsForLogin)
-            )
-        ):
-            # Its app never started, is not ready (qBittorrent blocking this PC after wrong
-            # passwords, Immich waiting for its photos) or did not answer (slow, restarting,
-            # its own server error), or its step needs an administrator login still not
-            # right: no page in the browser can finish it. Left pending (the provision
-            # line said why), and tried again once the app answers or that login is right.
+        if left_for_later(ctx, app, (failures or {}).get(app), remaining):
+            # Left pending (the provision line said why), and tried again once the app
+            # answers or the administrator login it needs is right.
             remaining.append(app)
             continue
 

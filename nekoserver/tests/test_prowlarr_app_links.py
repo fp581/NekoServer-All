@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -321,6 +322,40 @@ class StepTests(unittest.TestCase):
             written = json.loads((Path(folder) / 'problems.json').read_text())
         self.assertEqual(written, ['Radarr: its library folder is not set up. No answer'])
         self.assertEqual(said.getvalue(), 'Radarr: its library folder is not set up. No answer\n')
+
+    def test_the_problems_file_is_taken_only_inside_the_temporary_folder(self):
+        parser = connect.arguments()
+        with tempfile.TemporaryDirectory() as folder:
+            top = Path(os.path.realpath(folder))
+            temporary, outside = top / 'tmp', top / 'tmp-other'
+            temporary.mkdir()
+            outside.mkdir()
+            (temporary / 'link').symlink_to(outside)
+            with mock.patch.object(connect.tempfile, 'gettempdir', return_value=str(temporary)):
+                inside = temporary / 'made' / 'problems.json'
+                self.assertEqual(connect.problems_file(parser, str(inside)), str(inside))
+                self.assertIsNone(connect.problems_file(parser, None))
+                for refused in (
+                    f'{outside}/problems.json',
+                    f'{temporary}/../problems.json',
+                    f'{temporary}/link/problems.json',
+                    str(temporary),
+                ):
+                    said = io.StringIO()
+                    with self.subTest(refused), contextlib.redirect_stderr(said):
+                        with self.assertRaises(SystemExit) as stopped:
+                            connect.problems_file(parser, refused)
+                        self.assertEqual(stopped.exception.code, 2)
+                        self.assertIn(f'The --problems file must be inside {temporary}', said.getvalue())
+
+    def test_a_refused_problems_file_stops_before_anything_is_read_or_connected(self):
+        with (
+            mock.patch.object(connect, 'read_settings') as read,
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            connect.main(['--root-folders', '--apply', '--problems', '/etc/nekoserver-problems.json'])
+        read.assert_not_called()
 
     def test_ctrl_c_in_one_step_stops_the_steps_after_it(self):
         ran, failed, said = self.run_steps(['prowlarr', 'qbittorrent'], stop='applications')

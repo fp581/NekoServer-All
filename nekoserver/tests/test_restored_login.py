@@ -143,8 +143,8 @@ class RestoredTests(unittest.TestCase):
             return 'c'
 
         with (
-            mock.patch.object(account_store, 'restored_login', lambda app: listed),
-            mock.patch.object(account_store, 'ask_login', lambda *a, **k: ('typed', OLD)),
+            mock.patch.object(account_store, 'restored_login', return_value=listed),
+            mock.patch.object(account_store, 'ask_login', return_value=('typed', OLD)),
             mock.patch.object(questions, 'ask', ask),
         ):
             advice = account_setup.what_to_do('nextcloud', self.entry())

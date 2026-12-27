@@ -37,6 +37,7 @@ FINISH_LATER = 'Finish this step later'
 NAS = 'A NAS (a storage device on your home network)'
 FIRST_OF_TWO = 'Type 1 or 2, then press Enter. Enter alone takes the first.'
 USE_FOLDER = 'Use this folder'
+TRY_SAVED_LOGIN = 'Try the saved login again'
 REFRESH_USB_KEYS = 'Refresh USB keys'  # the button on the dashboard's Family Nest page says the same
 LOGINS = 'Logins for your apps'
 # The no of a step's own question: the step's instructions are shown again (guided_setup.checkpoint).
@@ -218,7 +219,7 @@ Q = {
         'title': "NekoServer couldn't sign in to {app} with its saved login. What now?",
         'hint': 'If you changed the password in {app} yourself, tell NekoServer the new one.',
         'kind': 'choice',
-        'choices': [('', 'Try the saved login again'), ('c', 'I changed it: here is the new one')],
+        'choices': [('', TRY_SAVED_LOGIN), ('c', 'I changed it: here is the new one')],
         'how': 'Press Enter alone to try again, or type c and press Enter to enter the new login.',
         'example': {'app': 'Jellyfin'},
     },
@@ -231,7 +232,7 @@ Q = {
         'kind': 'choice',
         'choices': [
             ('c', 'Use the login from the list of app passwords you restored (recommended)'),
-            ('', 'Try the saved login again'),
+            ('', TRY_SAVED_LOGIN),
         ],
         'main': 'c',
         'how': 'Type c and press Enter to use the login from the list, or press Enter alone to try the saved login again.',
@@ -243,7 +244,7 @@ Q = {
         'title': 'Which login did {app} have before?',
         'hint': 'Setup brought {app} back from its backup, with the accounts it had then. Setup does not change them.',
         'kind': 'choice',
-        'choices': [('c', 'Enter the login it had before (recommended)'), ('', 'Try the saved login again')],
+        'choices': [('c', 'Enter the login it had before (recommended)'), ('', TRY_SAVED_LOGIN)],
         'main': 'c',
         'how': 'Type c and press Enter to enter the login it had before, or press Enter alone to try the saved login again.',
         'example': {'app': 'Nextcloud'},

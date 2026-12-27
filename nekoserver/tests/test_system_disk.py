@@ -339,7 +339,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn('takes snapshots of that drive (snapper)', cards[0]['caution'])
         # The caution says how the drive stands already: the window does not say it twice.
         self.assertEqual([card['state_in_caution'] for card in cards], [True, False])
-        self.assertEqual(usb[0]['state_in_caution'], False)
+        self.assertEqual([card['state_in_caution'] for card in usb[:1]], [False])
         # Known by how the drive stands, not by the words that say it.
         with (
             mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', 'btrfs')),

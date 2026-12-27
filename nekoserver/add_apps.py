@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import explanations
 from translatable import filled, listed, technical
@@ -480,60 +481,63 @@ TAILSCALE_THEN_SETUP = TAILSCALE_SIGN_IN + ' Then run setup again in a terminal 
 NO_APP_FILES = '{name} was not set up, because {apps} got no settings file (compose.yaml).'
 
 
-def outcome(item, plan, states, config, ran, before=None):
-    """What came of the add, for the page: (status, what to say, links). "pass": every one
-    of the item's steps is done; "needs_you": one waits for something only a person can do
-    (each said with its reason, and the way the dashboard or Tailscale gives it); "fail":
-    one failed, or setup never got to the steps (`ran` is then what it said instead of
-    True). A connecting step that waited `before` the add as it waits now (the phone's
-    setup, say) and logins left for the same other apps before it are not the add's doing
-    and are left out; a step left for later (a USB drive for the photo copy, the TV's
-    tests) is said, and waits for nothing."""
+class StepSaid(NamedTuple):
+    """What one step of the item that did not end well means for its add."""
+
+    line: str  # said on the page
+    failed: bool
+    waiting: bool  # for something only a person can do
+
+
+def step_said(item, step, record, earlier):
+    """What the step's `record` says for the add (StepSaid), or None when there is nothing to
+    say: it is done, it can't be had on this PC, or it waits as it did before the add
+    (`earlier`: its record from then)."""
     from wizard import title
 
-    name = explanations.EXTRA_BY_ID[item]['title']
-    if ran is not True:
-        said = filled('Setup did not get to the steps. {why}', why=ran) if ran else STOPPED_BEFORE_STEPS
-        return 'fail', [said, RETRY_HERE], []
-    before = before or {}
-    lines, links = [], []
-    failed = waiting = False
-    joining = connecting(item)
+    status = record.get('status')
+    # A step this PC can't have is no failure, except the item's own main step: Steam on
+    # your TV not available here was not added.
     main = explanations.EXTRA_BY_ID[item]['step']
-    for step in own_steps(item, plan):
-        record = states.get(step, {})
-        status = record.get('status')
-        # A step this PC can't have is no failure, except the item's own main step: Steam on
-        # your TV not available here was not added.
-        if status == 'success' or (step != main and status == 'unavailable'):
-            continue
-        earlier = before.get(step, {})
-        same_logins = step == 'accounts' and same_apps_waiting(record, earlier)
-        if (step in joining or same_logins) and status == earlier.get('status'):
-            continue
-        reason = str(record.get('reason') or 'It did not finish.')[:600]
-        lines.append(f'{title(step)}: {reason}')
-        # One left for later (Photos without a backup drive, the TV's tests) is said, and
-        # waits for nothing: no Retry does it.
-        if record.get('later') is True:
-            continue
-        # A blocked step was skipped because a step it needs did not finish: nothing of
-        # the item's own was set up. Only a connecting step may wait without failing.
-        blocked = status == 'blocked' and step not in joining
-        failed = failed or blocked or status in ('failed', 'running', 'unavailable', None)
-        waiting = waiting or status in ('needs_setup', 'blocked')
-    missing = not_set_up(item, config)
-    if missing and not failed:
-        # Every step ended well, but the item's own apps are not there: it was not added.
-        lines.insert(0, filled(NO_APP_FILES, name=name, apps=listed([technical(app) for app in missing])))
-        failed = True
-    if 'tailscale' in plan and states.get('tailscale', {}).get('status') != 'success':
-        if item_apps(explanations.EXTRA_BY_ID[item]) or item == 'family_nest':
-            lines.append(TAILSCALE_SIGN_IN if failed or waiting else TAILSCALE_THEN_SETUP)
-            links.append({'label': 'Tailscale machines', 'url': TAILSCALE})
-    if failed or waiting:
-        # The steps' own reasons are setup's, for a terminal: from this page, Retry is the way.
-        lines.append(RETRY_HERE)
+    if status == 'success' or (step != main and status == 'unavailable'):
+        return None
+    joining = step in connecting(item)
+    same_logins = step == 'accounts' and same_apps_waiting(record, earlier)
+    if (joining or same_logins) and status == earlier.get('status'):
+        return None
+    reason = str(record.get('reason') or 'It did not finish.')[:600]
+    line = f'{title(step)}: {reason}'
+    # One left for later (Photos without a backup drive, the TV's tests) is said, and
+    # waits for nothing: no Retry does it.
+    if record.get('later') is True:
+        return StepSaid(line, failed=False, waiting=False)
+    # A blocked step was skipped because a step it needs did not finish: nothing of
+    # the item's own was set up. Only a connecting step may wait without failing.
+    blocked = status == 'blocked' and not joining
+    return StepSaid(
+        line,
+        failed=blocked or status in ('failed', 'running', 'unavailable', None),
+        waiting=status in ('needs_setup', 'blocked'),
+    )
+
+
+def steps_said(item, plan, states, before):
+    """What each of the item's steps says for its add (StepSaid), those with something to say."""
+    each = [step_said(item, step, states.get(step, {}), before.get(step, {})) for step in own_steps(item, plan)]
+    return [said for said in each if said]
+
+
+def tailscale_missing(item, plan, states):
+    """Whether the item is reached through Tailscale, which this server is not signed in to."""
+    if 'tailscale' not in plan or states.get('tailscale', {}).get('status') == 'success':
+        return False
+    return bool(item_apps(explanations.EXTRA_BY_ID[item])) or item == 'family_nest'
+
+
+def good_to_know(item, states, config):
+    """What the page says of the item however its add ended: where its login is, and the key
+    streaming still needs."""
+    lines = []
     if item_apps(explanations.EXTRA_BY_ID[item]) and states.get('account_credentials', {}).get('status') == 'success':
         import guided_setup
 
@@ -543,7 +547,39 @@ def outcome(item, plan, states, config, ran, before=None):
         lines.append(
             "To stream films you don't have, paste your TMDB key on the card on the Apps page that asks for it."
         )
-    if failed or waiting:
+    return lines
+
+
+def outcome(item, plan, states, config, ran, before=None):
+    """What came of the add, for the page: (status, what to say, links). "pass": every one
+    of the item's steps is done; "needs_you": one waits for something only a person can do
+    (each said with its reason, and the way the dashboard or Tailscale gives it); "fail":
+    one failed, or setup never got to the steps (`ran` is then what it said instead of
+    True). A connecting step that waited `before` the add as it waits now (the phone's
+    setup, say) and logins left for the same other apps before it are not the add's doing
+    and are left out; a step left for later (a USB drive for the photo copy, the TV's
+    tests) is said, and waits for nothing."""
+    name = explanations.EXTRA_BY_ID[item]['title']
+    if ran is not True:
+        said = filled('Setup did not get to the steps. {why}', why=ran) if ran else STOPPED_BEFORE_STEPS
+        return 'fail', [said, RETRY_HERE], []
+    told = steps_said(item, plan, states, before or {})
+    lines, links = [said.line for said in told], []
+    failed, waiting = any(said.failed for said in told), any(said.waiting for said in told)
+    missing = not_set_up(item, config)
+    if missing and not failed:
+        # Every step ended well, but the item's own apps are not there: it was not added.
+        lines.insert(0, filled(NO_APP_FILES, name=name, apps=listed([technical(app) for app in missing])))
+        failed = True
+    unfinished = failed or waiting
+    if tailscale_missing(item, plan, states):
+        lines.append(TAILSCALE_SIGN_IN if unfinished else TAILSCALE_THEN_SETUP)
+        links.append({'label': 'Tailscale machines', 'url': TAILSCALE})
+    if unfinished:
+        # The steps' own reasons are setup's, for a terminal: from this page, Retry is the way.
+        lines.append(RETRY_HERE)
+    lines += good_to_know(item, states, config)
+    if unfinished:
         return ('fail' if failed else 'needs_you'), lines, links
     return 'pass', [f'{name} is added.', *lines], links
 

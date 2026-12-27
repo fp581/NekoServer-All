@@ -286,17 +286,23 @@ def verdict(good, bad):
     return 'needs_setup'
 
 
+def photo_containers():
+    """Immich's containers, each as (app, service)."""
+    return [('immich', s) for s in ('immich-server', 'database', 'redis', 'immich-machine-learning')]
+
+
+def media_containers(config):
+    """The media apps' containers, each as (app, service)."""
+    specs = [(a, a) for a in media_services(config) if a in health.APPS and a != 'immich']
+    if ('qbittorrent', 'qbittorrent') in specs and download_vpn.deployed(config['data_mount']):
+        # Downloads through a VPN: its container is qBittorrent's door (download_vpn.py).
+        specs.append(('qbittorrent', VPN_SERVICE))
+    return specs
+
+
 def containers(config, photos=False):
-    specs = []
-    if photos:
-        specs = [('immich', s) for s in ('immich-server', 'database', 'redis', 'immich-machine-learning')]
-    else:
-        specs = [(a, a) for a in media_services(config) if a in health.APPS and a != 'immich']
-        if ('qbittorrent', 'qbittorrent') in specs and download_vpn.deployed(config['data_mount']):
-            # Downloads through a VPN: its container is qBittorrent's door (download_vpn.py).
-            specs.append(('qbittorrent', VPN_SERVICE))
     results = []
-    for app, svc in specs:
+    for app, svc in photo_containers() if photos else media_containers(config):
         # One question Docker left unanswered is enough: each more takes a minute (DOCKER_ANSWERS).
         silent = bool(results) and results[-1].get('no_answer') is True
         state, why = NOT_SAID if silent else container_state(config, app, svc, photos)
@@ -1589,9 +1595,9 @@ def record_manual(report, prompt=input):
         asked = filled(MANUAL_ASKED, passed=passed, failed=failed)
         with setup_progress.asked_as('text', asked):
             value = prompt(asked + ', or press Enter to answer it later: ').strip()
-        if value in ('PASS ' + check['id'], 'FAIL ' + check['id']):
+        if value in (passed, failed):
             check.update(
-                status='pass' if value.startswith('PASS ') else 'fail',
+                status='pass' if value == passed else 'fail',
                 confirmed_at=time.time(),
                 evidence='user_reported',
             )

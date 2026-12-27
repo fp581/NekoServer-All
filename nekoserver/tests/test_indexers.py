@@ -643,8 +643,9 @@ class RealAppsPluginListTests(unittest.TestCase):
         self.assertEqual(self.set_up([self.not_installed(), ['row']], None), (['row'], 2, 1))
 
     def test_a_list_that_answers_without_a_build_counts_as_a_failure(self):
+        outcomes = [self.not_installed(), self.not_installed()]
         with self.assertRaises(self.lab.PluginNotInstalled):
-            self.set_up([self.not_installed(), self.not_installed()], None)
+            self.set_up(outcomes, None)
 
     def test_a_setup_that_works_asks_nothing_more(self):
         self.assertEqual(self.set_up([['row']], None), (['row'], 1, 0))

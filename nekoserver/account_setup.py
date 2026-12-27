@@ -170,6 +170,12 @@ def check(condition):
         raise RuntimeError("setup signed in, but the account isn't the administrator setup expects")
 
 
+def basic_sign_in(entry):
+    """The Authorization header that sends the login of `entry` (HTTP Basic, RFC 7617)."""
+    login = f"{entry['username']}:{entry['password']}"
+    return 'Basic ' + base64.b64encode(login.encode()).decode()
+
+
 class NotRunning(RuntimeError):
     """The app is not running at all, or not ready yet: its step did not start it (a
     download that failed, a port another program holds), Docker could not show it running,
@@ -426,8 +432,7 @@ def arr_password_proved(client, entry, method, key):
                 return NOT_TRIED_LET_IN
         except HTTPFailure:
             pass  # 401: the app asks for the password
-        login = base64.b64encode(f"{entry['username']}:{entry['password']}".encode()).decode()
-        client.headers['Authorization'] = 'Basic ' + login
+        client.headers['Authorization'] = basic_sign_in(entry)
     else:
         try:
             client.call(
@@ -513,8 +518,7 @@ def bazarr_password_proved(client, entry, method, key):
     if bazarr_page_key(client) == key:  # asked with no password at all
         return NOT_TRIED_LET_IN
     if method == 'basic':
-        login = base64.b64encode(f"{entry['username']}:{entry['password']}".encode()).decode()
-        client.headers['Authorization'] = 'Basic ' + login
+        client.headers['Authorization'] = basic_sign_in(entry)
     else:
         form = {'action': 'login', 'username': entry['username'], 'password': entry['password']}
         client.call(BAZARR_LOGIN, 'POST', form=form, raw=True)
@@ -761,7 +765,6 @@ def nextcloud(client, entry, config):
     check(status.get('installed') is True and status.get('maintenance') is False and not status.get('needsDbUpgrade'))
     info = occ_json(nextcloud_occ(config, 'user:info', '--output=json', '--', entry['username']))
     check(isinstance(info, dict) and info.get('enabled') is True and 'admin' in info.get('groups', []))
-    basic = base64.b64encode((entry['username'] + ':' + entry['password']).encode()).decode()
     path = '/remote.php/dav/files/' + urllib.parse.quote(entry['username'], safe='') + '/'
     try:
         client.call(
@@ -769,7 +772,7 @@ def nextcloud(client, entry, config):
             'PROPFIND',
             b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
             raw=True,
-            headers={'Authorization': 'Basic ' + basic, 'Content-Type': 'application/xml', 'Depth': '0'},
+            headers={'Authorization': basic_sign_in(entry), 'Content-Type': 'application/xml', 'Depth': '0'},
         )
     except HTTPFailure as exc:
         if exc.code != 401 or not nextcloud_two_factor(config, entry['username'], info.get('groups', [])):

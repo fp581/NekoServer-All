@@ -10,9 +10,10 @@ list, Seerr's search and the Jellyfin Enhanced plugin).
   python3 lab/real_apps.py seed ROOT    Bazarr's settings file, before Bazarr starts
   python3 lab/real_apps.py ROOT
 
-ROOT is the data folder the apps were started with (NEKO_DATA and NEKO_MEDIA). It is
-set up as a person would set it up: films, and one show with two of its episodes on
-disk, marked as a favourite; the libraries are made by setup's own library step. Then:
+ROOT is the data folder the apps were started with (NEKO_DATA and NEKO_MEDIA), a folder
+inside /srv. It is set up as a person would set it up: films, and one show with two of its
+episodes on disk, marked as a favourite; the libraries are made by setup's own library
+step. Then:
 
   1. Favourite shows (favourite_shows.run_once, as the hourly job runs it): Sonarr
      follows the show in its own folder, and the episodes that aired and are not on
@@ -397,7 +398,7 @@ def subtitles_test(root):
     check(True, f"Bazarr lists {show.get('title')} with NekoServer's profile, given by default")
     status = bazarr.call(bazarr_setup.STATUS_API).get('data', {})
     version = str(status.get('sonarr_version'))
-    check(re.match(r'[0-9]+(\.[0-9]+)+', version) is not None, "Bazarr's status names Sonarr's version", status)
+    check(re.match(r'\d+(\.\d+)+', version, re.ASCII) is not None, "Bazarr's status names Sonarr's version", status)
     login = account_setup.Client('bazarr')
     try:
         note = account_setup.bazarr(login, dict(BAZARR_LOGIN), config)
@@ -435,13 +436,30 @@ def search_in_jellyfin_test(root, jellyfin):
     )
 
 
+# Where the test server's data folder is made: the workflow keeps it out of /home, whose
+# folders NekoServer's services cannot see.
+SERVERS = '/srv'
+
+
+def data_folder(asked):
+    """The data folder named on the command line, by its real path: a folder inside SERVERS,
+    so that the test's files are never written anywhere else."""
+    servers = os.path.realpath(SERVERS)
+    real = os.path.realpath(asked)
+    if not real.startswith(servers + os.sep):
+        raise SystemExit(f'ROOT must be a folder inside {servers}, and {asked} is not.')
+    if not os.path.isdir(real):
+        raise SystemExit(f'ROOT must be a folder that exists, and {asked} does not.')
+    return Path(real)
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == 'seed':
-        return seed(Path(argv[2]))
+        return seed(data_folder(argv[2]))
     if len(argv) != 2:
         print(__doc__)
         return 2
-    root = Path(argv[1])
+    root = data_folder(argv[1])
     try:
         make_the_show(root)
         make_films(root)

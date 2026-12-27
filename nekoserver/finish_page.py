@@ -41,17 +41,18 @@ def test_shown(test):
     }
 
 
+NOT_TESTED_YET = 'Not tested yet.'
 # How a test stands, a line of its own under its question: by its reason, else its state.
 TEST_SAID = {
-    'nobody_tried_yet': 'Not tested yet.',
-    'you_chose_later': 'Not tested yet.',
+    'nobody_tried_yet': NOT_TESTED_YET,
+    'you_chose_later': NOT_TESTED_YET,
     'not_installed_yet': 'You can test it once it is installed.',
     'empty_library': 'Not tested yet. Your library is empty: add a video or a song you own, then test it.',
     'you_said_it_did_not_work': "You said it didn't work.",
     'done': 'You said it works.',
     'failed': "You said it didn't work.",
-    'not_tested': 'Not tested yet.',
-    'waiting': 'Not tested yet.',
+    'not_tested': NOT_TESTED_YET,
+    'waiting': NOT_TESTED_YET,
 }
 
 
@@ -69,7 +70,7 @@ DEVICES_SAID = 'Sign in separately on each phone or TV. Select Show login to see
 ADDRESS_SAID = {
     'answered_here': 'This address worked on the server. Try opening it on your phone or another computer.',
     'no_answer_here': "This address didn't answer when the server opened it.",
-    'not_checked_from_here': 'Not tested yet.',
+    'not_checked_from_here': NOT_TESTED_YET,
     'address_not_set_up': 'Not set up.',
 }
 
