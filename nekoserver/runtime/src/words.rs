@@ -18,9 +18,9 @@ pub const LANGUAGE: &str = "en";
 /// Each language's writing direction. A marked value is set apart by Unicode's invisible
 /// isolates, only in a sentence that reads right to left.
 const DIRECTIONS: [(&str, Direction); 1] = [("en", Direction::LeftToRight)];
-/// Each language's plural rule: a number in, the CLDR name of its form out.
 /// A language's plural rule: a number in, the CLDR name of its form out.
 type Rule = fn(u128) -> &'static str;
+/// Each language's plural rule.
 const PLURAL_RULES: [(&str, Rule); 1] = [("en", english_plural)];
 /// How each language says a list: the words between the items, and before the last.
 const LIST_WORDS: [(&str, [(&str, &str); 3]); 1] =

@@ -132,7 +132,7 @@ function withoutStop(reason) {
  * translation", which shows each helper with an example). The
  * page's language and writing direction are set here and nowhere else. This block is in
  * dashboard/app.js and in setup-gui/setup.js, word for word (the two pages share no file):
- * test_translatable_text.py checks that the two copies match. */
+ * tests/test_translatable.py checks that the two copies match. */
 const LOCALE = 'en-GB';
 const DIRECTION = 'ltr';
 const PLURALS = new Intl.PluralRules(LOCALE);

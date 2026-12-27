@@ -9,7 +9,7 @@
    * translation", which shows each helper with an example). The
    * page's language and writing direction are set here and nowhere else. This block is in
    * dashboard/app.js and in setup-gui/setup.js, word for word (the two pages share no file):
-   * test_translatable_text.py checks that the two copies match. */
+   * tests/test_translatable.py checks that the two copies match. */
   const LOCALE = 'en-GB';
   const DIRECTION = 'ltr';
   const PLURALS = new Intl.PluralRules(LOCALE);
@@ -688,8 +688,8 @@
 
   /* Each row says what runs at its time, in the words setup says in the terminal
      (guided_setup: daily_said, weekly_said, monthly_said). */
-  /* The weekly USB copy's row: only on a server that has the weekly copy (gate run B4);
-     its inputs keep their times. */
+  /* The weekly USB copy's row: only on a server that has the weekly copy, so nobody is
+     asked the time of a job that never runs; its inputs keep their times. */
   function weeklyRow(page, day) {
     if (page.weekly_copy === false) return null;
     return row('Weekly USB copy', [day, pageInputs.weekly], page.weekly_said);

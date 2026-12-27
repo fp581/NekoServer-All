@@ -951,11 +951,20 @@ pub fn restore_in(inventory: &Inventory, id: &str, original: &Original) -> bool 
         .is_some_and(|out| restore_output(out, original))
 }
 
-/// Which fans each output drives: all outputs to full speed, then one at a time to
-/// 35 % for a few seconds; the fans that slow down by 30 % or more belong to it.
-/// `wait(seconds)` sleeps (and lets tests move the fans); it returns false to stop
-/// (cancelled, or a temperature too high), and every output goes back to the
-/// firmware either way.
+/// Detection's first wait, in seconds: every fan gets up to full speed before its speed
+/// there is measured.
+const FULL_SPEED_WAIT: u64 = 6;
+/// The wait after one output is slowed, in seconds: its fans slow down before they are
+/// measured.
+const SLOWED_WAIT: u64 = 7;
+/// The wait after that output is back at full speed, in seconds, before the next is slowed.
+const RECOVERY_WAIT: u64 = 3;
+/// The speed, in %, the output being tested is slowed to.
+const SLOWED_PERCENT: f64 = 35.0;
+/// A fan slower than this at full speed, in RPM, is never paired with an output.
+const MIN_BASELINE_RPM: f64 = 100.0;
+/// A fan at or below this share of its full speed has slowed down (by 30 % or more).
+const SLOWED_SHARE: f64 = 0.7;
 /// A fan's speed in RPM; None when it can't be read (unknown, never 0 RPM, which would
 /// look like a slowdown).
 fn rpm(f: &Channel) -> Option<f64> {
@@ -1000,7 +1009,7 @@ fn set_speed(c: &mut Controller, out: &Output, pct: f64) -> Result<(), String> {
             )
         })
 }
-/// The fans that slowed down by 30 % or more from at least 100 RPM.
+/// The fans that slowed down (SLOWED_SHARE) from at least MIN_BASELINE_RPM.
 fn slowed_fans(
     fans: &[Channel],
     baseline: &BTreeMap<String, Option<f64>>,
@@ -1008,7 +1017,7 @@ fn slowed_fans(
 ) -> Vec<String> {
     fans.iter()
         .filter(|f| match (baseline[&f.id], now[&f.id]) {
-            (Some(before), Some(now)) => before >= 100.0 && now <= before * 0.7,
+            (Some(before), Some(now)) => before >= MIN_BASELINE_RPM && now <= before * SLOWED_SHARE,
             _ => false,
         })
         .map(|f| f.id.clone())
@@ -1024,20 +1033,20 @@ fn detect_outputs<F: FnMut(&Controller, u64) -> bool>(
     for out in outputs {
         set_speed(control, out, 100.0)?;
     }
-    if !wait(control, 6) {
+    if !wait(control, FULL_SPEED_WAIT) {
         return Err(DetectError::Stopped);
     }
     let baseline = fan_speeds(control, fans, wait)?;
     let mut found = BTreeMap::new();
     for out in outputs {
-        set_speed(control, out, 35.0)?;
-        if !wait(control, 7) {
+        set_speed(control, out, SLOWED_PERCENT)?;
+        if !wait(control, SLOWED_WAIT) {
             return Err(DetectError::Stopped);
         }
         let now = fan_speeds(control, fans, wait)?;
         found.insert(out.id.clone(), slowed_fans(fans, &baseline, &now));
         set_speed(control, out, 100.0)?;
-        if !wait(control, 3) {
+        if !wait(control, RECOVERY_WAIT) {
             return Err(DetectError::Stopped);
         }
     }
@@ -1064,6 +1073,11 @@ impl From<String> for DetectError {
         DetectError::Failed(why)
     }
 }
+/// Which fans each output drives: all outputs to full speed, then one at a time to
+/// 35 % for a few seconds; the fans that slow down by 30 % or more belong to it.
+/// `wait(seconds)` sleeps (and lets tests move the fans); it returns false to stop
+/// (cancelled, or a temperature too high), and every output goes back to the
+/// firmware either way.
 pub fn detect<F: FnMut(&Controller, u64) -> bool>(
     control: &mut Controller,
     mut wait: F,
@@ -1080,7 +1094,7 @@ pub fn detect<F: FnMut(&Controller, u64) -> bool>(
     result
 }
 
-/// A temperature channel's reading in °C (see Fans::temperature), None when it is not one.
+/// A temperature channel's reading in °C (see Controller::temperature), None when it is not one.
 fn reading(t: &Channel) -> Option<f64> {
     if read(&t.path("_fault")) == "1" {
         return None;
@@ -1564,7 +1578,7 @@ pub mod tests {
         let found = detect(&mut c, |_, seconds| {
             b.spin();
             calls += 1;
-            if seconds == 7 && calls == 2 {
+            if seconds == SLOWED_WAIT && calls == 2 {
                 b.set("fan2_input", "read error"); // while output 1 is tested
             }
             true
