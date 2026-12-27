@@ -650,8 +650,8 @@ fn restart_app(app: &str, record: &Path, progress: impl Fn(&str)) -> Result<Rest
                     30,
                 )
             })
-            .collect::<Result<Vec<_>>>()?;
-        let verdict = verdict(&states, port.and_then(media::answers).is_some());
+            .collect::<Result<Vec<_>>>();
+        let verdict = judged(states, || port.and_then(media::answers).is_some());
         match verdict {
             Verdict::Ready => return Ok(done),
             Verdict::Failed(why) => return Err(Error::new(why)),
@@ -673,6 +673,11 @@ enum Verdict {
     Ready,
     Waiting,
     Failed(&'static str),
+}
+/// The restarted app's parts as Docker says they are. Docker too busy to say (just after a
+/// start) is no failed restart: it is looked at again until the time is up.
+fn judged(states: Result<Vec<String>>, answers: impl FnOnce() -> bool) -> Verdict {
+    states.map_or(Verdict::Waiting, |states| verdict(&states, answers()))
 }
 /// From each part's "status health" (from docker inspect) and whether the app answers.
 fn verdict(states: &[String], answers: bool) -> Verdict {
@@ -1261,6 +1266,12 @@ mod tests {
         assert_eq!(verdict(&s(&["running"]), true), Verdict::Ready);
         assert_eq!(verdict(&s(&["running starting"]), true), Verdict::Waiting);
         assert_eq!(verdict(&s(&["running healthy"]), false), Verdict::Waiting);
+        // Docker gave no answer: looked at again, never called a failed restart.
+        assert_eq!(
+            judged(Err(Error::new(NO_DOCKER)), || true),
+            Verdict::Waiting
+        );
+        assert_eq!(judged(Ok(s(&["running healthy"])), || true), Verdict::Ready);
         assert_eq!(verdict(&s(&["restarting"]), true), Verdict::Waiting);
         assert!(matches!(
             verdict(&s(&["running unhealthy"]), true),

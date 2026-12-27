@@ -347,7 +347,7 @@ if "$apply"; then
     # A system update is only finished after a restart; change no service before it. It can
     # be one setup itself installed on an earlier run (capabilities.py RESTART_FIRST).
     echo 'NekoServer setup cannot run on this server yet.' >&2
-    echo 'A restart is needed first. A system update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.' >&2
+    echo 'A restart is needed first. A Linux update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.' >&2
     exit 3
   fi
   if [[ "$family" == debian ]] && ! "$recover" && command -v python3 >/dev/null; then
@@ -444,7 +444,7 @@ if "$apply"; then
       echo "Could not measure the free space on the system drive ($system_path); going on." >&2
       echo 'Make sure at least 5 GB is free there before the update.' >&2
     elif ((system_free < 5120)); then
-      echo "The system drive has only $((system_free / 1024)) GB free. The system update and the packages" >&2
+      echo "The system drive has only $((system_free / 1024)) GB free. The Linux update and the packages" >&2
       echo 'need at least 5 GB there (your apps and files go on the apps drive and the media drive instead).' >&2
       echo "Free some space (for example: $clean_hint), then run  sudo bash install.sh  again." >&2
       exit 1
@@ -593,7 +593,7 @@ if "$apply"; then
     elif [[ "$family" == suse ]]; then
       zypper_run install --no-recommends "${packages[@]}"
     elif [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
-      echo "This release needs packages this system does not have yet (${packages[*]}). On Arch they come only with a full system update, which a NekoServer upgrade from the dashboard does not do. Run  sudo bash install.sh  in a terminal: it updates the system first." >&2
+      echo "This release needs packages this system does not have yet (${packages[*]}). On Arch they come only with a full Linux update, which a NekoServer upgrade from the dashboard does not do. Run  sudo bash install.sh  in a terminal: it updates the system first." >&2
       exit 4
     else
       pacman -Si -- "${packages[@]}" >/dev/null

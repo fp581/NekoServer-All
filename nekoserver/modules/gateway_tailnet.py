@@ -351,6 +351,10 @@ def run(ctx):
     if result.get('status') == 'needs_setup':
         keep_confirmed(ctx.config, earlier)
         return result
+    if 'left_out' in result:
+        # The other apps have their addresses; the phone is set up once every app has its own.
+        keep_confirmed(ctx.config, earlier)
+        raise RuntimeError(result['left_out'])
     ctx.log('The secure addresses of your apps are ready.')
     # Seerr has its address for phones now: Streamyfin's plugin hands it to every phone.
     import streamyfin_plugin

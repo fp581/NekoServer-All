@@ -112,7 +112,7 @@ class OldBackupsTests(unittest.TestCase):
         [[_, body]] = said['sent']
         self.assertEqual(body['origins'], {'apps': [A], 'nextcloud': [A, B]})
         # The page drawn again shows the new kind, and offers the button for it.
-        self.assertIn('Server settings and user files: 2 backups', said['page'])
+        self.assertIn('Server settings (with Samba, Steam and any extra folders): 2 backups', said['page'])
 
     def test_the_alert_names_the_button_the_page_shows(self):
         source = shutil.os.path.dirname(__file__) + '/../runtime/src/collect.rs'

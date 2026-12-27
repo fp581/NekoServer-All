@@ -111,6 +111,6 @@ The phone alerts add their own `notification_delivery` test that you watch: a re
 
 The `server_idle` test you watch covers the apps still answering when the server sits idle and after a restart, and the media drive behaving as you set it. The check looks at the blocked sleep settings and the log and standby settings by itself.
 
-The system backup's check needs a current `host_backup` task and timer, its program and guard, and the `host_restore` test you watch. Look at which folders it takes and which optional ones are missing, copy it somewhere else, and test that games load and the shared folders' login works, before you call recovery proven.
+The server settings backup's check needs a current `host_backup` task and timer, its program and guard, and the `host_restore` test you watch. Look at which folders it takes and which optional ones are missing, copy it somewhere else, and test that games load and the shared folders' login works, before you call recovery proven.
 
 The outage warnings (the `heartbeat` module) add a check of their timer and the latest check-in, and the `outage_delivery` test you watch. An HTTP answer does not replace seeing the outside warning arrive, and seeing it clear again.

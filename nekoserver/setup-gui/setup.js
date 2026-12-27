@@ -219,7 +219,7 @@
   const MORE_OPTIONS = [
     'Steam on your TV',
     'phone alerts',
-    'an outage warning',
+    'outage warnings',
     'an AI assistant',
     'downloads through a VPN',
     'a Family Nest',

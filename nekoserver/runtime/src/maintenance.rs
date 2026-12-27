@@ -2021,8 +2021,8 @@ fn restored_model(original: &Value, stage: &Path, data: &Path, media: &Path) -> 
     model["networks"] = json!({"restore":{"internal":true,"driver_opts":{"com.docker.network.bridge.inhibit_ipv4":"true"}}});
     model.as_object_mut().unwrap().remove("volumes");
     without_vpn(&mut model);
-    // Byparr keeps nothing, and its own health check opens a page on the internet, which
-    // the test's network never reaches: it would stay unhealthy and fail Prowlarr's test.
+    // Byparr keeps nothing to restore, and it asks the internet when it starts, which the
+    // test's network never reaches.
     model["services"].as_object_mut().unwrap().remove("byparr");
     for (service, v) in model["services"].as_object_mut().unwrap() {
         let map = v.as_object_mut().unwrap();

@@ -113,9 +113,9 @@ def switch_off(ctx, units=None, run=subprocess.run):
 
     removed = remove([Path(units or SYSTEMD_UNITS) / name for name in UNITS], run, ctx.log)
     ctx.log(
-        'Photo backup to the media drive: off now, because Immich is switched off. The copies made so far stay.'
+        'Photo copy to the media drive: off now, because Immich is switched off. The copies made so far stay.'
         if removed
-        else 'Photo backup to the media drive: off, because Immich is switched off.'
+        else 'Photo copy to the media drive: off, because Immich is switched off.'
     )
 
 
@@ -147,9 +147,9 @@ def write_managed_unit(name, target, content):
 
 # What the step says once the photo backup to the media drive is on, by its schedule.
 PRESERVATION_ON = {
-    'weekly': 'Photo backup to the media drive is on: every week, a copy of the photo originals and of their database.',
+    'weekly': 'Photo copy to the media drive is on: every week, a copy of the photo originals and of their database.',
     'periodic': (
-        'Photo backup to the media drive is on: a regular archive of the photo originals, and a copy of their '
+        'Photo copy to the media drive is on: a regular archive of the photo originals, and a copy of their '
         'database every night.'
     ),
 }
@@ -157,7 +157,7 @@ PRESERVATION_ON = {
 
 def run(ctx):
     if not ctx.apply:
-        ctx.log('This run only looked: the photo backup was not changed.')
+        ctx.log('This run only looked: the photo copy was not changed.')
         return
     cfg = ctx.config
     data = Path(cfg['data_mount'])

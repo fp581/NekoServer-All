@@ -68,6 +68,21 @@ VPN_FILES = [download_vpn.FACTS[key] for key in ('control', 'wireguard', 'openvp
 # its check row says so in its own 'starting' field (still_starting: what readers such as
 # gateway_tools and first_checkup test), and these words as its detail.
 STARTING = 'Still starting: its health check has not finished yet.'
+# The same for one that runs as setup set it up, but whose own health check reports a
+# problem ('unhealthy').
+UNHEALTHY = (
+    'It runs as setup set it up, but its own health check reports a problem. A busy server can cause this for a few '
+    'minutes. If it stays, open Help → An app is stopped or not responding on the dashboard.'
+)
+# And for one Docker said nothing about ('no_answer').
+NO_ANSWER = (
+    'Docker did not answer in time, so this could not be checked. The app may still work. Run this check again when the '
+    'server is less busy.'
+)
+# A check row holds the one that applies as a field of its own. SETTLING: those that can
+# pass in a moment without anyone doing anything (may_settle).
+SETTLING = {'starting': STARTING, 'unhealthy': UNHEALTHY}
+UNPASSED = {**SETTLING, 'no_answer': NO_ANSWER}
 # Where Immich's containers see the photo library and the database (shared.json, the list
 # the snapshot's Compose rules use).
 IMMICH_TARGETS = {
@@ -147,7 +162,7 @@ def load_json(path):
 
 
 def docker_info(config):
-    rc, out = health.run(recovery_tools.DOCKER + ['info', '--format', '{{json .}}'], 15)
+    rc, out = health.run(recovery_tools.DOCKER + ['info', '--format', '{{json .}}'], health.DOCKER_ANSWERS)
     try:
         value = json.loads(out)
     except ValueError:
@@ -282,29 +297,30 @@ def containers(config, photos=False):
             specs.append(('qbittorrent', VPN_SERVICE))
     results = []
     for app, svc in specs:
-        state, starting = container_state(config, app, svc, photos)
+        # One question Docker left unanswered is enough: each more takes a minute (DOCKER_ANSWERS).
+        silent = bool(results) and results[-1].get('no_answer') is True
+        state, why = NOT_SAID if silent else container_state(config, app, svc, photos)
         if state == 'pass':
             detail = 'It runs with the folders, the network and the ports setup gave it.'
-        elif starting:
-            detail = STARTING
         else:
-            detail = (
+            detail = UNPASSED.get(why) or (
                 'It does not run, or not with the folders, the network and the ports setup gave it. Run  sudo docker ps -a  to '
                 'see its state, then run setup again.'
             )
         row = item('container:' + svc, health.APPS[app][0] + ' / ' + svc, state, detail)
-        results.append({**row, 'starting': True} if state != 'pass' and starting else row)
+        results.append({**row, why: True} if why else row)
     return results
 
 
-def still_starting(check):
-    """Whether a check row (containers) is a container whose health check is still running."""
-    return check.get('starting') is True
+def may_settle(check):
+    """Whether a check row (containers, cloud_checks) did not pass for a reason that can
+    pass by itself, so it is worth looking again in a moment (SETTLING)."""
+    return any(check.get(why) is True for why in SETTLING)
 
 
 def container_state(config, app, svc, photos):
-    """(pass or fail, whether it is starting) for the one container of `app`'s service
-    `svc`: found by setup's labels, then inspected."""
+    """(pass, fail or blocked, why: a key of UNPASSED or '') for the one
+    container of `app`'s service `svc`: found by setup's labels, then inspected."""
     rc, out = health.run(
         recovery_tools.DOCKER
         + [
@@ -315,18 +331,26 @@ def container_state(config, app, svc, photos):
             '--filter',
             'label=com.docker.compose.service=' + svc,
         ],
-        15,
+        health.DOCKER_ANSWERS,
     )
+    if rc is None:
+        return NOT_SAID
     ids = out.splitlines()
     if not (rc == 0 and len(ids) == 1 and re.fullmatch(r'[a-f0-9]{12,64}', ids[0])):
-        return 'fail', False
-    rc, out = health.run(recovery_tools.DOCKER + ['inspect', ids[0]], 15)
+        return 'fail', ''
+    rc, out = health.run(recovery_tools.DOCKER + ['inspect', ids[0]], health.DOCKER_ANSWERS)
+    if rc is None:
+        return NOT_SAID
     try:
         values = json.loads(out)
         v = values[0] if rc == 0 and isinstance(values, list) and len(values) == 1 else {}
         return inspected_state(config, app, svc, photos, v)
     except (ValueError, TypeError, KeyError, AttributeError, IndexError):
-        return 'fail', False
+        return 'fail', ''
+
+
+# container_state when Docker gave no answer: nothing is known of the container.
+NOT_SAID = ('blocked', 'no_answer')
 
 
 def inspected_state(config, app, svc, photos, v):
@@ -334,7 +358,6 @@ def inspected_state(config, app, svc, photos, v):
     labels = v.get('Config', {}).get('Labels', {})
     running = v.get('State', {}).get('Status') == 'running'
     health_state = v.get('State', {}).get('Health', {}).get('Status', 'not_defined')
-    healthy = health_state not in ('unhealthy', 'starting')
     exact = (
         labels.get('com.docker.compose.project') == 'neko-' + app and labels.get('com.docker.compose.service') == svc
     )
@@ -347,11 +370,11 @@ def inspected_state(config, app, svc, photos, v):
         mounts = mounts and app == 'qbittorrent'
     elif not photos:
         mounts = mounts and 'nekoserver-media' in network.get('Networks', {})
-    state = 'pass' if exact and running and healthy and mounts and ports else 'fail'
-    # Right after Docker (re)started it: everything in place, the health check
-    # not through yet. The gateway step waits for such a container.
-    starting = exact and running and mounts and ports and health_state == 'starting'
-    return state, starting
+    if not (exact and running and mounts and ports):
+        return 'fail', ''
+    # Everything in place, and only its health check not passed: Docker (re)started it a
+    # moment ago, or the server is too busy for it. The gateway step waits for such a container.
+    return ('fail', health_state) if health_state in ('starting', 'unhealthy') else ('pass', '')
 
 
 def bound(binds, source, targets, readonly=False, writable=False):
@@ -538,7 +561,7 @@ def media_rows(group, values):
 
 def dashboard_check(port, now):
     try:
-        with OPENER.open('http://127.0.0.1:' + str(port) + '/api/status', timeout=5) as response:
+        with OPENER.open('http://127.0.0.1:' + str(port) + '/api/status', timeout=health.PAGE_ANSWERS) as response:
             if response.status != 200:
                 return False
             payload = response.read(2000001)
@@ -689,7 +712,7 @@ def restore_tests(modules, config):
         out += [
             (
                 'host_restore',
-                'Restore the settings backup (this server, Steam and Samba)',
+                'Restore the server settings backup',
                 'In the NekoServer folder, use host-recovery.py to verify the backup and restore it into a new folder. Compare a few files with the originals. The restore changes no setting of this server.',
             )
         ]
@@ -737,8 +760,8 @@ def manual_tests(modules, config):
         out += [
             (
                 'photo_preservation',
-                'Photo backup keeps deleted photos',
-                'Take a few test photos on your phone and let them upload to Immich. After the weekly photo backup, delete them on the phone and in Immich, and check that the copy on the media drive still has them. Use test photos only.',
+                'The weekly photo copy keeps deleted photos',
+                'Take a few test photos on your phone and let them upload to Immich. After the weekly photo copy, delete them on the phone and in Immich, and check that the copy on the media drive still has them. Use test photos only.',
             ),
             (
                 'independent_restore',
@@ -818,13 +841,13 @@ def log_rotation():
     """Containers whose logs have no size limit, or None if Docker cannot be read."""
     from modules import docker as docker_module
 
-    rc, ids = health.run(['docker', 'ps', '-aq', '--no-trunc'], 20)
+    rc, ids = health.run(['docker', 'ps', '-aq', '--no-trunc'], health.DOCKER_ANSWERS)
     # rc is None when Docker is not installed (or did not answer): nothing was checked.
     if rc != 0:
         return None
     if not ids.split():
         return []
-    rc, out = health.run(['docker', 'inspect', *ids.split()], 30)
+    rc, out = health.run(['docker', 'inspect', *ids.split()], health.DOCKER_ANSWERS)
     try:
         return docker_module.unbounded_logs(json.loads(out)) if rc == 0 else None
     except ValueError:

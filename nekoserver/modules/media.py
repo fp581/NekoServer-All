@@ -2,6 +2,7 @@
 
 from neko_common import compose_image_override
 import bazarr_setup
+from status_checks import DOCKER_ANSWERS
 from translatable import filled, listed, technical
 import custom_indexers
 import hashlib
@@ -480,9 +481,9 @@ def checked_host(context):
 def media_network():
     """Makes sure the apps' shared Docker network is there, and creates it when it is not."""
     if network_exists():
-        run_cmd(['docker', 'network', 'inspect', 'nekoserver-media'], timeout=15)
+        run_cmd(['docker', 'network', 'inspect', 'nekoserver-media'], timeout=DOCKER_ANSWERS)
     else:
-        run_cmd(['docker', 'network', 'create', 'nekoserver-media'], timeout=20)
+        run_cmd(['docker', 'network', 'create', 'nekoserver-media'], timeout=DOCKER_ANSWERS)
 
 
 def deploy_manifests(context, manifests, migrations, new_definitions):
@@ -856,7 +857,10 @@ def adopt_seerr_folder(folder, uid, gid, log=print):
 def network_exists():
     return (
         subprocess.run(
-            ['docker', 'network', 'inspect', 'nekoserver-media'], capture_output=True, timeout=15, check=False
+            ['docker', 'network', 'inspect', 'nekoserver-media'],
+            capture_output=True,
+            timeout=DOCKER_ANSWERS,
+            check=False,
         ).returncode
         == 0
     )

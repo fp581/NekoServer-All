@@ -16,7 +16,7 @@ Every supported system must have all of these. Setup checks them first and stops
 - **systemd** 247 or newer (NekoServer's services, timers and storage guards are systemd units)
 - **Python 3.11** or newer (to run setup)
 - **Docker Engine** with the Compose plugin (setup installs them when missing)
-- a **supported Linux family**, and no restart left pending by a system update
+- a **supported Linux family**, and no restart left pending by a Linux update
 
 ## What a family adapter provides
 
@@ -46,13 +46,13 @@ A family can also override:
 - `locked()`: one package job at a time across processes (`/run/nekoserver-packages.lock`). `install.sh` also holds `/run/nekoserver-setup.lock` for the whole setup.
 - `wait_until_idle()`: wait until the package tools have stopped (another program's job, or one that was cut off). Arch removes a `db.lck` that no process has open (libalpm keeps it open while it works); the others wait for the lock to be free. Every wait says when it starts.
 
-The package managers (`pacman`, `apt-get`, `dpkg`, `dnf`, `zypper`) are run through `host.run_command`: one that runs out of time, or is running when setup is stopped, is asked to stop (SIGINT, then SIGTERM after five minutes) and waited for, never killed. The runtime's `common::command` (the nightly system updates) treats them the same way, and keeps only their first 2 MB of output instead of stopping them. `retrying()` tries a command again when a source did not answer (`TRANSIENT`), and waits up to 10 minutes, without counting attempts, while another program holds the package manager's lock (`BUSY`). A question a package asks while it is set up is answered beforehand from `ANSWERS` (debconf on Debian: Steam's licence).
+The package managers (`pacman`, `apt-get`, `dpkg`, `dnf`, `zypper`) are run through `host.run_command`: one that runs out of time, or is running when setup is stopped, is asked to stop (SIGINT, then SIGTERM after five minutes) and waited for, never killed. The runtime's `common::command` (the Linux updates at night) treats them the same way, and keeps only their first 2 MB of output instead of stopping them. `retrying()` tries a command again when a source did not answer (`TRANSIENT`), and waits up to 10 minutes, without counting attempts, while another program holds the package manager's lock (`BUSY`). A question a package asks while it is set up is answered beforehand from `ANSWERS` (debconf on Debian: Steam's licence).
 - `repair()`: brings NekoServer's own package-manager settings up to date on every setup run, whether or not anything needs installing. `install.sh` runs it (`python3 host.py repair`) before the package manager first runs.
 - `reboot_pending(root)`: Debian and Ubuntu leave `/run/reboot-required` after an update that needs a restart.
 
 - `packages` maps NekoServer's package names (the Arch names) to the family's own name or names, for example `'docker-compose': 'docker-compose-plugin'`. Two of them are for building the runtime on the server (`python3 host.py toolchain`, run by `install.sh`): `rust` (cargo and rustc; `('rustc', 'cargo')` on Debian, `('rust', 'cargo')` on Fedora and openSUSE) and `gcc`, the C compiler cargo links with. Cargo.toml's `rust-version` is the oldest Rust that builds it; a family whose plain Rust is older must offer a newer one. Ubuntu 24.04 has `rustc-1.89` and `cargo-1.89` beside the old one; Debian 12 and 13 have `rustc-web` and `cargo-web` (Debian's newer Rust, 1.96 in bookworm-security and trixie), which take the place of `rustc` and `cargo` under the same commands. `toolchain` installs whichever applies. On Debian 12 or 13 with an older `rustc` or `rustc-web` already installed it switches to (or brings up to date) `rustc-web` and `cargo-web` by itself, after apt's dry run (`apt-get -s install`) shows that nothing but the older `rustc` and `cargo` would be removed; otherwise it stops and says to run `sudo apt install rustc-web cargo-web`. An older Rust that is not Debian's package (rustup, one set up by hand) is never replaced: setup says to update it.
 - `services` maps a service to its systemd unit when the name differs. Samba is `smb.service` on Arch and Fedora, but `smbd.service` on Debian and Ubuntu.
-- `settings` lists the family's package-manager settings, which system backups keep.
+- `settings` lists the family's package-manager settings, which the server settings backup keeps.
 - `install()` is shared. It installs only the packages that are missing, never reinstalls or upgrades one that is there, and never upgrades the rest of the system.
 - Commands whose output is read run with `LC_ALL=C`, so they answer in English on every system.
 
@@ -63,7 +63,7 @@ Shared code must never call a package manager itself. `tests/test_host.py` fails
 - **Storage.** A missing data disk must stop Docker, Samba and the apps rather than let them write to the system drive (`RequiresMountsFor=` drop-ins).
 - **Docker.** An existing Docker installation and its data are never adopted or moved silently. Docker must not start before its data folder is on the apps drive.
 - **Apps listen on 127.0.0.1.** Ports Docker publishes skip host firewalls (ufw, firewalld), so the apps are reached only through the gateway, Tailscale and Samba, which are host services a firewall does govern.
-- **Backups.** App data is portable between families. Host settings are not. A restore keeps numeric ownership but maps accounts on the destination, and it never blindly replaces the user database or a service's configuration.
+- **Backups.** App data is portable between families. The server's own settings are not. A restore keeps numeric ownership but maps accounts on the destination, and it never blindly replaces the user database or a service's configuration.
 - **Desktop features** (TV, OpenRGB lighting) are optional. The TV step (`modules/tv.py`) uses the family's `packages` map for Steam, the Vulkan drivers, the browser and BlueZ, and `tv.STEAM_SOURCES` says, per family, what the owner switches on before the repositories offer Steam; a family without a Steam package returns a reason from `tv.unavailable_reason`.
 - **A package source that does not answer is asked again.** `Family.retrying()` runs a package-manager call again after `RETRY_PAUSE` seconds when its output matches `TRANSIENT` (a download that failed, a host that did not resolve, a mirror's 5xx), `RETRIES` times in all; `install.sh` has the same `retrying` function for the bootstrap. Any other failure is reported at once.
 

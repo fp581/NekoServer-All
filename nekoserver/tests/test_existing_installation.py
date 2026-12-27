@@ -48,7 +48,7 @@ class WordsTests(unittest.TestCase):
             wizard.found_said(here),
             [
                 'NekoServer 0.49.0 is set up on this server. Its apps and files are on /srv/nekoserver.',
-                'Action required for 2 steps: Steam on your TV and Server heartbeat.',
+                'Action required for 2 steps: Steam on your TV and Outage warnings.',
             ],
         )
         here_one = {**here, 'waiting': ['tv']}

@@ -102,6 +102,8 @@ const CALLS = new Set([
   'fanTargets',
   'groupState',
   'fanRows',
+  'noOutputsSaid',
+  'fansOnlyRead',
   'groupableOutputs',
   // Family Nest: the folder a file brought back goes into.
   'withoutTrailingSlashes',

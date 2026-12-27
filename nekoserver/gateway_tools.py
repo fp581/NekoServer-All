@@ -5,6 +5,7 @@ import permission_checks
 import selinux_policy
 import datetime as dt, hashlib, html, ipaddress, json, os, pwd, re, shutil, socket, ssl, subprocess, tempfile, time
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 import status_checks as health
 import recovery_tools
@@ -179,7 +180,7 @@ SERVE_TIMED_OUT = (
 )
 
 
-def command(args, timeout=30, env=None):
+def command(args, timeout=health.DOCKER_ANSWERS, env=None):
     try:
         p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env, check=False)
     except OSError:
@@ -353,6 +354,14 @@ ONBOARDING = (
 NAVIDROME_FIRST_TIME = re.compile(r'firstTime\\?"\s*:\s*true')
 
 
+class NoAccount(RuntimeError):
+    """The app says its first account is not made yet."""
+
+
+class NoAnswer(RuntimeError):
+    """The app gave no answer on this server."""
+
+
 def onboarded(opener, app, endpoint, key):
     """The app answers on this PC and says its first-run setup is finished."""
     try:
@@ -360,17 +369,17 @@ def onboarded(opener, app, endpoint, key):
             value = json.loads(r.read(64000))
     except (OSError, ValueError) as exc:
         # Usually the app is not running (its own step names why): say which one.
-        raise RuntimeError(
-            f'{APPS[app][0]} does not answer on this server, so no app address was added. Its own step above says why. Fix '
+        raise NoAnswer(
+            f'{APPS[app][0]} does not answer on this server, so it got no new address. Its own step above says why. Fix '
             f'that, then run setup again. The error for {LOOPBACK}{APPS[app][1]}: {getattr(exc, "reason", exc)}'
         ) from None
     if not isinstance(value, dict) or value.get(key) is not True:
-        raise RuntimeError(incomplete(app))
+        raise NoAccount(incomplete(app))
 
 
 def incomplete(app):
     return (
-        f'{APPS[app][0]} has no account yet, so no app address was added: whoever opened it first would become its '
+        f'{APPS[app][0]} has no account yet, so it got no new address: whoever opened it first would become its '
         f'administrator. On the server, open {LOOPBACK}{APPS[app][1]}/ , finish the steps the app shows, then run setup again.'
     )
 
@@ -381,91 +390,175 @@ def navidrome_onboarded(opener):
         with opener.open(LOOPBACK + str(APPS['navidrome'][1]) + '/app/', timeout=5) as r:
             page = r.read(200000).decode('utf-8', 'replace')
     except OSError as exc:
-        raise RuntimeError(
-            f'{APPS["navidrome"][0]} does not answer on this server, so no app address was added. The Music step above says '
+        raise NoAnswer(
+            f'{APPS["navidrome"][0]} does not answer on this server, so it got no new address. The Music step above says '
             f'why. Fix that, then run setup again. The error: {getattr(exc, "reason", exc)}'
         ) from None
     if NAVIDROME_FIRST_TIME.search(page):
-        raise RuntimeError(incomplete('navidrome'))
+        raise NoAccount(incomplete('navidrome'))
 
 
-def unverified_containers(config, apps):
-    """The check rows (acceptance.item) of the selected apps' containers whose mounts,
-    networks or ports are not the ones setup made, or that are still starting."""
+def first_account_made(opener, app):
+    """The app answers and has its first account; NoAnswer or NoAccount when not."""
+    if app == 'navidrome':
+        navidrome_onboarded(opener)
+    for name, endpoint, key in ONBOARDING:
+        if name == app:
+            onboarded(opener, app, endpoint, key)
+
+
+# Immich's part that recognises faces and things in photos (a row of acceptance.containers).
+# It gets no address, and Immich keeps and shows photos without it, so its state does not
+# hold Immich's address back. Immich's database and Redis do: Immich does not work without them.
+HELPERS = ('container:immich-machine-learning',)
+
+
+def unverified_containers(config, app):
+    """The check rows (acceptance.item) of this app's own containers whose mounts, networks
+    or ports are not the ones setup made, or whose health check has not passed. A container
+    beside another app (Byparr, Prowlarr's helper) is never among them."""
     from acceptance import containers
 
-    scoped = dict(config)
-    scoped['media'] = {**config.get('media', {}), 'services': [a for a in apps if a not in ('immich', 'nextcloud')]}
-    checked = containers(scoped) if scoped['media']['services'] else []
-    if 'immich' in apps:
-        checked += containers(config, photos=True)
-    if 'nextcloud' in apps:
+    if app == 'immich':
+        checked = containers(config, photos=True)
+    elif app == 'nextcloud':
         from cloud_checks import check
 
-        checked += check(config)
-    return [r for r in checked if r['status'] != 'pass']
+        checked = check(config)
+    else:
+        checked = containers({**config, 'media': {**config.get('media', {}), 'services': [app]}})
+    return [r for r in checked if r['status'] != 'pass' and r['id'] not in HELPERS]
 
 
-# How long the gateway step waits for a container whose health check is still running.
+class NotReady(NamedTuple):
+    """Why an app gets no new address (`reason`); whether its containers are the ones setup
+    made, so an address it has already is safe to keep (`itself`); and whether it may get
+    ready by itself in a moment (`waits`)."""
+
+    reason: str
+    itself: bool
+    waits: bool
+
+
+# How long the gateway step waits for an app that may still get ready by itself.
 STARTING_WAIT = 120
+WAIT_MINUTES = STARTING_WAIT // 60
 
 
-# Apps whose containers do not use the drives, networks and ports setup made (readiness).
+# An app whose containers do not use the drives, networks and ports setup made (app_trouble).
 NOT_VERIFIED = {
     'one': (
-        'No app address was added, because one part is not running as setup set it up: {apps}. Run  sudo docker ps -a  to see '
-        'its state, then run setup again.'
+        '{app} got no new address, because one part of it is not running as setup set it up: {parts}. Run  sudo docker ps -a  '
+        'to see its state, then run setup again.'
     ),
     'other': (
-        'No app address was added, because these parts are not running as setup set them up: {apps}. Run  sudo docker ps -a  '
-        'to see their state, then run setup again.'
+        '{app} got no new address, because these parts of it are not running as setup set them up: {parts}. Run  sudo docker '
+        'ps -a  to see their state, then run setup again.'
     ),
 }
+# One whose parts are as setup made them, and whose health checks did not pass in the wait.
+NOT_WELL = {
+    'one': (
+        '{app} got no new address, because one health check of it did not pass within {minutes} minutes: {parts}. Run setup '
+        'again in a few minutes.'
+    ),
+    'other': (
+        '{app} got no new address, because these health checks of it did not pass within {minutes} minutes: {parts}. Run '
+        'setup again in a few minutes.'
+    ),
+}
+DOCKER_SILENT = '{app} got no new address, because Docker did not answer when setup asked how it runs. Run setup again in a few minutes.'
+
+
+def app_trouble(config, app, opener):
+    """Why this app may not get an address now (NotReady), or None when it may."""
+    from acceptance import may_settle
+
+    silent = None
+    try:
+        first_account_made(opener, app)
+    except NoAccount as exc:
+        return NotReady(str(exc), itself=False, waits=False)
+    except NoAnswer as exc:
+        silent = str(exc)
+    failed = unverified_containers(config, app)
+    if not failed and not silent:
+        return None
+    # A container Docker said nothing about does not count as the one setup made.
+    unknown = [row for row in failed if row.get('no_answer') is True]
+    wrong = [row for row in failed if not may_settle(row) and row not in unknown]
+    if silent:
+        said = silent
+    elif unknown and not wrong:
+        said = filled(DOCKER_SILENT, app=APPS[app][0])
+    else:
+        shown = wrong or failed
+        parts = listing([technical(row.get('name') or row.get('id', '?')) for row in shown])
+        words = NOT_VERIFIED if wrong else NOT_WELL
+        said = counted(len(shown), words, app=APPS[app][0], parts=parts, minutes=WAIT_MINUTES)
+    return NotReady(said, itself=not wrong and not unknown, waits=not wrong)
 
 
 def readiness(config, sleep=time.sleep, clock=time.monotonic):
-    from acceptance import still_starting
-
+    """{app: NotReady} for the selected apps that may not get an address now: {} when every
+    one may. RuntimeError with why when none may, so nothing is changed."""
     apps = selected(config)
     if config.get('gateway', {}).get('confirmed_services') != apps:
         raise RuntimeError(unverified_said(config, apps))
-    opener = local_opener()
-    for app, endpoint, key in ONBOARDING:
-        if app in apps:
-            onboarded(opener, app, endpoint, key)
-    if 'navidrome' in apps:
-        navidrome_onboarded(opener)
     # A snap's Docker takes over Docker's socket: every container would look missing.
     if host.snap_docker():
         raise RuntimeError(host.SNAP_DOCKER)
+    opener = local_opener()
     # Docker may have started the apps a moment ago (a drive came back, a step before this
-    # one): a container's health check says "starting" for a minute or two. Such
-    # containers are waited for, not failed at once; anything else wrong is said.
+    # one), and setup itself keeps a slow server busy: a health check then says "starting"
+    # or "unhealthy" for a while. Such an app is waited for, not failed at once.
     deadline = clock() + STARTING_WAIT
-    while True:
-        failed = unverified_containers(config, apps)
-        if not failed or clock() >= deadline or not all(still_starting(r) for r in failed):
-            break
+    trouble = {app: app_trouble(config, app, opener) for app in apps}
+    while clock() < deadline and any(found and found.waits for found in trouble.values()):
         sleep(10)
-    if failed:
-        raise RuntimeError(
-            counted(
-                len(failed),
-                NOT_VERIFIED,
-                apps=listing([technical(r.get('name') or r.get('id', '?')) for r in failed]),
-            )
-        )
-    states = health.applications(config)
-    if any(
-        not any(
-            r['id'] == app and r['state'] == 'running' and r['health'] not in ('unhealthy', 'starting') for r in states
-        )
-        for app in apps
-    ):
-        raise RuntimeError(
-            'No app address was added, because an app is not running yet or did not pass its health check. Run  sudo docker '
-            'ps -a  to see which, then run setup again once it runs.'
-        )
+        for app, found in trouble.items():
+            if found and found.waits:
+                trouble[app] = app_trouble(config, app, opener)
+    left = {app: found for app, found in trouble.items() if found}
+    if len(left) == len(apps):
+        raise RuntimeError(reasons(left))
+    return left
+
+
+def reasons(left):
+    """Why each of these apps got no new address (readiness), each reason once."""
+    return ' '.join(dict.fromkeys(found.reason for found in left.values()))
+
+
+def with_addresses(config, left, had):
+    """`config` listing only the apps that get an address on this gateway. An app that is
+    not ready gets none, except that one that is still itself keeps the address it has
+    already (`had`: the apps with one), so a busy moment takes nothing away."""
+    if not left:
+        return config
+    apps = [app for app in selected(config) if app not in left or (left[app].itself and app in had)]
+    return {**config, 'gateway': {**config['gateway'], 'services': apps}}
+
+
+# Said after why some apps got no new address (reasons), by the step that gave the others theirs.
+OTHERS_READY = 'The addresses of your other apps are ready.'
+SWITCHED_OFF = {
+    'one': 'The address {apps} had before is switched off until then.',
+    'other': 'The addresses {apps} had before are switched off until then.',
+}
+
+
+def left_out(left, had, config, report):
+    """`report`, with what to say about the apps that got no new address ("left_out") when
+    there are any: the step fails with it once everything else is done. `config` lists the
+    apps with an address now (with_addresses), `had` those with one before."""
+    if not left:
+        return report
+    said = [reasons(left)]
+    off = [APPS[app][0] for app in left if app in had and app not in selected(config)]
+    if off:
+        said.append(counted(len(off), SWITCHED_OFF, apps=listing(off)))
+    return {**report, 'left_out': ' '.join([*said, OTHERS_READY])}
 
 
 PORTAL_STYLE = (
@@ -769,11 +862,20 @@ def start_lan_gateway():
         raise
 
 
+def apps_at_home(config):
+    """The apps that have a home address now, at this server's present address."""
+    ip, _ = lan(config)
+    owned = owned_listeners(config)
+    return {app for app, port in lan_ports(config).items() if ip + ':' + str(port) in owned}
+
+
 def _apply_lan(config):
     recovery_tools.require_root()
     recovery_tools.mounts(config)
     verify_lan(config)
-    readiness(config)
+    left = readiness(config)
+    had = apps_at_home(config) if left else set()
+    config = with_addresses(config, left, had)
     data = Path(config['data_mount'])
     state = safe_path(data / 'gateway/caddy-state')
     code = safe_path(Path('/usr/local/lib/nekoserver-gateway') / ('v' + VERSION))
@@ -833,7 +935,7 @@ def _apply_lan(config):
         notes.insert(0, adopted)
     if notes:
         report['notes'] = notes
-    return report
+    return left_out(left, had, config, report)
 
 
 def canonical(value):
@@ -1190,11 +1292,9 @@ PORT_TAKEN = {
 def _apply_tailnet(config):
     recovery_tools.require_root()
     recovery_tools.mounts(config)
-    readiness(config)
+    left = readiness(config)
     host = tailnode()
-    apps = selected(config)
     board = dashboard_target(config)
-    target = tailnet_routes(config, host)
     state = serve_state()
     ledger = safe_path(Path(config['data_mount']) / 'gateway/tailnet-owned.json')
     saved = health.read_json(ledger)
@@ -1213,7 +1313,11 @@ def _apply_tailnet(config):
     # A route exactly as NekoServer sets it now (the same port, to the same app on this
     # PC) is its own too: its journal is on the app SSD, which a replaced SSD loses.
     # Taking such a route over changes nothing in it.
-    mine = ours(state, owned) | ours(state, target)
+    mine = ours(state, owned) | ours(state, tailnet_routes(config, host))
+    had = {app for app in APPS if str(APPS[app][2]) in mine}
+    config = with_addresses(config, left, had)
+    apps = selected(config)
+    target = tailnet_routes(config, host)
     theirs = set(state['TCP']) - mine
     needed = sorted(theirs & set(target['TCP']))
     if needed:
@@ -1261,7 +1365,7 @@ def _apply_tailnet(config):
     )
     if said:
         result['notes'] = [said]
-    return result
+    return left_out(left, had, config, result)
 
 
 def refresh_dashboard_route(config, log):

@@ -132,7 +132,12 @@ GUIDE_NAMES = (
 REPLACED = re.compile(
     r'\*\*(?:Your apps|Movies and shows|Try again|Skip for now|Look again|Delete the old copy|Move back)\*\*'
     r'|\b(?:[Ss]kip for now|External drive missing|Look again|Starts by itself|Checks & monitoring|Restore tried|Add the ticked ones'
-    r'|offline backup|app SSD|application SSD|media HDD|[Tt]his PC\'s|[Mm]onthly updates?|[Oo]utside heartbeat)\b'
+    r'|offline backup|app SSD|application SSD|media HDD|[Tt]his PC\'s|[Mm]onthly updates?|[Oo]utside heartbeat|[Ss]erver heartbeat'
+    # The server settings backup, the weekly copies and the Linux updates. (The snapshot named "before the
+    # monthly system update" keeps its name: snapper finds it by it.)
+    r'|[Hh]ost and user snapshots?|[Hh]ost (?:backup|snapshot)s?|[Ss]ettings and (?:user files|home folders)|[Ss]ystem backups?'
+    r'|[Ss]ystem and user settings|(?:[Nn]ightly|[Aa]pp and) settings backups?|USB photo backup|[Ww]eekly photo backups?'
+    r'|(?<!before the monthly )[Ss]ystem updates?)\b'
     r'|\b(?:on|On|in|In|under|Under|the|The) \*{0,2}Needs attention\*{0,2}(?= (?:page|list|says|shows|lists)|[.,;)])'
 )
 

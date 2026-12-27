@@ -64,7 +64,7 @@ The defaults are `SystemMaxUse=512M`, `RuntimeMaxUse=64M`, `MaxRetentionSec=14da
 Limits you set yourself are respected. NekoServer's file (`/etc/systemd/journald.conf.d/90-nekoserver.conf`) would win over `/etc/systemd/journald.conf`, so setup first reads your values there and in your own files in `journald.conf.d`:
 
 - Your limit is stricter (less disk or RAM, a shorter time, more disk left free): NekoServer leaves that line out, and yours stays in force.
-- Your limit is looser: NekoServer's replaces it, and the setup log says so (`Journal: your SystemMaxUse=8G (…) is replaced by NekoServer's 512M`). To keep yours, set the matching `journal_…` value under `server_os`.
+- Your limit is looser: NekoServer's replaces it, and the setup log says so (`Logs: your SystemMaxUse=8G (…) is replaced by NekoServer's 512M`). To keep yours, set the matching `journal_…` value under `server_os`.
 - Your file in `journald.conf.d` is named after `90-nekoserver.conf` (for example `95-mine.conf`): it is read last and wins. The log says that too.
 
 The installer does not clear the existing log. journald's ordinary rotation brings it within the new limits, one log file at a time.

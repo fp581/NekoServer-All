@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -203,7 +204,24 @@ class CheckTests(unittest.TestCase):
     def test_no_internet_never_stops_setup(self):
         result, said = self.check(OSError('no route'))
         self.assertEqual((result, self.asked), (0, []))
-        self.assertIn('going on with this folder', said)
+        self.assertIn('GitHub did not answer. Check the internet connection.', said)
+        self.assertIn('Setup goes on with the NekoServer in this folder', said)
+
+    def test_githubs_request_limit_is_said_as_that_and_never_as_no_internet(self):
+        ends = time.mktime((2026, 12, 27, 14, 5, 0, 0, 0, -1))
+        for code, headers, words in (
+            (403, {'x-ratelimit-remaining': '0', 'x-ratelimit-reset': str(int(ends))}, 'takes requests again at 14:05'),
+            (429, {}, 'only so many requests an hour'),
+            (403, {}, 'an error (HTTP 403)'),
+            (502, {}, 'an error (HTTP 502)'),
+        ):
+            with self.subTest(code=code, headers=headers):
+                answer = urllib.error.HTTPError(release_folder.RELEASES, code, 'no', headers, io.BytesIO())
+                result, said = self.check(answer)
+                self.assertEqual((result, self.asked), (0, []))
+                self.assertIn(words, said)
+                self.assertNotIn('internet connection.', said.replace('one internet connection, and', ''))
+                self.assertIn('Setup goes on with the NekoServer in this folder', said)
 
     def test_a_beta_server_is_offered_betas(self):
         (self.root / 'my-config.json').write_text(json.dumps({'maintenance': {'nekoserver_channel': 'beta'}}))

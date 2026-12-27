@@ -736,7 +736,7 @@ def run(context):
             context.log(
                 filled(
                     'Shared folders: switched off {unit}, which a standalone Samba server never uses (it would also '
-                    'stop the nightly settings backup).',
+                    'stop the server settings backup).',
                     unit=technical(unused),
                 )
             )

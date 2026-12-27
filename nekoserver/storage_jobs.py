@@ -4617,7 +4617,9 @@ def trouble_words(error, config):
 def app_names(text):
     """Service names in a message as the apps' names (Jellyfin's service is said "Jellyfin")."""
     names = {a['id']: a['name'] for a in SHARED.get('apps', []) if isinstance(a, dict) and 'id' in a}
-    names.update({'backup': 'the nightly backup', 'app-backup': 'the app backup', 'host-backup': 'the host backup'})
+    names.update(
+        {'backup': 'the nightly backup', 'app-backup': 'the app backup', 'host-backup': 'the server settings backup'}
+    )
 
     def said(found):
         core = found[1]

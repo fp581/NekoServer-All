@@ -593,7 +593,7 @@ def restart_pending(root='/'):
     except (host.Unsupported, OSError):
         return None
     if family.reboot_pending(root):
-        return 'This server waits for a restart after a system update (restart it first)'
+        return 'This server waits for a restart after a Linux update (restart it first)'
     return None
 
 
@@ -988,7 +988,7 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         # then. It waits ("back_waits"): the resume service finishes it as the computer starts.
         record('back_waits', journal)
         out(
-            f'Going back to {previous.name} needs a restart first: a system update asked for one. Restart this '
+            f'Going back to {previous.name} needs a restart first: a Linux update asked for one. Restart this '
             'server. Going back then finishes by itself as it starts. App updates and the monthly check wait '
             'until then.'
         )

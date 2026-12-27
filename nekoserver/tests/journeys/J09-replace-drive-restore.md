@@ -81,7 +81,7 @@ drive), RECOVERY.md "Both the apps drive and the media drive are lost":
   setup then makes the folder of each restored account the new drive lacks, so uploads work
   (`test_accounts_the_restored_database_lists_get_their_missing_folders`, tests/test_review_fixes.py);
   the files come back from the USB drive and a new upload is taken.
-- The next nightly backup, host snapshot, Immich database copy and USB copy all pass.
+- The next nightly app backup, server settings backup, Immich database copy and USB copy all pass.
 
 The apps drive lost, with Nextcloud on:
 

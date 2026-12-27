@@ -72,7 +72,13 @@ class JobStatesTests(unittest.TestCase):
                 'last_success': now - 3600,
                 'timer': TIMER,
             },
-            {'id': 'host', 'name': 'Host snapshot', 'status': 'pass', 'last_success': now - 3600, 'timer': TIMER},
+            {
+                'id': 'host',
+                'name': 'Server settings backup',
+                'status': 'pass',
+                'last_success': now - 3600,
+                'timer': TIMER,
+            },
         ]
         checks = inspect({'backups': rows})
         self.assertEqual(checks['backup:applications']['status'], 'fail')
@@ -163,11 +169,63 @@ class ReplacedDriveTests(unittest.TestCase):
             self.assertEqual('snapshot is not on the drive' in rows['maintenance:rehearsal'][1], status != 'pass')
 
 
+class WorkingJobsPassTests(unittest.TestCase):
+    """Jobs that work are not reported as "Action required": what changed since setup wrote
+    their settings files is nothing they read."""
+
+    def answers(self, binary, resume, private, saved):
+        health = mock.Mock()
+        health.read_json.return_value = json.loads(json.dumps(saved))
+        health.run.return_value = (0, f'{binary} {resume} --config {private}')
+        return health
+
+    def test_the_monthly_job_passes_after_the_home_address_moved(self):
+        import native_runtime
+        from modules import maintenance
+
+        def settings(address, day='Wed'):
+            return {'data_mount': '/srv/x', 'gateway': {'lan_ip': address}, 'maintenance': {'update_day': day}}
+
+        private = mock.Mock()
+        private.stat.return_value = mock.Mock(st_uid=0, st_mode=0o100600)
+        job = ('nekoserver-maintenance.service', '/opt/x/run', 'maintenance', False)
+        health = self.answers('/opt/x/run', 'maintenance-resume', private, settings('192.168.31.11'))
+        with (
+            mock.patch.object(native_runtime, 'safe_path', return_value=private),
+            mock.patch.object(maintenance, 'guard_settings', side_effect=lambda config: config),
+        ):
+            loaded = ' --config ' + str(private)
+            for wanted, passes in ((settings('192.168.1.35'), True), (settings('192.168.1.35', 'Thu'), False)):
+                self.assertIs(native_runtime.maintenance_ok(True, job, loaded, wanted, health), passes)
+
+    def test_the_settings_backup_passes_when_a_passing_service_is_gone(self):
+        import native_runtime
+        from modules import host_backup
+
+        def listed(*paths):
+            rows = [{'id': f'source{n}', 'path': path, 'optional': True} for n, path in enumerate(paths)]
+            return {'data_mount': '/srv/x', 'host_backup': {'sources': rows, 'keep_snapshots': 3}}
+
+        own = '/etc/systemd/system/nekoserver-'
+        private = '/etc/nekoserver-backups/host.json'
+        job = ('nekoserver-host-backup.service', '/opt/x/run', 'host-snapshot', False)
+        saved = listed('/etc/fstab', own + 'upgrade-resume.service', own + 'archive.timer', '/etc/samba')
+        health = self.answers('/opt/x/run', 'host-resume', private, saved)
+        for wanted, passes in (
+            (listed('/etc/fstab', own + 'archive.timer', '/etc/samba'), True),
+            (listed('/etc/fstab', own + 'archive.timer'), False),
+        ):
+            with mock.patch.object(host_backup, 'expected', return_value=wanted):
+                self.assertIs(native_runtime.host_snapshot_ok(True, job, '--config ' + private, {}, health), passes)
+
+
 class DriveCheckTests(unittest.TestCase):
     def test_no_backup_report_is_read_past_a_refused_drive(self):
         """An SSD whose identity is refused has its backup reports neither read nor passed."""
         now = time.time()
-        rows = [{'id': 'host', 'name': 'Host snapshot', 'status': 'pass', 'last_success': now - 60, 'timer': TIMER}]
+        rows = [
+            {'id': 'host', 'name': 'Server settings backup', 'status': 'pass', 'last_success': now - 60, 'timer': TIMER}
+        ]
         refused = 'Drive check failed: /srv/nekoserver is mounted with another Btrfs subvolume'
         checks = inspect({'backups': rows}, problem=lambda keys: refused if 'data_ssd' in keys else None)
         self.assertEqual(checks['mount:data_ssd']['status'], 'fail')

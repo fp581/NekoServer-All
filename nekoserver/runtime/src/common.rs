@@ -2111,6 +2111,66 @@ pub fn joined<T>(handle: thread::JoinHandle<T>, max: Duration) -> Option<T> {
 pub fn probe(args: &[&str], timeout: u64) -> (i32, String) {
     command(args, timeout).unwrap_or((-1, String::new()))
 }
+/// How long Docker gets to say how its containers are, in seconds: a slow or busy PC can
+/// need far more than the second or two it usually takes (status_checks.py DOCKER_ANSWERS).
+pub const DOCKER_ANSWERS: u64 = 60;
+/// Many questions to one program (systemd, Docker), each given `seconds`. Once one gets no
+/// answer in time, the others are not asked for a minute: a program that does not answer
+/// holds its caller up once, not once per question.
+pub struct Patience {
+    seconds: u64,
+    /// When a question last got no answer, in whole seconds since 1970 (0: never).
+    silent_at: std::sync::atomic::AtomicU64,
+}
+impl Patience {
+    const REST: u64 = 60;
+    pub const fn new(seconds: u64) -> Patience {
+        Patience {
+            seconds,
+            silent_at: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+    /// As `probe`: the exit code and the output, or (-1, "") without an answer.
+    pub fn probe(&self, args: &[&str]) -> (i32, String) {
+        self.asked(now() as u64, |seconds| command(args, seconds))
+    }
+    fn asked(&self, at: u64, ask: impl FnOnce(u64) -> Result<(i32, String)>) -> (i32, String) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let nothing = (-1, String::new());
+        if at.saturating_sub(self.silent_at.load(Relaxed)) < Patience::REST {
+            return nothing;
+        }
+        ask(self.seconds).unwrap_or_else(|_| {
+            self.silent_at.store(at, Relaxed);
+            nothing
+        })
+    }
+}
+#[cfg(test)]
+mod patience_tests {
+    use super::*;
+
+    /// One question without an answer is enough for a minute: the ones after it cost nothing.
+    #[test]
+    fn a_program_that_does_not_answer_holds_its_caller_up_once() {
+        let patience = Patience::new(20);
+        let asked = std::cell::Cell::new(0);
+        let silent = |seconds: u64| {
+            assert_eq!(seconds, 20);
+            asked.set(asked.get() + 1);
+            Err(Error::new("timed out"))
+        };
+        let nothing = (-1, String::new());
+        for at in [1000, 1001, 1059] {
+            assert_eq!(patience.asked(at, silent), nothing);
+        }
+        assert_eq!(asked.get(), 1);
+        // A minute later it is asked again, and an answer (an error too) is one.
+        let said = |_| Ok((3, "inactive".to_string()));
+        assert_eq!(patience.asked(1060, said).0, 3);
+        assert_eq!(patience.asked(1061, said).0, 3);
+    }
+}
 /// findmnt's columns for the mount in effect at `path` (with mounts stacked on one
 /// folder it lists them oldest first; the last is the one in use), by `--mountpoint`
 /// or `--target`. `Ok(None)` when nothing is mounted there.

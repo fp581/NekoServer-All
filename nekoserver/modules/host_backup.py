@@ -28,7 +28,9 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = "Back up this server's own settings every night, with Steam and Samba"
+DESCRIPTION = (
+    "Back up the settings of this server, NekoServer, Samba and Steam every night, and the extra folders you list"
+)
 HOST_FILES = (
     '/etc/fstab',
     '/etc/hostname',
@@ -63,13 +65,14 @@ HOST_DIRS = (
     '/etc/nekoserver-dashboard',
 )
 PRIVATE = Path('/etc/nekoserver-backups/host.json')
-SETTINGS_BACKUPS = 'nightly settings backups'
+SETTINGS_BACKUPS = 'server settings backups'
 BACKUP_UNIT, BACKUP_TIMER = 'nekoserver-host-backup.service', 'nekoserver-host-backup.timer'
 RESUME_UNIT = 'nekoserver-host-resume.service'
+OWN_UNITS = str(SYSTEMD_UNITS / 'nekoserver-')  # how the path of each of NekoServer's services starts
 
 
 NO_SUCH_USER = (
-    'The nightly settings backup is not set up, because this server has no account with the name setup should save the Steam '
+    'The server settings backup is not set up, because this server has no account with the name setup should save the Steam '
     'files of. Put your own login name in "user" under "host_backup" in my-config.json, then run setup again.'
 )
 
@@ -146,7 +149,7 @@ def owned_home(user):
     home = safe_path(user.pw_dir)
     if user.pw_uid < 1000 or not home.is_absolute() or not home.is_dir() or home.stat().st_uid != user.pw_uid:
         raise RuntimeError(
-            f'The nightly settings backup saves one person\'s Steam files, and the account {user.pw_name} cannot be that '
+            f'The server settings backup saves one person\'s Steam files, and the account {user.pw_name} cannot be that '
             'person: it is a system account, or its home folder is missing or belongs to someone else. Put your own login '
             'name in "user" under "host_backup" in my-config.json, then run setup again.'
         )
@@ -168,7 +171,7 @@ def steam_paths(home):
     for steam in found:
         if steam.stat().st_uid != home.stat().st_uid:
             raise RuntimeError(
-                f'The Steam folder {steam} belongs to another account, so the nightly settings backup cannot take it, and '
+                f'The Steam folder {steam} belongs to another account, so the server settings backup cannot take it, and '
                 'this part of setup stops here. To leave Steam out of that backup, set "steam" to false under "host_backup" in '
                 'my-config.json, then run setup again.'
             )
@@ -247,6 +250,23 @@ def expected(config, target=None):
     return guard(config, previous_user(target))
 
 
+def same_backup(saved, wanted):
+    """Whether two lists save the same places. NekoServer's own services do not count: some
+    are there only for a while (an upgrade's, a restart still owed), each setup run lists
+    the ones of that moment, and one that is gone is passed over at night."""
+
+    def places(value):
+        listed = value.get('host_backup', {})
+        kept = {
+            (row.get('path'), row.get('optional'), row.get('steam'))
+            for row in listed.get('sources', [])
+            if not str(row.get('path')).startswith(OWN_UNITS)
+        }
+        return {**value, 'host_backup': {**listed, 'sources': kept}}
+
+    return places(saved) == places(wanted)
+
+
 def refresh(config, log, target=None):
     """After every setup step: an existing host snapshot list is brought up to date
     (new releases add places to back up), even when only another part of the server
@@ -257,9 +277,9 @@ def refresh(config, log, target=None):
     try:
         wanted = expected(config, target)
     except (KeyError, RuntimeError) as exc:
-        log(f'Settings backup: what it saves was not brought up to date. {exc}')
+        log(f'Server settings backup: what it saves was not brought up to date. {exc}')
         return False
-    return refresh_settings(target, wanted, log, 'Settings backup')
+    return refresh_settings(target, wanted, log, 'Server settings backup')
 
 
 # Sandboxing for the snapshot and its resume service (systemd.exec(5)): they read the
@@ -305,7 +325,7 @@ def definitions(config, binary, private):
 def run(context):
     settings(context.config)
     if not context.apply:
-        context.log('This run only looked: the nightly settings backup was not changed.')
+        context.log('This run only looked: the server settings backup was not changed.')
         return
     if os.geteuid() != 0:
         raise RuntimeError(NEEDS_ROOT)
@@ -317,7 +337,7 @@ def run(context):
     binary = native_runtime.deploy_on_ssd(context.config)
     private = safe_path(PRIVATE)
     units = definitions(context.config, binary, private)
-    check_units(units, 'host backup')
+    check_units(units, 'server settings backup')
     atomic_json(private, options)
     write_units(units)
     for command in (
@@ -328,8 +348,9 @@ def run(context):
         subprocess.run(command, check=True, capture_output=True, timeout=300)
     context.log(
         filled(
-            'Settings backup: on, every night at {time}. It saves the settings of this server, Samba and Steam (Steam only on '
-            'a night when it is closed) to the media drive.',
+            'Server settings backup: on, every night at {time}. It saves the settings of this server and NekoServer, '
+            "Samba's settings and accounts, Steam's settings and saves (only on a night when Steam is closed) and the "
+            'extra folders in "extra_paths", if you listed any, to the media drive.',
             time=job_times(context.config)['host'],
         )
     )

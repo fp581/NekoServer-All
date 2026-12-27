@@ -850,22 +850,26 @@ fn own_data_mounted(app: &str, mounts: &[Value], expected: &Path) -> bool {
 /// `checking`: a maintenance run is checking the apps; before it commits, the library
 /// mounts of the apps that import, move or delete media may be read-only.
 /// `music`: the drive that holds the music library and its downloads (setup's choice).
-fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -> Result<Value> {
+fn inspect(
+    docker: &common::Patience,
+    app: &str,
+    data: &Path,
+    media: &Path,
+    music: &Path,
+    checking: bool,
+) -> Result<Value> {
     let filter = format!("label=com.docker.compose.project=neko-{app}");
     let service = format!("label=com.docker.compose.service={app}");
-    let (code, ids) = common::command(
-        &[
-            "docker", "ps", "-aq", "--filter", &filter, "--filter", &service,
-        ],
-        10,
-    )?;
+    let (code, ids) = docker.probe(&[
+        "docker", "ps", "-aq", "--filter", &filter, "--filter", &service,
+    ]);
     let ids = ids.lines().collect::<Vec<_>>();
     if code != 0 || ids.len() != 1 {
         return Err(Error::new(
             "Docker doesn't show exactly one container for this app",
         ));
     }
-    let (code, raw) = common::command(&["docker", "inspect", ids[0]], 10)?;
+    let (code, raw) = docker.probe(&["docker", "inspect", ids[0]]);
     if code != 0 {
         return Err(Error::new("Docker couldn't describe the app's container"));
     }
@@ -878,7 +882,7 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
         .as_str()
         .unwrap_or("not_defined");
     let network = on_apps_network(item, &|id| {
-        let (code, raw) = common::command(&["docker", "inspect", id], 10).ok()?;
+        let (code, raw) = docker.probe(&["docker", "inspect", id]);
         (code == 0)
             .then(|| serde_json::from_str::<Value>(&raw).ok())
             .flatten()
@@ -949,11 +953,13 @@ fn on_apps_network(item: &Value, inspect: &dyn Fn(&str) -> Option<Value>) -> boo
         .is_some_and(|vpn| on(&vpn))
 }
 fn reachability(app: &str) -> Option<u16> {
-    port(app).ok().and_then(answers)
+    port(app)
+        .ok()
+        .and_then(|port| answers_within(port, PAGE_WAIT))
 }
-/// Whether the app on this local port answers a web request: the HTTP status for a
-/// page, a login redirect or a login challenge, None otherwise. API JSON is not
-/// required at the HTML root, and redirects are not followed.
+/// How long the hourly check waits for an app's page: its answer is shown for an hour, so
+/// a page that is only slow on a busy server is not taken for an app that does not respond.
+const PAGE_WAIT: Duration = Duration::from_secs(20);
 /// The status of an HTTP response from its first line alone. The rest of what was read
 /// may end inside a character (a page's text cut at 4096 bytes), so it is never decoded.
 fn status_code(response: &[u8]) -> u16 {
@@ -964,13 +970,19 @@ fn status_code(response: &[u8]) -> u16 {
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(0)
 }
+/// Whether the app on this local port answers a web request: the HTTP status for a
+/// page, a login redirect or a login challenge, None otherwise. API JSON is not
+/// required at the HTML root, and redirects are not followed.
 pub(crate) fn answers(port: u16) -> Option<u16> {
+    answers_within(port, Duration::from_secs(3))
+}
+fn answers_within(port: u16, wait: Duration) -> Option<u16> {
     let result = (|| -> Result<Option<u16>> {
         let mut stream = TcpStream::connect_timeout(
             &SocketAddr::from(([127, 0, 0, 1], port)),
             Duration::from_secs(2),
         )?;
-        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+        stream.set_read_timeout(Some(wait))?;
         stream.set_write_timeout(Some(Duration::from_secs(3)))?;
         stream.write_all(
             format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
@@ -1166,8 +1178,9 @@ pub fn run(a: &Args) -> Result<()> {
     let selected = checked_apps(&cfg)?;
     let checking = a.flag("checking");
     let mut services = json!({});
+    let docker = common::Patience::new(common::DOCKER_ANSWERS);
     for app in &selected {
-        services[app] = inspect(app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"NekoServer couldn't check the app's container, its folders or its answer"}));
+        services[app] = inspect(&docker, app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"NekoServer couldn't check the app's container, its folders or its answer"}));
     }
     let mut integrations = json!({});
     for app in ["sonarr", "radarr", "lidarr", "prowlarr"]
@@ -1589,6 +1602,23 @@ mod vpn_network_tests {
 mod status_line_tests {
     use super::*;
     /// A page whose text is cut inside a character by the 4096-byte read still answers.
+    /// A page that takes longer than a moment is a slow server, not an app that is gone.
+    #[test]
+    fn a_slow_page_still_answers_the_hourly_check() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap().0;
+            let mut asked = [0u8; 512];
+            let _ = stream.read(&mut asked);
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+        });
+        assert_eq!(answers_within(port, PAGE_WAIT), Some(200));
+        served.join().unwrap();
+        assert!(PAGE_WAIT > Duration::from_secs(15));
+    }
+
     #[test]
     fn a_page_cut_inside_a_character_still_answers() {
         let mut page = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n".to_vec();

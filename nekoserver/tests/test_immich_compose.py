@@ -202,7 +202,7 @@ class ImmichComposeTests(unittest.TestCase):
         self.assertEqual(set(recovery_tools.validate_model(plain, UPLOAD, DB)), set(MODEL['services']))
         moved = copy.deepcopy(MODEL)
         moved['services']['database']['volumes'][0]['source'] = '/srv/elsewhere'
-        with self.assertRaisesRegex(RuntimeError, 'not where its snapshot looks'):
+        with self.assertRaisesRegex(RuntimeError, 'not in the folders its snapshot copies'):
             recovery_tools.validate_model(moved, UPLOAD, DB)
 
     def test_the_snapshot_check_and_the_runtime_agree(self):

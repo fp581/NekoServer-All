@@ -139,7 +139,7 @@ Machines** link to check.
    - **The nest refused your server's login.** The space was deleted, or the invite is an old one.
    - **The nest accepted the login, but the backup key in the invite is wrong.** Paste the
      invite again, exactly as you were given it.
-   - **The nest cannot find your space right now.** The space was deleted, or the drive
+   - **The nest can't find your space right now.** The space was deleted, or the drive
      it is stored on is not connected at the nest. Ask the nest's owner whether their
      Family Nest page says **Its drive is not connected** for your space. If it does, the
      drive needs connecting (or the server a restart), and your backups are still there.
@@ -335,9 +335,9 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 
 | The page says | What to do |
 | --- | --- |
-| **The nest is full: this backup did not fit in the … GB space *name* gives you. Your earlier backups are not affected …** | Ask the nest's owner for a bigger space (see [Making a space bigger, or deleting it](#making-a-space-bigger-or-deleting-it)), or back up fewer folders. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
-| **The nest refused your server's login** (or its key) | The space was deleted or the invite changed. Ask the nest's owner for a new invite. |
-| **The nest cannot find your space right now** | The space was deleted, or its drive is not connected at the nest. Before anything else, ask the nest's owner whether their page says **Its drive is not connected** for your space: a space made again is empty. |
+| **The nest is full: this backup didn't fit in the … GB of space *name* gives you. Your earlier backups are not affected …** | Ask the nest's owner for a bigger space (see [Making a space bigger, or deleting it](#making-a-space-bigger-or-deleting-it)), or back up fewer folders. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
+| **The nest refused your server's login or key** | The space was deleted or the invite changed. Ask the nest's owner for a new invite. |
+| **The nest can't find your space right now** | The space was deleted, or its drive is not connected at the nest. Before anything else, ask the nest's owner whether their page says **Its drive is not connected** for your space: a space made again is empty. |
 
 The nest measures its space's whole disk, and says **Nearly full** at 95%. Your server can
 measure only what its backups use, a little less than the nest's disk shows. So it says the
