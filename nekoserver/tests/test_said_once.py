@@ -81,7 +81,10 @@ class HomeTests(unittest.TestCase):
         calm = self.home()
         self.assertEqual((calm['badge'], calm['alerts']), (False, False))
         alert = {'id': 'a', 'level': 'critical', 'title': 'A', 'detail': 'B', 'guide': 'general'}
-        self.assertEqual({k: self.home([alert])[k] for k in ('badge', 'alerts')}, {'badge': True, 'alerts': True})
+        # One alert is named by the title: only more than one is counted beside it.
+        for issues, counted in (([alert], False), ([alert, {**alert, 'id': 'b'}], True)):
+            said = self.home(issues)
+            self.assertEqual((said['badge'], said['alerts']), (counted, True))
 
     def test_no_sensor_is_said_only_when_the_server_reported_its_sensors(self):
         live = {'generated_at': time.time(), 'sensors': []}

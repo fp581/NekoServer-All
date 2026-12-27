@@ -485,7 +485,7 @@ class DashboardPageTests(unittest.TestCase):
         # Once the backups have run and the check is done, the note goes away.
         done = status(backups=[{**j, 'status': 'pass', 'last_success': 1.0} for j in new])
         start, words = page(('gettingStarted', done), ('companionWords', ['resting', done, []]))
-        self.assertEqual((start, words[0]), ([], 'All well'))
+        self.assertEqual((start, words[:2]), ([], ['', 'No active alerts']))
 
     def test_both_looks_say_the_same_and_only_the_cat_look_greets(self):
         """A status reads the same in every look (WRITING.md): the hero's words are the same in

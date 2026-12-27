@@ -1690,8 +1690,8 @@ function renderHome() {
   if (!s) {
     return;
   }
-  // The count of the alerts. With none, the words beside it say how the server is already.
-  $('overall').hidden = !state.issues.length;
+  // The count of the alerts, when there is more than the one the title names.
+  $('overall').hidden = state.issues.length < 2;
   setBadge('overall', ...heroStatus());
   $('updated').textContent = lastUpdated(s);
   renderSummaries(s);
@@ -1836,19 +1836,13 @@ function panelAlerts(s, issues) {
     health: about(CHECK_ISSUE)
   };
 }
-/* The words beside the cat: [state, title, text, action, where it leads]. They are the
- * same in every look: only the cat look's greeting (index.html, hero-greeting) and its
- * picture are its own. */
+/* The words beside the cat: [state, title, text, action, where it leads]. The state is said
+ * only where the title does not say it already (''). They are the same in every look: only
+ * the cat look's greeting (index.html, hero-greeting) and its picture are its own. */
 const VIEW_BACKUPS = 'View backups';
 function companionWords(mood, s, issues) {
   if (!s) {
-    return [
-      'Checking',
-      ERRORS.E10[0],
-      'This usually takes up to a minute after your server starts.',
-      'Open Help',
-      '#help'
-    ];
+    return ['', ERRORS.E10[0], 'This usually takes up to a minute after your server starts.', 'Open Help', '#help'];
   }
   const start = mood === 'resting' ? gettingStarted(s) : [];
   if (start.length) {
@@ -1876,7 +1870,7 @@ const COMPANION = {
     ];
   },
   curious: s => [
-    'Out of date',
+    '',
     ERRORS.E12[0],
     filled('Last updated {time}. Your server’s status may have changed since then.', { time: ago(s.generated_at) }),
     'Open Help',
@@ -1885,7 +1879,7 @@ const COMPANION = {
   playful: s => {
     const jobs = runningJobs(s);
     return [
-      'In progress',
+      '',
       jobs.length === 1
         ? filled('{task} in progress', { task: asGiven(jobName(jobs[0])) })
         : counted(jobs.length, { one: '{count} task in progress', other: '{count} tasks in progress' }),
@@ -1898,13 +1892,13 @@ const COMPANION = {
     ];
   },
   happy: () => [
-    'Finished',
+    '',
     filled('{task} finished', { task: asGiven(jobName(finished)) }),
     'Its newest backup is from just now.',
     VIEW_BACKUPS,
     '#backups'
   ],
-  resting: () => ['All well', NO_ALERTS, '', 'View server health', '#health']
+  resting: () => ['', NO_ALERTS, '', 'View server health', '#health']
 };
 /* Still pictures instead of animations: the setting, or the device's "reduce motion". */
 function stillCats() {
@@ -2017,16 +2011,17 @@ function renderCats() {
   const [label, title, words, action, where] = companionWords(mood, s, issues);
   $('hero-greeting').hidden = professional();
   $('hero-state').textContent = label;
+  $('hero-state').hidden = !label;
   $('hero-title').textContent = title;
   $('hero-text').textContent = words;
-  for (const panel of document.querySelectorAll('[data-alert-for]')) {
-    panel.toggleAttribute('data-alert', !!alerts[panel.dataset.alertFor]);
-  }
   $('hero-text').hidden = !words;
   $('hero-action').textContent = action;
   $('hero-action').setAttribute('href', where);
   const moods = panelMoods(s, issues, { done: !!finished, stale });
   const alerts = panelAlerts(s, issues);
+  for (const panel of document.querySelectorAll('[data-alert-for]')) {
+    panel.toggleAttribute('data-alert', !!alerts[panel.dataset.alertFor]);
+  }
   for (const head of document.querySelectorAll('[data-cat]')) {
     const key = head.dataset.cat;
     // This page's own cat only; on Home also the issues list's, while it lists some. A
