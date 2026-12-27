@@ -44,7 +44,7 @@ Cleanup: restore the post-install snapshot
   `test_the_nightly_backup_stays_for_nextcloud`, tests/test_media_apps.py; `test_no_media`,
   tests/test_golden_units.py). No `nekoserver-music-backup.timer`,
   `nekoserver-media-health.timer`, `nekoserver-photo-preservation.timer` or
-  `nekoserver-immich-db-backup.timer`; the host snapshot, the weekly copy (Nextcloud's
+  `nekoserver-immich-db-backup.timer`; the server settings backup, the weekly copy (Nextcloud's
   files alone), the monthly check and the updates are scheduled
   (`test_the_media_schedules_are_retired`, tests/test_media_apps.py:276; the golden files
   under `tests/golden/no-media`, `test_no_media`, tests/test_golden_units.py).

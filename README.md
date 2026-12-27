@@ -54,7 +54,7 @@ New to the terminal, or `sudo` or `git` not working? **[The install manual](neko
 | --- | --- |
 | [Setup guide](nekoserver/GUIDED-SETUP.md) | Every page of setup, and what each answer does |
 | [Dashboard](nekoserver/DASHBOARD.md) | The dashboard's pages, the PIN and Ask Neko |
-| [App backups](nekoserver/APP-BACKUPS.md) · [System backups](nekoserver/HOST-BACKUPS.md) | What is backed up, when, and how many copies are kept |
+| [App backups](nekoserver/APP-BACKUPS.md) · [Server settings backup](nekoserver/HOST-BACKUPS.md) | What is backed up, when, and how many copies are kept |
 | [Monthly check and updates](nekoserver/MONTHLY-MAINTENANCE.md) | The monthly check, app updates and NekoServer upgrades |
 | [Recovery](nekoserver/RECOVERY.md) | Getting files back, and rebuilding after a lost drive |
 | [Storage](nekoserver/STORAGE.md) | Drives, network storage (NAS) and moving data |

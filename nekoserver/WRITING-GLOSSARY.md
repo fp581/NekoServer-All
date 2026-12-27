@@ -63,8 +63,9 @@ A kind of files in a sentence is its card's name: Photos, Films and shows, Music
 | --- | --- | --- |
 | backup | One copy that was made; "the backup from {date}" | restore point, snapshot, except below |
 | snapshot | The copy of an app taken before it is updated, and the monthly one | |
-| weekly USB copy | The weekly task that copies to the USB backup drive. "The weekly copy" only in a sentence that has just named it | weekly offline backup, weekly USB backup, offline copy |
-| weekly photo copy | The weekly archive of Immich's originals on the media drive | |
+| server settings backup | The nightly backup of the settings of the server and NekoServer, Samba's settings and accounts, Steam's settings and saves, and the extra folders the owner lists in `extra_paths`. Never "home folders" or "user files" | host backup, host and user snapshot, nightly settings backup, system backup, system and user settings, server settings and user files |
+| weekly USB copy | The weekly task that copies to the USB backup drive. "The weekly copy" only in a sentence that has just named it | weekly offline backup, weekly USB backup, offline copy, USB photo backup |
+| weekly photo copy | The weekly archive of Immich's originals on the media drive | weekly photo backup |
 | monthly check | The task of the 1st of the month: every backup compared, one snapshot tested. Setup introduces it as "a monthly backup check" | monthly update, monthly maintenance |
 | file check | Whether stored files are still what was saved: "passed the file check" | fingerprint, integrity check, files intact, checksum check |
 | checksum, SHA-256 checksums | The technical name only, in second place or in a tool's own words | fingerprint |
@@ -118,7 +119,7 @@ other their names.
 | phone alerts | Messages to a phone through ntfy | phone notifications |
 | alerts topic | The ntfy address they go to: "the address of your alerts topic" | notification address |
 | browser alerts | A browser's own notifications while the page is open | |
-| outage warnings | An outside service that warns when the server stops checking in | heartbeat, outage monitor |
+| outage warnings | An outside service that warns when the server stops checking in | heartbeat, server heartbeat, outage monitor |
 | the outside service; check-in; check-in address | That service; one message to it; its Ping URL | the monitor |
 | app health checks | The hourly check of the apps | media monitor, app connection checks, detailed app checks |
 | server check | The checklist run by acceptance.py | acceptance test |
@@ -182,7 +183,8 @@ Replaces: Your apps, Needs attention, Checks & monitoring, Backups & protection.
 
 ## Updates
 
-**App updates**, **NekoServer upgrade** and **Linux updates** are three things. App updates install on the
+**App updates**, **NekoServer upgrade** and **Linux updates** are three things. Linux updates are the updates of the
+operating system's packages (replaces: system updates). App updates install on the
 **weekly update night**. An update is "undone"; an upgrade that did not pass is "going back to {release}".
 
 ## Error codes

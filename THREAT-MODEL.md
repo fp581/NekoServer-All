@@ -41,7 +41,7 @@ Being unreachable from the internet is not the same as never talking to it. **Mo
 - Bazarr asks the subtitle sources for subtitles, so they see which films and episodes the server has;
 - qBittorrent talks to other people's computers, directly or through the download VPN;
 - Immich and Nextcloud fetch map data, updates and their own extras;
-- the server fetches app updates, system updates and NekoServer's own releases, and sends your phone alerts through the alert service you chose.
+- the server fetches app updates, Linux updates and NekoServer's own releases, and sends your phone alerts through the alert service you chose.
 
 So an app that was taken over (by a poisoned update, say) could not be reached from outside, but it could send out whatever it is able to read. What limits the damage is how little each app can read and reach:
 
@@ -73,7 +73,7 @@ So an app that was taken over (by a poisoned update, say) could not be reached f
 | Family Nest (another household's server) | **Yes.** Encrypted on your server before it leaves. Besides the folders you choose, it always holds what the apps need to come back: the list of app passwords (still sealed with your backup password inside), the nightly app settings backup, and Immich's and Nextcloud's database copies. The key the nest keeps opens all of it but the password list |
 | The list of app passwords and the apps' password files, in the monthly snapshots, Nextcloud's nightly backup and the copies on the USB backup drive | **Yes**, with a key only your backup password opens. A server set up without a backup password keeps them unencrypted, and says so |
 | The app settings on the USB backup drive | **Yes**, with the same key |
-| Everything else on the media drive: the nightly app and settings backups and the database copies | **No.** Anyone holding the drive can read them. They hold the apps' keys, sign-in tokens and password hashes |
+| Everything else on the media drive: the nightly app backups, the server settings backups and the database copies | **No.** Anyone holding the drive can read them. They hold the apps' keys, sign-in tokens and password hashes |
 | Your photos and files, and Immich's and Nextcloud's databases, on the USB backup drive | **No.** Anyone holding the drive can read them |
 | Backup cards (your photos and files) | **No.** Anyone holding a card can read it |
 

@@ -146,13 +146,13 @@ def healthy_status(now):
     backups = [
         job('applications', 'Nightly app snapshot (media apps and Nextcloud)', 'nekoserver-app-backup.service',
             now - 9 * hour, tonight(2, 15), ['app_restore']),
-        job('host', 'Host and user snapshot', 'nekoserver-host-backup.service',
+        job('host', 'Server settings backup', 'nekoserver-host-backup.service',
             now - 8 * hour, tonight(3, 15), ['host_restore']),
         job('database', 'Immich database', 'nekoserver-immich-db-backup.service',
             now - 10 * hour, tonight(1, 15), ['independent_restore']),
         job('archive', 'Photo archive', 'nekoserver-immich-db-backup.service',
             now - 10 * hour, tonight(1, 15), ['independent_restore']),
-        job('external', 'USB copy (photos and files)', 'nekoserver-photo-backup.service',
+        job('external', 'Weekly USB copy', 'nekoserver-photo-backup.service',
             now - 7 * hour, tonight(4, 0), ['independent_restore', 'cloud_restore']),
         job('music', 'Music library backup', 'nekoserver-music-backup.service',
             now - 9 * hour, tonight(2, 45), ['independent_restore']),
@@ -186,8 +186,8 @@ def healthy_status(now):
         ('Shared folders (Samba)', 'smbd.service'),
         ('Home network gateway (HTTPS)', 'nekoserver-gateway-lan.service'),
         ('Nightly app backup', 'nekoserver-app-backup.timer'),
-        ('Nightly host backup', 'nekoserver-host-backup.timer'),
-        ('USB photo backup', 'nekoserver-photo-backup.timer'),
+        ('Server settings backup', 'nekoserver-host-backup.timer'),
+        ('Weekly USB copy', 'nekoserver-photo-backup.timer'),
         ('Monthly check', 'nekoserver-maintenance.timer'),
     ]
     status.update(
@@ -612,9 +612,9 @@ def capture_setup(work):
             window.show(
                 'review',
                 [
-                    'NekoServer and your apps: drive 2 (Samsung SSD 870, 1 TB, about 5 % full)',
-                    'Backups: drive 3 (WDC WD80EFZZ, 8 TB, about 40 % full, holds files)',
-                    'Offline backup on a removable drive (optional): drive 4 (SanDisk USB, 64 GB, empty)',
+                    'Apps drive: drive 2 (Samsung SSD 870, 1 TB, about 5 % full)',
+                    'Media drive: drive 3 (WDC WD80EFZZ, 8 TB, about 40 % full, holds files)',
+                    'USB backup drive: drive 4 (SanDisk USB, 64 GB, empty)',
                 ],
             )
             shoot('review')

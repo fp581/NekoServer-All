@@ -95,7 +95,7 @@ Native media exit 3 means remaining setup, exit 2 means reported failed checks a
 
 Phone alerts require curl/system CA certificates and a configured alerts topic. Read [NOTIFICATIONS.md](NOTIFICATIONS.md).
 
-Host/user snapshots and Samba recovery use `host-snapshot` and `host-resume`; the Python host-recovery tool runs only on demand. See HOST-BACKUPS.md.
+The server settings backup, and starting Samba again after it, use `host-snapshot` and `host-resume`; the Python host-recovery tool runs only on demand. See HOST-BACKUPS.md.
 
 Docker and LAN gateway startup guards use native `storage-guard` and `gateway-guard`. Setup asks the runtime the same drive check (`check-drives`) instead of keeping its own.
 
