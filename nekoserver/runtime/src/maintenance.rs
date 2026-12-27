@@ -1142,10 +1142,21 @@ fn stop(rows: &[Value]) -> Result<()> {
     stop_with(&docker, rows)
 }
 fn stop_with(ctl: &dyn Control, rows: &[Value]) -> Result<()> {
-    // Stop frontends/cron before databases, then verify clean exits.
-    let mut ordered: Vec<&Value> = rows.iter().collect();
-    ordered.sort_by_key(|row| row["service"] == "database");
-    for row in ordered {
+    // The media apps first, so one ended by force gets its second try (clean_stop) while
+    // what it needs still runs: the VPN's container is qBittorrent's network. Then the
+    // other containers, frontends and cron before the databases.
+    let (media, mut others): (Vec<&Value>, Vec<&Value>) =
+        rows.iter().partition(|row| is_media_app(row));
+    others.sort_by_key(|row| row["service"] == "database");
+    let mut apps = vec![];
+    for row in media {
+        apps.push((string(row, "service")?, string(row, "id")?));
+    }
+    if let Some((app, ending)) = clean_stop::stop_all(ctl, &apps)? {
+        let row = rows.iter().find(|row| row["service"] == app);
+        return Err(not_stopped(row.unwrap_or(&Value::Null), ending));
+    }
+    for row in others {
         ctl.stop(&[string(row, "id")?])?;
     }
     for row in rows {
@@ -1155,6 +1166,12 @@ fn stop_with(ctl: &dyn Control, rows: &[Value]) -> Result<()> {
         }
     }
     Ok(())
+}
+/// The container is a media app itself: it answers on its own address and needs no other
+/// container of its app to stop cleanly, as Immich's server needs its database.
+fn is_media_app(row: &Value) -> bool {
+    let service = row["service"].as_str().unwrap_or("");
+    MEDIA.contains(&service) && row["project"] == format!("neko-{service}")
 }
 /// Why the snapshot is not made when a container did not stop cleanly.
 fn not_stopped(row: &Value, ending: Ending) -> Error {
