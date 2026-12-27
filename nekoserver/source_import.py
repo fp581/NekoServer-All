@@ -1145,6 +1145,15 @@ class AfterCopying(RuntimeError):
     failed: the drives' check, or the record of what was copied."""
 
 
+def check_may_copy(uid, gid):
+    """Stops a copy that could not be made right: the files' owner is not a person's account,
+    or this program is not the administrator's."""
+    if uid <= 0 or gid <= 0:
+        raise RuntimeError('"uid" and "gid" under "media" in my-config.json must be numbers above 0.')
+    if os.geteuid() != 0:
+        raise RuntimeError('Copying needs administrator rights. Run the same command with sudo.')
+
+
 def run(config, sources, apply=False, verify=None, again=False, progress=None):
     media = neko_common.mount_path(config['media_mount'])
     data = neko_common.mount_path(config['data_mount'])
@@ -1154,10 +1163,8 @@ def run(config, sources, apply=False, verify=None, again=False, progress=None):
             'step opens them.'
         )
     uid, gid = int(config['media'].get('uid', 1000)), int(config['media'].get('gid', 1000))
-    if apply and (uid <= 0 or gid <= 0):
-        raise RuntimeError('"uid" and "gid" under "media" in my-config.json must be numbers above 0.')
-    if apply and os.geteuid() != 0:
-        raise RuntimeError('Copying needs administrator rights. Run the same command with sudo.')
+    if apply:
+        check_may_copy(uid, gid)
     rows = []
     record_path = data / RECORD
     finished, files = finished_imports(record_path), copied_files(record_path)

@@ -386,11 +386,10 @@ class Window:
 
     # ----- what the page shows
 
-    def _steps(self):
-        """Every step of the plan with its latest state, packages and notes. Once the
-        installer has said which steps it runs (its plan, with the steps the others need,
-        such as the music backup), those are the list: the same steps the terminal and
-        the log count. A step that did not finish has its card (failure_card.py)."""
+    @staticmethod
+    def _told():
+        """What setup said of its steps so far, each by step: (its latest state, the packages
+        it wanted, its notes, how often it was tried again at the end)."""
         latest, packages, notes, tried_out = {}, {}, {}, {}
         for record in setup_progress.events():
             if record['kind'] == 'step':
@@ -403,6 +402,14 @@ class Window:
                 notes.setdefault(record['step'], []).append(record['text'])
             elif record['kind'] == 'tried_out':
                 tried_out[record['name']] = record.get('times', 0)
+        return latest, packages, notes, tried_out
+
+    def _steps(self):
+        """Every step of the plan with its latest state, packages and notes. Once the
+        installer has said which steps it runs (its plan, with the steps the others need,
+        such as the music backup), those are the list: the same steps the terminal and
+        the log count. A step that did not finish has its card (failure_card.py)."""
+        latest, packages, notes, tried_out = self._told()
         ran = setup_progress.last('plan')
         plan = list(dict.fromkeys([*(ran['steps'] if ran else ()), *self.plan]))
         states = {name: latest.get(name, {'status': 'pending'}) for name in plan}

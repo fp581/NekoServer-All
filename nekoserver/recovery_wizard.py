@@ -1809,6 +1809,18 @@ def holds_photos(base):
     return holds_a_file(base / name for name in ('upload', 'library', REPLACED))
 
 
+def photo_backups(places, found, output):
+    """The photo backups that hold photos, as choices: (name, its words in `places`). `found`:
+    each one's folder, or None. One that is there without photos is said."""
+    sources = []
+    for name, folder in found.items():
+        if folder and holds_photos(folder):
+            sources.append((name, places[name]))
+        elif folder:
+            output(filled(NO_PHOTOS_IN[name], folder=technical(folder)))
+    return sources
+
+
 def restore_photos(config, prompt, output):
     media = Path(config['media_mount'])
     archive = media / config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
@@ -1818,12 +1830,7 @@ def restore_photos(config, prompt, output):
             'usb': f'The USB backup drive: the weekly USB copy in {usb}',
         }
         found = {'hdd': archive if archive.is_dir() else None, 'usb': usb}
-        sources = []
-        for name, folder in found.items():
-            if folder and holds_photos(folder):
-                sources.append((name, places[name]))
-            elif folder:
-                output(filled(NO_PHOTOS_IN[name], folder=technical(folder)))
+        sources = photo_backups(places, found, output)
         if not sources:
             output(
                 'No photo backup was found on the media drive or the USB backup drive. Is the USB backup drive plugged in?'
@@ -3482,6 +3489,16 @@ def nothing_to_do(rows, action, output):
         output(filled(ONE_FINE[action], name=here))
 
 
+def not_now(config, uuid, folder, run):
+    """Why the drive can't be unmounted now, as the sentence to say: another task is at work,
+    or it is mounted in another place too. None when nothing is in the way."""
+    busy = repair_blocked(config, run)
+    if busy:
+        return filled('{busy}. Choose this again once it has finished. Nothing was changed.', busy=busy)
+    elsewhere = also_connected(uuid, folder, run)
+    return elsewhere + ' Nothing was changed: the apps keep running.' if elsewhere else None
+
+
 def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
     """Section 3, for a drive Linux stopped writing to after errors (a NAS away for over
     ten minutes, a loose cable). Two separate actions, each with its own approval, asked
@@ -3520,13 +3537,9 @@ def checked_drive(config, prompt, output, run, writes, errors, action=CHECK):
     if not drive_approved(action, found[0], fstype, prompt, output):
         output('Nothing was changed: the apps keep running and the drive is as it was.')
         return
-    busy = repair_blocked(config, run)
-    if busy:
-        output(filled('{busy}. Choose this again once it has finished. Nothing was changed.', busy=busy))
-        return
-    elsewhere = also_connected(uuid, folder, run)
-    if elsewhere:
-        output(elsewhere + ' Nothing was changed: the apps keep running.')
+    in_the_way = not_now(config, uuid, folder, run)
+    if in_the_way:
+        output(in_the_way)
         return
     timers = stopped_timers(run)
     run(['systemctl', 'stop', *WRITERS], capture_output=True, text=True, timeout=600, check=False)
