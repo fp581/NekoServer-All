@@ -344,6 +344,8 @@ measure only what its backups use, a little less than the nest's disk shows. So 
 space is **at least** that full, and **Nearly full** from 90%. After a backup that did not
 fit, it measures again, so the page does not show an old figure beside a space that is full.
 
+<a id="making-a-slot-bigger-or-removing-it"></a>
+
 ## Making a space bigger, or deleting it
 
 On the nest, under the space, open **Change size or delete**:

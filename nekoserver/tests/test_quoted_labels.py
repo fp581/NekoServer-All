@@ -127,17 +127,10 @@ GUIDE_NAMES = (
 # right elsewhere ("Needs attention" is a state, so only the page of that name is looked for).
 REPLACED = re.compile(
     r'\*\*(?:Your apps|Movies and shows|Try again|Skip for now|Look again|Delete the old copy|Move back)\*\*'
-    r'|\b(?:[Ss]kip for now|Look again|Starts by itself|Checks & monitoring|Restore tried|Add the ticked ones'
+    r'|\b(?:[Ss]kip for now|External drive missing|Look again|Starts by itself|Checks & monitoring|Restore tried|Add the ticked ones'
     r'|offline backup|app SSD|application SSD|media HDD|[Tt]his PC\'s|[Mm]onthly updates?|[Oo]utside heartbeat)\b'
     r'|\b(?:on|On|in|In|under|Under|the|The) \*{0,2}Needs attention\*{0,2}(?= (?:page|list|says|shows|lists)|[.,;)])'
 )
-# Where such a name is quoted from the product, which still says it.
-REPLACED_BUT_SAID = {
-    (
-        'MONTHLY-MAINTENANCE.md',
-        'monthly update',
-    ): 'the log line "Skipped for the monthly update" (backup.rs MONTHLY_SKIP)',
-}
 
 
 def python_texts(path):
@@ -348,18 +341,16 @@ class QuotedLabelTests(unittest.TestCase):
             self.assertEqual(list(unknown_in_guide(text, known, more)), [])
 
     def test_no_guide_brings_back_a_name_the_glossary_replaced(self):
-        found, used = [], set()
+        found = []
         for path in GUIDES:
             if path.name in ABOUT_WRITING:
                 continue
             text = guide_text(path)
-            for hit in REPLACED.finditer(text):
-                if (path.name, hit[0]) in REPLACED_BUT_SAID:
-                    used.add((path.name, hit[0]))
-                else:
-                    found.append(f'{path.name}: {hit[0]}   in: {text[max(0, hit.start() - 60) : hit.end() + 40]!r}')
+            found += [
+                f'{path.name}: {hit[0]}   in: {text[max(0, hit.start() - 60) : hit.end() + 40]!r}'
+                for hit in REPLACED.finditer(text)
+            ]
         self.assertEqual(found, [], '\n' + '\n'.join(found))
-        self.assertEqual(set(REPLACED_BUT_SAID) - used, set(), 'no longer needed: take it out')
 
 
 if __name__ == '__main__':

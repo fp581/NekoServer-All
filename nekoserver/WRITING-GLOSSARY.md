@@ -32,7 +32,7 @@ confirmation words and texts kept inside other apps are formats: they keep what 
 | Name | What it is | Replaces |
 | --- | --- | --- |
 | apps drive | Holds the apps and their settings | app SSD, data SSD, application SSD, the SSD |
-| media drive | Holds films and shows, and the backups. Setup's drive questions and the Drives page call it the "media and backups drive", so a person choosing a drive sees that the backups go there; everything else says "media drive" | media HDD, the HDD |
+| media drive | Holds films and shows, and the backups. Where setup first asks for it, it says so: "(films, shows and the backups)" | media and backups drive, media HDD, the HDD |
 | USB backup drive | The drive of the weekly USB copy. Where setup first explains it: a drive you can unplug and keep elsewhere. "The USB drive" only right after the full name | offline backup drive, backup USB, external backup |
 | system drive | The drive Linux runs from (said so where a page first names it) | OS disk, system disk |
 | Extra drive | A drive added on the Drives page ("Extra drive d3") | |

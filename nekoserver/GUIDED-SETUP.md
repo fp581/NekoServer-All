@@ -10,7 +10,7 @@ Have these ready:
 
 - **Your drives, plugged in and formatted** (ext4 is the safe choice). Setup never formats a drive.
   - A fast one for the apps, best an SSD. Setup calls it the apps drive. It needs at least **20 GB** free. **100 GB** or more is recommended.
-  - A big one for your films and the backups, often a hard drive (HDD). Setup calls it the media and backups drive (the media drive, for short). It needs at least **50 GB** free. **500 GB** or more is recommended.
+  - A big one for your films and the backups, often a hard drive (HDD). Setup calls it the media drive. It needs at least **50 GB** free. **500 GB** or more is recommended.
   - If you have one, a USB drive for the weekly USB copy: the USB backup drive. It must be a drive of its own, formatted ext4 or exFAT, with at least 16 GB.
   - One drive can also hold everything, even the system drive (the drive Linux runs from).
 - **Your phone**, with its app store working.
@@ -145,8 +145,8 @@ Three things to know about this list:
 **In the terminal** the questions come one after another. For each, type the drive's **number** and press Enter, or just press Enter to take the recommended one.
 
 1. **The apps drive**, for your apps, photos and music.
-2. **The media and backups drive**, which every backup goes to.
-3. **Where each kind of file is stored:** Immich's photos, the films and shows, the music and Nextcloud's files. Each can be on the apps drive, on the media and backups drive, or on another connected drive.
+2. **The media drive**, for your films and shows, Nextcloud's files and the backups.
+3. **Where each kind of file is stored:** Immich's photos, the films and shows, the music and Nextcloud's files. Each can be on the apps drive, on the media drive, or on another connected drive.
 4. **The USB backup drive**, for the weekly USB copy: a drive you can unplug and keep elsewhere. It is optional. Enter (in the window, **None for now**) leaves it out. That is saved as your choice, and nothing asks about it again.
 5. **Films, shows or music you already have:** the folder of each, whether it is used where it is or copied into the library, and whether new ones are saved there too. You can name more folders of each kind (up to 8; in the window, **Done adding folders** ends the list).
 
