@@ -1723,7 +1723,7 @@
 
   // The kinds of line that are about the terminal alone. A numbered choice is one too,
   // where the window shows it as a button.
-  const TERMINAL_KINDS = ['echo', 'heading', 'rule', 'title', 'details', 'terminal'];
+  const TERMINAL_KINDS = new Set(['echo', 'heading', 'rule', 'title', 'details', 'terminal']);
 
   // The question's form: {kind, text, choices: [{answer, label}], default}.
   function formOf(q) {
@@ -1740,7 +1740,7 @@
   // window's buttons, so not said again as lines.
   function plainLines(lines, buttons = false) {
     return lines
-      .filter(line => !TERMINAL_KINDS.includes(line.kind) && !(buttons && line.kind === 'choice'))
+      .filter(line => !TERMINAL_KINDS.has(line.kind) && !(buttons && line.kind === 'choice'))
       .map(line => line.text.trim())
       .filter(Boolean);
   }
@@ -1888,17 +1888,22 @@
   ];
   // A whole line that is about the terminal alone, and its kind.
   const OLD_LINE_KINDS = [
-    [OLD_ECHO, 'echo'],
-    [/^(?:={3}|-{3}|─{3})/, 'heading'], // a heading or a ruled line
-    [/\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i, 'terminal'],
-    [/^Details: /, 'details'], // Linux's own names for a drive (the window's lists have Details)
-    [/^Tip: .*\btype r\b/i, 'terminal'],
-    [/^\[?\d{1,3} ?[\]).:=] /, 'choice'] // a numbered line of a list: the window shows its own buttons
+    { pattern: OLD_ECHO, kind: 'echo' },
+    { pattern: /^(?:={3}|-{3}|─{3})/, kind: 'heading' }, // a heading or a ruled line
+    { pattern: /\b(?:press Enter|Enter alone|Enter for|Ctrl\+[A-Z])\b/i, kind: 'terminal' },
+    { pattern: /^Details: /, kind: 'details' }, // Linux's own names for a drive (the window's lists have Details)
+    { pattern: /^Tip: .*\btype r\b/i, kind: 'terminal' },
+    { pattern: /^\[?\d{1,3} ?[\]).:=] /, kind: 'choice' } // a numbered line of a list: the window shows its own buttons
   ];
+
+  function unsaidQuestionKind(q) {
+    if (q.secret) return 'secret';
+    return q.kind === 'yesno' ? 'yesno' : 'text';
+  }
 
   function unsaidForm(q) {
     return {
-      kind: q.secret ? 'secret' : q.kind === 'yesno' ? 'yesno' : 'text',
+      kind: unsaidQuestionKind(q),
       text: oldPlainPrompt(q.text),
       choices: oldNumberedChoices(q),
       default: oldDefaultOf(q.text)
@@ -1907,7 +1912,7 @@
 
   function unsaidLineKind(text) {
     const line = String(text ?? '').trim();
-    return OLD_LINE_KINDS.find(([pattern]) => pattern.test(line))?.[1] ?? 'said';
+    return OLD_LINE_KINDS.find(({ pattern }) => pattern.test(line))?.kind ?? 'said';
   }
 
   // `whole`: false keeps a sentence such as "Type a number to show that login" when it is the
@@ -2523,7 +2528,7 @@
     }
     // The terminal's ruled lines and its own title are the card's title here.
     $('finish-lines').textContent = finishLines(state, title)
-      .filter(line => !line.text.trim() || !TERMINAL_KINDS.includes(line.kind))
+      .filter(line => !line.text.trim() || !TERMINAL_KINDS.has(line.kind))
       .map(line => line.text)
       .join('\n')
       .trim();

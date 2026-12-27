@@ -1500,6 +1500,40 @@ fn fan_kept_away(program: Option<&str>, back: bool) -> String {
     filled(sentence, &[("program", &Technical(program))])
 }
 
+/// A request of the Backup cards page, once its PIN is checked.
+fn cards_answer(service: &Service, op: &str, request: &Value) -> Value {
+    // Writing, checking and taking cards back run the card service, which needs the
+    // media drive too.
+    let starts_job = matches!(op, "cards_write" | "cards_take_back" | "cards_check");
+    if let Some(refused) = service
+        .config
+        .as_deref()
+        .filter(|_| starts_job)
+        .and_then(|c| job_drive_missing(&common::json(c, 64000)))
+    {
+        return refused;
+    }
+    crate::cards::page::answer(service.config.as_deref(), &restore_tool(), op, request)
+}
+/// A request of the Family Nest page, once its PIN is checked.
+fn nest_answer(service: &Service, op: &str, request: &Value) -> Value {
+    let held = apps_held(op, request, Path::new(*common::OPERATION_LOCK));
+    if let Some(refused) = held.or_else(|| nest_waits(op, &apps::journals())) {
+        return refused;
+    }
+    // The dashboard's settings (the drives NekoServer uses, which a Recovery Kit is
+    // never saved on) with the Family Nest's and the family library's own settings,
+    // which setup writes.
+    let mut cfg = service
+        .config
+        .as_deref()
+        .map(|c| common::json(c, 2_000_000))
+        .unwrap_or(json!({}));
+    cfg["nest"] = common::json(Path::new(crate::nest::fact("settings")), 64_000);
+    cfg["library"] = common::json(Path::new(crate::nest::fact("library_settings")), 64_000);
+    crate::nest::page::answer(&cfg, op, request)
+}
+
 /// One request from the web server (a JSON object; `local` is set by the web server).
 pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
     let unavailable = || coded("E21");
@@ -1528,18 +1562,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
-        // Writing, checking and taking cards back run the card service, which needs the
-        // media drive too.
-        let starts_job = matches!(op, "cards_write" | "cards_take_back" | "cards_check");
-        if let Some(refused) = service
-            .config
-            .as_deref()
-            .filter(|_| starts_job)
-            .and_then(|c| job_drive_missing(&common::json(c, 64000)))
-        {
-            return refused;
-        }
-        return crate::cards::page::answer(service.config.as_deref(), &restore_tool(), op, request);
+        return cards_answer(service, op, request);
     }
     // The Family Nest page: every request needs the PIN, on the server too, like
     // the backup cards: it shows invites and Recovery Kits, which open a home's backups.
@@ -1548,21 +1571,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             return refused;
         }
         drop(gate);
-        let held = apps_held(op, request, Path::new(*common::OPERATION_LOCK));
-        if let Some(refused) = held.or_else(|| nest_waits(op, &apps::journals())) {
-            return refused;
-        }
-        // The dashboard's settings (the drives NekoServer uses, which a Recovery Kit is
-        // never saved on) with the Family Nest's and the family library's own settings,
-        // which setup writes.
-        let mut cfg = service
-            .config
-            .as_deref()
-            .map(|c| common::json(c, 2_000_000))
-            .unwrap_or(json!({}));
-        cfg["nest"] = common::json(Path::new(crate::nest::fact("settings")), 64_000);
-        cfg["library"] = common::json(Path::new(crate::nest::fact("library_settings")), 64_000);
-        return crate::nest::page::answer(&cfg, op, request);
+        return nest_answer(service, op, request);
     }
     // Switching off another program is more than a fan change: it needs the PIN on the
     // server too.
