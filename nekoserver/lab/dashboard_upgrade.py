@@ -2,7 +2,9 @@
 """The dashboard's "Upgrade NekoServer", run for real on a PC (a GitHub runner) that has an
 earlier release installed (.github/workflows/real-apps.yml, job real-setup).
 
-  sudo python3 lab/dashboard_upgrade.py
+  sudo python3 lab/dashboard_upgrade.py                the upgrade
+  sudo python3 lab/dashboard_upgrade.py --fail-late    the same with a release whose last
+                                                       step fails, to see the old one put back
 
 Run in the NekoServer folder of the release being upgraded to. The button starts the
 upgrade service of the release the server runs (nekoserver-upgrade@<tag>), which runs
@@ -16,10 +18,12 @@ Exit code: 0 when the server runs the new release, 1 when it was put back, 2 whe
 needs you (the old upgrade's own codes)."""
 
 import argparse
+import io
 import json
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 
@@ -75,13 +79,44 @@ def packed(version):
     ).stdout
 
 
+# --fail-late: setup's last step in the offered release does its whole work, then fails, so
+# the release before is put back over everything the new one writes.
+LAST_STEP = 'nekoserver/modules/maintenance.py'
+FAILS_LATE = b"""
+
+whole_step = run
+
+
+def run(context):
+    whole_step(context)
+    raise RuntimeError('This step is made to fail (lab/dashboard_upgrade.py --fail-late).')
+"""
+
+
+def failing_late(package):
+    """The packed release with FAILS_LATE added to its last step; nothing else differs."""
+    changed = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(package)) as old,
+        tarfile.open(fileobj=changed, mode='w:gz', format=tarfile.PAX_FORMAT) as new,
+    ):
+        for member in old:
+            content = old.extractfile(member).read() if member.isfile() else b''
+            if member.name.endswith('/' + LAST_STEP):
+                content += FAILS_LATE
+                member.size = len(content)
+            new.addfile(member, io.BytesIO(content))
+    return changed.getvalue()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.parse_args()
+    parser.add_argument('--fail-late', action='store_true', help="the offered release's last step fails")
+    asked = parser.parse_args()
     old = installed_release(data_folder())
     version = new_version()
     tag = 'v' + version
-    payload = packed(version)
+    payload = failing_late(packed(version)) if asked.fail_late else packed(version)
     print(f'Upgrading from {old.name} to {tag}, as the dashboard does ({len(payload) // 1024} KB packed)', flush=True)
 
     # The old release's own code, as its upgrade service runs it (never this folder's).

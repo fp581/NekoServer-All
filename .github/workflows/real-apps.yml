@@ -149,7 +149,7 @@ jobs:
     # a fresh install of this release, and upgrades from earlier ones, on a PC with one
     # disk (the runner's) and the media apps. Each must end with the apps connected,
     # Byparr running and the download sites Cloudflare guards in Prowlarr.
-    name: Setup for real (${{ matrix.from || 'fresh install' }})
+    name: Setup for real (${{ matrix.from || 'fresh install' }}${{ matrix.way_back && ', a failed upgrade first' || '' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -162,6 +162,14 @@ jobs:
         # (its own upgrade program carries the rules the jump to 2.0 follows).
         # And the last 2.0 release candidate, from before Bazarr: it must come with the upgrade.
         from: ['', v1.2.5, v1.2.8, v1.2.10, v2.0.0-rc.13]
+        way_back: [false]
+        # And from the two releases people run, with a first try whose last step fails: the
+        # older release must come back whole, by its own setup, and the next try must work.
+        include:
+          - from: v1.2.10
+            way_back: true
+          - from: v2.0.0-rc.13
+            way_back: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -246,6 +254,27 @@ jobs:
             [[ "$left" == 'NEEDS SETUP onboarding' ]] && done=0
           fi
           exit "$done"
+
+      - name: An upgrade whose last step fails
+        # As the next step does it, with a settings backup cut off before it, and the offered
+        # release changed so that its last step fails (--fail-late). Exit code 1: the older
+        # release was put back and passed its own check.
+        if: matrix.way_back
+        working-directory: nekoserver
+        run: |
+          git checkout --quiet "$GITHUB_SHA"
+          sudo python3 lab/real_setup.py cut_off
+          done=0
+          sudo python3 lab/dashboard_upgrade.py --fail-late </dev/null || done=$?
+          [[ "$done" == 1 ]]
+
+      - name: Check the older release put back
+        if: matrix.way_back
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          sudo sh -c 'cd "/srv/nekoserver/installer/releases/$1" && python3 "$2" way_back' \
+            sh "$FROM" "$RUNNER_TEMP/real_setup.py"
 
       - name: Upgrade to this release from the dashboard
         # As the dashboard's "Upgrade NekoServer" button does: the old release's own
