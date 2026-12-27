@@ -3,6 +3,7 @@
 tests/fixtures/sizes.json, holds the byte counts and their words; runtime/src/nest/mod.rs
 checks its own function against the same file."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json
 import re
 import shutil

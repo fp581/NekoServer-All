@@ -79,7 +79,7 @@ class SystemDiskTests(unittest.TestCase):
     def test_lsblk_is_asked_for_every_mountpoint(self):
         with mock.patch.object(storage, 'call', return_value='{"blockdevices": []}') as call:
             storage.inventory_now()
-        columns = call.call_args[0][0][3].split(',')
+        columns = call.call_args[0][0][-1].split(',')
         self.assertIn('MOUNTPOINTS', columns)
         self.assertIn('MOUNTPOINT', columns)
 

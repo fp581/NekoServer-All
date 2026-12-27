@@ -3,6 +3,7 @@ runtime/src/shared.json. Setup's steps, both lists of the finishing page, the fi
 the times page and the glossary take it from there; so do the dashboard, the server check
 (which says the dashboard's names) and the phone alerts, through the runtime."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import re
 import sys
 import unittest

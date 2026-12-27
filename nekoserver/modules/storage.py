@@ -79,7 +79,7 @@ def with_exact_size(row):
     """An lsblk row and the rows in it, each size in bytes with its unit: lsblk -b gives the
     bare number (as text in older releases), which size_bytes would not know as bytes."""
     size = str(row.get('size', ''))
-    exact = {**row, 'size': size + 'B'} if size.isdigit() else dict(row)
+    exact = {**row, 'size': size + 'B'} if re.fullmatch('[0-9]+', size) else dict(row)
     if 'children' in row:
         exact['children'] = [with_exact_size(child) for child in row['children']]
     return exact

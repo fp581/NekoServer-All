@@ -24,9 +24,9 @@ def usb_row(size, uuid='usb-0001'):
 
 
 class OfflineDriveTests(unittest.TestCase):
-    def test_a_drive_under_16_gb_is_too_small_and_says_so(self):
+    def test_a_drive_under_18_gb_is_too_small_and_says_so(self):
         self.assertIn('too small', drive_table.verdict(usb_row('8G'), 'usb', {}))
-        self.assertIn('at least 16 GB', drive_table.verdict(usb_row('8G'), 'usb', {}))
+        self.assertIn('at least 18 GB', drive_table.verdict(usb_row('8G'), 'usb', {}))
         self.assertEqual(drive_table.verdict(usb_row('64G'), 'usb', {}), '')
 
     def test_a_drive_chosen_on_the_page_for_files_or_installs_is_not_the_offline_copy_too(self):
