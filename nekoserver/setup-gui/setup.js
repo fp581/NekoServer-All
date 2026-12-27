@@ -22,7 +22,7 @@
   const MARK = /\{(\w+)\}/g;
   // Unicode's invisible isolates, which keep a value's own direction inside a sentence that
   // reads the other way: left to right for a technical value, its own for a given name.
-  const ISOLATES = { technical: ['⁦', '⁩'], given: ['⁨', '⁩'] };
+  const ISOLATES = { technical: ['\u2066', '\u2069'], given: ['\u2068', '\u2069'] };
 
   /* The page's language and direction, on its root element (<html>). */
   function showLanguage(root) {

@@ -26,7 +26,7 @@ PAGES = ('dashboard/app.js', 'setup-gui/setup.js')
 START = '/* ---------- words for people ----------'
 END = '/* ---------- end of words for people ---------- */'
 BACKUPS = {'one': '{count} backup failed', 'other': '{count} backups failed'}
-LRI, FSI, PDI = '⁦', '⁨', '⁩'
+LRI, FSI, PDI = '\u2066', '\u2068', '\u2069'
 
 
 def block(page):

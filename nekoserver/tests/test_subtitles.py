@@ -27,7 +27,7 @@ import neko_common  # noqa: E402
 import subtitles  # noqa: E402
 from media_libraries import SetupRequired  # noqa: E402
 
-KEY = '0123456789abcdef0123456789abcdef'
+KEY = 'ab' * 16  # a made-up key in the form Bazarr writes (32 hex letters)
 # The media apps as 1.2.10 and every 2.0 release candidate saved them: no Bazarr.
 BEFORE_BAZARR = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
 SHIPPED = json.loads((ROOT / 'config.json').read_text())['media']['services']

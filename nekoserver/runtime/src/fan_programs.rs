@@ -866,7 +866,7 @@ mod tests {
             let board = Board::new(&format!("killed-{linux:?}"));
             let chip = board.hwmon().join("hwmon1");
             std::os::unix::fs::symlink(chip, mac.hwmon().join("hwmon1")).unwrap();
-            let mut service = std::process::Command::new(std::env::current_exe().unwrap())
+            let mut service = std::process::Command::new(crate::testkit::this_test_program())
                 .args(["--exact", KILLED_TEST])
                 .env(KILLED_FOLDER, &mac.root)
                 .stdout(std::process::Stdio::null())

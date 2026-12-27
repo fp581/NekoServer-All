@@ -32,14 +32,14 @@ class Technical(str):
     """A value never translated and always read left to right: a command, a path, an
     address, a serial number, a setting's name, an error code."""
 
-    isolates = ('⁦', '⁩')  # left to right, whatever is around it
+    isolates = ('\u2066', '\u2069')  # left to right, whatever is around it
 
 
 class Given(str):
     """A name a person or another app gave (a drive's label, a folder, an app's own name, a
     family member): shown as it was given, in the direction it is written in."""
 
-    isolates = ('⁨', '⁩')  # in the direction of its own first letters
+    isolates = ('\u2068', '\u2069')  # in the direction of its own first letters
 
 
 def technical(value):

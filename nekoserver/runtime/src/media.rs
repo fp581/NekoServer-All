@@ -1305,13 +1305,13 @@ mod tests {
     /// Bazarr's key is read from the "auth" section of its settings file only.
     #[test]
     fn bazarrs_key_is_its_own_not_sonarrs() {
-        let key = "0123456789abcdef0123456789abcdef";
+        let key = "ab".repeat(16); // a made-up key in the form Bazarr writes
         let text = format!(
             "sonarr:\n  apikey: {}\nauth:\n  type: form\n  apikey: '{key}'\nradarr:\n  apikey: {}\n",
             "a".repeat(32),
             "b".repeat(32)
         );
-        assert_eq!(auth_key(&text).as_deref(), Some(key));
+        assert_eq!(auth_key(&text).as_deref(), Some(key.as_str()));
         assert_eq!(auth_key(&format!("sonarr:\n  apikey: {key}\n")), None);
         assert_eq!(auth_key("auth:\n  apikey: not-a-key\n"), None);
         assert!(LIBRARY_WRITERS.contains(&"bazarr"));
