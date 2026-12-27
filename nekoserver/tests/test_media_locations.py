@@ -318,7 +318,7 @@ class GuideTests(unittest.TestCase):
         for guide, said in (
             ('DASHBOARD.md', f'Each kind can have up to {cap} folders of yours connected'),
             ('STORAGE.md', f'Each kind (films, shows, music) can have up to {cap} such folders'),
-            ('GUIDED-SETUP.md', f'up to {cap}, until you answer **That is all**'),
+            ('GUIDED-SETUP.md', f'up to {cap}; in the window, **Done adding folders**'),
         ):
             self.assertIn(said, (ROOT / guide).read_text(encoding='utf-8'), guide)
         self.assertNotIn('one folder used where it is, and one more', (ROOT / 'DASHBOARD.md').read_text())
