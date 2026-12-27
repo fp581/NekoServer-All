@@ -121,7 +121,7 @@ class ReattachDefaultStoreTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as owners:
             recovery_tools.reattach(uid, Path('/bundle'))
         self.assertIn(
-            'media account 1001:1001, but the apps\' files on this SSD belong to 1000:1000', str(owners.exception)
+            'media account 1001:1001, but the apps\' files on this drive belong to 1000:1000', str(owners.exception)
         )
         self.assertIn('--config ' + kept, str(owners.exception))
         # The settings kept with NekoServer's copy on the SSD, compared by verify_bundle.

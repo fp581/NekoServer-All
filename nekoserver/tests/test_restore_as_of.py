@@ -176,7 +176,7 @@ class RestoreAsOfTests(Restoring):
         self.write(self.tree / 'alice/files/later.txt', b'later')
         self.last_run('20261108T030000Z', None, 'pending')
         got, out = self.restore('1', '1', '1', '1', 'yes')
-        self.assertIn('did not finish: it was cut off part-way', out)
+        self.assertIn('did not finish: it was cut off half way', out)
         self.assertNotIn('As of the last backup', out)
         self.assertEqual(got['later.txt'], b'later')
         # A note that says pending is never taken as complete, whatever list it names.

@@ -861,7 +861,7 @@ def room_for_one_more(folder, size):
     free = shutil.disk_usage(folder).free
     if size > free:
         raise Said(
-            f'Copying stopped part-way, because the library drive is full: the next file needs {size_words(size)}, and there '
+            f'Copying stopped half way, because the library drive is full: the next file needs {size_words(size)}, and there '
             f'are {size_words(free)} free. The files before it were copied. Free up space on that drive, then copy again.'
         )
 
@@ -1106,7 +1106,7 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
         return {
             'status': 'needs_setup',
             'reason': filled(
-                'Copying stopped part-way, because a file changed while it was copied: {file}. Another program may still be '
+                'Copying stopped half way, because a file changed while it was copied: {file}. Another program may still be '
                 'writing it. The files before it were copied. Run setup again when that program is done.',
                 file=str(exc),
             ),
@@ -1126,7 +1126,7 @@ def import_one(source, root, apply, owner, guard, finished, again=False, progres
             # The library drive filled up while it copied (downloads write there too).
             return {
                 'status': 'needs_setup',
-                'reason': 'Copying stopped part-way, because the library drive is full. The files before that were copied. Free '
+                'reason': 'Copying stopped half way, because the library drive is full. The files before that were copied. Free '
                 'up space on it, then copy again.',
             }
         return {
