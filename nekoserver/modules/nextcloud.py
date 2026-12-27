@@ -37,6 +37,8 @@ from recovery_tools import lock
 DEPENDENCIES = ['docker', 'recovery', 'account_credentials']
 DESCRIPTION = 'Install Nextcloud: your own cloud for files, calendars and contacts'
 HTML, POSTGRES = 'appdata/nextcloud/html', 'appdata/nextcloud/postgres'  # under the data SSD
+DEFINITION = 'compose/nextcloud'  # the folder of its Compose file, there too
+COMPOSE_FILE = 'compose.yaml'
 ROOT_UID = 0  # setup files must belong to root (tests run as a normal user)
 
 
@@ -179,8 +181,8 @@ def take_real_administrator(ctx):
     config = ctx.config
     opts = options(config)
     login = account_store.get(config, 'nextcloud', verified=True)
-    folder = Path(config['data_mount']) / 'compose/nextcloud'
-    manifest, managed = folder / 'compose.yaml', folder / 'managed.json'
+    folder = Path(config['data_mount']) / DEFINITION
+    manifest, managed = folder / COMPOSE_FILE, folder / 'managed.json'
     named = opts.get('admin_user', 'admin')
     if not login or login['username'] == named or not managed.is_file():
         return False
@@ -746,8 +748,8 @@ def stop_installed(ctx, run_command=None, hold=None, journal=None):
     Stopped containers stay stopped after a reboot; turning it on again starts them.
     Runs under the lock monthly maintenance and the backups hold, so it never stops
     Nextcloud in the middle of an update, its health checks or a rollback."""
-    folder = Path(ctx.config['data_mount']) / 'compose/nextcloud'
-    manifest, env = folder / 'compose.yaml', folder / '.env'
+    folder = Path(ctx.config['data_mount']) / DEFINITION
+    manifest, env = folder / COMPOSE_FILE, folder / '.env'
     if not manifest.is_file():
         ctx.log('Nextcloud: switched off, and not installed.')
         return
@@ -972,8 +974,8 @@ def run(ctx):
     verify_storage(config)
     with lock(config):
         data = Path(config['data_mount'])
-        folder = safe_path(data / 'compose/nextcloud')
-        manifest, env = folder / 'compose.yaml', folder / '.env'
+        folder = safe_path(data / DEFINITION)
+        manifest, env = folder / COMPOSE_FILE, folder / '.env'
         managed = folder / 'managed.json'
         partial = [f for f in (env, managed, manifest) if f.exists()]
         if partial and not manifest.exists() or manifest.exists() and len(partial) < 3:
