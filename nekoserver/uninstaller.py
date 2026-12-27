@@ -11,6 +11,7 @@ a drive you keep is left exactly as it is, and the packages NekoServer installed
 (Docker, Samba, Caddy, Tailscale, Rust, OpenRGB, ...) are left for you to keep or remove.
 """
 
+import collections
 import errno
 import fcntl
 import grp
@@ -27,6 +28,7 @@ from pathlib import Path
 
 import custom_indexers
 import host
+import nfs_exports
 import selinux_policy
 import setup_progress
 from neko_common import OWN_FILE_MARK, SETUP_LOCK, SHARED, answered_within
@@ -339,6 +341,33 @@ GROUP_FILES = {
 BACKUP_TOPS = {'backups': ('backups',), 'photos': ('photos',)}
 DRIVE_NAME = re.compile(r'[a-z][a-z0-9]{0,15}')  # neko_common.DRIVE_NAME
 NOT_GROUP_DRIVES = ('data_ssd', 'media_hdd', 'ssd', 'media', 'one')  # the two, and the one drive of both
+
+# ---- a drive the removal could not look at: NekoServer's files on it stay ------------------------
+BY_UUID = '/dev/disk/by-uuid'  # each connected filesystem, by its UUID
+# Why nothing on it is deleted: not connected; connected, but not open as the settings say; or
+# a drive is open at its folder and the settings do not say which one it should be.
+AWAY, CLOSED, UNNAMED = 'away', 'closed', 'unnamed'
+# Where a role's files are when it has no drive of its own: a folder of the one drive of both
+# roles, or of the drive Linux runs from (modules/storage.SYSTEM_FOLDERS).
+SHARED_DRIVE, SYSTEM_DRIVE = 'shared', 'system'
+ROLE_ON_SYSTEM = {'data': '/var/lib/nekoserver/apps', 'media': '/var/lib/nekoserver/media'}
+LOCATION_DRIVES = {'ssd': 'data', 'media': 'media'}  # the settings' "locations", as the plan names drives
+DRIVE_LABELS = {
+    'data': 'Apps drive ({folder})',
+    'media': 'Media drive ({folder})',
+    'external': 'USB backup drive ({folder})',
+    EXTRA: 'Extra drive {name} ({folder})',
+    SHARED_DRIVE: 'Drive for both the apps and the media ({folder})',
+    SYSTEM_DRIVE: 'System drive ({folder})',
+}
+# The plan's line for each, under the choice it matters to.
+PLAN_FILES_STAY = {
+    AWAY: '   - {drive}: not connected, so its files stay',
+    CLOSED: '   - {drive}: connected but not open, so its files stay',
+    UNNAMED: '   - {drive}: the settings do not say which drive this is, so its files stay',
+}
+# drive: the plan's name for it; kind: its place in DRIVE_LABELS; label: how it is shown.
+FilesStay = collections.namedtuple('FilesStay', 'drive kind state label')
 
 
 def _section(settings, name):
@@ -739,6 +768,7 @@ class Plan:
 
     def __init__(self, settings, root='/', run=run, group_exists=None, identity=None):
         self.root = Path(root)
+        self.settings = settings
         self.run = run
         self.identity = identity  # reads (UUID, filesystem, subvolume) at a folder: neko_common.mounted_identity
         self.group_exists = group_exists or self._group_exists
@@ -1142,6 +1172,85 @@ class Plan:
         if found.lower() == uuid.lower():
             return None
         return NotMounted(NOT_MOUNTED) if not found else other_drive('UUID', found, uuid)
+
+    def drive_kind(self, drive):
+        """What holds a role's files (a key of DRIVE_LABELS)."""
+        if drive.startswith(EXTRA):
+            return EXTRA
+        folder = self.records[drive].get('folder')
+        if folder is None:
+            return drive
+        return SHARED_DRIVE if str(folder).startswith(ONE_DRIVE + '/') else SYSTEM_DRIVE
+
+    def why_not_looked_at(self, drive):
+        """AWAY, CLOSED or UNNAMED for a drive nothing is removed from; None for one that is
+        looked at, or that this server does not have."""
+        if self.identified[drive]:
+            return None
+        if self.drive_kind(drive) == SYSTEM_DRIVE:
+            return CLOSED if self.at(ROLE_ON_SYSTEM[drive]).is_dir() else None
+        uuid = self.records[drive].get('uuid')
+        if not isinstance(uuid, str) or not uuid:
+            return UNNAMED if self.mounted(self.mount_of(drive)) else None
+        return CLOSED if self.at(BY_UUID + '/' + os.path.basename(uuid)).exists() else AWAY
+
+    def drive_label(self, drive):
+        kind = self.drive_kind(drive)
+        places = {SHARED_DRIVE: ONE_DRIVE, SYSTEM_DRIVE: ROLE_ON_SYSTEM.get(drive)}
+        return filled(
+            DRIVE_LABELS[kind],
+            folder=technical(places.get(kind) or self.mount_of(drive)),
+            name=technical(drive.removeprefix(EXTRA)),
+        )
+
+    def choices_on(self, drive):
+        """The choices that delete something on a drive, from the settings alone (the drive
+        may not be there). A move can have left old copies on any drive but the USB drive."""
+        if drive == 'external':
+            return {BACKUPS}
+        if drive.startswith(EXTRA):
+            name = drive.removeprefix(EXTRA)
+            return {'old'} | {key for key, *_ in CHOICES if self.group_drive_names(name, key)}
+        found = {'old', 'data'} if drive == 'data' else {'old'}
+        if drive == 'media' and not self.backups_elsewhere():
+            found |= {BACKUPS, 'photos'}  # the photo archive is beside the backups
+        return found | {
+            key for key, holds in CHOICE_HOLDS.items() if any(self.located(what) == drive for what in holds)
+        }
+
+    def located(self, what):
+        """The plan's name for the drive a kind of files is on, as the settings place it."""
+        place = _section(self.settings, 'locations').get(what, SHARED['locations'][what]['default'])
+        return LOCATION_DRIVES.get(place) if isinstance(place, str) else None
+
+    def files_stay(self, chosen):
+        """[FilesStay] for each drive that holds something chosen, but that the removal cannot
+        look at. The one drive of both roles is named once."""
+        found = {}
+        for drive in self.drives:
+            state = self.why_not_looked_at(drive) if self.choices_on(drive) & set(chosen) else None
+            if state:
+                label = self.drive_label(drive)
+                found.setdefault(label, FilesStay(drive, self.drive_kind(drive), state, label))
+        return list(found.values())
+
+    def opens_at_start(self, drive):
+        """Whether /etc/fstab (still) opens this drive at its folder when the server starts."""
+        return any(line.split()[1] == self.mount_of(drive) for line in self.fstab_lines())
+
+    def recovery_leftovers(self):
+        """The lines naming what the recovery menu restored into folders of its own, which stay."""
+        found = []
+        for home, pattern, words in RECOVERY_FOLDERS:
+            place = self.media if home is None else home
+            if home is None and not self.identified['media']:
+                continue
+            try:
+                folders = sorted(p for p in self.at(place).glob(pattern) if p.is_dir() and not p.is_symlink())
+            except OSError:
+                continue
+            found += [filled(words, folder=technical(place + '/' + p.name)) for p in folders]
+        return found
 
     def owned(self, drive, names):
         """These top-level entries of a drive, when they exist and the drive is identified."""
@@ -1620,18 +1729,25 @@ class Plan:
         for key, _, title, _ in CHOICES:
             if key not in chosen:
                 continue
-            group = self.groups[key]
             lines.append('== ' + title)
-            lines.extend('   - ' + note for note in group['notes'])
-            keep = self.kept_for_docker(chosen)
-            lines.extend(self.removed_line(p, key) for p in group['paths'] if p not in keep)
-            if not group['notes'] and not group['paths']:
-                lines.append('   - nothing of this is on this server')
+            lines.extend(self.choice_lines(key, chosen) or ['   - nothing of this is on this server'])
         staying = [title for key, _, title, _ in CHOICES if key not in chosen]
         if staying:
             lines.append('== Not chosen, so these stay:')
             lines.extend('   - ' + title for title in staying)
         return '\n'.join(lines)
+
+    def choice_lines(self, key, chosen):
+        """The plan's lines for one choice: its notes, the drives whose files stay because they
+        are not there (the USB drive's has a note of its own), and what goes."""
+        group, keep = self.groups[key], self.kept_for_docker(chosen)
+        lines = ['   - ' + note for note in group['notes']]
+        lines += [
+            filled(PLAN_FILES_STAY[found.state], drive=found.label)
+            for found in self.files_stay({key})
+            if found.drive != 'external'
+        ]
+        return lines + [self.removed_line(p, key) for p in group['paths'] if p not in keep]
 
     def removed_line(self, path, key):
         """The plan's line for one path that goes, with its size and drive for a folder."""
@@ -3114,6 +3230,109 @@ STOPPED_WHILE_REMOVING = (
 )
 REMOVAL_INCOMPLETE = 'Removal incomplete. Review the items listed above.'
 REMOVAL_COMPLETE = 'Removal complete.'
+REMOVAL_FILES_LEFT = 'NekoServer is removed from this server, but not everything you chose was deleted.'
+# The drives whose files stay although they were chosen, by why (Plan.files_stay).
+FILES_NOT_DELETED = {
+    AWAY: {
+        'one': (
+            "This drive was not connected during the removal. NekoServer's files on it were not deleted, so they are "
+            'still on that drive:'
+        ),
+        'other': (
+            "These drives were not connected during the removal. NekoServer's files on them were not deleted, so they "
+            'are still on those drives:'
+        ),
+    },
+    CLOSED: {
+        'one': (
+            "This drive was connected, but not open where NekoServer uses it. NekoServer's files on it were not "
+            'deleted, so they are still on that drive:'
+        ),
+        'other': (
+            "These drives were connected, but not open where NekoServer uses them. NekoServer's files on them were not "
+            'deleted, so they are still on those drives:'
+        ),
+    },
+    UNNAMED: {
+        'one': "NekoServer's settings do not say which drive this is, so nothing on it was deleted:",
+        'other': "NekoServer's settings do not say which drives these are, so nothing on them was deleted:",
+    },
+}
+# What to do when those files should go too.
+CONNECT_AND_RUN_AGAIN = {
+    'one': (
+        'If they should go too, connect the drive, restart this server and run  sudo bash uninstall.sh  again in this '
+        'folder. Keep this folder until then.'
+    ),
+    'other': (
+        'If they should go too, connect the drives, restart this server and run  sudo bash uninstall.sh  again in this '
+        'folder. Keep this folder until then.'
+    ),
+}
+ERASE_DRIVE = {
+    'one': (
+        'Before you give the drive away, erase it with the disk tool of your Linux (GNOME Disks, for example). That '
+        'deletes everything on it, so first copy what you want to keep.'
+    ),
+    'other': (
+        'Before you give one of the drives away, erase it with the disk tool of your Linux (GNOME Disks, for example). '
+        'That deletes everything on it, so first copy what you want to keep.'
+    ),
+}
+DELETE_ON_NAS = 'If the files in {share} should go too, delete them on the NAS.'
+DELETE_ON_SYSTEM_DRIVE = (
+    'If the files in {folder} should go too, delete that folder yourself. It is on the system drive.'
+)
+# The settings that say where NekoServer's files are.
+DRIVE_SETTINGS = (*DEFAULT_MOUNTS, 'storage', 'locations', INSTALL)
+# What the recovery menu restores into a folder of its own and never removes: (the folder it is
+# in, None for the top of the media drive; its name there; the line that names it).
+RECOVERY_FOLDERS = (
+    (ROOT_HOME, 'nekoserver-passwords-*', '   - {folder}: a list of your app passwords, restored from a backup'),
+    (None, 'restored', '   - {folder}, on the media drive: files restored from a backup'),
+)
+RECOVERY_LEFT = 'The recovery menu made what is listed here, and it stays. Delete it when you no longer need it:'
+
+
+def finds_drives_again(plan):
+    """Whether the uninstaller, run again now, would find the same drives in its settings: what
+    setup and the Drives page recorded in /etc went with NekoServer."""
+    settings, _source = find_settings()
+    return all(settings.get(key) == plan.settings.get(key) for key in DRIVE_SETTINGS)
+
+
+def what_to_do(plan, stays):
+    """What to do about the drives whose files stay (asked once the removal is done)."""
+    lines, drives = [], []
+    for found in stays:
+        share = nfs_exports.export_of(plan.records[found.drive])
+        if found.kind == SYSTEM_DRIVE:
+            lines.append(filled(DELETE_ON_SYSTEM_DRIVE, folder=technical(ROLE_ON_SYSTEM[found.drive])))
+        elif share:
+            lines.append(filled(DELETE_ON_NAS, share=technical(share)))
+        else:
+            drives.append(found)
+    if drives:
+        again = all(d.state == AWAY and plan.opens_at_start(d.drive) for d in drives) and finds_drives_again(plan)
+        lines.append(counted(len(drives), CONNECT_AND_RUN_AGAIN if again else ERASE_DRIVE))
+    return lines
+
+
+def files_left(plan, stays):
+    """The lines naming each drive whose files stay although they were chosen, and what to do."""
+    lines = []
+    for state, words in FILES_NOT_DELETED.items():
+        labels = [found.label for found in stays if found.state == state]
+        if labels:
+            lines += [counted(len(labels), words)] + ['   - ' + label for label in labels]
+    return lines + what_to_do(plan, stays)
+
+
+def closing(plan, left, stays):
+    """The words the removal ends with: complete only when everything chosen is gone."""
+    if not stays:
+        return [(REMOVAL_INCOMPLETE if left else REMOVAL_COMPLETE) + ' ' + PACKAGES_LEFT]
+    return [REMOVAL_INCOMPLETE if left else REMOVAL_FILES_LEFT, *files_left(plan, stays), PACKAGES_LEFT]
 
 
 def removal(plan):
@@ -3125,6 +3344,8 @@ def removal(plan):
         if not confirm(plan, chosen, input, print):
             print(NOT_CONFIRMED)
             return 2
+        # Looked at now: the drives may be closed by the end.
+        stays, restored = plan.files_stay(chosen), plan.recovery_leftovers()
         removing = True
         left = remove(plan, chosen, out=print)
     except Stopped as exc:
@@ -3135,9 +3356,11 @@ def removal(plan):
         return 130
     print('')
     print(*not_removed(left), sep='\n', end='\n' if left else '')
-    print((REMOVAL_INCOMPLETE if left else REMOVAL_COMPLETE) + ' ' + PACKAGES_LEFT)
+    print(*closing(plan, left, stays), sep='\n')
     for line in plan.kept():
         print(line + '.')
+    if restored:
+        print(RECOVERY_LEFT, *restored, sep='\n')
     if 'mounts' not in chosen:
         print(
             'The drives still open at start as before. Take their lines out of /etc/fstab when you no longer want that.'
