@@ -1,17 +1,22 @@
 //! Fan control: find every fan output the motherboard (or graphics card) lets Linux
-//! drive, follow temperature curves, and find out which fan each output drives.
+//! drive, and the fans of an Intel Mac (mac_fan.rs), follow temperature curves, and find
+//! out which fan each output drives.
 //!
 //! Safety first, always:
 //! - an output is only taken over when its curve or fixed speed is saved; "Automatic"
 //!   hands it back to the firmware;
-//! - never below MIN_FLOOR %, whatever the curve says;
+//! - never below MIN_FLOOR %, whatever the curve says (0 % of a Mac's fan is the lowest
+//!   speed the Mac itself gives for it, so that is its floor);
 //! - full speed when the curve's sensor can't be read, or any sensor nears its
 //!   critical temperature, reaches 105 °C, or stays above 95 °C for five minutes;
 //! - every output goes back to the firmware when control stops (and, after a crash,
 //!   through `control --restore`, which systemd runs whenever the service ends). For
 //!   that, the firmware's own setting is written to a journal file *before* an output
 //!   is taken over, and removed only after it has been put back.
-use crate::words::{filled, Given};
+use crate::{
+    mac_fan::{self, MacFan},
+    words::{filled, Given},
+};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -34,14 +39,14 @@ const STEP_DOWN: f64 = 5.0;
 /// SATA drive temperatures are never read here (it can keep a hard drive awake).
 const SKIPPED_CHIPS: [&str; 1] = ["drivetemp"];
 
-fn read(path: &Path) -> String {
+pub(crate) fn read(path: &Path) -> String {
     read_ok(path).unwrap_or_default()
 }
 /// A reading that worked (None when the file couldn't be read at all).
 fn read_ok(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }
-fn number(path: &Path) -> Option<f64> {
+pub(crate) fn number(path: &Path) -> Option<f64> {
     read(path).parse::<f64>().ok().filter(|v| v.is_finite())
 }
 fn write(path: &Path, value: &str) -> std::io::Result<()> {
@@ -75,11 +80,162 @@ impl Channel {
 fn device_of(dir: &Path) -> PathBuf {
     fs::canonicalize(dir.join("device")).unwrap_or_else(|_| dir.to_path_buf())
 }
+/// How an output's speed is set.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Drive {
+    /// pwmN takes 0–255 while pwmN_enable is 1.
+    Percent,
+    /// An Intel Mac's fan: a target in RPM, between the fan's own lowest and highest.
+    Rpm(MacFan),
+}
+/// A fan output: its channel, and how its speed is set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Output {
+    pub channel: Channel,
+    pub drive: Drive,
+}
+impl std::ops::Deref for Output {
+    type Target = Channel;
+    fn deref(&self) -> &Channel {
+        &self.channel
+    }
+}
+/// The value of an output's switch that lets a program set the speed (every driver's).
+const MANUAL: &str = "1";
+impl Output {
+    fn switch(&self) -> PathBuf {
+        match &self.drive {
+            Drive::Percent => self.path("_enable"),
+            Drive::Rpm(fan) => self.dir.join(&fan.switch),
+        }
+    }
+    fn speed_file(&self) -> PathBuf {
+        match &self.drive {
+            Drive::Percent => self.path(""),
+            Drive::Rpm(fan) => self.dir.join(&fan.target),
+        }
+    }
+    /// A speed in percent as this output's file takes it.
+    fn speed_value(&self, percent: f64) -> String {
+        match &self.drive {
+            Drive::Percent => pwm_value(percent),
+            Drive::Rpm(fan) => fan.rpm_at(percent),
+        }
+    }
+    fn set_percent(&self, percent: f64) -> std::io::Result<()> {
+        write(&self.speed_file(), &self.speed_value(percent))
+    }
+    /// Full speed, and it took.
+    fn set_full_speed(&self) -> bool {
+        self.set_percent(100.0).is_ok() && read(&self.speed_file()) == self.speed_value(100.0)
+    }
+    /// The output's own setting before NekoServer takes it over; an error when it can't be
+    /// read. A Mac's fan always goes back to automatic: "manual" found on one was left by
+    /// a program that no longer sets it.
+    fn original(&self) -> std::io::Result<Original> {
+        let enable = read_ok(&self.switch())
+            .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| std::io::Error::other("Its setting can't be read"))?;
+        if let Drive::Rpm(fan) = &self.drive {
+            return Ok(Original {
+                enable: fan.automatic.to_string(),
+                pwm: None,
+            });
+        }
+        let pwm = read_ok(&self.speed_file())
+            .filter(|v| v.parse::<u32>().is_ok_and(|n| n <= 255))
+            .ok_or_else(|| std::io::Error::other("Its speed can't be read"))?;
+        Ok(Original {
+            enable,
+            pwm: Some(pwm),
+        })
+    }
+    /// Let NekoServer set the speed. A Mac's fan is checked to have taken it: its target
+    /// does nothing while the Mac is in control.
+    fn take_manual(&self) -> std::io::Result<()> {
+        if read(&self.switch()) == MANUAL {
+            return Ok(());
+        }
+        write(&self.switch(), MANUAL)?;
+        match &self.drive {
+            Drive::Rpm(_) if read(&self.switch()) != MANUAL => {
+                Err(std::io::Error::other("The Mac kept control"))
+            }
+            _ => Ok(()),
+        }
+    }
+    /// The Mac itself controls this fan now.
+    fn mac_in_control(&self) -> bool {
+        matches!(&self.drive, Drive::Rpm(fan) if read(&self.switch()) == fan.automatic)
+    }
+    /// Its speed now in percent; None when what Linux gives is no speed.
+    fn percent(&self) -> Option<f64> {
+        let value = number(&self.speed_file())?;
+        match &self.drive {
+            // A speed outside 0–255 is not one Linux can give (a chip answering 300 would
+            // show as "Now 118%"), so it is left out, as the live readings leave it out.
+            Drive::Percent => (0.0..=255.0)
+                .contains(&value)
+                .then(|| (value * 100.0 / 255.0).round()),
+            Drive::Rpm(fan) => fan.percent_of(value),
+        }
+    }
+    /// The fan this output is known to drive without Detect fans.
+    fn own_fan(&self) -> Option<&str> {
+        match &self.drive {
+            Drive::Percent => None,
+            Drive::Rpm(fan) => Some(&fan.fan_id),
+        }
+    }
+    /// Whether the fan must turn at `duty` % (a pwm output may stop its fan at 0 %).
+    fn turns_at(&self, duty: f64) -> bool {
+        duty > 0.0 || matches!(self.drive, Drive::Rpm(_))
+    }
+    fn words(&self) -> &'static OwnerWords {
+        match self.drive {
+            Drive::Percent => &BOARD_WORDS,
+            Drive::Rpm(_) => &MAC_WORDS,
+        }
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct Inventory {
-    pub outputs: Vec<Channel>,
+    pub outputs: Vec<Output>,
     pub fans: Vec<Channel>,
     pub temps: Vec<Channel>,
+    /// A Mac's fans whose range can't be read (now): only ever given back, never set.
+    pub unranged: Vec<Output>,
+}
+impl Inventory {
+    /// An output that is still where it was found, to give it back.
+    fn to_give_back(&self, id: &str) -> Option<&Output> {
+        self.outputs
+            .iter()
+            .chain(&self.unranged)
+            .find(|o| o.id == id && o.intact())
+    }
+    /// The outputs Detect fans tests: those whose fan isn't known already.
+    pub fn detectable(&self) -> Vec<Output> {
+        self.outputs
+            .iter()
+            .filter(|o| o.own_fan().is_none())
+            .cloned()
+            .collect()
+    }
+    /// The fans Detect fans may find: a Mac's fan is known, and turns as the Mac wants
+    /// meanwhile, which could look like the slowdown of another output.
+    fn detectable_fans(&self) -> Vec<Channel> {
+        let known = |id: &str| self.outputs.iter().any(|o| o.own_fan() == Some(id));
+        self.fans
+            .iter()
+            .filter(|f| !known(&f.id))
+            .cloned()
+            .collect()
+    }
+    /// A Mac's fan is here (its programs are looked after, fan_programs.rs).
+    pub fn has_mac_fan(&self) -> bool {
+        self.outputs.iter().any(|o| o.own_fan().is_some())
+    }
 }
 
 /// Every controllable output, fan sensor and temperature under `hwmon` (/sys/class/hwmon).
@@ -90,6 +246,7 @@ pub fn discover(hwmon: &Path) -> Inventory {
         .unwrap_or_default();
     chips.sort();
     for dir in chips {
+        let dir = mac_fan::chip_folder(dir);
         let chip = read(&dir.join("name"));
         if chip.is_empty() || SKIPPED_CHIPS.contains(&chip.as_str()) {
             continue;
@@ -104,6 +261,7 @@ pub fn discover(hwmon: &Path) -> Inventory {
             })
             .unwrap_or_default();
         files.sort_by_key(|f| (f.len(), f.clone()));
+        let mut pwms = vec![];
         for file in files {
             let digits = |prefix: &str, suffix: &str| {
                 file.strip_prefix(prefix)?
@@ -116,7 +274,7 @@ pub fn discover(hwmon: &Path) -> Inventory {
                     continue; // no automatic/manual switch: not safely controllable
                 }
                 let n = base.trim_start_matches("pwm").to_string();
-                (&mut inv.outputs, base, format!("Fan output {n}"))
+                (&mut pwms, base, format!("Fan output {n}"))
             } else if let Some(base) = digits("fan", "_input") {
                 let n = base.trim_start_matches("fan").to_string();
                 (&mut inv.fans, base, format!("Fan {n}"))
@@ -140,8 +298,31 @@ pub fn discover(hwmon: &Path) -> Inventory {
                 chip: chip.clone(),
             });
         }
+        inv.outputs.extend(pwms.into_iter().map(|channel| Output {
+            channel,
+            drive: Drive::Percent,
+        }));
+        if chip == mac_fan::CHIP {
+            let own = |f: &&Channel| f.dir == dir;
+            for (output, ranged) in inv.fans.iter().filter(own).filter_map(mac_fan::output) {
+                if ranged {
+                    inv.outputs.push(output);
+                } else {
+                    inv.unranged.push(output);
+                }
+            }
+        }
     }
     inv
+}
+/// The lowest speed (%) an output may be set to. 0 % of a Mac's fan is the lowest speed
+/// the Mac gives for it, which is safe; a fan on a motherboard could stop.
+pub fn floor_of(id: &str) -> f64 {
+    if mac_fan::is_mac_fan(id) {
+        0.0
+    } else {
+        MIN_FLOOR
+    }
 }
 
 /// A speed in percent as the 0–255 value fan outputs take.
@@ -198,10 +379,24 @@ pub struct Setting {
 
 /// A saved or requested setting, checked: 2–8 points rising in temperature, 0–110 °C,
 /// 0–100 %, a minimum of at least MIN_FLOOR %.
+#[cfg(test)]
 pub fn setting_from(value: &Value) -> Result<Setting, &'static str> {
-    let min = value["min"].as_f64().unwrap_or(MIN_FLOOR);
-    if !(MIN_FLOOR..=100.0).contains(&min) {
-        return Err("The lowest speed must be between 20% and 100%");
+    setting_for::<&str>(&[], value)
+}
+/// `setting_from` for these outputs: the minimum is at least each one's floor.
+pub fn setting_for<S: AsRef<str>>(outputs: &[S], value: &Value) -> Result<Setting, &'static str> {
+    let floor = outputs
+        .iter()
+        .map(|id| floor_of(id.as_ref()))
+        .reduce(f64::max)
+        .unwrap_or(MIN_FLOOR);
+    let min = value["min"].as_f64().unwrap_or(floor);
+    if !(floor..=100.0).contains(&min) {
+        return Err(if floor < MIN_FLOOR {
+            "The lowest speed must be between 0% and 100%"
+        } else {
+            "The lowest speed must be between 20% and 100%"
+        });
     }
     let mode = match value["mode"].as_str().unwrap_or("auto") {
         "auto" => Mode::Automatic,
@@ -312,23 +507,27 @@ pub fn setting_json(s: &Setting) -> Value {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Original {
     pub enable: String,
-    pub pwm: String,
+    /// Its speed of 0–255; None for a Mac's fan, which always goes back to automatic.
+    pub pwm: Option<String>,
 }
 impl Original {
     /// A mode number and a speed of 0–255, as Linux reports them.
     pub fn valid(&self) -> bool {
         (1..=2).contains(&self.enable.len())
             && self.enable.bytes().all(|b| b.is_ascii_digit())
-            && self.pwm.parse::<u32>().is_ok_and(|n| n <= 255)
+            && self
+                .pwm
+                .as_ref()
+                .is_none_or(|p| p.parse::<u32>().is_ok_and(|n| n <= 255))
     }
 }
 /// Every entry of a journal is a valid record (a damaged one is kept, not used).
 pub fn originals_valid(saved: &Value) -> bool {
     saved.as_object().is_some_and(|m| {
-        m.values().all(|o| {
+        m.iter().all(|(id, o)| {
             o.as_object().is_some_and(|f| {
                 f.get("enable").is_some_and(Value::is_string)
-                    && f.get("pwm").is_some_and(Value::is_string)
+                    && (mac_fan::is_mac_fan(id) || f.get("pwm").is_some_and(Value::is_string))
             })
         })
     }) && originals_from(saved).values().all(Original::valid)
@@ -353,12 +552,32 @@ pub struct Controller {
     pub hot_since: BTreeMap<String, std::time::Instant>,
     /// The temperature each curve last followed (for its hysteresis).
     followed: BTreeMap<String, f64>,
+    /// Whether another program controls the Mac's fans (told by fan_programs.rs).
+    pub other_program: OtherProgram,
 }
-/// The journal's form: {output id: {"enable": …, "pwm": …}}.
+/// What is known of the programs that may control a Mac's fans instead of NekoServer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum OtherProgram {
+    /// Nobody has looked yet: until then a Mac's fan is not set.
+    #[default]
+    Unknown,
+    NotRunning,
+    /// One runs. `needs_manual`: it can only set a fan that is switched to manual.
+    Running {
+        needs_manual: bool,
+    },
+}
+/// The journal's form: {output id: {"enable": …, "pwm": …}}, without "pwm" for a Mac's fan.
 pub fn originals_json(originals: &BTreeMap<String, Original>) -> Value {
     json!(originals
         .iter()
-        .map(|(k, o)| (k.clone(), json!({"enable": o.enable, "pwm": o.pwm})))
+        .map(|(k, o)| {
+            let mut record = json!({"enable": o.enable});
+            if let Some(pwm) = &o.pwm {
+                record["pwm"] = json!(pwm);
+            }
+            (k.clone(), record)
+        })
         .collect::<serde_json::Map<_, _>>())
 }
 pub fn originals_from(saved: &Value) -> BTreeMap<String, Original> {
@@ -372,7 +591,7 @@ pub fn originals_from(saved: &Value) -> BTreeMap<String, Original> {
                 id.clone(),
                 Original {
                     enable: field("enable"),
-                    pwm: field("pwm"),
+                    pwm: (!mac_fan::is_mac_fan(id)).then(|| field("pwm")),
                 },
             )
         })
@@ -391,6 +610,7 @@ impl Controller {
             stalls: BTreeMap::new(),
             hot_since: BTreeMap::new(),
             followed: BTreeMap::new(),
+            other_program: OtherProgram::default(),
         }
     }
     pub fn with_journal(mut self, path: PathBuf) -> Self {
@@ -472,31 +692,21 @@ impl Controller {
                 .or_insert_with(std::time::Instant::now);
         }
     }
-    fn take_over(&mut self, out: &Channel) -> std::io::Result<()> {
+    fn take_over(&mut self, out: &Output) -> std::io::Result<()> {
         if !out.intact() {
             self.rediscover = true;
             return Err(std::io::Error::other("The output moved"));
         }
         if !self.originals.contains_key(&out.id) {
             // Only taken over when its own setting is known, so it can be put back.
-            let enable = read_ok(&out.path("_enable"))
-                .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-                .ok_or_else(|| std::io::Error::other("Its setting can't be read"))?;
-            let pwm = read_ok(&out.path(""))
-                .filter(|v| v.parse::<u32>().is_ok_and(|n| n <= 255))
-                .ok_or_else(|| std::io::Error::other("Its speed can't be read"))?;
-            self.originals
-                .insert(out.id.clone(), Original { enable, pwm });
+            self.originals.insert(out.id.clone(), out.original()?);
             // Recorded first: if the journal can't be written, the fan isn't touched.
             if let Err(e) = self.save_journal() {
                 self.originals.remove(&out.id);
                 return Err(e);
             }
         }
-        if read(&out.path("_enable")) != "1" {
-            write(&out.path("_enable"), "1")?;
-        }
-        Ok(())
+        out.take_manual()
     }
     /// Hand one output back to the firmware. True once it is back (or was never taken).
     /// When the output refuses, its firmware setting stays recorded (in memory and in the
@@ -508,19 +718,12 @@ impl Controller {
         let Some(original) = self.originals.get(id).cloned() else {
             return HandBack::Back;
         };
-        let out = self
-            .inventory
-            .outputs
-            .iter()
-            .find(|o| o.id == id && o.intact())
-            .cloned();
-        let Some(out) = out else {
+        let Some(out) = self.inventory.to_give_back(id).cloned() else {
             self.rediscover = true; // moved or gone: found again by the next look
             return HandBack::Unknown;
         };
         if !restore_output(&out, &original) {
-            let full = write(&out.path(""), "255").is_ok() && read(&out.path("")) == "255";
-            return if full {
+            return if out.set_full_speed() {
                 HandBack::FullSpeed
             } else {
                 HandBack::Unknown
@@ -539,13 +742,35 @@ impl Controller {
         }
         all
     }
-    /// The page's view of an output that should be with the motherboard.
-    fn released_state(&mut self, id: &str, note: Option<&str>) -> Value {
-        match self.hand_back(id) {
+    /// The page's view of an output that should be with the motherboard (or the Mac).
+    fn released_state(&mut self, out: &Output, note: Option<&str>) -> Value {
+        let words = out.words();
+        match self.hand_back(&out.id) {
             HandBack::Back => json!({"mode": "auto", "note": note}),
-            HandBack::FullSpeed => json!({"mode": "stuck", "percent": 100.0, "note": NOT_BACK}),
-            HandBack::Unknown => json!({"mode": "stuck", "note": NOT_BACK_UNKNOWN}),
+            HandBack::FullSpeed => {
+                json!({"mode": "stuck", "percent": 100.0, "note": words.not_back})
+            }
+            HandBack::Unknown => json!({"mode": "stuck", "note": words.not_back_unknown}),
         }
+    }
+    /// The state of a Mac's fan that NekoServer must not set now, because another program
+    /// controls it or may: given back to the Mac if NekoServer had it. None when it may.
+    /// The page words these by "mode" and "why".
+    fn left_alone(&mut self, out: &Output) -> Option<Value> {
+        if out.own_fan().is_none() || self.other_program == OtherProgram::NotRunning {
+            return None;
+        }
+        let mut state = self.released_state(out, None);
+        if state["mode"] == "auto" {
+            match self.other_program {
+                OtherProgram::Running { needs_manual } if needs_manual && out.mac_in_control() => {
+                    state["why"] = json!("program_waits");
+                }
+                OtherProgram::Running { .. } => state["mode"] = json!("program"),
+                _ => state["why"] = json!("checking"),
+            }
+        }
+        Some(state)
     }
     /// Firmware settings not yet put back (after a crash, or by detection), kept so
     /// this controller keeps trying.
@@ -562,12 +787,22 @@ impl Controller {
     pub fn step(&mut self) {
         self.track_heat();
         let emergency = self.emergency();
+        // A Mac's fan whose range can't be read (any more) stays with the Mac.
+        for out in self.inventory.unranged.clone() {
+            self.released_state(&out, None);
+        }
         for out in self.inventory.outputs.clone() {
+            if let Some(state) = self.left_alone(&out) {
+                self.followed.remove(&out.id);
+                self.last.remove(&out.id);
+                self.status.insert(out.id.clone(), state);
+                continue;
+            }
             let setting = self.settings.get(&out.id).cloned();
             let target = match setting.as_ref().map(|s| &s.mode) {
                 None | Some(Mode::Automatic) => {
                     self.followed.remove(&out.id);
-                    let state = self.released_state(&out.id, None);
+                    let state = self.released_state(&out, None);
                     self.status.insert(out.id.clone(), state);
                     continue;
                 }
@@ -581,7 +816,8 @@ impl Controller {
                     .map(|t| curve_duty(points, t))
                     .ok_or("NekoServer can't read the temperature this curve follows"),
             };
-            let min = setting.as_ref().map_or(MIN_FLOOR, |s| s.min.max(MIN_FLOOR));
+            let floor = floor_of(&out.id);
+            let min = setting.as_ref().map_or(floor, |s| s.min.max(floor));
             let (wanted, why) = match (&emergency, target) {
                 (Some(hot), _) => (100.0, Some(format!("Full speed: {hot}"))),
                 (None, Err(e)) => (100.0, Some(format!("Full speed: {e}"))),
@@ -597,21 +833,16 @@ impl Controller {
             } else {
                 wanted
             };
-            let result = self
-                .take_over(&out)
-                .and_then(|_| write(&out.path(""), &pwm_value(duty)));
+            let result = self.take_over(&out).and_then(|_| out.set_percent(duty));
             match result {
                 Ok(()) => {
-                    self.watch_stall(&out.id, setting.as_ref(), duty);
+                    self.watch_stall(&out, setting.as_ref(), duty);
                     self.last.insert(out.id.clone(), duty);
                     self.status.insert(out.id.clone(), json!({"mode": "controlled", "percent": (duty * 10.0).round() / 10.0, "note": why}));
                 }
                 Err(_) => {
                     // Can't drive it: give it back to the firmware rather than leave it stuck.
-                    let state = self.released_state(
-                        &out.id,
-                        Some("NekoServer couldn't control this output, so the motherboard controls it again"),
-                    );
+                    let state = self.released_state(&out, Some(out.words().refused));
                     self.status.insert(out.id.clone(), state);
                 }
             }
@@ -636,21 +867,23 @@ impl Controller {
             _ => false,
         }
     }
-    /// Count the steps in which every fan linked to this output (by Detect fans) reads
+    /// Count the steps in which every fan linked to this output (by Detect fans, or known) reads
     /// stopped while it is driven; after STALL_STEPS, full speed until the setting
     /// changes. Only ever raises a speed. A speed that can't be read never counts.
-    fn watch_stall(&mut self, id: &str, setting: Option<&Setting>, duty: f64) {
+    fn watch_stall(&mut self, out: &Output, setting: Option<&Setting>, duty: f64) {
         let linked = setting.map(|s| s.fans.as_slice()).unwrap_or_default();
         let speeds: Vec<Option<f64>> = linked
             .iter()
-            .filter_map(|f| self.inventory.fans.iter().find(|c| &c.id == f))
+            .map(String::as_str)
+            .chain(out.own_fan())
+            .filter_map(|f| self.inventory.fans.iter().find(|c| c.id == f))
             .map(|f| number(&f.path("_input")))
             .collect();
-        let stopped = duty > 0.0
+        let stopped = out.turns_at(duty)
             && duty < 100.0
             && !speeds.is_empty()
             && speeds.iter().all(|v| v.is_some_and(|rpm| rpm < STALL_RPM));
-        let entry = self.stalls.entry(id.to_string()).or_insert((0, None));
+        let entry = self.stalls.entry(out.id.clone()).or_insert((0, None));
         if entry.1.is_some() {
             return;
         }
@@ -660,10 +893,23 @@ impl Controller {
         }
     }
 }
-const NOT_BACK: &str =
-    "The motherboard didn't take back this fan. It runs at full speed while NekoServer keeps trying";
-const NOT_BACK_UNKNOWN: &str =
-    "The motherboard didn't take back this fan, and NekoServer couldn't set its speed. NekoServer keeps trying. Check the fans";
+/// What the page says about an output that did not do as asked, by what controls it when
+/// NekoServer doesn't.
+struct OwnerWords {
+    refused: &'static str,
+    not_back: &'static str,
+    not_back_unknown: &'static str,
+}
+const BOARD_WORDS: OwnerWords = OwnerWords {
+    refused: "NekoServer couldn't control this output, so the motherboard controls it again",
+    not_back: "The motherboard didn't take back this fan. It runs at full speed while NekoServer keeps trying",
+    not_back_unknown: "The motherboard didn't take back this fan, and NekoServer couldn't set its speed. NekoServer keeps trying. Check the fans",
+};
+const MAC_WORDS: OwnerWords = OwnerWords {
+    refused: "NekoServer couldn't control this fan, so the Mac controls it again",
+    not_back: "The Mac didn't take back this fan. It runs at full speed while NekoServer keeps trying",
+    not_back_unknown: "The Mac didn't take back this fan, and NekoServer couldn't set its speed. NekoServer keeps trying. Check the fan",
+};
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum HandBack {
     Back,
@@ -673,18 +919,30 @@ enum HandBack {
     Unknown,
 }
 /// Put the firmware's setting back, and check that it took. False when it didn't.
-pub fn restore_output(out: &Channel, original: &Original) -> bool {
+pub fn restore_output(out: &Output, original: &Original) -> bool {
     // A record that isn't a real setting is never "put back" (that could switch the
     // fan to a mode it never had): it stays, to be checked.
     if !original.valid() || !out.intact() {
         return false;
     }
-    // Manual with a fixed value before: put that value back too.
-    if original.enable == "1" && write(&out.path(""), &original.pwm).is_err() {
-        return false;
-    }
-    write(&out.path("_enable"), &original.enable).is_ok()
-        && read(&out.path("_enable")) == original.enable
+    let enable = match (&out.drive, &original.pwm) {
+        (Drive::Rpm(fan), _) => fan.automatic,
+        (Drive::Percent, None) => return false,
+        (Drive::Percent, Some(pwm)) => {
+            // Manual with a fixed value before: put that value back too.
+            if original.enable == MANUAL && write(&out.speed_file(), pwm).is_err() {
+                return false;
+            }
+            original.enable.as_str()
+        }
+    };
+    write(&out.switch(), enable).is_ok() && read(&out.switch()) == enable
+}
+/// Give `id` back as `original` says (`control --restore`, and the service's start).
+pub fn restore_in(inventory: &Inventory, id: &str, original: &Original) -> bool {
+    inventory
+        .to_give_back(id)
+        .is_some_and(|out| restore_output(out, original))
 }
 
 /// Which fans each output drives: all outputs to full speed, then one at a time to
@@ -726,9 +984,9 @@ fn fan_speeds<F: FnMut(&Controller, u64) -> bool>(
     Ok(speeds)
 }
 /// One output to `pct` % (taken from the firmware first).
-fn set_speed(c: &mut Controller, out: &Channel, pct: f64) -> Result<(), String> {
+fn set_speed(c: &mut Controller, out: &Output, pct: f64) -> Result<(), String> {
     c.take_over(out)
-        .and_then(|_| write(&out.path(""), &pwm_value(pct)))
+        .and_then(|_| out.set_percent(pct))
         .map_err(|_| {
             filled(
                 "{output} did not accept a new speed",
@@ -753,7 +1011,7 @@ fn slowed_fans(
 /// The detection itself, with every output at full speed at the start.
 fn detect_outputs<F: FnMut(&Controller, u64) -> bool>(
     control: &mut Controller,
-    outputs: &[Channel],
+    outputs: &[Output],
     fans: &[Channel],
     wait: &mut F,
 ) -> Result<BTreeMap<String, Vec<String>>, DetectError> {
@@ -809,8 +1067,8 @@ pub fn detect<F: FnMut(&Controller, u64) -> bool>(
             "A fan didn't go back to the motherboard, so detection can't start".into(),
         ));
     }
-    let outputs = control.inventory.outputs.clone();
-    let fans = control.inventory.fans.clone();
+    let outputs = control.inventory.detectable();
+    let fans = control.inventory.detectable_fans();
     let result = detect_outputs(control, &outputs, &fans, &mut wait);
     control.release_all();
     result
@@ -827,11 +1085,18 @@ fn reading(t: &Channel) -> Option<f64> {
 }
 pub fn inventory_json(inv: &Inventory) -> Value {
     let one = |c: &Channel, value: Value| json!({"id": c.id, "label": c.label, "chip": c.chip, "value": value});
-    // A speed outside 0–255 is not one Linux can give (a chip answering 300 would show as
-    // "Now 118%"), so it is left out, as the live readings leave it out.
-    let speed = |o: &Channel| number(&o.path("")).filter(|v| (0.0..=255.0).contains(v));
+    let output = |o: &Output| {
+        let mut shown = one(o, json!(o.percent()));
+        if let Drive::Rpm(fan) = &o.drive {
+            // The page shows the speed in RPM too, and knows the fan and its floor.
+            shown["rpm"] = json!({"min": fan.min, "max": fan.max});
+            shown["fan"] = json!(fan.fan_id);
+            shown["floor"] = json!(floor_of(&o.id));
+        }
+        shown
+    };
     json!({
-        "outputs": inv.outputs.iter().map(|o| one(o, json!(speed(o).map(|v| (v * 100.0 / 255.0).round())))).collect::<Vec<_>>(),
+        "outputs": inv.outputs.iter().map(output).collect::<Vec<_>>(),
         "fans": inv.fans.iter().map(|f| one(f, json!(number(&f.path("_input"))))).collect::<Vec<_>>(),
         // As fan control reads them: a probe with nothing connected (999,999 °C, 127 °C)
         // has no reading on the Fans page either.
