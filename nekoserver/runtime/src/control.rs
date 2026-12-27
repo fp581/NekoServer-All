@@ -2692,6 +2692,10 @@ pub fn run(a: &Args) -> Result<()> {
         }
         return Ok(());
     }
+    if a.flag("await-drives") {
+        crate::startup::await_drives(&common::json(&a.path("config")?, 2_000_000));
+        return Ok(());
+    }
     let config = PathBuf::from(CONFIG_DIR);
     common::directory(&config, 0o700)?;
     if a.flag("set-pin") {

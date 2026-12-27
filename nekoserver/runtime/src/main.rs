@@ -181,7 +181,14 @@ fn entry() -> Result<()> {
             "control",
             "prefs",
         ],
-        "control" => vec!["restore", "set-pin", "no-lights", "no-fans", "config"],
+        "control" => vec![
+            "restore",
+            "await-drives",
+            "set-pin",
+            "no-lights",
+            "no-fans",
+            "config",
+        ],
         "collect" => vec!["config", "output", "state"],
         "preservation" => vec![
             "config",
@@ -232,6 +239,7 @@ fn entry() -> Result<()> {
         let value = if key == "db-backup"
             || key == "test"
             || key == "restore"
+            || key == "await-drives"
             || key == "set-pin"
             || key == "no-lights"
             || key == "no-fans"

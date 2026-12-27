@@ -88,6 +88,8 @@ CONTROL = 'nekoserver-control.service'
 # longer than that whenever it stops or restarts the service.
 CONTROL_STOP_SECONDS = 600
 CONTROL_WAIT = CONTROL_STOP_SECONDS + 60
+# Longer than it waits for the drives at the start (startup.rs LONGEST_WAIT, 75 s).
+CONTROL_START_SECONDS = 120
 CONTROL_GROUP = 'nekoserver-control'
 CONTROL_CONFIG = Path('/etc/nekoserver-control')  # wizard.PIN_FILE is its pin.json
 OPENRGB = 'nekoserver-openrgb.service'
@@ -312,16 +314,25 @@ def control_units(
     OpenRGB, so it shares no /tmp with it either; OpenRGB shares /tmp with the proxy
     only, which never uses it."""
     binary = str(code / "nekoserver-runtime")
-    after = 'After=systemd-modules-load.service docker.service' + (
+    # Never after Docker, nor after a drive's mount: Docker waits for its drives, and every
+    # program that asks for Docker starts that wait again, so with the media drive missing
+    # this service would not start at all, just when the Drives page is needed. Docker may
+    # come up later: each request asks it anew.
+    after = 'After=systemd-modules-load.service' + (
         ' ' + OPENRGB + ' ' + PROXY_SOCKET + '\nWants=' + OPENRGB + ' ' + PROXY_SOCKET if lighting else ''
     )
     found = {
         CONTROL: '[Unit]\nDescription=NekoServer fan, light and app control\n'
         + after
         + '\nStartLimitIntervalSec=0\n[Service]\nType=simple\n'
+        # The drives' folders this service may write in are opened as it starts, so an
+        # ordinary start waits for the drives, for a limited time (startup.rs await_drives).
+        # One that comes later has it started again (drive_return.rs refresh_commands).
+        + (f'ExecStartPre={binary} control --await-drives{CONFIG_FLAG}{COLLECTOR_SETTINGS}\n' if data else '')
+        + f'TimeoutStartSec={CONTROL_START_SECONDS}\n'
         # Lighting off: the service never reads, asks or changes any lighting. Fan control
         # off: it never takes a fan over. The settings say which apps may be restarted.
-        f'ExecStart={binary} control'
+        + f'ExecStart={binary} control'
         + ('' if lighting else ' --no-lights')
         + ('' if fans else ' --no-fans')
         + CONFIG_FLAG
@@ -502,8 +513,10 @@ def storage_units(data, settings=None):
     configs = f'--config {bundle}/config.json' + settings_word(bundle, settings, CONFIG_FLAG)
     run = f'ExecStart=/usr/bin/python3 -Es {bundle}/storage_jobs.py'
     return {
+        # Not after Docker, which may be waiting for a missing drive: a scan must run then
+        # too. A job that needs Docker waits for it itself (storage_jobs.docker_settled).
         facts['unit']: '[Unit]\nDescription=NekoServer change your drives (from the dashboard)\n'
-        + f'RequiresMountsFor={data}\nAfter=docker.service\n'
+        + f'RequiresMountsFor={data}\n'
         # A copy onto another drive takes as long as the files are big: never cut off.
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
         + f'{run} run {configs} --request {request}\n',

@@ -1,7 +1,6 @@
 [Unit]
 Description=NekoServer change your drives (from the dashboard)
 RequiresMountsFor=/srv/nekoserver
-After=docker.service
 [Service]
 Type=oneshot
 UMask=0077

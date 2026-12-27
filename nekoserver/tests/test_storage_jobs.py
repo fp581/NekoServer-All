@@ -1116,6 +1116,15 @@ class UnitTests(unittest.TestCase):
         'journal': 'journal.json',
     }
 
+    def test_a_job_waits_for_a_docker_that_is_starting_but_not_for_ever(self):
+        now = [0.0]
+        starting = iter([True, True, False])
+        clock = {'sleep': lambda s: now.__setitem__(0, now[0] + s), 'clock': lambda: now[0]}
+        storage_jobs.docker_settled(lambda: next(starting), **clock)
+        self.assertEqual(now[0], 4)
+        storage_jobs.docker_settled(lambda: True, **clock)  # it waits for a missing drive
+        self.assertEqual(now[0], 4 + storage_jobs.DOCKER_WAIT)
+
     def test_the_job_runs_this_release_with_both_settings_and_the_resume_comes_before_docker(self):
         from modules import dashboard
 
@@ -1129,6 +1138,8 @@ class UnitTests(unittest.TestCase):
             job,
         )
         self.assertIn('TimeoutStartSec=infinity', job)
+        # A scan runs also while Docker waits for a missing drive.
+        self.assertNotIn('docker', job)
         self.assertNotIn('[Install]', job)
         resume = units['nekoserver-storage-resume.service']
         # Before the apps and the shared folders: nothing writes at a new place before an undo there.
