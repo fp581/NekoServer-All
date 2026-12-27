@@ -96,7 +96,7 @@ class SeerrPlayLinkTests(unittest.TestCase):
         with (
             mock.patch.object(g.recovery_tools, 'require_root'),
             mock.patch.object(g.recovery_tools, 'mounts'),
-            mock.patch.object(g, 'readiness'),
+            mock.patch.object(g, 'readiness', return_value={}),
             mock.patch.object(g, 'configure_cloud_origin'),
             mock.patch.object(g, 'tailnode', side_effect=lambda: ts.host),
             mock.patch.object(g, 'dashboard_target', return_value=None),

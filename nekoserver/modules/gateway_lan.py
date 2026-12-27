@@ -104,4 +104,6 @@ def run(ctx):
             address=technical(ctx.config['gateway']['lan_ip']),
         )
     )
+    if 'left_out' in result:
+        raise RuntimeError(result['left_out'])
     return result

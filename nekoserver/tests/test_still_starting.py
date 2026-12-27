@@ -23,14 +23,14 @@ class StartingTests(unittest.TestCase):
     def test_a_starting_container_is_marked_by_a_field(self):
         with (
             mock.patch.object(acceptance, 'media_services', return_value=['jellyfin']),
-            mock.patch.object(acceptance, 'container_state', return_value=('fail', True)),
+            mock.patch.object(acceptance, 'container_state', return_value=('fail', 'starting')),
         ):
             row = acceptance.containers({'data_mount': '/srv/nekoserver'})[0]
         self.assertIs(row['starting'], True)
         self.assertEqual(row['detail'], acceptance.STARTING)
         with (
             mock.patch.object(acceptance, 'media_services', return_value=['jellyfin']),
-            mock.patch.object(acceptance, 'container_state', return_value=('fail', False)),
+            mock.patch.object(acceptance, 'container_state', return_value=('fail', '')),
         ):
             self.assertNotIn('starting', acceptance.containers({'data_mount': '/srv/nekoserver'})[0])
 
