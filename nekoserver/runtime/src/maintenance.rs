@@ -20,6 +20,7 @@ use std::{
 pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("maintenance"));
 use crate::common::MEDIA_APPS as MEDIA;
+mod nextcloud_probe;
 pub(crate) mod parts;
 fn checked(args: &[&str], seconds: u64) -> Result<String> {
     let (code, output) = common::command(args, seconds)?;
@@ -1699,24 +1700,6 @@ const MIGRATING: [&str; 7] = [
     "prowlarr",
 ];
 const MIGRATION_WAIT: u64 = 3600;
-/// How a Nextcloud health check that got an answer, but could not write its test file,
-/// begins: an exception inside Nextcloud (its files folder not its own any more, say),
-/// never a migration still running, so the hour's wait for one would be for nothing.
-const PROBE_FAILED: &str = "Nextcloud couldn't write a test file: {error}";
-/// Seconds a failed test file gets before the health check gives up on it: time enough
-/// for Nextcloud's own start (Redis, the first request), far short of the hour.
-const PROBE_GRACE: u64 = 120;
-/// Whether the health check stops waiting now: the test file failed again after PROBE_GRACE.
-fn probe_gave_up(error: &Error, elapsed: u64) -> bool {
-    error.is(ErrorKind::ProbeFailed) && elapsed >= PROBE_GRACE
-}
-/// What the health check says when it gives up on the test file (`error`, PROBE_FAILED).
-fn probe_advice(error: &Error, elapsed: u64) -> String {
-    filled(
-        "Nextcloud is running, but it couldn't write a test file for {seconds} seconds ({error}). Its files folder on the media drive may no longer belong to Nextcloud, for example after a drive was replaced. Run setup again to correct that, and look in Nextcloud's log if it comes back: sudo bash install.sh",
-        &[("seconds", &elapsed), ("error", &error.program_said())],
-    )
-}
 /// Whether the health check goes on waiting after `wait` seconds (`elapsed` now): for an
 /// app that can migrate for long, not in a restore test, up to MIGRATION_WAIT, and only
 /// while `working` says its container is still running and doing something.
@@ -1865,46 +1848,7 @@ impl Probe<'_> {
         if s["installed"] != true || s["maintenance"] != false || s["needsDbUpgrade"] != false {
             return Err(Error::new("Nextcloud hasn't finished updating itself. It is in maintenance mode or still updating its database"));
         }
-        // A new name each attempt, written down before the file is made. A test
-        // file a cut-off attempt left behind is removed by the next one: only a
-        // name on that list, and only while it still holds what NekoServer wrote
-        // (its own name), never a file of the user's that merely looks alike.
-        let token = format!(
-            "neko-maintenance-{}-{}",
-            std::process::id(),
-            (common::now() * 1e6) as u128
-        );
-        let earlier = probe_names(self.scratch, &token)?;
-        let script = probe_script(&earlier, &token);
-        // Use the recorded initial administrator username instead of assuming it is admin.
-        let cfg = load(&self.scratch.join("config.json"))?;
-        let user = cfg["nextcloud"]["admin_user"].as_str().unwrap_or("admin");
-        let script = script.replace(
-            "get(\"admin\")",
-            &format!("get({})", serde_json::to_string(user)?),
-        );
-        compose(
-            self.file,
-            self.project,
-            &[
-                "exec",
-                "-T",
-                "--user",
-                "www-data",
-                "nextcloud",
-                "php",
-                "-r",
-                &script,
-            ],
-        )
-        .map_err(|e| {
-            Error::of(
-                ErrorKind::ProbeFailed,
-                &filled(PROBE_FAILED, &[("error", &e)]),
-            )
-            .saying(&e.to_string())
-        })?;
-        Ok(())
+        nextcloud_probe::run(self.file, self.project, self.scratch)
     }
     /// Immich's database answers a query.
     fn immich_database_answers(&self) -> Result<()> {
@@ -1962,8 +1906,8 @@ fn health(
         };
         let elapsed = start.elapsed().as_secs();
         // Nextcloud answers but cannot write: not a migration, so no hour's wait.
-        if probe_gave_up(&e, elapsed) {
-            return Err(Error::new(&probe_advice(&e, elapsed)));
+        if nextcloud_probe::gave_up(&e, elapsed) {
+            return Err(e);
         }
         if elapsed >= wait {
             let working = keep_waiting(name, elapsed, wait, rehearsal, || {
@@ -2181,42 +2125,6 @@ fn nested_mount_points(service: &Value, stage: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-/// The Nextcloud test files of this run so far (in the snapshot folder), with `token`
-/// added before its file is made; returns the earlier ones.
-fn probe_names(scratch: &Path, token: &str) -> Result<Vec<String>> {
-    let path = scratch.join("nextcloud-probes.json");
-    let mut names: Vec<String> = common::json(&path, 64000)["names"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str())
-        .filter(|n| probe_name(n))
-        .map(str::to_string)
-        .collect();
-    let earlier = names.clone();
-    names.push(token.to_string());
-    let keep = names.len().saturating_sub(50);
-    common::atomic_json(&path, &json!({"names": names[keep..]}))?;
-    Ok(earlier)
-}
-fn probe_name(name: &str) -> bool {
-    name.strip_prefix("neko-maintenance-").is_some_and(|rest| {
-        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit() || b == b'-')
-    })
-}
-/// The PHP that writes, reads back and removes one test file in the administrator's
-/// files (the trash paused), after removing this run's earlier test files that are still
-/// exactly what NekoServer wrote. It reaches Nextcloud through `\OCP\Server::get()`, the
-/// public way (Nextcloud 25 and later; 35 no longer has `\OC::$server->getUserManager()`).
-fn probe_script(earlier: &[String], token: &str) -> String {
-    let list = earlier
-        .iter()
-        .filter(|n| probe_name(n))
-        .map(|n| format!("'{n}'"))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("require '/var/www/html/lib/base.php'; $u=\\OCP\\Server::get(\\OCP\\IUserManager::class)->get(\"admin\"); if(!$u){{exit(3);}} $root=\\OCP\\Server::get(\\OCP\\Files\\IRootFolder::class)->getUserFolder($u->getUID()); $t=null; try{{$t=\\OCP\\Server::get(\\OCA\\Files_Trashbin\\Trash\\ITrashManager::class); $t->pauseTrash();}}catch(\\Throwable $e){{$t=null;}} foreach([{list}] as $old){{if($root->nodeExists($old)){{$o=$root->get($old); if($o instanceof \\OCP\\Files\\File && $o->getContent()===$old){{$o->delete();}}}}}} $n='{token}'; if($root->nodeExists($n)){{exit(4);}} $f=$root->newFile($n); $f->putContent('{token}'); if($f->getContent()!=='{token}'){{exit(5);}} $f->delete(); if($t){{$t->resumeTrash();}}")
 }
 /// For the apps whose user data (photos, Nextcloud files) the monthly snapshot leaves
 /// out: a table that proves their restored database is the real one.
@@ -9787,40 +9695,6 @@ pub(crate) mod tests {
         assert_eq!(database_only_table("jellyfin"), None);
     }
     #[test]
-    fn nextcloud_test_files_are_cleaned_up_by_exact_name_only() {
-        let root = scratch("probes");
-        let first = probe_names(&root, "neko-maintenance-1-100").unwrap();
-        assert!(first.is_empty());
-        let second = probe_names(&root, "neko-maintenance-1-200").unwrap();
-        assert_eq!(second, ["neko-maintenance-1-100"]);
-        let php = probe_script(&second, "neko-maintenance-1-200");
-        // Only the recorded name, and only while it holds its own name.
-        assert!(php.contains("foreach(['neko-maintenance-1-100'] as $old)"));
-        assert!(php.contains("$o->getContent()===$old"));
-        assert!(!php.contains("strncmp"));
-        assert!(!php.contains("getDirectoryListing"));
-        // The saved administrator's name replaces this (see health).
-        assert!(php.contains("IUserManager::class)->get(\"admin\")"));
-        assert!(php.starts_with("require '/var/www/html/lib/base.php'; $u="));
-        // A user's file that merely starts the same way can never be on the list.
-        assert!(!probe_name("neko-maintenance-notes.txt"));
-        assert!(!probe_name("neko-maintenance-1'); evil"));
-        fs::remove_dir_all(root).unwrap();
-    }
-    /// Nextcloud 35 has no `\OC::$server->getUserManager()`: a write test using it dies
-    /// with "Call to undefined method" (docker exec exit 255) and fails every monthly run.
-    /// The test uses the public `\OCP\Server::get()` way, which Nextcloud has had since 25.
-    #[test]
-    fn nextcloud_test_file_uses_the_public_server_api() {
-        let php = probe_script(&[], "neko-maintenance-1-300");
-        assert!(!php.contains("OC::$server"), "{php}");
-        assert!(php.contains(r#"\OCP\Server::get(\OCP\IUserManager::class)->get("admin")"#));
-        assert!(php.contains(
-            r#"\OCP\Server::get(\OCP\Files\IRootFolder::class)->getUserFolder($u->getUID())"#
-        ));
-        assert!(php.contains(r#"\OCP\Server::get(\OCA\Files_Trashbin\Trash\ITrashManager::class)"#));
-    }
-    #[test]
     fn space_is_counted_per_drive_and_each_image_once() {
         let gib = 1u64 << 30;
         // 10 GiB of app data, no media paths, 1 GiB of images (shared by 20 containers:
@@ -10895,38 +10769,6 @@ pub(crate) mod tests {
         let late = &run[run.find("if !night(&cfg) {").unwrap()..];
         assert!(late[..late.find("\n    }\n").unwrap()]
             .contains("\"The monthly check was not started: it runs only at night"));
-    }
-    /// Nextcloud answering but unable to write its test file is no migration: the health
-    /// check gives up after a short grace, not after the hour a migration may take.
-    #[test]
-    fn a_test_file_nextcloud_cannot_write_ends_the_wait_early() {
-        let said = "docker exited with 255 (thrown in /var/www/html/lib/private/Files/Node/Folder.php on line 180)";
-        let probe = Error::of(
-            ErrorKind::ProbeFailed,
-            &filled(PROBE_FAILED, &[("error", &said)]),
-        )
-        .saying(said);
-        assert!(!probe_gave_up(&probe, PROBE_GRACE - 1));
-        assert!(probe_gave_up(&probe, PROBE_GRACE));
-        assert!(
-            !probe_gave_up(
-                &Error::new("Docker says one of the app's containers is not healthy yet"),
-                MIGRATION_WAIT
-            ),
-            "not the test file"
-        );
-        // Told by its kind, not its words.
-        assert!(probe_gave_up(
-            &probe.reworded("Some other words"),
-            PROBE_GRACE
-        ));
-        assert!(!probe_gave_up(
-            &Error::new(&filled(PROBE_FAILED, &[("error", &"not from the probe")])),
-            PROBE_GRACE
-        ));
-        let said = probe_advice(&probe, 130);
-        assert!(said.starts_with("Nextcloud is running, but it couldn't write a test file for 130 seconds (docker exited with 255"), "{said}");
-        assert!(said.contains("sudo bash install.sh"));
     }
     /// Immich's redis has no volumes: the rehearsal copy must not gain "volumes": null
     /// (Compose refuses the whole file with "services.redis.volumes must be a array").

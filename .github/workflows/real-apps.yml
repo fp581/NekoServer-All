@@ -299,7 +299,8 @@ jobs:
     # shows (nekoserver/lab/real_home.py says what it checks): Immich, Nextcloud and
     # Navidrome on a PC with one disk, each running, answering and taking setup's login;
     # then the nightly app backup, run by its own unit, restored into new folders and
-    # compared; then the monthly check. A fresh install only.
+    # compared; then the monthly check, with Nextcloud's accounts those of an earlier server
+    # (nekoserver/lab/restored_nextcloud.py). A fresh install only.
     name: Setup for real (photos, files and music)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -348,11 +349,27 @@ jobs:
         working-directory: nekoserver
         run: sudo python3 lab/real_home.py backup
 
+      - name: Nextcloud as on a server rebuilt after everything was lost
+        # Its accounts are those of the server before, so the administrator the new
+        # server's settings name is not in it (lab/restored_nextcloud.py).
+        working-directory: nekoserver
+        run: sudo python3 lab/restored_nextcloud.py state
+
       - name: The monthly check, as its timer starts it
-        # As in real-setup, with Immich's and Nextcloud's databases restored and checked.
+        # As in real-setup, with Immich's and Nextcloud's databases restored and checked. It passes in
+        # that state, before setup runs again.
         working-directory: nekoserver
         timeout-minutes: 45
         run: sudo python3 lab/real_setup.py monthly
+
+      - name: Setup run again takes the real administrator's name
+        working-directory: nekoserver
+        timeout-minutes: 30
+        run: sudo python3 lab/restored_nextcloud.py setup
+
+      - name: Nextcloud's health check with each kind of administrator, and each way it fails
+        working-directory: nekoserver
+        run: sudo python3 lab/restored_nextcloud.py cases
 
       - name: Setup's log and the apps, when something failed
         if: failure()

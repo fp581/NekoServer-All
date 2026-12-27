@@ -72,6 +72,8 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 - When several drives are missing, setup asks about all of them before it gives any of them up, and puts your earlier settings back when a later choice fails.
 - Setup recommends a drive inside the server before a USB drive for media and apps.
 - After Nextcloud is brought back from its backup, setup asks for the login it had then, and offers the one from a restored list of app passwords first. It no longer advises making an account that the restored Nextcloud does not know.
+- **A server rebuilt after everything was lost passes its monthly check again.** The new setup had made up a Nextcloud administrator that the restored Nextcloud does not have, so every monthly check stopped before its snapshot and the Linux updates, and blamed the drive. NekoServer now tests Nextcloud with an administrator it really has, and setup puts the real name in its settings. Servers already in this state are put right without running setup.
+- When Nextcloud's test fails, the reason given is the one that was found.
 - Backup cards: after a check found damage, the card's inventory was refused and written again on every run. It is read again, and older ones are put right.
 - A Nextcloud user whose name has many non-English letters no longer makes card records nothing can read.
 

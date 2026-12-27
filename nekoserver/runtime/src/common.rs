@@ -40,7 +40,7 @@ pub enum ErrorKind {
     /// the apps were stopped (NIGHT_BEFORE_STOP: nothing was changed).
     NightEnded,
     NightEndedBeforeStop,
-    /// Nextcloud could not write its test file (maintenance.rs PROBE_FAILED).
+    /// Nextcloud could not write its test file (maintenance/nextcloud_probe.rs).
     ProbeFailed,
     /// No apps are selected for the monthly check (maintenance.rs NO_APPS).
     NoApps,
@@ -88,6 +88,8 @@ pub struct Error {
     /// NekoServer's words around it: a decision on another program's own words reads
     /// only these. Empty for NekoServer's own failures.
     program_said: String,
+    /// The code that program ended with (`failed`), None for any other failure.
+    exit_code: Option<i32>,
 }
 impl Error {
     pub fn new(s: &str) -> Self {
@@ -99,6 +101,7 @@ impl Error {
             kind,
             text: text.into(),
             program_said: String::new(),
+            exit_code: None,
         }
     }
     /// A program's failure (ProgramFailed) said in `text`, the program's own words
@@ -115,24 +118,27 @@ impl Error {
     pub fn is(&self, kind: ErrorKind) -> bool {
         self.kind == kind
     }
-    /// The same error, with what the program behind it said (`program_said`).
-    pub fn saying(self, said: &str) -> Self {
-        Self {
-            program_said: said.into(),
-            ..self
-        }
-    }
     /// What the failed program said (see `program_said`), "" when no program said it.
     pub fn program_said(&self) -> &str {
         &self.program_said
     }
+    /// The code the failed program ended with (see `exit_code`).
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit_code
+    }
     /// The same failure said in other words (a wrapper adding what was being done): its
     /// kind and the program's own words stay, so the decision about it does not change.
     pub fn reworded(&self, text: &str) -> Self {
+        self.of_kind(self.kind, text)
+    }
+    /// The same failure as one of `kind`, said in `text`: what the program said and the
+    /// code it ended with stay.
+    pub fn of_kind(&self, kind: ErrorKind, text: &str) -> Self {
         Self {
-            kind: self.kind,
+            kind,
             text: text.into(),
             program_said: self.program_said.clone(),
+            exit_code: self.exit_code,
         }
     }
 }
@@ -1901,7 +1907,7 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let detail = last_stderr();
-    Error::by_program(
+    let failure = Error::by_program(
         &format!(
             "{what}: {program} exited with {code}{}",
             if detail.is_empty() {
@@ -1911,7 +1917,11 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
             }
         ),
         &detail,
-    )
+    );
+    Error {
+        exit_code: Some(code),
+        ..failure
+    }
 }
 /// Said of a program `command` stopped at its time limit (`took_too_long` looks for it).
 const TIME_LIMIT_FOR_IT: &str = "NekoServer's time limit for it";
@@ -2940,6 +2950,9 @@ mod lock_tests {
             failure.reworded("Reworded").program_said(),
             failure.program_said()
         );
+        // So is the code it ended with, which NekoServer's own errors do not have.
+        assert_eq!(failure.reworded("Reworded").exit_code(), Some(3));
+        assert_eq!(Error::new("Ours").exit_code(), None);
         let error = failure.to_string();
         assert!(
             error.contains("sh exited with 3") && error.contains("No space left on device"),

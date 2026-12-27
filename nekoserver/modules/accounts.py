@@ -4,6 +4,7 @@ from translatable import counted, listed, technical
 import guided_setup
 import account_setup
 import account_store
+from modules import nextcloud
 from neko_common import verify_storage
 from recovery_tools import lock
 
@@ -36,6 +37,9 @@ def run(ctx):
     with lock(ctx.config):
         pending = account_setup.provision(ctx.config, apps, output=ctx.log, failures=failures)
     pending = finish_pending(ctx, pending, failures)
+    if 'nextcloud' in apps and 'nextcloud' not in pending:
+        with lock(ctx.config):
+            nextcloud.take_real_administrator(ctx)
     if pending:
         return {
             'status': 'needs_setup',
