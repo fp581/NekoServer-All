@@ -534,6 +534,7 @@ class FailedAddressTests(unittest.TestCase):
                 'text': "Jellyfin's home address: failed (it didn't answer when the server opened it)",
                 'todo': "Open the address again in a minute. If it still doesn't answer, open Alerts on the dashboard.",
                 'retry': None,
+                'run_setup': False,
             },
             shown,
         )

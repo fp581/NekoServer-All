@@ -2395,8 +2395,8 @@
     // What needs fixing or waits for you comes first, above the apps' cards, so it is not
     // buried under every app.
     const first = [
-      itemList('Failed', page.attention),
-      itemList('Action required', page.waiting),
+      itemList('Failed', page.attention, page.attention_note),
+      itemList('Action required', page.waiting, page.waiting_note),
       itemList('Still in progress', page.running, 'These finish without you.')
     ];
     const more = [

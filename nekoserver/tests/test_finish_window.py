@@ -84,7 +84,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual([s['label'] for s in jellyfin['signin']['states']], ['Login details verified'])
         self.assertEqual(jellyfin['login'], 'jellyfin')  # what Show login fetches
         self.assertEqual(jellyfin['test']['title'], 'Play a video in Jellyfin')
-        self.assertEqual(jellyfin['test']['words'], 'not tested yet')
+        self.assertEqual(jellyfin['test']['words'], 'Not tested yet.')
         # Asked as a question whose answers say what they record.
         self.assertEqual(
             (jellyfin['test']['question'], jellyfin['test']['yes'], jellyfin['test']['no']),
@@ -188,7 +188,7 @@ class SeenElsewhereTests(unittest.TestCase):
             mock.patch.object(setup_progress, 'has_window', return_value=False),
         ):
             wizard.window_finish_page(CONFIG, SUMMARY)
-        self.assertIs(made.call_args.args[-1], True)
+        self.assertIs(made.call_args.args[5], True)
 
 
 class WindowTests(unittest.TestCase):
@@ -371,6 +371,45 @@ class FinishItemsTests(unittest.TestCase):
             none = finish_page.page(CONFIG, FULL, True, JUDGED, [])
         self.assertEqual(finish_page.retries(none), set())
         self.assertEqual(finish_page.retries(None), set())
+
+    def left(self, retryable, reasons=None):
+        """The two steps that wait for the person, with these buttons and these reasons."""
+        summary = {
+            **FULL,
+            'attention': [],
+            'pending': [
+                {'id': 'step:tailscale', **state('waiting', 'step_waits_for_you', do='finish_step', step='tailscale')},
+                {'id': 'step:gateway_tailnet', 'state': 'waiting', 'reason': 'step_waits_for_you'},
+            ],
+        }
+        with mock.patch.object(wizard, 'dashboard_port', return_value=8787):
+            return finish_page.page(CONFIG, summary, True, JUDGED, retryable, reasons=reasons)
+
+    def test_each_step_that_waits_says_what_is_missing_and_how_to_go_on(self):
+        """The step's own reason, then its button; without a button, how to go on is said once
+        over the list; and never a name alone with neither."""
+        why = {'tailscale': 'The sign-in to Tailscale was left for later', 'gateway_tailnet': 'HTTPS is off.'}
+        both = self.left(['tailscale', 'gateway_tailnet'], why)
+        self.assertEqual(
+            [item['todo'] for item in both['waiting']],
+            [
+                'The sign-in to Tailscale was left for later. To continue now, press Try this step again.',
+                'HTTPS is off. To continue now, press Try this step again.',
+            ],
+        )
+        self.assertEqual(both['waiting_note'], '')
+        # An item that came without its action is known by its reason, and has the button too.
+        self.assertEqual([item['retry'] for item in both['waiting']], ['tailscale', 'gateway_tailnet'])
+        none = self.left([], why)
+        self.assertEqual(none['waiting'][1]['todo'], 'HTTPS is off.')
+        self.assertEqual(none['waiting_note'], finish_page.RUN_SETUP_AGAIN)
+        self.assertEqual(self.left([])['waiting_note'], finish_page.RUN_SETUP_AGAIN)
+
+    def test_a_test_says_how_it_stands_as_a_sentence(self):
+        for reason, tested in (('nobody_tried_yet', 'not_tested'), ('you_chose_later', 'waiting'), (None, 'done')):
+            words = finish_page.test_shown({'id': 'play_video', 'state': tested, 'reason': reason})['words']
+            self.assertRegex(words, r'^[A-Z].*\.$')
+        self.assertEqual(words, 'You said it works.')
 
     def test_the_heading_says_the_runs_one_outcome(self):
         self.assertEqual((self.page['heading'], self.page['outcome']), (wizard.OUTCOMES['attention'], 'attention'))

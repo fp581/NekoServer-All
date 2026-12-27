@@ -1837,9 +1837,10 @@ def window_finish_page(config, summary, judged=None, run=None):
         import finish_page
 
         retryable = unfinished(run[0], planned(config, run[0], run[1])[0]) if run else ()
+        reasons = {step: record.get('reason') for step, record in run[0].items()} if run else {}
         # No window on this PC: the page is seen on another computer, through the tunnel.
         elsewhere = not setup_progress.has_window()
-        return finish_page.page(config, summary, PIN_FILE.exists(), judged, retryable, elsewhere)
+        return finish_page.page(config, summary, PIN_FILE.exists(), judged, retryable, elsewhere, reasons)
     except (ImportError, OSError, RuntimeError, KeyError, TypeError, ValueError):
         return None
 
