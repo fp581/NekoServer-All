@@ -12533,6 +12533,26 @@ function awayDriveCard(row, busy) {
   }
   return card;
 }
+/* The apps drive and the media drive, when one is not mounted as it should be, by the
+ * collector's reading (never a disk of the list below: a new disk is not that drive). */
+function mainDrivesAway(s) {
+  return list(s.storage).filter(d => ['data_ssd', 'media_hdd'].includes(d.id) && d.status !== 'mounted');
+}
+const MAIN_DRIVE_AWAY = filled(
+  'Connect this drive, and NekoServer uses it as before. If it is broken or you no longer have it, connect a new drive and choose it in setup. To do that, run {command} on the server. A new drive doesn’t hold the files of the old one. The recovery menu restores what was backed up.',
+  { command: technical(SETUP_COMMAND) }
+);
+/* What the page says of it, and what the person can do: [badge level, badge words, words]. */
+function mainDriveAwayWords(drive) {
+  const other = drive.status === 'missing' ? null : DRIVE_AWAY_ALERTS[drive.status];
+  return [...driveState(drive), other ? other[1] : MAIN_DRIVE_AWAY];
+}
+function mainDriveAwayCard(drive) {
+  const card = el('article', 'card drive-disk'),
+    [level, state, said] = mainDriveAwayWords(drive);
+  card.append(cardHeading(text(drive.name, 'Drive'), badge(level, state)), el('p', '', said));
+  return card;
+}
 /* What can be done with a disk, from the root tool's last look (never worked out here). */
 function diskActions(d, row, busy) {
   const nodes = [],
@@ -13410,7 +13430,11 @@ function renderDrives() {
   const look = signed && DRIVES.answer?.look ? driveLook() : null;
   const job = storageJob(),
     busy = jobWorking();
-  const nodes = drivesTop(signed, look, job);
+  const nodes = drivesTop(signed, look, job),
+    missing = mainDrivesAway(s);
+  if (missing.length) {
+    nodes.push(drivesGrid(missing, mainDriveAwayCard, 'Drives your server needs', ''));
+  }
   const mirrors = list(s.arrays).filter(a => ['degraded', 'rebuilding'].includes(a.status));
   if (signed && mirrors.length) {
     nodes.push(drivesGrid(mirrors, a => mirrorCard(a, look || {}, busy), 'A mirror lost a drive', ''));

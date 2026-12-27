@@ -70,6 +70,8 @@ const CALLS = new Set([
   'monitorBadge',
   'backupHolds',
   'driveOutcome',
+  'mainDrivesAway',
+  'mainDriveAwayWords',
   'diskLine',
   'confirmMatches',
   'mediaAskedDrive',
