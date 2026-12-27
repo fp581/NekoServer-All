@@ -33,7 +33,7 @@ Cleanup: restore the post-install snapshot
   tests/test_restore_tried.py:48; `test_a_switched_off_backup_is_not_an_issue`,
   tests/test_restore_tried.py:108).
 - The dashboard has no Nextcloud card, no TV card, and no alert about phone alerts or the
-  outage monitor.
+  outage warnings.
 - A later `sudo bash install.sh` does not ask those four again; setting a flag to `true`
   by hand and rerunning sets the feature up (GUIDED-SETUP.md:236).
 

@@ -1,6 +1,5 @@
 """Words for people, written so that each sentence can be translated later as one whole
-(WRITING.md, "Writing for translation"; plans/wording-overhaul/helpers.md shows each helper
-with an example). The same helpers as the dashboard's and the setup window's ("words for
+(WRITING.md, "Writing for translation", which shows each helper with an example). The same helpers as the dashboard's and the setup window's ("words for
 people" in dashboard/app.js), for the terminal, the reports and the pages setup makes.
 
 Only the standard library: setup, the root jobs and the recovery tools can all import it.

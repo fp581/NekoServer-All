@@ -6,7 +6,7 @@
 
   /* ---------- words for people ----------
    * So that every sentence can be translated as one whole (WRITING.md, "Writing for
-   * translation"; plans/wording-overhaul/helpers.md shows each helper with an example). The
+   * translation", which shows each helper with an example). The
    * page's language and writing direction are set here and nowhere else. This block is in
    * dashboard/app.js and in setup-gui/setup.js, word for word (the two pages share no file):
    * test_translatable_text.py checks that the two copies match. */

@@ -175,8 +175,8 @@ backup and `Checkup: N checks passed.` with no `Needs attention:` line; the repo
 finishing screen, `systemctl list-timers 'nekoserver-*'`, the report files, a dashboard
 screenshot. Cleanup: the VM goes back to the post-install snapshot.
 
-**J02 Installation with optional features disabled.** The TV, phone alerts, the outage
-monitor and Nextcloud switched off on setup's first page (the window's switches, or each
+**J02 Installation with optional features disabled.** The TV, phone alerts, outage
+warnings and Nextcloud switched off on setup's first page (the window's switches, or each
 line's number in the terminal). Expected: `"wanted": false` under each in `my-config.json`; no
 `nekoserver-notifications.timer`, `nekoserver-heartbeat.timer` or Nextcloud container;
 those steps count as done, so the finishing screen still says `Setup complete`;

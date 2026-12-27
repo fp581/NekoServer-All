@@ -341,7 +341,7 @@ class MessageReferenceTests(unittest.TestCase):
                     continue  # a file name in an example, not one of the guides
                 named += 1
                 # A name wrapped over two lines of a comment or of a list of strings.
-                section = re.sub(r"'?,?\s*\n\s*(//[/!]?|#|')?\s*", ' ', section)
+                section = re.sub(r"'?,?\s*\n\s*(//[/!]?|#|\*(?= )|')?\s*", ' ', section)
                 with self.subTest(source=path.name, guide=name, section=section):
                     self.assertTrue(any(section.lower().rstrip('.') in s for s in sections(doc(name))))
         self.assertGreater(named, 12)

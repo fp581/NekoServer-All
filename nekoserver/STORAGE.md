@@ -280,7 +280,7 @@ Setup updates the schedules and switches off the old timers it recognises. A ser
 
 The monthly snapshots cover the chosen apps' settings and databases (Immich's and Nextcloud's too) and the exact old images. They do not contain the Immich photo library or Nextcloud files. Those are restored from the weekly add-only copies. The music, film and show files themselves are not covered when an update is undone. Restored test stacks use separate, empty, read-only folders in place of the media folders left out. When setup says that an update stopped half way, [MONTHLY-MAINTENANCE.md](MONTHLY-MAINTENANCE.md#recovery-and-visibility) says how to finish it.
 
-## If Docker is already used on this PC
+## If Docker is already used on the server
 
 NekoServer runs Docker from the apps drive. When Docker was already set up on the server before (its data in `/var/lib/docker`, or in another folder named as `"data-root"` in `/etc/docker/daemon.json`), setup stops at the Docker step and says so. It never moves or deletes existing Docker data by itself.
 

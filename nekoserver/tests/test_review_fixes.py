@@ -570,7 +570,7 @@ class ExistingDockerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'keeps its data in /home/docker-data.*STORAGE.md'):
                 docker.prepare_daemon_config(daemon, target)
             self.assertEqual(json.loads(daemon.read_text()), {'data-root': '/home/docker-data'})  # untouched
-        self.assertIn('## If Docker is already used on this PC', (ROOT / 'STORAGE.md').read_text())
+        self.assertIn('## If Docker is already used on the server', (ROOT / 'STORAGE.md').read_text())
 
     def test_an_earlier_installs_store_after_a_reinstall_points_to_reattach(self):
         from modules import docker
