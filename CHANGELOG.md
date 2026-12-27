@@ -12,7 +12,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 
 - **Bazarr finds subtitles for your films and shows by itself**, in your server's language and English (Hebrew and English on a server in Israel). It comes with Sonarr and Radarr on servers that have Jellyfin, on new installs and on upgrades, with no question asked. See SUBTITLES.md.
 - The languages can be changed with "languages" under "subtitles" in the settings file.
-- Jellyfin no longer downloads subtitles itself for the Movies and TV Shows libraries, so it and Bazarr never fetch the same subtitle twice. Your own folders are left as they are.
+- If you added a subtitle plugin to Jellyfin, setup switches off its downloads for the Movies and TV Shows libraries, which Bazarr looks after. An upgrade from the dashboard leaves them on; that does no harm, because each looks only for a subtitle that is missing. Your own folders are left as they are.
 - When an upgrade fails and the server goes back to the release it had, Bazarr is stopped with it.
 
 ### Every text rewritten
@@ -102,6 +102,9 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 
 ### Setup and upgrades
 
+- **If an upgrade to this release fails, the release before comes back with all your logins.** This is now tested with every change, by making an upgrade fail on a real server.
+- **An upgrade no longer fails because a nightly backup had been cut off before it.** Setup waited 5 or 20 minutes for a job that was itself waiting for the upgrade.
+- After a failed upgrade, the message gives a command you can paste as it is. The alert goes away as soon as setup has put things right, not at the next restart.
 - Setup waits for a busy Jellyfin to finish adding its libraries, and asks again when GitHub does not give a plugin's list. Streaming could be left not set up before.
 - After an upgrade, setup says that an app this release adds is new, no longer that it "was set up before, but is not running now".
 - On a Linux without OpenRGB, the Fans & lights page says so, no longer that lighting is switched off in setup.

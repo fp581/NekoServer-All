@@ -535,6 +535,28 @@ class JellyfinTests(unittest.TestCase):
             posted, [{'Id': 'm', 'LibraryOptions': {'SubtitleDownloadLanguages': [], 'EnableRealtimeMonitor': True}}]
         )
 
+    def test_an_upgrade_leaves_jellyfins_subtitles_until_the_next_setup_run(self):
+        """The release before, put back after a failed upgrade, has no Bazarr: Jellyfin must
+        still fetch subtitles as it did."""
+        import media_libraries
+
+        for unfinished, told in ((True, 0), (False, 1)):
+            with (
+                self.subTest(unfinished=unfinished),
+                mock.patch.multiple(
+                    media_libraries,
+                    upgrade_unfinished=mock.Mock(return_value=unfinished),
+                    account_store=mock.MagicMock(),
+                    jellyfin=mock.Mock(return_value=([], 'server', {})),
+                    ensure_readiness_key=mock.DEFAULT,
+                    subtitles_left_to_bazarr=mock.Mock(return_value=[]),
+                ),
+            ):
+                media_libraries.configure(
+                    '/srv/x', '/mnt/x', True, ('jellyfin', 'bazarr'), factory=mock.MagicMock(), plugins=False
+                )
+                self.assertEqual(media_libraries.subtitles_left_to_bazarr.call_count, told)
+
 
 if __name__ == '__main__':
     unittest.main()

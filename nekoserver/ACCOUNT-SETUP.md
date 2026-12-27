@@ -40,14 +40,15 @@ The full profile sets up the accounts before it connects the media apps. The Jel
 
 ## The list of app passwords
 
-Setup saves every login on your server, in these two files. They are not in the release you download:
+Setup saves every login on your server, in these files. They are not in the release you download:
 
 ```text
 /srv/nekoserver/secrets/accounts/APP-CREDENTIALS.txt
 /srv/nekoserver/secrets/accounts/credentials.json
+/srv/nekoserver/secrets/accounts/newer-apps.json
 ```
 
-The text file is the list for you to read. It has a heading for each app, with its local address, its status, its user name and its password; the dashboard PIN and the shared folders' password are at the end, when setup saved them. The JSON file is the private original, which setup reads when it goes on. Only root can read either file (mode 0600), in a folder only root can open (mode 0700). Setup never writes a password to its log or shows one on the dashboard.
+The text file is the list for you to read. It has a heading for each app, with its local address, its status, its user name and its password; the dashboard PIN and the shared folders' password are at the end, when setup saved them. The JSON files are the private originals, which setup reads when it goes on. `newer-apps.json` holds the logins of apps that releases before 2.0 do not know (Bazarr), so an older release put back after a failed upgrade can still read the other file. Only root can read these files (mode 0600), in a folder only root can open (mode 0700). Setup never writes a password to its log or shows one on the dashboard.
 
 **To see one app's login** (to type it on a phone, say), show it on the screen, one app at a time, with a QR code of the password to scan:
 

@@ -16,6 +16,11 @@ Run in a NekoServer folder (the release being installed); my-config.json is the 
                                        the monthly check, started as its timer starts it
                                        (real_home.py's server too): it must pass, with
                                        every app set up in its snapshot and restored
+  sudo python3 lab/real_setup.py cut_off
+                                       a server settings backup cut off by a power cut
+  sudo python3 lab/real_setup.py way_back
+                                       what must be true after a failed upgrade, in the
+                                       older release's own folder on the apps drive
 
 The unit tests and lab/real_sources.py run setup's steps one by one against the apps; this
 runs install.sh as a person does, so what happens between the steps (the Compose files
@@ -66,10 +71,11 @@ def write_config():
     # With the dashboard, as on every server set up with the guided setup: an upgrade
     # (the dashboard's own button) is checked by the dashboard answering with the new
     # release, so a server without it could never pass one.
+    # The settings backup too, whose cut-off run an upgrade must finish (cut_off below).
     # The monthly check too (lab/real_setup.py monthly), without Nextcloud, which it would
     # set up with it, and without the system updates it starts after a pass. The reserve of
     # free space is the smallest allowed: the runner's disk is small.
-    config['profiles']['media'] = [*config['profiles']['media'], 'dashboard', 'maintenance']
+    config['profiles']['media'] = [*config['profiles']['media'], 'dashboard', 'host_backup', 'maintenance']
     config['nextcloud']['enabled'] = False
     config['maintenance'].update(minimum_free_gb=2, system_updates_monthly=False)
     SETTINGS.write_text(json.dumps(config, indent=2) + '\n')
@@ -100,15 +106,21 @@ def running_containers():
     return set(names.split())
 
 
-def steps_finished(data):
+# The step a 1.2 release leaves for later on this server: it cannot add the sites Cloudflare
+# guards (it has no Byparr).
+LEFT_BY_OLDER = {'onboarding': 'needs_setup'}
+
+
+def steps_finished(data, allowed=None):
     """Setup's own record of its steps: each done (one that waits for the person, such as
-    Tailscale's sign-in, is not in the media profile)."""
+    Tailscale's sign-in, is not in the media profile), but for those `allowed` to wait."""
     try:
         saved = json.loads((data / 'installer' / 'state' / 'state.json').read_text())
     except (OSError, ValueError):
         saved = {}
     states = {name: row.get('status') for name, row in saved.items() if isinstance(row, dict)}
-    failed = {step: status for step, status in states.items() if status not in ('success', 'skipped')}
+    fine = {'success', 'skipped'}
+    failed = {s: status for s, status in states.items() if status not in fine and (allowed or {}).get(s) != status}
     check(states and not failed, 'every step of setup finished', failed or states)
 
 
@@ -359,8 +371,74 @@ def monthly_check():
     return 1 if FAILED else 0
 
 
+# What a settings backup cut off by a power cut leaves (runtime host_snapshot.rs): its record
+# of what to start again. Samba is not on this server, so nothing is.
+SETTINGS_BACKUP_CUT_OFF = {'format': 'neko-host-resume-v1', 'smb_was_active': False}
+RECORDS = Path('/etc/nekoserver-backups')
+
+
+def cut_off_backup():
+    """A settings backup cut off and not finished yet, as an upgrade may find it."""
+    record = RECORDS / 'host-resume.json'
+    record.write_text(json.dumps(SETTINGS_BACKUP_CUT_OFF))
+    record.chmod(0o600)
+    return 0
+
+
+def report_is_true(data, version):
+    """The upgrade's report (its message is what the dashboard shows): put back, on the
+    release it names, and why."""
+    report = json_under(data, 'reports/jobs/upgrade.json')
+    said = ' '.join(report.get('missing') or [str(report.get('reason'))])
+    print('   the upgrade said:', said)
+    check(report.get('status') == 'partial', 'the upgrade is reported as put back', report.get('status'))
+    true = all(part in said for part in (f'runs {version} again', 'passed its check', 'FAILED maintenance'))
+    check(true, 'its message says which release runs and which step failed', said)
+    check(not (RECORDS / 'upgrade.json').exists(), 'no unfinished upgrade is left')
+
+
+def logins_work(config):
+    """Every app answers and takes its saved login, asked by the older release's own code.
+    What it says names no password."""
+    import account_setup
+    import account_store
+
+    apps = account_store.selected(config, ('media',))
+    waiting = account_setup.provision(config, apps, output=lambda line: print('  ', line))
+    check(apps and not waiting, f'every app takes its saved login ({", ".join(apps)})', waiting)
+
+
+def bazarr_gone():
+    """Bazarr came with the newer release: stopped, and its guard's unit removed."""
+    running = running_containers()
+    check('neko-bazarr-bazarr-1' not in running, 'Bazarr is stopped', sorted(running))
+    guard = Path('/etc/systemd/system/nekoserver-subtitles-guard.service')
+    check(not guard.exists(), "Bazarr's guard is removed")
+
+
+def way_back():
+    sys.path.insert(0, str(HERE))
+    import neko_common
+
+    config = json.loads(SETTINGS.read_text())
+    data = Path(config['data_mount'])
+    print(f'The release put back is NekoServer {neko_common.VERSION}')
+    report_is_true(data, neko_common.VERSION)
+    steps_finished(data, allowed=LEFT_BY_OLDER)
+    logins_work(config)
+    bazarr_gone()
+    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
+    return 1 if FAILED else 0
+
+
 if __name__ == '__main__':
-    commands = {'config': write_config, 'check': check_server, 'monthly': monthly_check}
+    commands = {
+        'config': write_config,
+        'check': check_server,
+        'monthly': monthly_check,
+        'cut_off': cut_off_backup,
+        'way_back': way_back,
+    }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         print(__doc__)
         sys.exit(2)

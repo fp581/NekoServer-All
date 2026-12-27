@@ -252,6 +252,12 @@ class RealAdministratorTests(unittest.TestCase):
         self.assertFalse(self.take(self.MADE_UP, ['ana']))
         self.assertEqual(self.asked, [])
 
+    def test_an_upgrade_leaves_it_for_the_next_setup_run(self):
+        """The release before may be put back, and it stops at a name that is not its own."""
+        with mock.patch.object(nextcloud.neko_common, 'upgrade_unfinished', return_value=True):
+            self.assertFalse(self.take('ana', ['ana']))
+        self.assertEqual((self.named(), self.installed(), self.asked), (self.MADE_UP, self.MADE_UP, []))
+
     def test_a_nextcloud_that_does_not_answer_leaves_it_for_the_next_run(self):
         self.assertFalse(self.take('ana', RuntimeError('no answer')))
         self.assertEqual((self.named(), self.installed()), (self.MADE_UP, self.MADE_UP))

@@ -5,10 +5,15 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
-from neko_common import VERSION, safe_path, atomic_write, atomic_json, plain_folder
+
+import native_runtime
+from modules import app_backup, host_backup
+from neko_common import JOB_NAMES, VERSION, safe_path, atomic_write, atomic_json, held_lock_reason, plain_folder
 from neko_common import mounted_here
+from translatable import filled
 
 DEPENDENCIES = ['storage', 'capacity']
 DESCRIPTION = 'Keep a copy of NekoServer and your settings on the apps drive, for recovery'
@@ -221,6 +226,40 @@ def keep_previous(saved, config, log=print, now=None):
     log(f'The copy of your settings on the apps drive is brought up to date. The one from before is at {previous}.')
 
 
+# The nightly backups that stop something while they copy it: each one's name, the runtime's
+# command that starts it again after a backup was cut off, and that backup's settings.
+CUT_OFF_BACKUPS = (
+    (JOB_NAMES['applications'], 'app-resume', app_backup.GUARD),
+    (JOB_NAMES['host'], 'host-resume', host_backup.PRIVATE),
+)
+RESUME_LONGEST = 1200  # seconds: each app stops and starts again in turn
+NOT_FINISHED = (
+    '{backup}: a backup had stopped half way, and what it had stopped could not be started again now. NekoServer tries '
+    'again when this server next starts. {reason}'
+)
+
+
+def finish_cut_off_backups(ctx, ask=native_runtime.ask_runtime):
+    """What a backup cut off by a power cut left stopped, started again before the steps
+    after this one. Setup runs the runtime itself, never the service that does it at a
+    start: that one waits until no upgrade is at work, so a setup of an upgrade that waited
+    for it would wait for itself. A release put back after a failed upgrade does wait for
+    it, so nothing may be left for it either. While another job holds the shared lock, a
+    backup may be at work: nothing is known to be cut off then."""
+    if held_lock_reason([(Path(ctx.config['data_mount']) / 'installer/recovery.lock', True)]):
+        return
+    project = Path(__file__).resolve().parents[1]
+    for backup, command, settings in CUT_OFF_BACKUPS:
+        if not settings.is_file():
+            continue
+        try:
+            code, said = ask(project, ctx.config, [command, '--config', str(settings)], timeout=RESUME_LONGEST)
+        except (OSError, subprocess.SubprocessError) as exc:
+            code, said = None, str(exc)
+        if code != 0:
+            ctx.log(filled(NOT_FINISHED, backup=backup, reason=native_runtime.reason_of(said, 'It did not say why.')))
+
+
 def run(ctx):
     if not ctx.apply:
         ctx.log('This run only looked: no recovery copy was made.')
@@ -229,3 +268,4 @@ def run(ctx):
     ctx.log(f'A copy of NekoServer and of your settings is on the apps drive, for recovery: {dest}')
     # Future modules and retries use the persistent configuration copy.
     ctx.config_path = dest / SETTINGS_FILE
+    finish_cut_off_backups(ctx)

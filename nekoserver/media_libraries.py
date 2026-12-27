@@ -21,6 +21,7 @@ from neko_common import (
     local_opener,
     mount_path,
     safe_path,
+    upgrade_unfinished,
 )
 
 PORTS = app_ports(('jellyfin', 'seerr', 'sonarr', 'radarr'))
@@ -688,7 +689,9 @@ def configure(
                 results += more(jf)
             if apply:
                 ensure_readiness_key(jf, root)
-            if apply and 'bazarr' in apps:
+            # Not during an upgrade: a release put back after it has no Bazarr, and would leave
+            # Jellyfin without the subtitles it fetched before.
+            if apply and 'bazarr' in apps and not upgrade_unfinished():
                 results += subtitles_left_to_bazarr(jf)
         except SetupRequired as exc:
             return [row('jellyfin:setup', 'needs_setup', str(exc))]

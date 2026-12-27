@@ -10019,11 +10019,9 @@ function nekoserverTab(s) {
         'p',
         'callout',
         filled(
-          'The upgrade failed, and restoring the previous version failed too. App updates and the monthly check are paused. On the server, open {folder} and run  {command}  there.',
-          {
-            command: technical(SETUP_COMMAND),
-            folder: upgrade.previous ? technical(text(upgrade.previous)) : 'the previous release’s folder'
-          }
+          'The upgrade failed, and restoring the previous version failed too. App updates and the monthly check are paused. On the server, run  {command} .',
+          // By its full path: only root can open the folder the previous release is in.
+          { command: technical(upgrade.previous ? `sudo bash ${text(upgrade.previous)}/install.sh` : SETUP_COMMAND) }
         )
       )
     );

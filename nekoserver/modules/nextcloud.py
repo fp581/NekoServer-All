@@ -177,7 +177,10 @@ def take_real_administrator(ctx):
     the name of the saved login, just verified as an administrator's (account_setup.py), goes
     into the settings Nextcloud was installed with and into my-config.json. Nextcloud is
     asked only when the two names differ, and nothing is changed in it. True when the name
-    was taken over."""
+    was taken over. Never during an upgrade: a release up to 2.0.0-rc.13, put back after it,
+    stops at a Nextcloud whose installed settings name another administrator than its own."""
+    if neko_common.upgrade_unfinished():
+        return False
     config = ctx.config
     opts = options(config)
     login = account_store.get(config, 'nextcloud', verified=True)

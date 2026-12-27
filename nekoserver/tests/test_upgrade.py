@@ -81,6 +81,7 @@ class UpgradeTests(unittest.TestCase):
             ('MAINTENANCE_JOURNAL', str(self.dir / 'none.json')),
             ('MIGRATE_JOURNAL', self.dir / 'no-move.json'),
             ('OPERATION_LOCK', self.dir / 'operation.lock'),
+            ('forget_failure', mock.Mock()),
         ):
             patcher = mock.patch.object(upgrade, target, value)
             patcher.start()
@@ -255,7 +256,8 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(self.upgrade(setup_adding), 2)
         self.assertNotIn(self.previous.name, ran)  # only the newer release's setup ran
         self.assertEqual(self.journal_phase(), 'back_waits')  # it waits for you; resume tries again
-        self.assertTrue(any('upgrade.py resume' in line for line in self.said), self.said)
+        resume = f'run  sudo python3 {self.previous}/upgrade.py resume  to finish'
+        self.assertTrue(any(resume in line for line in self.said), self.said)
 
     def test_setup_runs_the_profile_this_server_is_set_up_with(self):
         """An upgrade runs the profile this server was set up with, so it never adds apps a
@@ -544,7 +546,7 @@ class UpgradeTests(unittest.TestCase):
         self.ran.clear()
         self.assertEqual(self.upgrade(self.setup(2, 2)), 2)
         self.assertTrue(self.journal.exists())
-        self.assertIn('sudo bash install.sh  in ' + str(self.previous), self.said[-1])
+        self.assertIn(f'run  sudo bash {self.previous}/install.sh  (', self.said[-1])
 
     def test_a_failed_step_and_a_refusal_by_install_sh_are_failed_setups(self):
         """Exit code 1 can mean a step that only waits for you, a failed step (older releases)
@@ -942,8 +944,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue(self.journal.exists())  # app updates and the monthly check keep waiting
         self.assertIn('did not pass either', self.said[-1])
         self.assertIn('Why: these steps worked before and do not now: photos.', self.said[-1])
-        # Both failed: it says to run setup in the previous release's folder.
-        self.assertIn('run  sudo bash install.sh  in ', self.said[-1])
+        # Both failed: a command an ordinary account can paste, which cannot open that folder.
+        self.assertIn(f'run  sudo bash {self.previous}/install.sh  (', self.said[-1])
         # The check is of the previous release, against the steps that worked before.
         self.assertEqual(self.verified[-1], ('v' + VERSION, ['photos', 'storage']))
         self.journal.unlink()
@@ -1309,6 +1311,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual((path, row['status']), (self.data / 'reports/jobs/upgrade.json', 'partial'))
         self.assertEqual(row['tag'], NEWER)  # the update night does not try it again
         self.assertEqual(row['missing'], [self.said[-1]])
+        upgrade.forget_failure.assert_called_once_with()  # nor does its service's old failure say so
         self.assertFalse(upgrade.settle_after_setup(config, self.said.append, self.journal))  # none left
         # Cut off before its setup began, and set up again by hand on the release it had:
         # nothing of it was installed, so the update night still tries it. Once a step had
@@ -1644,7 +1647,7 @@ class SetupByHandDuringAnUpgrade(unittest.TestCase):
                 self.assertIn('went-on', self.run_guard(journal, lock, NEKOSERVER_KEEP_SYSTEM='1').stdout)
 
     def test_a_setup_by_hand_goes_on_when_the_upgrade_left_the_server_to_you(self):
-        """A way back that did not pass says "Run  sudo bash install.sh  in <release>", and
+        """A way back that did not pass says to run the older release's own setup, and
         settle_after_setup closes the record after it. Nothing holds the lock then, so that run
         goes on; stopping it would leave the record there for good."""
         with tempfile.TemporaryDirectory() as folder:

@@ -970,11 +970,12 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
         out(
             filled(
                 'Going back to {release} stopped before its setup ran: these services of the newer release did not '
-                'stop: {units}. Stop them ({command}), then run  sudo python3 upgrade.py resume  to finish going back. '
+                'stop: {units}. Stop them ({command}), then run  {resume}  to finish going back. '
                 'App updates and the monthly check wait until then.',
                 release=previous.name,
                 units=listed([technical(unit) for unit in stuck]),
                 command=technical('sudo systemctl stop ' + ' '.join(stuck)),
+                resume=technical(f'sudo python3 {previous}/upgrade.py resume'),
             )
         )
         return 2
@@ -1012,11 +1013,24 @@ def go_back(previous, settings, account, log_file, out=print, setup=run_setup, j
     # who then sets a release up by hand may close the record at the next start (settled).
     record('back_failed', journal)
     out(
-        f'The upgrade did not pass, and going back to {previous.name} did not pass either. App updates and the '
-        f'monthly check are paused until this is fixed. On the server, run  sudo bash install.sh  in {previous} (it '
-        f'carries on where it stopped). Why: {without_stop(problem)}. The log: {log_file}'
+        filled(
+            BOTH_FAILED,
+            release=previous.name,
+            command=technical(f'sudo bash {previous}/install.sh'),
+            why=without_stop(problem),
+            log=technical(str(log_file)),
+        )
     )
     return 2
+
+
+# Said when the way back failed too. The command names setup by its full path: only root can
+# open the folder it is in, so an ordinary account cannot go there first.
+BOTH_FAILED = (
+    'The upgrade did not pass, and going back to {release} did not pass either. App updates and the monthly check are '
+    'paused until this is fixed. On the server, run  {command}  (it carries on where it stopped). Why: {why}. '
+    'The log: {log}'
+)
 
 
 # The upgrade tool of a 1.2 release moves the newer release's runtime copy to a hidden
@@ -1183,7 +1197,15 @@ def settle_after_setup(config, out=print, journal=JOURNAL, check=None):
             nothing_changed=not setup_began(config, saved),
         )
     keep_report(ssd(config) / REPORT, row)
+    forget_failure()
     return True
+
+
+def forget_failure():
+    """The resume service's failure at an earlier start is over: the dashboard reads the
+    service's last result too, and would go on saying the upgrade failed until a restart."""
+    argv = ['systemctl', 'reset-failed', RESUME_UNIT + '.service']
+    subprocess.run(argv, capture_output=True, timeout=30, check=False)
 
 
 def setup_began(config, saved):

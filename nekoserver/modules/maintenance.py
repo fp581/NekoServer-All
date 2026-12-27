@@ -261,7 +261,9 @@ def definitions(config, binary, guard):
         UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'
         + f'RequiresMountsFor={config["media_mount"]}\n'
         + installing
-        + f'ConditionPathExists={UPGRADE_JOURNAL}\n'
+        # The cut-off backups are finished first: they wait for the lock this job holds, and
+        # the older release's setup it runs waits for them.
+        + f'After=nekoserver-app-resume.service nekoserver-host-resume.service\nConditionPathExists={UPGRADE_JOURNAL}\n'
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py resume --config {bundle}/config.json\n'
         + '[Install]\nWantedBy=multi-user.target\n',

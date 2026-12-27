@@ -442,6 +442,15 @@ def nightly_timer(description, time, zone, persistent):
 # runtime, which writes them.
 RECOVERY = {job: (Path(r['journal']), r['service']) for job, r in SHARED['recovery'].items()}
 MAINTENANCE_JOURNAL = RECOVERY['maintenance'][0]
+
+
+def upgrade_unfinished():
+    """An upgrade is at work, or one was not finished: the release before may still be put
+    back. What that release would refuse, or could not undo in an app, waits for the next
+    setup run."""
+    return RECOVERY['upgrade'][0].exists()
+
+
 # Held by a running setup (install.sh keeps it open); the runtime checks the same file.
 SETUP_LOCK = Path(SHARED['setup_lock'])
 # Held for the whole of every job that changes the server, also while one that was cut off

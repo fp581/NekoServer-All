@@ -191,7 +191,8 @@ def run(context):
     write_units(units)
     for command in (
         ['systemctl', 'daemon-reload'],
-        ['systemctl', 'enable', '--now', 'nekoserver-app-resume.service'],
+        # For the next start: modules/recovery.py finishes a cut-off one.
+        ['systemctl', 'enable', 'nekoserver-app-resume.service'],
         ['systemctl', 'enable', '--now', 'nekoserver-app-backup.timer'],
     ):
         subprocess.run(command, check=True, capture_output=True, timeout=1200)
