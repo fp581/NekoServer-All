@@ -1690,8 +1690,9 @@ function renderHome() {
   if (!s) {
     return;
   }
-  // The count of the alerts, when there is more than the one the title names.
-  $('overall').hidden = state.issues.length < 2;
+  // The words over it name the alerts and count them. Only when the readings are old as
+  // well is there something left to say.
+  $('overall').hidden = !(state.issues.length && readingsOld());
   setBadge('overall', ...heroStatus());
   $('updated').textContent = lastUpdated(s);
   renderSummaries(s);
