@@ -68,7 +68,7 @@ The private report is `/srv/nekoserver/reports/tv-setup.json`, with the default 
 
 ## Check current media connections
 
-After you finish each app's first-run pages, run the current onboarding command from README.md. To check the live settings now without changing them (the same check the dashboard shows, which otherwise runs every hour):
+After you finish each app's first-run pages, run the current onboarding command from README.md. To check the live settings now without changing them (the app health check, which runs every hour when it is switched on: `"enabled": true` under `"monitoring"`, off by default):
 
 ```bash
 sudo systemctl start nekoserver-media-health.service

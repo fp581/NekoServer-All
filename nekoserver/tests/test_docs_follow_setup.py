@@ -557,12 +557,12 @@ class DashboardGuideTests(unittest.TestCase):
             self.assertIn(f'| **{page}** |', table)
 
     def test_the_system_tab_is_described_as_it_is(self):
-        """The System tab is described as it is: it shows the waiting Linux updates and whether
+        """The Linux updates tab is described as it is: it shows the waiting Linux updates and whether
         a restart is needed (the runtime's system-check); only installing them from the page is for later."""
         text = doc('DASHBOARD.md')
         self.assertNotIn('what it will cover', text)
         self.assertIn("'No package updates waiting.'", self.APP.read_text())
-        self.assertIn('whether the computer needs a restart', text)
+        self.assertIn('whether the server needs a restart', text)
 
     def test_help_names_the_sensors_package_of_every_linux(self):
         """The sensors package is named for each Linux: "lm_sensors" does not exist on Debian

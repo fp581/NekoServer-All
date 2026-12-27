@@ -241,7 +241,7 @@ Immich's own database backup on the apps drive is separate from these copies Nek
 
 ## Removed recurring work
 
-`monitoring.enabled: false` switches off and stops the hourly app health checks and their worker. The checks before and after an app update, and checks you start yourself, are still there. The dashboard still collects the status of the server and the containers. It shows the app health checks as **Off**, and does not show old failed ones.
+`monitoring.enabled: false` (the default) switches off and stops the hourly app health checks and their worker. The checks before and after an app update, and checks you start yourself, are still there. The dashboard still collects the status of the server and the containers. It shows the app health checks as **Off**, and does not show old failed ones.
 
 When the music backup you switched on runs, music files changed in the last ten minutes (an album still being added) wait for the next backup and are listed in its log. The rest is backed up, instead of the whole backup failing. A file dated far in the future (a wrong clock) is backed up at once. Only the waiting files are left out of that backup's list. Anything that changes while it copies fails the backup. `music.backup_enabled: false` switches off and stops the music backup timer and its worker. The monthly snapshots leave out the music files and music downloads too. The apps' accounts, playlists and settings are still in the usual settings backups. Earlier backup files stay; no data of yours is deleted. The music backup's command-line tool and its restore reader are still there for when you use them by hand, also for old file lists.
 

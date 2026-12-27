@@ -76,7 +76,9 @@ When a source has too many requests or does not answer, Bazarr pauses it for a w
 
 ## When Bazarr can't reach Sonarr or Radarr
 
-The app health check looks every hour whether Bazarr reaches Sonarr and Radarr. When it doesn't, the dashboard shows
+The monthly check looks whether Bazarr reaches Sonarr and Radarr. To have NekoServer look every hour, switch the app
+health checks on: set `"enabled": true` under `"monitoring"` in your settings file and run setup again (they are off
+unless you do). When a check finds that Bazarr can't reach one of them, the dashboard shows
 the alert **Bazarr can't reach Sonarr** (or Radarr, or both): new subtitles aren't found until it can. On the
 **Apps** page, right-click the app it names (on a phone, tap ⋯) and choose **Restart app**. If it keeps happening, run setup again
 (`sudo bash install.sh`).

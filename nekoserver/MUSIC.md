@@ -66,7 +66,7 @@ When the music itself is on the media drive, the backup saves older versions of 
 
 ## Automatic checks and app updates
 
-Music setup uses Python only as a tool you run for logins and setup. The hourly app health check is written in Rust. It signs in and only reads from the apps on the server. No login is printed or saved in public reports.
+Music setup uses Python only as a tool you run for logins and setup. The app health check is written in Rust. It runs before and after a media app's update and in the monthly check, and every hour when you switch that on (`"enabled": true` under `"monitoring"`; off by default). It signs in and only reads from the apps on the server. No login is printed or saved in public reports.
 
 The app health check always lists three tests that only a person can do: playing music, a real download, and a whole run from request to playing. They stay "not done yet" until you do them, and they do not hold back the app updates. Real failures, a missing connection between apps and a music login that does not work do stop an app's update. The dashboard and the server check still show the tests a person has not done. The updates never mark them as passed.
 
