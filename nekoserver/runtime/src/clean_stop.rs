@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn the_wait_for_an_app_ends_before_its_image_gives_up() {
         const IMAGE_GIVES_UP_SECS: u64 = 300;
-        assert!(COME_UP_SECS + SETTLE_SECS < IMAGE_GIVES_UP_SECS);
+        const { assert!(COME_UP_SECS + SETTLE_SECS < IMAGE_GIVES_UP_SECS) };
     }
     #[test]
     fn a_second_try_never_starts_an_app_a_drives_job_keeps_stopped() {
