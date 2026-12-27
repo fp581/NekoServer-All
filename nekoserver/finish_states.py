@@ -752,38 +752,51 @@ def container_states(config):
     return {app['id']: (app['state'], app['health']) for app in found}
 
 
-def answering(apps, opener=None, timeout=5):
-    """Whether each app answers at its address on this PC: any answer from the app
-    itself counts, an error page too (it is there); no connection does not."""
+# Opening an address from this server. On a slow PC an app's first page after setup can take
+# many seconds, and it answered all the same. All of them are asked at once, so the
+# finishing screen waits no longer than this altogether.
+REACH_SECONDS = 20
+
+
+def each_at_once(ask, asked):
+    """{key: ask(value)} for each of `asked`'s, all asked at the same time."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not asked:
+        return {}
+    with ThreadPoolExecutor(max_workers=len(asked)) as workers:
+        return dict(zip(asked, workers.map(ask, asked.values())))
+
+
+def page_answers(opener, url, timeout=REACH_SECONDS):
+    """Whether an address answers: an error page of the app counts (it is there), a server
+    error and no connection do not."""
     import urllib.error
 
+    try:
+        with opener.open(url, timeout=timeout):
+            return True
+    except urllib.error.HTTPError as answer:
+        answer.close()
+        return answer.code < 500
+    except (OSError, ValueError):
+        return False
+
+
+def answering(apps, opener=None):
+    """Whether each app answers at its address on this PC."""
     from neko_common import local_opener
 
     opener = opener or local_opener()
-    found = {}
-    for app in apps:
-        try:
-            with opener.open(app['local_url'], timeout=timeout):
-                found[app['id']] = True
-        except urllib.error.HTTPError as answer:
-            answer.close()
-            found[app['id']] = answer.code < 500
-        except (OSError, ValueError):
-            found[app['id']] = False
-    return found
+    return each_at_once(lambda url: page_answers(opener, url), {app['id']: app['local_url'] for app in apps})
 
 
-# Opening an address from this server: a few seconds at most, as the finishing screen waits.
-REACH_SECONDS = 3
-
-
-def home_answers(config, urls, timeout=REACH_SECONDS):
+def home_answers(config, urls):
     """{app: True | False} for each home-network address, opened from this server with the
     home gateway's own certificate trusted (as the acceptance check does); no proxy and no
     redirect is followed, so nothing but this server's own address is opened. {} when the
     certificate cannot be read: then nothing is said to be checked."""
     import ssl
-    import urllib.error
     import urllib.request
 
     from neko_common import local_opener, safe_path
@@ -794,20 +807,10 @@ def home_answers(config, urls, timeout=REACH_SECONDS):
     except (OSError, RuntimeError, ValueError):  # ssl.SSLError is an OSError
         return {}
     opener = local_opener(urllib.request.HTTPSHandler(context=context))
-    found = {}
-    for app, url in urls.items():
-        try:
-            with opener.open(url, timeout=timeout):
-                found[app] = True
-        except urllib.error.HTTPError as answer:
-            answer.close()
-            found[app] = answer.code < 500
-        except (OSError, ValueError):
-            found[app] = False
-    return found
+    return each_at_once(lambda url: page_answers(opener, url), urls)
 
 
-def remote_answers(urls, timeout=REACH_SECONDS):
+def remote_answers(urls):
     """{app: True | False} for each Tailscale address, opened at this server's own Tailscale
     address (never wherever a name points), its certificate checked. {} when this server's
     Tailscale address is not known: then nothing is said to be checked."""
@@ -818,14 +821,15 @@ def remote_answers(urls, timeout=REACH_SECONDS):
     address = gateway_tools.tailscale_address(gateway_tools.tailscale_status())
     if not address:
         return {}
-    found = {}
-    for app, url in urls.items():
+
+    def opened(url):
         part = urlsplit(url)
         try:
-            found[app] = gateway_tools.https_answers(part.hostname, part.port or 443, address, timeout=timeout)
+            return gateway_tools.https_answers(part.hostname, part.port or 443, address, timeout=REACH_SECONDS)
         except (OSError, ValueError, TypeError):
-            found[app] = False
-    return found
+            return False
+
+    return each_at_once(opened, urls)
 
 
 def reaching(config, apps, portal=None):

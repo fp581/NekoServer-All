@@ -4168,7 +4168,7 @@ class MediaManagerLoginTests(unittest.TestCase):
         # the copy its container starts stopped and started without end.
         ran = []
 
-        def docker(args):
+        def docker(args, timeout=60):
             ran.append(args)
             return 'abc123\n' if args[0] == 'ps' else ''
 

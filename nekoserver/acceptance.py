@@ -561,7 +561,7 @@ def media_rows(group, values):
 
 def dashboard_check(port, now):
     try:
-        with OPENER.open('http://127.0.0.1:' + str(port) + '/api/status', timeout=5) as response:
+        with OPENER.open('http://127.0.0.1:' + str(port) + '/api/status', timeout=health.PAGE_ANSWERS) as response:
             if response.status != 200:
                 return False
             payload = response.read(2000001)

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 import host
+from status_checks import DOCKER_STARTS
 from neko_common import (
     NEEDS_ROOT,
     OWN_FILE_MARK,
@@ -474,7 +475,7 @@ def start_on_ssd(target):
     subprocess.run(
         ['systemctl', 'reset-failed', DOCKER_SERVICE, DOCKER_SOCKET], capture_output=True, timeout=30, check=False
     )
-    call(['systemctl', 'enable', '--now', 'docker'], timeout=90)
+    call(['systemctl', 'enable', '--now', 'docker'], timeout=DOCKER_STARTS)
     actual = call(DOCKER_ROOT_DIR)
     if actual != str(target):
         call(['systemctl', 'stop', 'docker'])

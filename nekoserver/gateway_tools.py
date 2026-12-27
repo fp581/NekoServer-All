@@ -180,7 +180,7 @@ SERVE_TIMED_OUT = (
 )
 
 
-def command(args, timeout=30, env=None):
+def command(args, timeout=health.DOCKER_ANSWERS, env=None):
     try:
         p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env, check=False)
     except OSError:

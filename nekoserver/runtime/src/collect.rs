@@ -1177,6 +1177,9 @@ fn app_state<'a>(
 }
 /// A Docker container's Compose labels and its `docker ps` record.
 type Container = (std::collections::BTreeMap<String, String>, Value);
+/// How long the list of containers may take, in seconds: less than DOCKER_ANSWERS, so that
+/// the readings still come within the collector's own limit (modules/dashboard.py, 180 s).
+const DOCKER_LIST: u64 = 45;
 /// Every container Docker knows, with the exit code of `docker ps` (not 0: Docker did
 /// not answer, and no container is known).
 fn docker_records() -> (i32, Vec<Container>) {
@@ -1192,7 +1195,7 @@ fn docker_records() -> (i32, Vec<Container>) {
             "--format",
             "{{json .}}",
         ],
-        15,
+        DOCKER_LIST,
     );
     let mut records = vec![];
     if code != 0 {
@@ -1663,19 +1666,19 @@ fn restore_said(checklist: &Value, person: &Value) -> Value {
     }
     said
 }
+/// systemd's answers about the jobs, a few questions for each of them: one that it is too
+/// busy to answer must not keep every other reading from the page.
+static SYSTEMD: common::Patience = common::Patience::new(20);
 /// A timer as the dashboard shows it, with whether systemd could be asked (`known`): a
 /// slow systemd says nothing about the schedule, and its timer file then tells whether it
 /// is set up.
 pub(crate) fn timer_of(unit: &str) -> Value {
-    let (code, s) = probe(
-        &[
-            "systemctl",
-            "show",
-            &format!("{unit}.timer"),
-            "--property=LoadState,ActiveState,NextElapseUSecRealtime",
-        ],
-        8,
-    );
+    let (code, s) = SYSTEMD.probe(&[
+        "systemctl",
+        "show",
+        &format!("{unit}.timer"),
+        "--property=LoadState,ActiveState,NextElapseUSecRealtime",
+    ]);
     let fields = s
         .lines()
         .filter_map(|s| s.split_once('='))
@@ -2108,15 +2111,12 @@ fn never_ran(
     (started, finished): (Option<f64>, Option<f64>),
     now: f64,
 ) -> Option<String> {
-    let (_, service) = probe(
-        &[
-            "systemctl",
-            "show",
-            &format!("{unit}.service"),
-            "--property=LoadState,ActiveState,Result,ExecMainStatus",
-        ],
-        8,
-    );
+    let (_, service) = SYSTEMD.probe(&[
+        "systemctl",
+        "show",
+        &format!("{unit}.service"),
+        "--property=LoadState,ActiveState,Result,ExecMainStatus",
+    ]);
     let elsewhere = || {
         let patterns = runs_also_as(unit);
         if patterns.is_empty() {
@@ -2130,7 +2130,7 @@ fn never_ran(
             "--state=active,activating,deactivating,reloading",
         ];
         argv.extend_from_slice(patterns);
-        probe(&argv, 8).1
+        SYSTEMD.probe(&argv).1
     };
     if status == "fail" || undone {
         None
@@ -2160,21 +2160,18 @@ fn failed_elsewhere(unit: &str, finished: Option<f64>, now: f64) -> Option<Strin
         "--state=failed",
     ];
     argv.extend_from_slice(patterns);
-    let (_, failed) = probe(&argv, 8);
+    let (_, failed) = SYSTEMD.probe(&argv);
     let uptime = uptime();
     failed
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .find_map(|service| {
-            let (_, show) = probe(
-                &[
+            let (_, show) = SYSTEMD.probe(&[
                     "systemctl",
                     "show",
                     service,
                     "--property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
-                ],
-                8,
-            );
+            ]);
             let name = service.strip_suffix(".service").unwrap_or(service);
             failed_since(name, &show, finished.map(|t| now - t), uptime)
         })
@@ -2664,15 +2661,12 @@ fn media_report(cfg: &Value, now: f64, ok: bool) -> Option<MediaReport> {
     // A check that could not run (a drive refused, its lock, broken settings) writes no
     // report, so the last PASS would stay "current" for up to two intervals while the
     // check fails every hour: a failed run since the report makes it stale, and says why.
-    let (_, show) = probe(
-        &[
-            "systemctl",
-            "show",
-            "nekoserver-media-health.service",
-            "--property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
-        ],
-        8,
-    );
+    let (_, show) = SYSTEMD.probe(&[
+        "systemctl",
+        "show",
+        "nekoserver-media-health.service",
+        "--property=LoadState,ActiveState,Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
+    ]);
     let reason = check_failed_since(&show, age, uptime());
     if reason.is_some() {
         status = "stale";

@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defuse
 import account_store as store
 from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path, without_stop
 from qbit_setup import BLOCKED
+from status_checks import DOCKER_ANSWERS
 from translatable import filled
 
 ARR = {
@@ -112,7 +113,10 @@ class Client:
 ARGUMENT = r"--|[A-Za-z0-9/_.@'][A-Za-z0-9 _.@:/=+,'-]*|--?[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9_./:,-]*)?"
 
 
-def docker(args, input_text=None):
+DOCKER_SLOW = 'Docker did not finish in time, as it can on a busy server. Setup changed nothing in the app'
+
+
+def docker(args, input_text=None, timeout=DOCKER_ANSWERS):
     """Docker's own command line (never a shell). Every argument must be a plain word (a
     name, a path, a label) or an option; anything else is refused before it is passed on."""
     checked = []
@@ -122,14 +126,18 @@ def docker(args, input_text=None):
         checked.append(argument)
     if not checked:
         raise RuntimeError('setup refused to run an empty account command')
-    result = subprocess.run(
-        ['docker', '--host', 'unix:///var/run/docker.sock', *checked],
-        input=input_text,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ['docker', '--host', 'unix:///var/run/docker.sock', *checked],
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # Nothing is known of the app or its login: tried again, never typed again.
+        raise NotRunning(DOCKER_SLOW) from None
     if result.returncode:
         # Docker did not show a container (slow, or one being recreated): no app was asked
         # anything, so it is said as an app that could not be reached. A command run in an
@@ -343,7 +351,7 @@ def page_key(client):
     return loaded.get('apiKey') if isinstance(loaded, dict) else None
 
 
-# Seconds an app gets to close by itself before Docker ends it (less than docker() waits).
+# Seconds an app gets to close by itself before Docker ends it.
 RESTART_GRACE = 30
 # Why restart_container could not, as the reason in NOT_VERIFIED (which adds what to run next).
 NOT_RESTARTED = (
@@ -359,7 +367,7 @@ def restart_container(app):
     ids = running_containers(app, app)
     if len(ids) != 1:
         raise NotRunning(filled(NOT_RESTARTED, app=store.CATALOG[app][0]))
-    docker(['restart', '-t', str(RESTART_GRACE), ids[0]])
+    docker(['restart', '-t', str(RESTART_GRACE), ids[0]], timeout=RESTART_GRACE + DOCKER_ANSWERS)
 
 
 def arr(client, entry, config, app):

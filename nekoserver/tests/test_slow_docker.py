@@ -1,17 +1,22 @@
 """A slow PC: Docker takes longer than usual to say how its containers are."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import http.server
 import json
 import re
 import subprocess
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import acceptance
+import account_setup
 import cloud_checks
 import finish_states
 import status_checks
+from modules import docker as docker_step
 
 ROOT = Path(__file__).resolve().parents[1]
 # What a busy PC can need for `docker ps`, in seconds.
@@ -60,6 +65,55 @@ class SlowDockerTests(unittest.TestCase):
             self.assertEqual(len(commands), expected, name)
             for command in commands:
                 self.assertIn('--size=false', command, name)
+
+    def test_a_slow_answer_to_the_account_step_is_no_wrong_login(self):
+        def docker(args, timeout, **_):
+            raise subprocess.TimeoutExpired(args, timeout)
+
+        with (
+            mock.patch.object(account_setup.subprocess, 'run', docker),
+            self.assertRaises(account_setup.NotRunning) as said,
+        ):
+            account_setup.docker(['ps', '-q'])
+        self.assertFalse(account_setup.answered(said.exception))
+        self.assertIn('Docker did not finish in time', str(said.exception))
+
+    def test_docker_gets_minutes_to_start_with_every_app_in_it(self):
+        asked = {}
+
+        def call(args, timeout=120):
+            asked[tuple(args)] = timeout
+            return '/srv/x/docker-engine'
+
+        with (
+            mock.patch.object(docker_step, 'call', call),
+            mock.patch.object(docker_step, 'verify_classic_store'),
+            mock.patch.object(docker_step.subprocess, 'run'),
+        ):
+            docker_step.start_on_ssd('/srv/x/docker-engine')
+        self.assertGreaterEqual(asked[('systemctl', 'enable', '--now', 'docker')], 300)
+
+    def test_a_slow_page_is_an_answer_on_the_finishing_screen(self):
+        """All the apps' pages are asked at once: slow ones cost the slowest one's time."""
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                time.sleep(0.4)
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        apps = [{'id': f'app{n}', 'local_url': f'http://127.0.0.1:{server.server_port}/'} for n in range(8)]
+        started = time.monotonic()
+        self.assertEqual(finish_states.answering(apps), {app['id']: True for app in apps})
+        self.assertLess(time.monotonic() - started, 8 * 0.4)
+        self.assertGreaterEqual(finish_states.REACH_SECONDS, 15)
 
     def commands_asked(self, check):
         """The Docker commands `check` ran, each answered slowly: it stops at the first
