@@ -738,7 +738,7 @@ EARLIER_DATA = (
     'never writes over them, so this part of setup stops here. To start with a new, empty Nextcloud, move that folder away with  sudo mv '
     "{folder} {folder}.before , run setup again, and upload your files in Nextcloud afterwards. To bring back this server's "
     'own Nextcloud after a new apps drive, run  sudo bash install.sh  in a terminal on the server: setup offers it when '
-    "it finds this server's backup on the media drive (RECOVERY.md, \"The SSD or the HDD broke\")."
+    "it finds this server's backup on the media drive (RECOVERY.md, \"The apps drive or the media drive broke\")."
 )
 
 

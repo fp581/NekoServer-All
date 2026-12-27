@@ -110,7 +110,7 @@ class LoginsAfterARestoreTests(unittest.TestCase):
         step = part[part.index('4. Start Immich') :]
         self.assertIn('Sign in with the Immich login you had before', step)
         self.assertIn('The list of app passwords', step)
-        self.assertIn('choose **c** at Immich', step)
+        self.assertIn('type `c` at Immich', step)
         self.assertIn("couldn't sign in to Immich with its saved login", step)
 
     def test_nextcloud_s_database_restore_says_setup_asks_for_the_old_login(self):
@@ -119,7 +119,7 @@ class LoginsAfterARestoreTests(unittest.TestCase):
         # The words of setup's own question (questions.py login_retry).
         self.assertIn("couldn't sign in to {app} with its saved login", doc('questions.py'))
         self.assertIn("couldn't sign in to Nextcloud with its saved login", step)
-        self.assertIn('choose **c** at Nextcloud', step)
+        self.assertIn('type `c` at Nextcloud', step)
 
     def test_an_app_s_settings_put_back_say_its_passwords_are_that_night_s(self):
         part = doc('APP-BACKUPS.md').split("## Putting one app's settings back")[1].split('\n## ')[0]

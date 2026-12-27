@@ -53,7 +53,7 @@ Recovery menu (`MENU`, recovery_wizard.py:68; RECOVERY.md:33):
 
 Drive replacement: setup never takes another drive in the old one's place by itself. With
 a blank new drive it says the old drive is not connected and asks for the new one on the
-storage page (RECOVERY.md "The SSD or the HDD broke"); a drive the settings name that is
+storage page (RECOVERY.md "The apps drive or the media drive broke"); a drive the settings name that is
 there but is not the one they name is refused with the runtime's own reason (`test_a_refusal_says_the_runtimes_own_reason`,
 tests/test_storage_identity.py:170); once the old UUID is taken out, the replacement keeps
 nothing of the old drive and the size is checked before mounting or saving
