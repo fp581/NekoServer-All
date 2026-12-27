@@ -4143,24 +4143,47 @@ class MediaManagerLoginTests(unittest.TestCase):
             {
                 ('GET', '/api/v3/config/host'): lambda _: state['host'],
                 ('PUT', '/api/v3/config/host'): put,
-                ('POST', '/api/v3/system/restart'): {},
                 '/api/v3/system/status': b'{}',
                 '/login': b'<html>',
                 '/initialize.json': b'{"apiRoot": "/api/v3", "apiKey": "key123"}',
             },
             cookie_on_login='SonarrAuth',
         )
-        with mock.patch.object(self.account_setup.time, 'sleep'):
+        with mock.patch.object(
+            self.account_setup, 'restart_container', lambda app: client.calls.append(('restart', app))
+        ):
             self.account_setup.arr(client, self.entry, self.config, 'sonarr')
         methods = [c for c in client.calls]
         put_at = methods.index(('PUT', '/api/v3/config/host'))
-        restart_at = methods.index(('POST', '/api/v3/system/restart'))
+        restart_at = methods.index(('restart', 'sonarr'))
         login_at = methods.index(('POST', '/login'))
         self.assertLess(put_at, restart_at)
         self.assertLess(restart_at, login_at)
         self.assertEqual(methods[-1], ('GET', '/initialize.json'))
         self.assertEqual(state['host']['username'], 'neko_a')
         self.assertNotIn('X-Api-Key', client.headers)
+
+    def test_the_container_is_restarted_never_the_app_through_its_own_api(self):
+        # Sonarr, asked through its API, left a second copy of itself holding the port, and
+        # the copy its container starts stopped and started without end.
+        ran = []
+
+        def docker(args):
+            ran.append(args)
+            return 'abc123\n' if args[0] == 'ps' else ''
+
+        with mock.patch.object(self.account_setup, 'docker', docker):
+            self.account_setup.restart_container('sonarr')
+        self.assertIn('label=com.docker.compose.project=neko-sonarr', ran[0])
+        self.assertEqual(ran[1:], [['restart', '-t', '30', 'abc123']])
+
+    def test_an_app_with_no_running_container_is_not_restarted(self):
+        with (
+            mock.patch.object(self.account_setup, 'docker', return_value='') as docker,
+            self.assertRaises(self.account_setup.NotRunning),
+        ):
+            self.account_setup.restart_container('sonarr')
+        docker.assert_called_once()
 
     def test_an_app_that_sends_the_session_to_its_sign_in_page_is_not_verified(self):
         host = {
@@ -4175,7 +4198,7 @@ class MediaManagerLoginTests(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             self.account_setup.arr(client, self.entry, self.config, 'sonarr')
-        self.assertNotIn(('POST', '/api/v3/system/restart'), client.calls)
+        self.assertNotIn(('PUT', '/api/v3/config/host'), client.calls)
 
     def test_basic_sign_in_chosen_in_the_app_is_proved_with_the_password(self):
         # "Basic (Browser Popup)" picked in the app's own first-run box: the page the app

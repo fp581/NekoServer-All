@@ -448,6 +448,8 @@ fn gluetun_state() -> &'static str {
             "label=com.docker.compose.project=neko-qbittorrent",
             "--filter",
             "label=com.docker.compose.service=gluetun",
+            // The format prints every field, so without this Docker adds up the container's files.
+            "--size=false",
             "--format",
             "{{json .}}",
         ],
