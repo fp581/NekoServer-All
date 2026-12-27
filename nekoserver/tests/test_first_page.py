@@ -147,10 +147,10 @@ class PageTests(Base):
         self.assertEqual(
             review['Apps to install'],
             [
-                'Jellyfin: movies & shows',
+                'Jellyfin: films and shows',
                 'Navidrome: your music, everywhere',
                 'Sonarr: manage your TV library',
-                'Radarr: manage your movie library',
+                'Radarr: manage your film library',
                 'Bazarr: subtitles for films and shows',
                 'Lidarr: manage your music library',
                 'Prowlarr: manage search providers',
@@ -285,7 +285,7 @@ class TerminalTests(Base):
         )
         self.assertIn('  Switched on: none.', said)
         self.assertIn('=== Review your installation ===', said)
-        self.assertIn('  - Jellyfin: movies & shows', said)
+        self.assertIn('  - Jellyfin: films and shows', said)
         # Yes saved every part with its answer.
         self.assertEqual(
             saved['media_apps'],
@@ -305,7 +305,7 @@ class TerminalTests(Base):
         self.assertIn('      [ ]  3. Also find and download new ones', said)
         self.assertIn(' [x]  8. Send alerts to my phone', said)
         # Jellyfin alone now: the review, which comes after the page, has no Sonarr.
-        self.assertIn('  - Jellyfin: movies & shows', said)
+        self.assertIn('  - Jellyfin: films and shows', said)
         self.assertNotIn('  - Sonarr: manage your TV library', said)
         self.assertIs(saved['media_apps']['movies_downloads'], False)
         self.assertEqual(saved['notifications'], {'wanted': True})
