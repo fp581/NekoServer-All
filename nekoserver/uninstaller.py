@@ -628,6 +628,14 @@ CONTROL_UNIT = 'nekoserver-control.service'
 # Fans the control service took over and has not handed back to the motherboard yet;
 # the service removes each record as it hands the fan back (modules/dashboard.py).
 FAN_RECORDS = ('/run/nekoserver-control/originals.json', '/run/nekoserver-control/originals-detect.json')
+# The programs that set a Mac's fans, and how each was before the control service switched
+# it off (runtime/src/fan_programs.rs writes the record).
+FAN_PROGRAMS = SHARED['fan_programs']
+FAN_PROGRAMS_BEFORE = '/etc/nekoserver-control/' + FAN_PROGRAMS['record']
+FAN_PROGRAMS_BACK = {
+    'one': "{programs}, which controlled this Mac's fans before NekoServer, is put back as it was",
+    'other': "{programs}, which controlled this Mac's fans before NekoServer, are put back as they were",
+}
 CONTROL_STOP_SECONDS = 660  # it lets an app restart finish, then hands the fans back (dashboard.CONTROL_WAIT)
 
 
@@ -1011,6 +1019,23 @@ class Plan:
             if name not in before and (units / name).is_symlink() and os.readlink(units / name) == '/dev/null'
         ]
 
+    def fan_programs_off(self):
+        """The commands that put back the programs the control service switched off when it was
+        let control a Mac's fans, by the program's name."""
+        try:
+            programs = json.loads(self.at(FAN_PROGRAMS_BEFORE).read_text())['programs']
+            return {
+                p['name']: [
+                    ['systemctl', verb, p['unit']]
+                    for key, verb in (('enabled', 'enable'), ('active', 'start'))
+                    if programs[p['unit']].get(key) is True
+                ]
+                for p in FAN_PROGRAMS['programs']
+                if p['unit'] in programs
+            }
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}  # none was switched off (or the record can't be read)
+
     def tailnet_routes(self):
         """The Tailscale Serve ports NekoServer set up (its ownership ledger on the SSD) that
         are still exactly as it set them: only these are switched off. Routes of your own,
@@ -1271,6 +1296,10 @@ class Plan:
                 'A package installation setup left unfinished is finished first, as setup would, so no '
                 'service stays masked or kept from starting'
             )
+        self.fan_programs = self.fan_programs_off()  # read now: the record goes with the files
+        if self.fan_programs:
+            names = listed([technical(name) for name in self.fan_programs])
+            notes.append(counted(len(self.fan_programs), FAN_PROGRAMS_BACK, programs=names))
         self._sleep_part(notes)
         self._samba_part(paths, notes)
         self.served = self.tailnet_routes()
@@ -1806,6 +1835,10 @@ def _destroy(plan, chosen, out, tools, accounts, drives, jobs):
         units = listed([technical(unit) for unit in plan.unmask])
         out(filled('Unmasking {units}', units=units))
         _tried(call, out, ['systemctl', 'unmask', *plan.unmask], left, filled('the masks on {units}', units=units))
+    for name, commands in plan.fan_programs.items():
+        out(filled("Putting {program} back, which controlled this Mac's fans before", program=technical(name)))
+        for command in commands:
+            _tried(call, out, command, left, technical(name))
     _finish_packages(plan, call, out, reconcile)
     journal_limits = any('journald' in str(p) for p in plan.os_dropins())
     # The person's own folders bound into a library: unmounted before anything around them
