@@ -8119,7 +8119,7 @@ function otherProgram(live, program, mac) {
   if (live.why === 'program_waits') {
     return {
       words: filled(
-        '{program} was started again, so NekoServer stopped setting this fan and the Mac controls it. For {program} to control it, run {restart} on the server.',
+        '{program} is running, so NekoServer doesn’t set this fan. The Mac controls it for now. For {program} to control it, run {restart} on the server.',
         named
       ),
       offer: true

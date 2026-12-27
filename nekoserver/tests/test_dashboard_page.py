@@ -755,7 +755,7 @@ class MacFanTests(unittest.TestCase):
     def test_a_program_started_again_is_said_and_the_setting_stays_in_reach(self):
         live = {'mode': 'auto', 'why': 'program_waits'}
         (card,) = page(('fanCard', self.control(live, self.mbpfan(), {'mode': 'fixed', 'fixed': 40})))
-        self.assertIn('mbpfan was started again, so NekoServer stopped setting this fan', card['other'][0])
+        self.assertIn('mbpfan is running, so NekoServer doesn’t set this fan. The Mac controls it for now.', card['other'][0])
         self.assertIn('sudo systemctl restart mbpfan.service', card['other'][0])
         # "Mac's own control" can still be chosen there, which puts mbpfan back.
         self.assertEqual((card['offers'], card['controls']), ([self.TAKE], True))
