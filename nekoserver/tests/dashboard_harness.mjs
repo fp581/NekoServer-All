@@ -108,7 +108,8 @@ const CALLS = new Set([
   'groupableOutputs',
   'cardRange',
   'speedText',
-  // Family Nest: the folder a file brought back goes into.
+  // Family Nest: the folder a file brought back goes into, and a restore folder's number.
+  'restoreNumber',
   'withoutTrailingSlashes',
   // The Updates page's System tab: which system updates NekoServer installs by itself.
   'systemUpdatesNote',
@@ -368,7 +369,7 @@ Object.defineProperty(globalThis, 'navigator', { value: stub(), configurable: tr
 const COMPARED = String.raw`(?<!(?:===|!==|case|startsWith\(|endsWith\(|includes\(|indexOf\()\s*)`;
 function reworded(source, changes) {
   return Object.entries(changes).reduce((changed, [was, now]) => {
-    const shown = new RegExp(COMPARED + "'" + was.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "'", 'g');
+    const shown = new RegExp(COMPARED + "'" + was.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`) + "'", 'g');
     if (!shown.test(changed)) throw new Error('The page shows no text ' + was + ' to reword');
     return changed.replace(shown, () => JSON.stringify(now));
   }, source);
@@ -384,7 +385,7 @@ try {
   // Only what the page has: a call to a function an older page lacks then fails by itself,
   // not every call of the run.
   const offered = [...CALLS, ...ASK_PAGE].filter(name =>
-    new RegExp('^(?:async )?(?:function|const|let) ' + name + '\\b', 'm').test(source)
+    new RegExp(String.raw`^(?:async )?(?:function|const|let) ${name}\b`, 'm').test(source)
   );
   writeFileSync(copy, source + '\nexport { ' + offered.join(', ') + ' };\n', { mode: 0o600 });
   app = await import(pathToFileURL(copy).href);
@@ -416,6 +417,7 @@ const SPECIAL = {
     app.collectIssues(app.validStatus(argument)).map(i => ({ ...summary(i), detail: i.detail, guide: i.guide })),
   backupSummary: argument => app.backupSummary(app.validStatus(argument)),
   jobLine: ([label, job]) => app.jobLine(label, job),
+  restoreNumber: ([path, name]) => app.restoreNumber(path, name),
   confirmMatches: ([typed, wanted]) => app.confirmMatches(typed, wanted),
   mediaWays: ([kind]) => app.mediaWays(kind),
   // The media form opened from a drive's own button: [what is said, the form as it is left].

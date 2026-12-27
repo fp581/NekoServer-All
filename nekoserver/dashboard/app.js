@@ -4785,7 +4785,7 @@ function restoreTarget(point, last) {
 /* Which of the restore folders called `name` a path is: 1 for `name` itself, n for
    "`name` n", and 0 for any other folder. */
 function restoreNumber(path, name) {
-  const folder = path.replace(/\/+$/, '');
+  const folder = withoutTrailingSlashes(path);
   if (folder === name) return 1;
   const number = folder.startsWith(name + ' ') ? folder.slice(name.length + 1) : '';
   return /^\d{1,6}$/.test(number) ? Number(number) : 0;
@@ -8434,11 +8434,10 @@ function outputsBadge(c) {
     return ['neutral', 'Off'];
   }
   const outputs = list(c.fans?.inventory?.outputs);
-  return outputs.length
-    ? ['neutral', counted(outputs.length, { one: '{count} output', other: '{count} outputs' })]
-    : fansOnlyRead(object(c.fans))
-      ? ['neutral', 'Speed only']
-      : ['unknown', 'None found'];
+  if (outputs.length) {
+    return ['neutral', counted(outputs.length, { one: '{count} output', other: '{count} outputs' })];
+  }
+  return fansOnlyRead(object(c.fans)) ? ['neutral', 'Speed only'] : ['unknown', 'None found'];
 }
 /* The cards the page shows, in order: each group (its outputs are inside it), then each
  * output in no group. */
@@ -9660,7 +9659,7 @@ const WAITING_SAID = {
   superseded: 'a newer version that has waited long enough installs instead'
 };
 /* The versions the update night installs anyway: choosing them for it would change nothing. */
-const INSTALLS_NEXT = ['chosen', 'next_night'];
+const INSTALLS_NEXT = new Set(['chosen', 'next_night']);
 function waitingWhen(w, waiting, now = nowSeconds()) {
   return filled(WAITING_SAID[waitingState(w, waiting, now)], { day: day(w.installs_from) });
 }
@@ -9679,7 +9678,7 @@ function waitingRow(app, name, w, waiting = [w]) {
       )
     );
   }
-  if (!INSTALLS_NEXT.includes(waitingState(w, waiting))) {
+  if (!INSTALLS_NEXT.has(waitingState(w, waiting))) {
     actions.append(
       button('Install at the next update night', () =>
         withPin(() =>
@@ -12790,6 +12789,32 @@ function mainDriveAwayCard(drive) {
   card.append(cardHeading(text(drive.name, 'Drive'), badge(level, state)), el('p', '', said));
   return card;
 }
+/* The button for what NekoServer offers to do with a disk: use it as it is, or erase it. */
+function diskOfferButton(d, row, busy) {
+  const erase = row.offer === 'erase';
+  const go = button(
+    erase ? 'Erase and prepare' : 'Use this drive',
+    () => useDisk(row),
+    erase ? 'button small danger' : 'button small'
+  );
+  go.setAttribute(
+    'aria-label',
+    filled(erase ? 'Erase and prepare: {disk}' : 'Use this drive: {disk}', { disk: diskLine(d) })
+  );
+  go.disabled = busy;
+  return go;
+}
+/* What erasing a disk would delete. A blank disk is said as blank (its `blank`), never by
+   what is on it. */
+function eraseWords(row) {
+  if (lookedBlank(row)) {
+    return 'This disk is blank. Erase and prepare makes it ready for NekoServer.';
+  }
+  return filled(
+    'NekoServer can use this disk only after erasing it, which permanently deletes what is on it: {on_it}.',
+    { on_it: text(row.on_it, 'nothing NekoServer can read') }
+  );
+}
 /* What can be done with a disk, from the root tool's last look (never worked out here). */
 function diskActions(d, row, busy) {
   const nodes = [],
@@ -12799,29 +12824,9 @@ function diskActions(d, row, busy) {
     return nodes;
   }
   if (row.offer === 'take_over' || row.offer === 'erase') {
-    const go = button(
-      row.offer === 'erase' ? 'Erase and prepare' : 'Use this drive',
-      () => useDisk(row),
-      row.offer === 'erase' ? 'button small danger' : 'button small'
-    );
-    go.setAttribute(
-      'aria-label',
-      filled(row.offer === 'erase' ? 'Erase and prepare: {disk}' : 'Use this drive: {disk}', { disk: diskLine(d) })
-    );
-    go.disabled = busy;
-    actions.append(go);
+    actions.append(diskOfferButton(d, row, busy));
     if (row.offer === 'erase') {
-      // A blank disk is said as blank (its `blank`), never by what is on it.
-      nodes.push(
-        hint(
-          lookedBlank(row)
-            ? 'This disk is blank. Erase and prepare makes it ready for NekoServer.'
-            : filled(
-                'NekoServer can use this disk only after erasing it, which permanently deletes what is on it: {on_it}.',
-                { on_it: text(row.on_it, 'nothing NekoServer can read') }
-              )
-        )
-      );
+      nodes.push(hint(eraseWords(row)));
     }
   } else if (row.refused && d.role === 'none') {
     nodes.push(hint(text(object(row.refused).words, 'You cannot use this disk right now.')));
@@ -13776,6 +13781,32 @@ function addCard(item, s = {}, busy = false) {
   const choice = addChoice(item, action, s.add_apps?.job);
   return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
 }
+/* What a part whose setup stopped half way says, and the button that finishes it: `retry`,
+   or its own way when this page does not add it (`retry` is null). */
+function unfinishedOffer(item, retry, yourApps) {
+  const lines = [
+    text(item.reason)
+      ? filled('It is switched on, but its setup stopped half way: {why}', { why: text(item.reason) })
+      : 'It is switched on, but its setup stopped half way.'
+  ];
+  if (retry) {
+    return { lines, action: retry };
+  }
+  if (text(item.way) === 'card') {
+    lines.push(
+      text(item.title)
+        ? filled('To finish it, use the {app} card on Apps.', { app: asGiven(text(item.title)) })
+        : 'To finish it, use its card on Apps.'
+    );
+    return { lines, action: yourApps };
+  }
+  lines.push(
+    filled('To finish it, run setup again in a terminal on the server: {command}', {
+      command: technical(SETUP_COMMAND)
+    })
+  );
+  return { lines, action: null };
+}
 /* What a part in this state says about itself and which button it offers, if any. */
 function addOffer(item, state, busy) {
   const lines = [];
@@ -13792,28 +13823,7 @@ function addOffer(item, state, busy) {
     // Once that is done, Retry finishes it from here.
     action = add(true);
   } else if (state === 'unfinished') {
-    lines.push(
-      text(item.reason)
-        ? filled('It is switched on, but its setup stopped half way: {why}', { why: text(item.reason) })
-        : 'It is switched on, but its setup stopped half way.'
-    );
-    // Its own way when this page does not add it.
-    if (added) {
-      action = add(true);
-    } else if (text(item.way) === 'card') {
-      lines.push(
-        text(item.title)
-          ? filled('To finish it, use the {app} card on Apps.', { app: asGiven(text(item.title)) })
-          : 'To finish it, use its card on Apps.'
-      );
-      action = yourApps;
-    } else {
-      lines.push(
-        filled('To finish it, run setup again in a terminal on the server: {command}', {
-          command: technical(SETUP_COMMAND)
-        })
-      );
-    }
+    return unfinishedOffer(item, add(true), yourApps);
   } else if (state === 'not_here') {
     lines.push(
       filled('You can’t add it on this server: {why}.', {

@@ -309,6 +309,16 @@ class BringBackOneFileTests(unittest.TestCase):
         )
         self.assertEqual(answers, ['/srv/r', '/srv/r', '', '', long_run])
 
+    def test_a_restore_folder_s_number_is_read_at_once_from_any_path(self):
+        name = '/srv/Restored from Family Nest 2026-01-02'
+        long_run = name + '/' * 100000 + 'r'
+        paths = (name, name + '//', name + ' 3', name + ' 3/', name + ' x', '/srv/other', '', long_run)
+        started = time.monotonic()
+        answers = page(*(('restoreNumber', [path, name]) for path in paths))
+        self.assertEqual(answers, [1, 1, 3, 3, 0, 0, 0, 0])
+        # /\/+$/ took 16 seconds on the long run; the time here is Node starting.
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_a_second_nest_s_card_says_which_nest(self):
         # docs/family-sharing-design.md idea 5: each nest's cards send its id ("" for the first).
         [answer] = page(
