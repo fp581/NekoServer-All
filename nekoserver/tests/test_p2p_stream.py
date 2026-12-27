@@ -234,10 +234,10 @@ class StreamingTests(unittest.TestCase):
     def test_a_library_jellyfin_never_adds_is_said_by_its_name(self):
         jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'saved'})
         jellyfin.adding = 10**6
-        clock = iter(range(0, 10**6, 30))
+        clock = range(0, 10**6, 30)
         with (
             mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
-            mock.patch('time.monotonic', lambda: next(clock)),
+            mock.patch('time.monotonic', side_effect=clock),
             mock.patch('time.sleep'),
         ):
             [row] = media_libraries.streaming_rows(jellyfin, self.root, True, True, True)

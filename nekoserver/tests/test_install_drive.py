@@ -396,12 +396,12 @@ class GivenUpTests(unittest.TestCase):
         other.mkdir(parents=True)
         lines = self.text.splitlines()
         lines.insert(2, f'/mnt/nekoserver-drives/d4/nekoserver/appdata/navidrome {other} none bind 0 0')
-        opened = mock.Mock()
+        text, opened = '\n'.join(lines), mock.Mock()
         with (
             mock.patch.object(storage.os.path, 'ismount', side_effect=lambda path: str(path) == str(other)),
             self.assertRaisesRegex(RuntimeError, 'Nothing was changed'),
         ):
-            storage.given_up('\n'.join(lines), [], self.said.append, opened)
+            storage.given_up(text, [], self.said.append, opened)
         opened.assert_not_called()
 
 

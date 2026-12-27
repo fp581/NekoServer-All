@@ -1411,7 +1411,7 @@ class CapabilitiesTest(unittest.TestCase):
             self.assertTrue(said.endswith('setup carries on where it stopped.'), said)
             self.assertNotIn('earlier update', said)
             self.assertNotIn('found:', said)
-            self.assertFalse(capabilities.value(rows, 'restart') == 'none')
+            self.assertNotEqual(capabilities.value(rows, 'restart'), 'none')
             # install.sh, which stops before Python runs on Debian, says the same words.
             install = (Path(capabilities.__file__).parent / 'install.sh').read_text()
             self.assertIn("echo '" + capabilities.CANNOT_RUN + "' >&2", install)

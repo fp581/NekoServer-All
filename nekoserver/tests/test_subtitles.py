@@ -130,7 +130,7 @@ class LanguageTests(unittest.TestCase):
 
     def test_the_rule_is_a_table_of_known_languages(self):
         self.assertEqual(subtitles.ZONE_LANGUAGES['Asia/Jerusalem'], 'he')
-        self.assertTrue(set(subtitles.ZONE_LANGUAGES.values()) <= set(subtitles.LANGUAGE_NAMES))
+        self.assertLessEqual(set(subtitles.ZONE_LANGUAGES.values()), set(subtitles.LANGUAGE_NAMES))
         self.assertEqual(subtitles.languages_said(['he', 'en']), 'Hebrew and English')
 
     def test_saved_languages_win_and_are_saved_once(self):
@@ -393,8 +393,9 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(bazarr.sent, [])
         with self.assertRaises(account_setup.HTTPFailure):
             account_setup.bazarr(bazarr, {**entry, 'password': 'wrong'}, self.config)
+        of_mary = FakeBazarr(auth_type='form', username='mary')
         with self.assertRaises(RuntimeError):
-            account_setup.bazarr(FakeBazarr(auth_type='form', username='mary'), entry, self.config)
+            account_setup.bazarr(of_mary, entry, self.config)
 
     def test_let_in_without_a_password_is_said_by_a_code(self):
         bazarr = FakeBazarr(auth_type='form', username='neko')

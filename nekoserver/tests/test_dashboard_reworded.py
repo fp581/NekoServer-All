@@ -61,11 +61,11 @@ class AddAppsTryAgainTests(unittest.TestCase):
         for answers in both(*calls, reword={'Retry': 'Have another go'}):
             unticked, ticked, fresh = answers
             self.assertFalse(unticked['ticked'], 'a tick taken off stays off')
-            self.assertEqual(unticked['sent'][0][1]['option'], False)
             self.assertTrue(ticked['ticked'])
             # A first Add after a reload starts with the tick's own default.
             self.assertTrue(fresh['ticked'])
-            self.assertEqual(fresh['sent'][0][1]['option'], True)
+            options = [answer['sent'][0][1]['option'] for answer in (unticked, fresh)]
+            self.assertEqual(options, [False, True])
 
     def test_the_offer_says_whether_it_is_a_try_again(self):
         again, first = page(

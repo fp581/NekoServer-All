@@ -40,7 +40,7 @@ class ShownTests(Jobs):
     def setUp(self):
         super().setUp()
         self.now = BLANK
-        patch = mock.patch.object(storage_jobs, 'world_now', lambda config: world(self.now))
+        patch = mock.patch.object(storage_jobs, 'world_now', self.world_now)
         patch.start()
         self.addCleanup(patch.stop)
         self.erased = []
@@ -50,6 +50,10 @@ class ShownTests(Jobs):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def world_now(self, config):
+        """The drives as they are now: self.now, which a test changes."""
+        return world(self.now)
 
     def erase_now(self, by_id, *given, journal, **named):
         """The one erase, as it tells the job what it made (no disk is touched)."""

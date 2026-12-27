@@ -274,7 +274,7 @@ class SearchAndRequestTests(unittest.TestCase):
     def test_a_plugin_jellyfin_will_not_run_is_said_as_jellyfin_says_it(self):
         (only,) = self.rows(Jellyfin(plugin='NotSupported'))
         self.assertEqual(only['status'], 'needs_setup')
-        self.assertTrue('is not active in Jellyfin (its state there: NotSupported)' in only['reason'])
+        self.assertIn('is not active in Jellyfin (its state there: NotSupported)', only['reason'])
 
     def test_jellyfin_that_does_not_start_again_is_waited_for_three_minutes_then_said(self):
         jellyfin = Jellyfin()
@@ -318,9 +318,10 @@ class ClientErrorTests(unittest.TestCase):
         return client
 
     def test_a_password_jellyfin_refuses_is_to_be_typed_again_whatever_the_words(self):
+        client = self.client(401)
         with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
             with self.assertRaises(media_libraries.SetupRequired):
-                media_libraries.sign_in(self.client(401), 'admin', 'secret')
+                media_libraries.sign_in(client, 'admin', 'secret')
 
     def test_no_build_for_this_jellyfin_is_known_whatever_the_words(self):
         jellyfin = Jellyfin()
@@ -328,14 +329,16 @@ class ClientErrorTests(unittest.TestCase):
         jellyfin.call = lambda endpoint, method='GET', payload=None: (
             jellyfin.repositories if endpoint == '/Repositories' else client.call(endpoint, method, payload)
         )
+        now, sleep = Clock(), Clock().sleep
         with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
             with self.assertRaises(jellyfin_requests.PluginNotInstalled):
-                jellyfin_requests.install(jellyfin, lambda line: None, Clock(), Clock().sleep)
+                jellyfin_requests.install(jellyfin, lambda line: None, now, sleep)
 
     def test_a_revoked_key_is_known_whatever_the_words(self):
+        client = self.client(403)
         with mock.patch.object(media_libraries, 'HTTP_ERROR', 'Jellyfin answered with status {status}'):
             with self.assertRaisesRegex(media_libraries.SetupRequired, 'no longer accepts'):
-                media_readiness.jellyfin_folders(self.client(403))
+                media_readiness.jellyfin_folders(client)
 
     def test_a_slow_library_add_is_waited_for_whatever_the_words(self):
         client = self.client()
