@@ -1673,13 +1673,13 @@ fn tested_at(checklist: &Value, person: &Value, test: &str) -> Option<f64> {
         .reduce(f64::max)
 }
 /// The restore tests that opened a backup which is not on the drive in use now: answered
-/// before the last one a job the test stands for made elsewhere (`job_row`'s
-/// "earlier_until"). That it worked says nothing of the backups made since; an answer that it
-/// failed stays, until one works. `at`: when a test was answered.
+/// before the drive held a backup of each job the test stands for (`job_row`'s "tests_from").
+/// That it worked says nothing of the backups made since; an answer that it failed stays,
+/// until one works. `at`: when a test was answered.
 fn untested_here(jobs: &[Value], at: &dyn Fn(&str) -> Option<f64>) -> Vec<&'static str> {
     let gone = |job: &Value, test: &str| {
-        let until = job["earlier_until"].as_f64();
-        until.is_some_and(|until| at(test).unwrap_or(0.0) < until)
+        let from = job["tests_from"].as_f64();
+        from.is_some_and(|from| at(test).unwrap_or(0.0) < from)
     };
     let holds = |job: &Value, test: &str| {
         let tests = job["restore"].as_array();
@@ -1952,6 +1952,8 @@ struct JobSeen {
     start: Value,
     timer: Value,
     stale: bool,
+    /// From when on a restore test of it counts (backup_here::tests_count_from).
+    tests_from: Option<f64>,
     /// Its last completed backup, when it is not on the drive in use now, and that drive's
     /// name in a sentence ("media drive").
     earlier: Option<(Earlier, String)>,
@@ -1994,6 +1996,7 @@ impl JobSeen {
             unit.to_string()
         };
         let earlier = backup_here::earlier(cfg, key, &saved, look);
+        let tests_from = backup_here::tests_count_from(&saved, earlier.is_some(), now);
         if let Some(earlier) = &earlier {
             not_on_this_drive(&mut saved, earlier);
         }
@@ -2039,6 +2042,7 @@ impl JobSeen {
             start,
             timer,
             stale,
+            tests_from,
             earlier: earlier.map(|earlier| {
                 let drive = match key {
                     backup_here::USB => "usb",
@@ -2106,12 +2110,8 @@ impl JobSeen {
         if let Some((earlier, _)) = &self.earlier {
             row["earlier"] = json!({"at": earlier.at, "replaced": earlier.replaced});
         }
-        // When the last backup that is not on this drive was made, also once a run has
-        // completed here (untested_here).
-        let known = self.earlier.as_ref().map(|(earlier, _)| json!(earlier.at));
-        let until = known.unwrap_or_else(|| self.saved["earlier"]["at"].clone());
-        if !until.is_null() {
-            row["earlier_until"] = until;
+        if let Some(from) = self.tests_from {
+            row["tests_from"] = json!(from);
         }
     }
 }
@@ -11364,6 +11364,32 @@ mod replaced_drive_tests {
         // Only the monthly snapshot or the USB copy is still to come: no alert of the drive.
         assert_eq!(alert(&status(true, &["maintenance", "external"])), None);
     }
+    /// The drill: the test was made after the last backup and before the drive was lost, as
+    /// most are, and "1 of 5 tests passed" stood until setup's first checkup.
+    #[test]
+    fn a_restore_test_made_on_the_lost_drive_counts_for_nothing_on_the_new_one() {
+        let (root, cfg) = server("tested-on-the-old", "new-uuid");
+        let now = common::now();
+        passed(&root, "host", now - 5.0 * 86_400.0);
+        let untested = |answered: f64| {
+            let all = backups(&cfg, now, true, None);
+            untested_here(all.as_array().unwrap(), &|_| Some(answered))
+        };
+        assert_eq!(untested(now - 6.0 * 86_400.0), ["host_restore"]);
+        assert_eq!(untested(now - 4.0 * 86_400.0), ["host_restore"]);
+        // The first backup on the new drive, two hours ago: a test counts from then on.
+        let first = now - 7200.0;
+        let micros = (first * 1e6) as u64;
+        let copy = format!("media/backups/host-user/snapshot-{micros}-7");
+        fs::create_dir_all(root.join(copy)).unwrap();
+        let before = json!({"at": now - 5.0 * 86_400.0, "drive": null, "here_since": first});
+        let done = json!({"status": "pass", "started_at": first - 60.0, "finished_at": first,
+            "last_success": first, "drive": "new-uuid", "earlier": before});
+        report(&root, "host", done);
+        assert_eq!(untested(first - 60.0), ["host_restore"]);
+        assert!(untested(first + 60.0).is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
     #[test]
     fn a_restore_test_counts_only_for_a_backup_that_is_still_there() {
         let jobs = |archive: Value| {
@@ -11374,11 +11400,11 @@ mod replaced_drive_tests {
         let gone = |jobs: &[Value]| untested_here(jobs, &|_| Some(100.0));
         assert!(gone(&jobs(json!({}))).is_empty());
         assert_eq!(
-            gone(&jobs(json!({"earlier_until": 200.0}))),
+            gone(&jobs(json!({"tests_from": 200.0}))),
             ["independent_restore"]
         );
-        // Tried since (from the USB drive, say): it counts.
-        assert!(gone(&jobs(json!({"earlier_until": 50.0}))).is_empty());
+        // Tried since the drive holds a backup: it counts.
+        assert!(gone(&jobs(json!({"tests_from": 50.0}))).is_empty());
         let checklist = json!({"manual": [{"id": "app_restore", "confirmed_at": 7.0}]});
         let person = json!({"tests": {"app_restore": {"at": 9.0}}});
         assert_eq!(tested_at(&checklist, &person, "app_restore"), Some(9.0));

@@ -59,7 +59,7 @@ pub(crate) fn record(data: &Path, kind: &str) -> std::path::PathBuf {
 /// Where backups now come from (`id`), and since when (`since`, seconds: when the apps
 /// drive's filesystem, or this Linux install, came into being; UNKNOWN when Linux cannot say).
 ///
-/// 2.0.0-rc.13 and rc.14 could never tell and wrote UNKNOWN on every apps drive (`dated`).
+/// 2.0.0-rc.13 could never tell and wrote UNKNOWN on every apps drive (`dated`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Origin {
     pub id: String,
@@ -439,7 +439,7 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(data);
     }
 
-    /// The record rc.13 and rc.14 wrote on every apps drive (since 0), and one that lost its
+    /// The record rc.13 wrote on every apps drive (since 0), and one that lost its
     /// time, are filled in with when the drive came into being, their id kept. The rc.12
     /// backups from before it, until then free to be deleted, are held from the next job on;
     /// what was held before still is.
