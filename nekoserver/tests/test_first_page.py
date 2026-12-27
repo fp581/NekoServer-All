@@ -13,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import drive_table  # noqa: E402
 import explanations  # noqa: E402
 import guided_setup  # noqa: E402
 import neko_common  # noqa: E402
@@ -139,6 +140,36 @@ class PageTests(Base):
             for section in ('tv', 'notifications', 'heartbeat', 'assistant'):
                 self.assertIs(guided_setup.wanted(ctx, section, 'x', prompt=refuse, output=refuse), False)
             guided_setup.asked_media_apps(ctx, prompt=refuse, output=refuse)
+
+    def test_the_review_never_promises_the_files_of_a_drive_that_was_replaced(self):
+        """In the drill a new, empty media drive was chosen and the review still said "Your
+        accounts, settings and files stay as they are."""
+        from modules import storage
+
+        config = settings()
+        config['storage'] = {'data_ssd': {'uuid': 'ssd-1'}, 'media_hdd': {'uuid': 'hdd-1'}}
+        self.addCleanup(drive_table.ROLES_ASKED.clear)
+
+        def happens(**chosen):
+            storage.roles_asked({'storage': {key: {'uuid': uuid} for key, uuid in chosen.items()}})
+            with (
+                mock.patch.object(explanations, 'tailscale_signed_in', return_value=False),
+                mock.patch.object(neko_common, 'server_exists', return_value=True),
+            ):
+                return ' '.join(dict(explanations.review(config))['What happens next'])
+
+        same = happens(data_ssd='ssd-1', media_hdd='hdd-1')
+        self.assertIn('Your accounts, settings and files stay as they are.', same)
+        self.assertNotIn('--recover', same)
+        new = happens(data_ssd='ssd-1', media_hdd='hdd-2')
+        self.assertNotIn('files stay as they are', new)
+        self.assertIn('were on the old drive are not on this one', new)
+        self.assertIn('sudo bash install.sh --recover', new)
+        self.assertIn('What is on your other drives stays as it is.', new)
+        self.assertNotIn('The apps drive is a different one', new)
+        # A first install had no drive before: nothing is said of an old one.
+        config['storage'] = {'data_ssd': {'uuid': ''}, 'media_hdd': {'uuid': ''}}
+        self.assertNotIn('old', happens(data_ssd='ssd-1', media_hdd='hdd-1'))
 
     def test_the_review_lists_what_will_be_installed(self):
         config = settings(media_apps={'photos': False}, assistant={'wanted': True})

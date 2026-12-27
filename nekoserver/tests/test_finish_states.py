@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import finish_states  # noqa: E402
+import finish_page  # noqa: E402
 import wizard  # noqa: E402
 from finish_states import ATTENTION, DONE, FAILED, LATER, NOT_TESTED, NOT_WORKING, PENDING, READY, SEEN, WAITING  # noqa: E402
 
@@ -302,6 +303,23 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(by_id['nextcloud']['url'].startswith('http://127.0.0.1:'))
         self.assertNotIn(PLANTED, json.dumps(found))
         self.assertNotIn(PLANTED, json.dumps(finish_states.summary(found)))
+
+    def test_immich_waiting_for_its_photos_is_never_called_still_starting(self):
+        """A new media drive: Immich starts over and over until its photos are restored, and the
+        page said "still starting, look again in a minute"."""
+        found = facts(containers={'immich': ('running', 'starting')}, waits_for_files=['immich'])
+        judged = finish_states.summary(found)
+        self.assertEqual(states_of(judged, 'immich', ['installed'])['installed'], WAITING)
+        self.assertNotIn('installed:immich', [item['id'] for item in judged['attention']])
+        item = next(item for item in judged['pending'] if item['id'] == 'installed:immich')
+        self.assertEqual(item['reason'], 'waits_for_its_photos')
+        self.assertEqual(wizard.state_said(item), "waiting (it can't start until its photos are restored)")
+        self.assertIn('sudo bash install.sh --recover', finish_page.TODO_SAID[item['action']['do']])
+        self.assertNotIn(item['reason'], finish_page.RUNS_BY_ITSELF)
+        # Without that, a container still starting is said as before.
+        judged = finish_states.summary(facts(containers={'immich': ('running', 'starting')}))
+        item = next(item for item in judged['pending'] if item['id'] == 'installed:immich')
+        self.assertEqual(item['reason'], 'still_starting')
 
     def test_a_backup_that_is_not_on_the_drive_in_use_is_owed_again(self):
         """The media drive was replaced by an empty one: the reports still say "pass", for copies

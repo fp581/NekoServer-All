@@ -47,6 +47,8 @@ INSTALL_AHEAD = {}
 TIMES_AHEAD = {}
 # ... and the app SSD and the media HDD chosen there in this run: {'data_ssd': its UUID, ...}.
 ROLES_AHEAD = {}
+# ... and the same as soon as they are chosen, before the approval, for the review.
+ROLES_ASKED = {}
 # The UUIDs of drives the storage page chose for files or installs while it asks the
 # offline drive (not in the settings until the approval).
 TAKEN_AHEAD = []

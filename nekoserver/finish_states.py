@@ -118,6 +118,9 @@ def installed(facts, app):
         return row(WAITING, 'step_waits_for_you', do='finish_step', step=step)
     if state != 'success':
         return row(FAILED, 'step_did_not_finish', do='retry_step', step=step)
+    if app in facts.get('waits_for_files', ()):
+        # It starts over and over until its files are back: waiting never helps.
+        return row(WAITING, 'waits_for_its_photos', do='restore_photos')
     if facts['containers'] is None:
         return row(NOT_TESTED, 'docker_did_not_answer', do='check_again')
     container, health = facts['containers'].get(app, ('missing', 'unknown'))
@@ -773,6 +776,21 @@ def container_states(config):
     return {app['id']: (app['state'], app['health']) for app in found}
 
 
+def waiting_for_files(config, containers):
+    """The apps that can't start until their files are restored: Immich, when its photos are not
+    on the drive in use now (account_setup.immich_waits_for_its_photos, which setup's own
+    account step goes by too)."""
+    state, health = (containers or {}).get('immich', ('missing', 'unknown'))
+    if state == 'missing' or (state in RUNNING_STATES and health == 'healthy'):
+        return []
+    try:
+        import account_setup
+
+        return ['immich'] if account_setup.immich_waits_for_its_photos(config) else []
+    except (RuntimeError, OSError, ValueError, KeyError, ImportError):
+        return []
+
+
 def answering(apps, opener=None, timeout=5):
     """Whether each app answers at its address on this PC: any answer from the app
     itself counts, an error page too (it is there); no connection does not."""
@@ -899,6 +917,8 @@ def collect(config, plan, read=None, since=None):
     def asked(name, default):
         return read[name](config, apps) if name in read else default()
 
+    containers = asked('containers', lambda: container_states(config))
+
     return {
         'apps': apps,
         'plan': list(plan),
@@ -906,7 +926,8 @@ def collect(config, plan, read=None, since=None):
         'later': steps_for_later(data),
         'off': switched_off(config),
         'tv': tv_set_up(config, data),
-        'containers': asked('containers', lambda: container_states(config)),
+        'containers': containers,
+        'waits_for_files': waiting_for_files(config, containers),
         'logins': asked('logins', lambda: login_states(config)),
         'answers': asked('answers', lambda: answering(apps)),
         'portal': home.get('portal'),

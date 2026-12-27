@@ -163,6 +163,11 @@ TODO_SAID = {
     ),
     'retry_step': "Press Try this step again. If it doesn't finish, its reason says what to check first.",
     'restart_app': 'Restart the app on the dashboard, then check again in a minute.',
+    'restore_photos': (
+        "Immich's photos are not on the drive it uses now. Restore them first: run  sudo bash install.sh --recover , "
+        'choose "Restore something from a backup", then "Photos and videos (Immich)", and copy them back as it says. '
+        'Then run  sudo bash install.sh  again, and Immich starts.'
+    ),
     'enter_login': "Run setup again: it asks for this app's login and checks it.",
     'run_backup': 'It runs at its usual time. To run it now, run setup again: its first checkup makes a backup.',
     'open_backups': "The dashboard's Backups page shows what happened.",

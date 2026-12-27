@@ -2124,7 +2124,19 @@ def choose_ahead(config, log):
     # only what needs the running server asks.
     others_ahead(draft, log)
     chosen['settings'] = section_changes(config, draft)
+    roles_asked(draft)
     return chosen
+
+
+def roles_asked(draft):
+    """The drives of the two roles as the storage page leaves them, kept for the review
+    (explanations.drives_changed)."""
+    import drive_table
+
+    storage = draft.get('storage') or {}
+    chosen = {key: (storage.get(key) or {}).get('uuid') for key in ('data_ssd', 'media_hdd')}
+    drive_table.ROLES_ASKED.clear()
+    drive_table.ROLES_ASKED.update({key: uuid for key, uuid in chosen.items() if uuid})
 
 
 def existing_ahead(draft, log):

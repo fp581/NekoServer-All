@@ -998,6 +998,7 @@ REASONS = {
     'container_missing': "it wasn't installed",
     'container_not_running': "it is installed but isn't running",
     'still_starting': 'it is still starting; check again in a minute',
+    'waits_for_its_photos': "it can't start until its photos are restored",
     'docker_did_not_answer': "Docker, the program that runs the apps, didn't answer",
     'saved_login_refused': "NekoServer couldn't sign in with the saved login",
     'saved_login_worked': 'NekoServer signed in with the saved login',
