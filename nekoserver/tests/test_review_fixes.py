@@ -4180,10 +4180,14 @@ class MediaManagerLoginTests(unittest.TestCase):
     def test_an_app_with_no_running_container_is_not_restarted(self):
         with (
             mock.patch.object(self.account_setup, 'docker', return_value='') as docker,
-            self.assertRaises(self.account_setup.NotRunning),
+            self.assertRaises(self.account_setup.NotRunning) as refused,
         ):
             self.account_setup.restart_container('sonarr')
         docker.assert_called_once()
+        # What happened, what it means and what to look at.
+        said = str(refused.exception)
+        for part in ('Sonarr stopped running', 'works with the saved login only after a restart', 'sudo docker ps -a'):
+            self.assertIn(part, said)
 
     def test_an_app_that_sends_the_session_to_its_sign_in_page_is_not_verified(self):
         host = {

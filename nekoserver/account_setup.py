@@ -345,6 +345,11 @@ def page_key(client):
 
 # Seconds an app gets to close by itself before Docker ends it (less than docker() waits).
 RESTART_GRACE = 30
+# Why restart_container could not, as the reason in NOT_VERIFIED (which adds what to run next).
+NOT_RESTARTED = (
+    '{app} stopped running, so setup could not restart it. Its login page works with the saved login only after a restart. '
+    'Run  sudo docker ps -a  to see its state'
+)
 
 
 def restart_container(app):
@@ -353,7 +358,7 @@ def restart_container(app):
     container starts then finds the port taken, stops and is started again, without end."""
     ids = running_containers(app, app)
     if len(ids) != 1:
-        raise NotRunning(f'{store.CATALOG[app][0]} is not running, so it could not be restarted')
+        raise NotRunning(filled(NOT_RESTARTED, app=store.CATALOG[app][0]))
     docker(['restart', '-t', str(RESTART_GRACE), ids[0]])
 
 
