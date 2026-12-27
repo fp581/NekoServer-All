@@ -1450,7 +1450,7 @@ fn job_in_words(command: &[&str]) -> Option<String> {
             "maintenance" | "maintenance-resume" => "the monthly check".to_string(),
             "update-apps" => "an app update".to_string(),
             "update-check" => "the daily check for app updates".to_string(),
-            "preservation" => "the nightly photo backup".to_string(),
+            "preservation" => "the photo copy to the media drive".to_string(),
             "weekly" => "the weekly USB copy".to_string(),
             "music-backup" => "the music backup".to_string(),
             "app-snapshot" | "app-resume" => "the app backup".to_string(),

@@ -129,8 +129,8 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
         "backup" => match key {
             "archive" => "Photo archive backup",
             "database" => "Immich database backup",
-            "external" => "External photo backup",
-            "applications" => "Media apps backup",
+            "external" => "Weekly USB copy",
+            "applications" => "Nightly app backup",
             "host" => "Server settings backup",
             "music" => "Music library backup",
             "maintenance" => "Monthly check and snapshot",
@@ -1187,6 +1187,14 @@ mod tests {
                 label(&format!("major-update:{app}")).is_some(),
                 "major-update:{app}"
             );
+        }
+        // The names the Backups page and the glossary use.
+        for (job, name) in [
+            ("external", "Weekly USB copy: "),
+            ("applications", "Nightly app backup: "),
+        ] {
+            let said = label(&format!("backup:{job}")).unwrap();
+            assert!(said.starts_with(name), "{said}");
         }
         assert_eq!(
             label("backup:maintenance").unwrap(),
