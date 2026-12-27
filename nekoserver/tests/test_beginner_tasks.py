@@ -124,7 +124,7 @@ class LoginsAfterARestoreTests(unittest.TestCase):
     def test_an_app_s_settings_put_back_say_its_passwords_are_that_night_s(self):
         part = doc('APP-BACKUPS.md').split("## Putting one app's settings back")[1].split('\n## ')[0]
         self.assertIn('Its logins come back as they were that night', part)
-        self.assertIn('choose **c** at that app', part)
+        self.assertIn('type `c` at that app', part)
 
 
 class DeletedFilmTests(unittest.TestCase):
