@@ -170,7 +170,7 @@ class ProcessTableTests(unittest.TestCase):
 
 @unittest.skipUnless(NODE, 'node is not installed')
 class FanPresetTests(unittest.TestCase):
-    """The fan curve presets are found by id, never by their buttons' names (B4)."""
+    """The fan curve presets are found by id, never by their buttons' names."""
 
     def test_each_preset_has_an_id_beside_its_name(self):
         (presets,) = page(('fanPresets', None))

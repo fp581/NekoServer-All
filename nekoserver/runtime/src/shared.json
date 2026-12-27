@@ -123,7 +123,7 @@
     "arguments": ["-i", "-t", "exfat"]
   },
   "storage_jobs": {
-    "_about": "1.0.1's Drives page (plans/1.0.1-contract.md): the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
+    "_about": "The dashboard's Drives page: the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
     "unit": "nekoserver-storage.service",
     "resume": "nekoserver-storage-resume.service",
     "folder": "/run/nekoserver-control/storage",

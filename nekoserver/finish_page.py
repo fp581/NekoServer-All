@@ -238,7 +238,8 @@ def list_note(items):
 
 
 # What is left, named by its kind (item_name): a step, a backup, the app menu, an app's
-# address; anything else is the app itself ('login:prowlarr').
+# address; anything else is the app itself ('login:prowlarr'). A backup's id is its report's
+# name (finish_states.BACKUPS).
 ITEM_NAMES = {
     'step': wizard.title,
     'backup': lambda what: JOB_NAMES[what],

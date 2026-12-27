@@ -1,7 +1,6 @@
 """Which languages the automatic subtitles are found in (SUBTITLES.md).
 
-The rule (the owner's decision D3 of plans/subtitles-2.0-plan.md): the server's own
-language, then English. The server's language is Linux's language setting (LANG in
+The rule: the server's own language, then English. The server's language is Linux's language setting (LANG in
 /etc/locale.conf or /etc/default/locale); when that is English or not set, it is the
 language of the time zone's country (ZONE_LANGUAGES), so a server in Israel gets Hebrew.
 The result is saved in the settings as "languages" under "subtitles", where the owner can

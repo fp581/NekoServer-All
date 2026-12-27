@@ -1,6 +1,6 @@
 """The words on the Apps page when no card is shown: with Favourites on, "No favourites
 yet" only when none of the apps is a favourite; a search that matches none of them says
-that instead (bug 932)."""
+that instead."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json

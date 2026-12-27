@@ -1,6 +1,6 @@
 """The dashboard's refresh gives keyboard focus back to the same control (withFocus). On
 the Processes page two programs can share a name: focus on one's ⋯ button stays with that
-process when a refresh reorders the rows, and goes nowhere once it has ended (bug 931)."""
+process when a refresh reorders the rows, and goes nowhere once it has ended."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import json

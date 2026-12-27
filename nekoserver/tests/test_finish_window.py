@@ -138,7 +138,7 @@ class SeenElsewhereTests(unittest.TestCase):
     """Setup run over SSH, its window seen on another computer through the tunnel: an
     address on the server itself (127.0.0.1) would open that computer, so the page never
     shows one as a link. It gives the Tailscale address where there is one, else the SSH
-    command that brings it to that computer (bug 929)."""
+    command that brings it to that computer."""
 
     def page(self, config):
         with (
@@ -539,7 +539,7 @@ class TryAgainTests(unittest.TestCase):
 class AnsweredAgainTests(unittest.TestCase):
     """An answer given on the finishing page shows on that page at once, and again after
     the page is reloaded or opened again: the page is made again with the answers as they
-    are now, never left as setup made it when it finished (bug 927)."""
+    are now, never left as setup made it when it finished."""
 
     def setUp(self):
         setup_progress.enable()

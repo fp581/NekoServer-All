@@ -494,7 +494,6 @@ def empty_disk(dev):
 # The two drive roles as a sentence names them.
 THE_APPS_DRIVE = 'the apps drive'
 THE_MEDIA_DRIVE = 'the media drive'
-# The drives setup asks for: (settings key, what it is for, its short name).
 # The two drive roles of the settings, each with its short name.
 DRIVES = (('data_ssd', THE_APPS_DRIVE), ('media_hdd', THE_MEDIA_DRIVE))
 

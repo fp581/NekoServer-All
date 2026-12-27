@@ -1,5 +1,5 @@
-"""Two screens never contradict each other, and none contradicts the state (owner brief,
-section 8): one state is said by one function, which every screen that shows it uses.
+"""Two screens never contradict each other, and none contradicts the state:
+one state is said by one function, which every screen that shows it uses.
 Each test walks the states a screen can be in and checks that Home, the menu, the page
 of its own and the alert say the same true thing, with exact counts."""
 

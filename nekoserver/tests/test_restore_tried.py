@@ -140,7 +140,7 @@ class RestoreTriedTests(unittest.TestCase):
 
     def test_with_two_nests_the_words_name_each_nest_left(self):
         """Each paired nest counts by its own last restore (collect.rs nest_backup), and the
-        words name the nests where it did not work or was not tested yet (bug 926)."""
+        words name the nests where it did not work or was not tested yet."""
         backups = [row('archive', ['independent_restore'])]
         parents = {'id': '', 'from': "Parents' server", 'restore': 'not_working'}
         brother = {'id': 'n2', 'from': "Brother's server", 'restore': 'seen'}
