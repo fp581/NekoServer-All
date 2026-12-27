@@ -222,6 +222,16 @@ Q = {
         'how': 'Press Enter alone to try again, or type c and press Enter to enter the new login.',
         'example': {'app': 'Jellyfin'},
     },
+    # After setup brought the app back from its backup (account_store.mark_restored).
+    'login_restored': {
+        'screen': LOGINS,
+        'title': 'Which login did {app} have before?',
+        'hint': 'Setup brought {app} back from its backup, with the accounts it had then. Setup does not change them.',
+        'kind': 'choice',
+        'choices': [('c', 'Enter the login it had before'), ('', 'Try the saved login again')],
+        'how': 'Type c and press Enter to enter the login it had before, or press Enter alone to try the saved login again.',
+        'example': {'app': 'Nextcloud'},
+    },
     'app_signed_in': {
         'screen': LOGINS,
         'title': 'Could you sign in to {app}?',

@@ -907,6 +907,8 @@ def what_to_do(app, entry, answered=True):
     name = store.APPS[app][0]
     if not answered:
         return filled(ONCE_IT_ANSWERS, app=name)
+    if store.restored(entry):
+        return filled(OLD_LOGIN, app=name)
     if not entry.get('allow_create'):
         return filled(OWN_ACCOUNT, app=name)
     # Setup was to make the account. Files in the app's folder do not show it has one:
@@ -916,6 +918,16 @@ def what_to_do(app, entry, answered=True):
 
 # What to do about a saved login an app did not take (what_to_do).
 ONCE_IT_ANSWERS = 'Run  sudo bash install.sh  again once {app} answers: setup then tries its saved login again.'
+# One setup brought back from its backup (account_store.mark_restored).
+OLD_LOGIN = (
+    'It needs the login it had before: run  sudo bash install.sh  again, choose c when it asks about {app}, and type '
+    'that login. The list of app passwords in a backup has it: sudo bash install.sh --recover, "The list of app '
+    'passwords".'
+)
+CAME_BACK = (
+    'setup brought it back from its backup with the accounts it had then, and could not sign in with the saved login. '
+    'Setup changed nothing in those accounts'
+)
 OWN_ACCOUNT = (
     '{app} has an account of its own: run  sudo bash install.sh  again, choose c when it asks about {app}, and '
     'type the login {app} has now (the list of app passwords in a backup has it: sudo bash install.sh --recover, '
@@ -1053,6 +1065,8 @@ def one_check(config, app, entry, output, client_factory, restarting=False):
             store.update(config, app, state='started')
         note = account_step(config, app, client, entry, client_factory, opened)
         store.update(config, app, state='verified', allow_create=False)
+        if store.restored(entry):
+            store.update(config, app, restored=False)
         output(filled('{app}: {note}', app=store.APPS[app][0], note=note_words(app, note)))
         return None
     except (
@@ -1148,6 +1162,8 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = filled(STOPPED_WITH_CODE, code=exc.code) if exc.code else STOPPED_ANSWERING
+    if store.restored(entry) and login_refused:
+        reason = CAME_BACK
     advice = what_to_do(app, entry, answered=login_refused)
     if broken:
         reason = SERVER_ERROR_SAID
