@@ -10,6 +10,7 @@ import getpass
 import json
 import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -1590,7 +1591,9 @@ def arguments():
     )
     parser.add_argument('--applications', action='store_true', help='Link Sonarr/Radarr/Lidarr to Prowlarr')
     parser.add_argument('--root-folders', action='store_true')
-    parser.add_argument('--problems', help='A file to write what could not be done in, as a JSON list of lines')
+    parser.add_argument(
+        '--problems', help='A file in the temporary folder to write what could not be done in, as a JSON list of lines'
+    )
     parser.add_argument('--media-root')
     parser.add_argument('--download-clients', action='store_true', help='Set qBittorrent in Sonarr/Radarr/Lidarr')
     parser.add_argument(
@@ -1632,8 +1635,20 @@ def problem(line):
     PROBLEMS.append(line)
 
 
+def problems_file(parser, asked):
+    """The file --problems names, by its real path, or None when none was asked for: only one
+    in the system's temporary folder, where media_locations.root_folders makes it."""
+    if not asked:
+        return None
+    temporary = os.path.realpath(tempfile.gettempdir())
+    real = os.path.realpath(asked)
+    if not real.startswith(temporary + os.sep):
+        parser.error(f'The --problems file must be inside {temporary}')
+    return real
+
+
 def problems_written(path):
-    """PROBLEMS written to `path` (--problems), when one was given."""
+    """PROBLEMS written to `path` (problems_file), when one was given."""
     if path:
         with open(path, 'w', encoding='utf-8') as written:
             json.dump(PROBLEMS, written)
@@ -1666,6 +1681,7 @@ def run_actions(actions, selected):
 def main(argv=None):
     parser = arguments()
     args = parser.parse_args(argv)
+    problems = problems_file(parser, args.problems)
     try:
         config = read_settings(args.config)
     except RuntimeError as exc:
@@ -1685,7 +1701,7 @@ def main(argv=None):
         )
     print('NekoServer media connector:', 'APPLY' if args.apply else 'PREVIEW (no writes)')
     failures = run_actions(actions, selected)
-    problems_written(args.problems)
+    problems_written(problems)
     return 1 if failures else 0
 
 
