@@ -16,11 +16,12 @@
 use crate::{
     common::{self, Error, Result},
     startup,
-    words::{filled, Technical},
+    words::{counted, filled, Forms, Technical},
     Args,
 };
 use serde_json::{json, Map, Value};
 use std::{
+    fs,
     net::Ipv4Addr,
     path::{Path, PathBuf},
     process::Command,
@@ -30,8 +31,16 @@ use std::{
 /// What the last look found, until the PC restarts: the address seen and what was done.
 const SEEN: &str = "/run/nekoserver-home-address.json";
 const FORMAT: &str = "neko-home-address-v1";
-/// After a setup run that did not work for an address, that address is tried again after this long.
+/// After a setup run that did not work for an address, that address is tried again after
+/// this long, then after twice as long each time, and at most MOST_BETWEEN: a run takes
+/// minutes of a slow server's time.
 const TRY_AGAIN: f64 = 3600.0;
+const MOST_BETWEEN: f64 = 4.0 * TRY_AGAIN;
+/// The home gateway's settings as setup wrote them (gateway_tools.py LAN_CONFIG), and the
+/// link systemd keeps while the gateway is switched on.
+const GATEWAY_SETTINGS: &str = "/etc/nekoserver-gateway/lan.json";
+const GATEWAY_ON: &str =
+    "/etc/systemd/system/multi-user.target.wants/nekoserver-gateway-lan.service";
 /// Between the look that finds a new address and the one that follows it.
 const SECOND_LOOK: Duration = Duration::from_secs(60);
 const GATEWAY: &str = "nekoserver-gateway-lan.service";
@@ -75,7 +84,39 @@ struct World<'a> {
     gateway_started: &'a dyn Fn(bool) -> Option<bool>,
     /// Setup run again for the new address (home_address.py move): its exit code.
     follow: &'a dyn Fn(&str) -> i32,
+    /// The address the home gateway serves (`served`).
+    served: &'a dyn Fn() -> Option<String>,
+    /// Setup is running: it sets the addresses up itself.
+    setup_running: &'a dyn Fn() -> bool,
     seen: &'a Path,
+}
+
+/// The address the home gateway is set up to listen on, read from its own settings; None
+/// while it is switched off or was never set up.
+fn served_by(settings: &Path, on: &Path) -> Option<String> {
+    fs::symlink_metadata(on).ok()?;
+    let servers = common::json(settings, 1_000_000)["apps"]["http"]["servers"].clone();
+    let listen = servers["portal"]["listen"][0].as_str()?.to_string();
+    Some(listen.rsplit_once(':')?.0.to_string())
+}
+/// `served_by` on this server.
+pub(crate) fn served() -> Option<String> {
+    served_by(Path::new(GATEWAY_SETTINGS), Path::new(GATEWAY_ON))
+}
+/// The note of the last run that did not work: (the address it was for, when it is tried
+/// again); None when none is kept.
+pub(crate) fn failed_run() -> Option<(String, f64)> {
+    failed_run_of(&read_seen(Path::new(SEEN)))
+}
+fn failed_run_of(seen: &Map<String, Value>) -> Option<(String, f64)> {
+    let failed = seen.get("failed_at")?.as_f64()?;
+    let again = seen.get("retry_at").and_then(Value::as_f64);
+    let address = seen.get("address")?.as_str()?.to_string();
+    Some((address, again.unwrap_or(failed + TRY_AGAIN)))
+}
+/// How long after the `tries`th run that did not work the next one comes.
+fn pause(tries: u32) -> f64 {
+    (TRY_AGAIN * 2f64.powi(tries.clamp(1, 8) as i32 - 1)).min(MOST_BETWEEN)
 }
 
 /// The home-network addresses this PC has: an RFC 1918 address on a connection that is not
@@ -138,7 +179,14 @@ fn due(cfg: &Value, seen: &Map<String, Value>, world: &World) -> Due {
     }
     let rows = (world.rows)().unwrap_or_else(|_| json!([]));
     if startup::lan(cfg, &rows).is_ok() {
-        return Due::Same;
+        let saved = cfg["gateway"]["lan_ip"].as_str().unwrap_or("");
+        return if !owed(saved, seen) && !behind(saved, world) {
+            Due::Same
+        } else if seen.get("address").and_then(Value::as_str) == Some(saved) {
+            wait_or_move(saved, seen, world)
+        } else {
+            Due::Wait(saved.to_string())
+        };
     }
     let found = candidates(&rows);
     if found.is_empty() {
@@ -148,12 +196,29 @@ fn due(cfg: &Value, seen: &Map<String, Value>, world: &World) -> Due {
     if seen.get("address").and_then(Value::as_str) != Some(new.as_str()) {
         return Due::Wait(new);
     }
-    if let Some(failed) = seen.get("failed_at").and_then(Value::as_f64) {
-        if (world.now)() - failed < TRY_AGAIN {
-            return Due::Wait(new);
-        }
+    wait_or_move(&new, seen, world)
+}
+
+/// Setup saves the new address before it moves the gateway to it, so after a run that did
+/// not work the saved address is this server's again while the apps have none: that run is
+/// still to be tried again.
+fn owed(saved: &str, seen: &Map<String, Value>) -> bool {
+    failed_run_of(seen).is_some_and(|(address, _)| address == saved)
+}
+
+/// The home gateway still serves another address than the saved one, whatever the notes
+/// say: they are gone after a restart, and an earlier release kept none.
+fn behind(saved: &str, world: &World) -> bool {
+    (world.served)().is_some_and(|served| served != saved)
+}
+
+/// An address seen before: setup runs for it, after a run that did not work once its
+/// pause is over.
+fn wait_or_move(new: &str, seen: &Map<String, Value>, world: &World) -> Due {
+    match failed_run_of(seen) {
+        Some((_, again)) if (world.now)() < again => Due::Wait(new.to_string()),
+        _ => Due::Move(new.to_string()),
     }
-    Due::Move(new)
 }
 
 fn read_seen(path: &Path) -> Map<String, Value> {
@@ -175,6 +240,13 @@ fn write_seen(path: &Path, found: Value) {
     let _ = common::atomic_json(path, &value);
 }
 
+/// The note with more in it: that of a run that did not work is kept until one does.
+fn with(seen: &Map<String, Value>, more: Value) -> Value {
+    let mut all = seen.clone();
+    all.extend(more.as_object().cloned().unwrap_or_default());
+    Value::Object(all)
+}
+
 /// A look that found no move: the server is offline, at its address or has none to
 /// compare. It only notes what it saw; once the network is back after it was seen away,
 /// the home gateway is started again if it had given up waiting.
@@ -187,7 +259,7 @@ fn nothing_to_move(
     let was_offline = seen.get("offline") == Some(&json!(true));
     if *to_do == Due::Offline {
         if !was_offline {
-            write_seen(world.seen, json!({"offline": true}));
+            write_seen(world.seen, with(seen, json!({"offline": true})));
             out("Home address: your server has no address on your home network now. NekoServer waits for the network.".into());
         }
         return;
@@ -200,7 +272,10 @@ fn nothing_to_move(
     // The note that the network was away is kept until the start went through, so a
     // start systemd refused is tried again at the next look.
     let Some(started) = started else {
-        write_seen(world.seen, json!({"offline": true, "refused": true}));
+        write_seen(
+            world.seen,
+            with(seen, json!({"offline": true, "refused": true})),
+        );
         out("Home address: the home addresses couldn't be started again. NekoServer tries again at the next check.".into());
         return;
     };
@@ -215,23 +290,38 @@ fn nothing_to_move(
     }
 }
 
+/// Said after a run that did not work, with when the next one comes (`pause`).
+const NEXT_TRY: Forms = Forms::new(
+    "Home address: setup did not finish for the new address. NekoServer tries again in {count} hour",
+    "Home address: setup did not finish for the new address. NekoServer tries again in {count} hours",
+);
+
 /// One look. Returns the exit code (0 unless setup was run and did not work).
 fn look(cfg: &Value, world: &World, out: &mut dyn FnMut(String)) -> i32 {
     let seen = read_seen(world.seen);
-    let new = match due(cfg, &seen, world) {
+    let saved = cfg["gateway"]["lan_ip"].as_str().unwrap_or("");
+    let first = due(cfg, &seen, world);
+    if matches!(first, Due::Wait(_) | Due::Move(_)) && (world.setup_running)() {
+        return 0; // looked at again once it has ended
+    }
+    let new = match first {
         Due::Move(new) => new,
         Due::Wait(new) => {
             if seen.get("address").and_then(Value::as_str) == Some(new.as_str()) {
-                return 0; // tried not long ago for this address: an hour between tries
+                return 0; // tried not long ago for this address
             }
             write_seen(world.seen, json!({"address": new, "at": (world.now)()}));
-            out(filled(
-                "Home address: {old} is no longer your server's address. It has {new} now. NekoServer checks again in a minute.",
-                &[
-                    ("old", &Technical(cfg["gateway"]["lan_ip"].as_str().unwrap_or(""))),
-                    ("new", &Technical(&new)),
-                ],
-            ));
+            out(if new == saved {
+                filled(
+                    "Home address: the apps' home addresses don't work at {new} yet. NekoServer checks again in a minute.",
+                    &[("new", &Technical(&new))],
+                )
+            } else {
+                filled(
+                    "Home address: {old} is no longer your server's address. It has {new} now. NekoServer checks again in a minute.",
+                    &[("old", &Technical(saved)), ("new", &Technical(&new))],
+                )
+            });
             // The second look, a minute later, in this same run: the home addresses are
             // back some minutes sooner than with the next run of the timer.
             (world.sleep)(SECOND_LOOK);
@@ -249,13 +339,17 @@ fn look(cfg: &Value, world: &World, out: &mut dyn FnMut(String)) -> i32 {
             return 0;
         }
     };
-    out(filled(
-        "Home address: your server's address changed from {old} to {new}. Setup runs again now, so that the apps use the new one.",
-        &[
-            ("old", &Technical(cfg["gateway"]["lan_ip"].as_str().unwrap_or(""))),
-            ("new", &Technical(&new)),
-        ],
-    ));
+    out(if new == saved {
+        filled(
+            "Home address: setup runs again now, so that the apps' home addresses work at {new}.",
+            &[("new", &Technical(&new))],
+        )
+    } else {
+        filled(
+            "Home address: your server's address changed from {old} to {new}. Setup runs again now, so that the apps use the new one.",
+            &[("old", &Technical(saved)), ("new", &Technical(&new))],
+        )
+    });
     match (world.follow)(&new) {
         0 => {
             write_seen(world.seen, json!({}));
@@ -264,10 +358,14 @@ fn look(cfg: &Value, world: &World, out: &mut dyn FnMut(String)) -> i32 {
         BUSY => 0, // the next look tries again, without another minute's wait
         _ => {
             let now = (world.now)();
+            let earlier = failed_run_of(&seen).filter(|(address, _)| *address == new);
+            let tries = earlier.map_or(1, |_| seen["tries"].as_u64().unwrap_or(1) as u32 + 1);
+            let wait = pause(tries);
             write_seen(
                 world.seen,
-                json!({"address": new, "at": now, "failed_at": now}),
+                json!({"address": new, "at": now, "failed_at": now, "tries": tries, "retry_at": now + wait}),
             );
+            out(counted((wait / 3600.0) as u64, &NEXT_TRY, &[]));
             1
         }
     }
@@ -344,10 +442,13 @@ fn follow(settings: &Path, new: &str) -> i32 {
     match status {
         Ok(done) => done.code().unwrap_or(1),
         Err(e) => {
-            println!("{}", filled(
-                "Home address: setup couldn't be started: {error}. NekoServer tries again in an hour.",
-                &[("error", &common::not_started(e, "python3"))],
-            ));
+            println!(
+                "{}",
+                filled(
+                    "Home address: setup couldn't be started: {error}.",
+                    &[("error", &common::not_started(e, "python3"))],
+                )
+            );
             1
         }
     }
@@ -371,12 +472,14 @@ pub fn run(a: &Args) -> Result<()> {
         sleep: &std::thread::sleep,
         gateway_started: &|refused| gateway_started(&systemctl, refused),
         follow: &|new| follow(&settings, new),
+        served: &served,
+        setup_running: &common::setup_running,
         seen: Path::new(SEEN),
     };
     match look(&cfg, &world, &mut |line| println!("{line}")) {
         0 => Ok(()),
         _ => Err(Error::new(
-            "Setup did not finish for the new home address. NekoServer tries again in an hour",
+            "Setup did not finish for the new home address. The line above says when NekoServer tries again",
         )),
     }
 }
@@ -418,6 +521,11 @@ mod tests {
         follows: RefCell<Vec<String>>,
         answer: Cell<i32>,
         seen: PathBuf,
+        /// The settings kept with the release.
+        saved: RefCell<Value>,
+        /// The address the home gateway serves.
+        served: RefCell<Option<String>>,
+        setup: Cell<bool>,
     }
     impl Pc {
         fn new(name: &str) -> (Pc, PathBuf) {
@@ -436,6 +544,9 @@ mod tests {
                 follows: RefCell::new(Vec::new()),
                 answer: Cell::new(0),
                 seen: dir.join("seen.json"),
+                saved: RefCell::new(saved()),
+                served: RefCell::new(None),
+                setup: Cell::new(false),
             };
             (pc, dir)
         }
@@ -471,9 +582,11 @@ mod tests {
                 sleep: &sleep,
                 gateway_started: &started,
                 follow: &follow,
+                served: &|| self.served.borrow().clone(),
+                setup_running: &|| self.setup.get(),
                 seen: &self.seen,
             };
-            let code = look(&saved(), &world, &mut |line| said.push(line));
+            let code = look(&self.saved.borrow(), &world, &mut |line| said.push(line));
             (code, said)
         }
         fn here(&self) {
@@ -513,6 +626,8 @@ mod tests {
             sleep: &|_| {},
             gateway_started: &|_| Some(false),
             follow: &|_| 0,
+            served: &|| None,
+            setup_running: &|| false,
             seen: &pc.seen,
         };
         for cfg in [
@@ -550,6 +665,8 @@ mod tests {
             sleep: &|_| {},
             gateway_started: &|_| Some(false),
             follow: &|_| 0,
+            served: &|| None,
+            setup_running: &|| false,
             seen: Path::new("/nonexistent"),
         };
         assert_eq!(chosen(&found, &w).ip, "192.168.31.13");
@@ -609,6 +726,114 @@ mod tests {
         pc.now.set(1000.0 + TRY_AGAIN);
         pc.look();
         assert_eq!(pc.follows.borrow().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_run_that_saved_the_address_and_then_failed_is_tried_again_too() {
+        // Setup saves the new address before it moves the gateway: the address then looks
+        // like this server's own, while the apps still have none.
+        let (pc, dir) = Pc::new("saved-then-failed");
+        pc.answer.set(1);
+        pc.look();
+        *pc.saved.borrow_mut() = json!({"data_mount": "/srv/x",
+            "gateway": {"lan_ip": "192.168.31.11", "lan_cidr": "192.168.31.0/24"}});
+        pc.now.set(1000.0 + 600.0);
+        assert_eq!(pc.look(), (0, vec![]));
+        assert_eq!(read_seen(&pc.seen)["failed_at"], 1000.0);
+        pc.now.set(1000.0 + TRY_AGAIN);
+        pc.answer.set(0);
+        let (code, said) = pc.look();
+        assert_eq!((code, pc.follows.borrow().len()), (0, 2));
+        assert!(said[0].contains("setup runs again now"), "{said:?}");
+        // It worked: nothing is owed any more.
+        assert_eq!(pc.look(), (0, vec![]));
+        assert_eq!(pc.follows.borrow().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The new address saved, as setup saves it before it moves the gateway.
+    fn moved_settings(pc: &Pc) {
+        *pc.saved.borrow_mut() = json!({"data_mount": "/srv/x",
+            "gateway": {"lan_ip": "192.168.31.11", "lan_cidr": "192.168.31.0/24"}});
+    }
+
+    /// As seen on a slow PC: setup failed at 09:59 with the new address saved and the
+    /// gateway left at the old one, and the promised try an hour later never came.
+    #[test]
+    fn the_promised_tries_come_with_longer_pauses_until_one_works() {
+        let (pc, dir) = Pc::new("promised");
+        *pc.served.borrow_mut() = Some(SAVED.into());
+        pc.answer.set(1);
+        let (_, said) = pc.look();
+        assert!(said.last().unwrap().ends_with("in 1 hour"), "{said:?}");
+        moved_settings(&pc);
+        let mut at = 1000.0;
+        for (hours, tries) in [(1.0, 2), (2.0, 3), (4.0, 4), (4.0, 5)] {
+            // The looks every five minutes in between do nothing and keep the note.
+            pc.now.set(at + hours * 3600.0 - 1.0);
+            assert_eq!(pc.look(), (0, vec![]));
+            // Nor does the router being off for a moment.
+            let there = pc.rows.replace(json!([]));
+            pc.look();
+            pc.rows.replace(there);
+            assert_eq!(pc.look(), (0, vec![]));
+            at += hours * 3600.0;
+            pc.now.set(at);
+            assert_eq!(pc.look().0, 1);
+            assert_eq!(pc.follows.borrow().len(), tries);
+        }
+        pc.now.set(at + 4.0 * 3600.0);
+        pc.answer.set(0);
+        *pc.served.borrow_mut() = Some("192.168.31.11".into());
+        assert_eq!(pc.look().0, 0);
+        assert_eq!(pc.look(), (0, vec![]));
+        assert!(read_seen(&pc.seen).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// No note at all (the server restarted, or an earlier release lost it): what the
+    /// gateway serves tells, and the first look repairs it.
+    #[test]
+    fn a_gateway_left_at_the_old_address_is_repaired_at_the_first_look() {
+        let (pc, dir) = Pc::new("left-behind");
+        moved_settings(&pc);
+        *pc.served.borrow_mut() = Some(SAVED.into());
+        // Not while setup itself is at work on it.
+        pc.setup.set(true);
+        assert_eq!(pc.look(), (0, vec![]));
+        assert!(pc.follows.borrow().is_empty());
+        pc.setup.set(false);
+        let (code, said) = pc.look();
+        assert_eq!(code, 0);
+        assert_eq!(*pc.follows.borrow(), ["192.168.31.11"]);
+        assert!(
+            said[0].contains("don't work at 192.168.31.11 yet"),
+            "{said:?}"
+        );
+        // A gateway that is off, or serves the right address, is left alone.
+        for fine in [None, Some("192.168.31.11".to_string())] {
+            *pc.served.borrow_mut() = fine;
+            assert_eq!(pc.look(), (0, vec![]));
+        }
+        assert_eq!(pc.follows.borrow().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_the_gateway_serves_is_read_from_its_own_settings() {
+        let (_, dir) = Pc::new("served");
+        let (settings, on) = (dir.join("lan.json"), dir.join("on"));
+        // As gateway_tools.py lan_model writes it.
+        std::fs::write(
+            &settings,
+            r#"{"apps": {"http": {"servers": {"portal": {"listen": ["192.168.1.35:8442"]}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(served_by(&settings, &on), None, "switched off");
+        std::os::unix::fs::symlink("/nowhere", &on).unwrap();
+        assert_eq!(served_by(&settings, &on).as_deref(), Some("192.168.1.35"));
+        assert_eq!(served_by(&dir.join("none"), &on), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

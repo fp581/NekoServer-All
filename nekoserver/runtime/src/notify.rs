@@ -68,6 +68,9 @@ fn fixed_label(id: &str) -> Option<&'static str> {
             "A Family Nest Tailscale machine needs signing in."
         }
         "battery" => "Your server is running on battery power.",
+        crate::collect::WEAK_CHARGER => {
+            "Your server's battery is running down while its charger is connected."
+        }
         crate::collect::VPN_DOWN => "Downloads stopped: the download VPN is not connected.",
         crate::collect::VPN_NOT_APPLIED => {
             "Switching the download VPN on or off didn't take effect."
@@ -1100,6 +1103,7 @@ mod tests {
     fn a_changed_home_address_is_sent_and_recovers_only_when_seen() {
         assert!(label("home-network").is_some());
         assert!(label("battery").is_some());
+        assert!(label(crate::collect::WEAK_CHARGER).is_some());
         let mut s = json!({"format":"neko-dashboard-v1","generated_at":2000.0,
             "alerts":[],"applications":[],"storage":[],"backups":[],"media":{"status":"current"},
             "home_network":{"status":"unknown"}});

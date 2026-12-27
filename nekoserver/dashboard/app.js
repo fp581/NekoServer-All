@@ -8129,6 +8129,22 @@ function startDetect() {
     )
   ]);
 }
+/* Fans whose speed Linux reads while it has no output to set any of them (a MacBook's, say). */
+function fansOnlyRead(fans) {
+  const inventory = object(fans.inventory);
+  return list(inventory.fans).length > 0 && !list(inventory.outputs).length;
+}
+/* What the Fans & lights page says when there is no fan output to show. */
+function noOutputsSaid(fans) {
+  if (!fansOnlyRead(fans)) {
+    return 'NekoServer found no fans on this server. Many motherboards need a sensor driver first (see Help, “Fans don’t change”).';
+  }
+  return counted(list(fans.inventory.fans).length, {
+    one: 'NekoServer can read this server’s fan but can’t control it. The computer itself or another program controls it. You don’t need to do anything.',
+    other:
+      'NekoServer can read this server’s fans but can’t control them. The computer itself or another program controls them. You don’t need to do anything.'
+  });
+}
 function detectRow(fans) {
   const d = object(fans.detect);
   if (d.running) {
@@ -8140,7 +8156,7 @@ function detectRow(fans) {
     );
     return [row];
   }
-  const parts = [button('Detect fans', startDetect, 'button small')];
+  const parts = fansOnlyRead(fans) ? [] : [button('Detect fans', startDetect, 'button small')];
   // A group needs two outputs that are in no group yet.
   if (groupableOutputs(fans).length >= 2) {
     const make = button('New group', () => groupDialog(), 'button small secondary');
@@ -8171,7 +8187,9 @@ function outputsBadge(c) {
   const outputs = list(c.fans?.inventory?.outputs);
   return outputs.length
     ? ['neutral', counted(outputs.length, { one: '{count} output', other: '{count} outputs' })]
-    : ['unknown', 'None found'];
+    : fansOnlyRead(object(c.fans))
+      ? ['neutral', 'Speed only']
+      : ['unknown', 'None found'];
 }
 /* The cards the page shows, in order: each group (its outputs are inside it), then each
  * output in no group. */
@@ -8194,19 +8212,15 @@ function renderOutputs(c) {
     '#' +
     list(fans.inventory?.temps)
       .map(t => t.id)
-      .join('|');
+      .join('|') +
+    '#' +
+    list(fans.inventory?.fans).length;
   if (key !== cooling.outputsKey) {
     cooling.outputsKey = key;
     cooling.outputs = new Map(targets.map(t => [t.kind + ':' + t.id, outputCard(t, c)]));
     put(
       'fan-outputs',
-      targets.length
-        ? [...cooling.outputs.values()].map(card => card.root)
-        : [
-            empty(
-              'NekoServer found no fan outputs that Linux can control. Many motherboards need a sensor driver first (see Help, “Fans don’t change”).'
-            )
-          ]
+      targets.length ? [...cooling.outputs.values()].map(card => card.root) : [empty(noOutputsSaid(fans))]
     );
     return;
   }
@@ -8229,7 +8243,9 @@ function fanRows(c) {
       speed: rpm(f.value),
       on: output
         ? filled('On {output}', { output: asGiven(outputName(output, fans.settings?.[output.id])) })
-        : 'Not linked to an output yet. Use Detect fans to find it.'
+        : fansOnlyRead(fans)
+          ? 'NekoServer reads its speed only.'
+          : 'Not linked to an output yet. Use Detect fans to find it.'
     };
   });
 }
@@ -10250,11 +10266,11 @@ const GUIDES = {
   fans: {
     title: 'Fans not found or not changing',
     intro:
-      'NekoServer can only set fans that Linux can control. Laptops and some motherboards control their fans themselves.',
+      'NekoServer can only set fans that Linux can control. Laptops and some motherboards control their fans themselves: the page then shows each fan’s speed but nothing to set, and you don’t need to do anything.',
     steps: [
       'Check the control service with the commands below.',
       filled(
-        'No fan outputs listed? Install your Linux’s sensors package, run “{command}”, accept its suggestions, and restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
+        'No fans listed at all? Install your Linux’s sensors package, run “{command}”, accept its suggestions, and restart. The package is “lm_sensors” on Arch, Fedora and RHEL, “lm-sensors” on Debian and Ubuntu, and “sensors” on openSUSE. DASHBOARD.md, “A sensor is missing”, has the command for each.',
         { command: technical(SENSORS_DETECT_COMMAND) }
       ),
       'Fans plugged into a hub or a case controller may only show up in that device’s own app.'

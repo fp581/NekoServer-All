@@ -408,7 +408,7 @@ class ConvertedQuestionsLookTheSameTests(unittest.TestCase):
         listed = [{'tag_name': 'v99.0.0', 'prerelease': False, 'draft': False}]
         with (
             recording(),
-            mock.patch.object(release_folder, 'releases', return_value=listed),
+            mock.patch.object(release_folder, 'releases', return_value=(listed, None)),
             mock.patch.object(release_folder, 'put_back', return_value=None),
         ):
             prompt, seen = answering('no')

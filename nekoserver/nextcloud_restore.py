@@ -787,7 +787,7 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
     # Brought back from it: the Nextcloud backups of its drive (if another) may go now.
     backup_origin.restored_from(ctx.config, 'nextcloud', backup.snapshot, backup.manifest.get('created_at') or 0)
     ctx.log(
-        f'Nextcloud: brought back from this server\'s backup of {backup.date}. Sign in with the Nextcloud login '
-        'you had before (the list of app passwords has it: sudo bash install.sh --recover, then "The list of app '
-        'passwords"); setup\'s accounts step then asks you to choose c at Nextcloud to take it.'
+        f'Nextcloud: brought back from this server\'s backup of {backup.date}, with the accounts it had then. Sign in '
+        'with the Nextcloud login you had before (the list of app passwords has it: sudo bash install.sh --recover, then '
+        '"The list of app passwords"). Setup asks for that login in a later step.'
     )

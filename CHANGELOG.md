@@ -8,6 +8,9 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 Fixes for what the owner's outside review found in rc.13. No new features. What changes for an owner: a test you put off never hides an answer you gave before, **Restore tried** counts each restore test and each Family Nest by itself, and setup's finishing page gives addresses that work from the computer you are sitting at.
 
+- Setup no longer leaves Sonarr stopping and starting without end after it saves Sonarr's login (seen on a slow PC, with the processor at full load): it restarts the app's container instead of asking the app to restart itself. Radarr, Lidarr and Prowlarr are restarted the same way.
+- On a slow or busy PC, Docker gets a minute to say how the apps are, not 15 seconds, so setup's finishing page no longer says that Docker did not answer when it was only slow.
+- The dashboard and setup no longer make Docker add up the size of every app's files each time they ask how the apps are. On a busy PC that took about 19 seconds, and the dashboard then showed the alert "Docker is not answering" and advised restarting Docker while everything was running.
 - The finishing page says to type the Show login command in a terminal on your server (it said "on this PC", which is wrong when the page is seen from another computer).
 - The Backups page's USB copy card says that photos and files added since the last good backup are not on the USB drive yet.
 - Pressing Test later on setup's finishing page no longer hides a test that did not work: it stays failed until you try it again and it works, on that page and on the dashboard.

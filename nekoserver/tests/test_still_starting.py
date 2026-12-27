@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import acceptance  # noqa: E402
+import cloud_checks  # noqa: E402
 import first_checkup  # noqa: E402
 
 REWORDED = 'Reworded: give it a minute, it is warming up.'
@@ -23,16 +24,25 @@ class StartingTests(unittest.TestCase):
     def test_a_starting_container_is_marked_by_a_field(self):
         with (
             mock.patch.object(acceptance, 'media_services', return_value=['jellyfin']),
-            mock.patch.object(acceptance, 'container_state', return_value=('fail', True)),
+            mock.patch.object(acceptance, 'container_state', return_value=('fail', 'starting')),
         ):
             row = acceptance.containers({'data_mount': '/srv/nekoserver'})[0]
         self.assertIs(row['starting'], True)
         self.assertEqual(row['detail'], acceptance.STARTING)
         with (
             mock.patch.object(acceptance, 'media_services', return_value=['jellyfin']),
-            mock.patch.object(acceptance, 'container_state', return_value=('fail', False)),
+            mock.patch.object(acceptance, 'container_state', return_value=('fail', '')),
         ):
             self.assertNotIn('starting', acceptance.containers({'data_mount': '/srv/nekoserver'})[0])
+
+    def test_nextcloud_is_waited_for_only_while_its_containers_run(self):
+        for as_made, waits in ((True, True), (False, False)):
+            with (
+                mock.patch.object(cloud_checks, 'inspected_containers', return_value=[]),
+                mock.patch.object(cloud_checks, 'all_as_set_up', return_value=as_made),
+                mock.patch.object(cloud_checks, 'live_status_ok', return_value=False),
+            ):
+                self.assertIs(acceptance.may_settle(cloud_checks.check({})[-1]), waits)
 
     def test_the_first_checkup_waits_for_it_whatever_its_words(self):
         reports = iter([{'automatic': [STARTING_ROW]}, {'automatic': [{**STARTING_ROW, 'status': 'pass'}]}])

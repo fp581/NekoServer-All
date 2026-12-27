@@ -123,7 +123,7 @@ def answered(opener, url):
     """The HTTP status an address answered with; None when it did not answer."""
     code = None
     try:
-        with opener.open(url, timeout=5) as response:
+        with opener.open(url, timeout=health.PAGE_ANSWERS) as response:
             code = response.status
             response.read(1024)
     except urllib.error.HTTPError as exc:

@@ -73,7 +73,7 @@ STARTING_WAIT = 120
 def inspect(config, sleep=time.sleep, clock=time.monotonic):
     """The acceptance checks that run by themselves: (passed, the names of the others).
     A container the checkup's own backups restarted a moment ago is waited for while its
-    health check runs, so it is not reported as a problem. (Checks still to set up fail
+    health check has not passed yet, so it is not reported as a problem. (Checks still to set up fail
     with another detail and never hold the wait up; they are reported as usual.)"""
     import acceptance
 
@@ -81,8 +81,8 @@ def inspect(config, sleep=time.sleep, clock=time.monotonic):
     while True:
         report = acceptance.inspect(config, 'full')
         checks = report.get('automatic', [])
-        starting = [c for c in checks if c.get('status') != 'pass' and acceptance.still_starting(c)]
-        if not starting or clock() >= deadline:
+        settling = [c for c in checks if c.get('status') != 'pass' and acceptance.may_settle(c)]
+        if not settling or clock() >= deadline:
             break
         sleep(10)
     acceptance.save(config, report)

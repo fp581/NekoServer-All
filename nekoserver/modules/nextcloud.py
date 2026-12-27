@@ -872,7 +872,8 @@ def restore_pieces(ctx, opts):
     """What bringing Nextcloud back from its backup needs of this step: its Compose
     command, its status, and the check of the backup's settings against my-config.json.
     The administrator's name setup made up (or "admin") gives way to the backed-up one, as
-    adopt_admin does; any other difference refuses the restore before anything changed."""
+    adopt_admin does; any other difference refuses the restore before anything changed. Once it is back, its
+    saved login is marked as one the restored accounts do not have."""
     config = ctx.config
 
     def settings_problem(owned):
@@ -887,6 +888,8 @@ def restore_pieces(ctx, opts):
         if opts.get('admin_user', 'admin') != admin:
             opts['admin_user'] = admin
             ctx.persist_config()
+        if account_store.enabled(config):
+            account_store.mark_restored(config, 'nextcloud')
 
     return SimpleNamespace(compose_base=compose_base, status=status, settings_problem=settings_problem, adopt=adopt)
 

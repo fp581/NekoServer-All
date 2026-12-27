@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defuse
 import account_store as store
 from neko_common import SHARED, app_port, local_opener, occ_json, photo_library, safe_path, without_stop
 from qbit_setup import BLOCKED
+from status_checks import DOCKER_ANSWERS
 from translatable import filled
 
 ARR = {
@@ -112,7 +113,10 @@ class Client:
 ARGUMENT = r"--|[A-Za-z0-9/_.@'][A-Za-z0-9 _.@:/=+,'-]*|--?[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9_./:,-]*)?"
 
 
-def docker(args, input_text=None):
+DOCKER_SLOW = 'Docker did not finish in time, as it can on a busy server. Setup changed nothing in the app'
+
+
+def docker(args, input_text=None, timeout=DOCKER_ANSWERS):
     """Docker's own command line (never a shell). Every argument must be a plain word (a
     name, a path, a label) or an option; anything else is refused before it is passed on."""
     checked = []
@@ -122,14 +126,18 @@ def docker(args, input_text=None):
         checked.append(argument)
     if not checked:
         raise RuntimeError('setup refused to run an empty account command')
-    result = subprocess.run(
-        ['docker', '--host', 'unix:///var/run/docker.sock', *checked],
-        input=input_text,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ['docker', '--host', 'unix:///var/run/docker.sock', *checked],
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # Nothing is known of the app or its login: tried again, never typed again.
+        raise NotRunning(DOCKER_SLOW) from None
     if result.returncode:
         # Docker did not show a container (slow, or one being recreated): no app was asked
         # anything, so it is said as an app that could not be reached. A command run in an
@@ -343,6 +351,25 @@ def page_key(client):
     return loaded.get('apiKey') if isinstance(loaded, dict) else None
 
 
+# Seconds an app gets to close by itself before Docker ends it.
+RESTART_GRACE = 30
+# Why restart_container could not, as the reason in NOT_VERIFIED (which adds what to run next).
+NOT_RESTARTED = (
+    '{app} stopped running, so setup could not restart it. Its login page works with the saved login only after a restart. '
+    'Run  sudo docker ps -a  to see its state'
+)
+
+
+def restart_container(app):
+    """Restart the app's container, not the app inside it. Asked through its own API, Sonarr
+    can start a second copy of itself beside the one its container starts: the copy the
+    container starts then finds the port taken, stops and is started again, without end."""
+    ids = running_containers(app, app)
+    if len(ids) != 1:
+        raise NotRunning(filled(NOT_RESTARTED, app=store.CATALOG[app][0]))
+    docker(['restart', '-t', str(RESTART_GRACE), ids[0]], timeout=RESTART_GRACE + DOCKER_ANSWERS)
+
+
 def arr(client, entry, config, app):
     """The media manager's login, made when it has none. Returns NOT_TRIED_LET_IN when the
     saved password could not be tried, or None."""
@@ -370,8 +397,7 @@ def arr(client, entry, config, app):
         # restart (its settings page says "restart required"): until then there is no
         # sign-in page, and the password check below would find no session. Restart it and
         # wait for it to answer again.
-        client.call(arr_endpoint(app, '/system/restart'), 'POST')
-        time.sleep(5)
+        restart_container(app)
         wait(app, client, seconds=180)
     else:
         check(current.get('username') == entry['username'])
@@ -783,6 +809,20 @@ def door(project, value):
     return found[0]
 
 
+def running_containers(project, service):
+    """The ids of this service's running containers."""
+    return docker(
+        [
+            'ps',
+            '-q',
+            '--filter',
+            'label=com.docker.compose.project=neko-' + project,
+            '--filter',
+            'label=com.docker.compose.service=' + service,
+        ]
+    ).split()
+
+
 def verify_project(config, app, quarantined=False):
     """Prove the local port belongs to this managed app before sending a secret; returns
     that port. Normally the app's own fixed port. With `quarantined` (the weekly update's
@@ -796,16 +836,7 @@ def verify_project(config, app, quarantined=False):
     stopped = NotRunning(f'{store.CATALOG[project][0]} is not running: the step that starts it did not finish')
     if not manifest.is_file():
         raise stopped  # its step stopped before it was set up at all (Immich's release not found, say)
-    ids = docker(
-        [
-            'ps',
-            '-q',
-            '--filter',
-            'label=com.docker.compose.project=neko-' + project,
-            '--filter',
-            'label=com.docker.compose.service=' + service,
-        ]
-    ).split()
+    ids = running_containers(project, service)
     if not ids:
         # Said as what it is (the app never started), not as "identity check did not
         # match", which would send a beginner to sign in to an app that is not there.
@@ -889,6 +920,10 @@ def what_to_do(app, entry, answered=True):
     name = store.APPS[app][0]
     if not answered:
         return filled(ONCE_IT_ANSWERS, app=name)
+    if store.listed_login(app, entry):
+        return filled(IN_RESTORED_LIST, app=name)
+    if store.restored(entry):
+        return filled(OLD_LOGIN, app=name)
     if not entry.get('allow_create'):
         return filled(OWN_ACCOUNT, app=name)
     # Setup was to make the account. Files in the app's folder do not show it has one:
@@ -898,6 +933,21 @@ def what_to_do(app, entry, answered=True):
 
 # What to do about a saved login an app did not take (what_to_do).
 ONCE_IT_ANSWERS = 'Run  sudo bash install.sh  again once {app} answers: setup then tries its saved login again.'
+# One the list of app passwords restored from a backup has a login for (account_store.listed_login).
+IN_RESTORED_LIST = (
+    'The list of app passwords you restored has a login for {app}, so you do not need to type it: run  sudo bash '
+    'install.sh  again and choose c when it asks about {app}. Setup then uses the login from that list.'
+)
+# One setup brought back from its backup (account_store.mark_restored).
+OLD_LOGIN = (
+    'It needs the login it had before: run  sudo bash install.sh  again, choose c when it asks about {app}, and type '
+    'that login. The list of app passwords in a backup has it: sudo bash install.sh --recover, "The list of app '
+    'passwords".'
+)
+CAME_BACK = (
+    'setup brought it back from its backup with the accounts it had then, and could not sign in with the saved login. '
+    'Setup changed nothing in those accounts'
+)
 OWN_ACCOUNT = (
     '{app} has an account of its own: run  sudo bash install.sh  again, choose c when it asks about {app}, and '
     'type the login {app} has now (the list of app passwords in a backup has it: sudo bash install.sh --recover, '
@@ -1035,6 +1085,8 @@ def one_check(config, app, entry, output, client_factory, restarting=False):
             store.update(config, app, state='started')
         note = account_step(config, app, client, entry, client_factory, opened)
         store.update(config, app, state='verified', allow_create=False)
+        if store.restored(entry):
+            store.update(config, app, restored=False)
         output(filled('{app}: {note}', app=store.APPS[app][0], note=note_words(app, note)))
         return None
     except (
@@ -1130,6 +1182,8 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
     if silent:
         # (The answer's number stays in the line, for whoever reads the log.)
         reason = filled(STOPPED_WITH_CODE, code=exc.code) if exc.code else STOPPED_ANSWERING
+    if store.restored(entry) and login_refused:
+        reason = CAME_BACK
     advice = what_to_do(app, entry, answered=login_refused)
     if broken:
         reason = SERVER_ERROR_SAID

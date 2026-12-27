@@ -681,6 +681,23 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(rows[1]['on'], 'Not linked to an output yet. Use Detect fans to find it.')
         self.assertEqual((rows[1]['own'], rows[1]['board']), ('Rear exhaust', 'Fan 2'))
 
+    def test_a_fan_that_can_only_be_read_needs_no_driver_and_nothing_to_do(self):
+        """A MacBook's fan (applesmc): Linux reads it and offers no output to set it."""
+        fan = {'id': 'applesmc-fan1', 'chip': 'applesmc', 'label': 'Exhaust', 'value': 2000}
+        none, one, both = (
+            {'enabled': True, 'inventory': {'fans': fans, 'outputs': outputs, 'temps': []}}
+            for fans, outputs in (([], []), ([fan], []), ([fan], [{'id': 'pwm1', 'label': 'pwm1'}]))
+        )
+        said = page(('noOutputsSaid', none), ('noOutputsSaid', one))
+        self.assertIn('sensor driver', said[0])
+        self.assertNotIn('driver', said[1])
+        self.assertIn('can read this server’s fan but can’t control it', said[1])
+        self.assertIn('You don’t need to do anything', said[1])
+        self.assertEqual(page(*(('fansOnlyRead', fans) for fans in (none, one, both))), [False, True, False])
+        rows = page(('fanRows', {'fans': one}), ('fanRows', {'fans': both}))
+        self.assertEqual(rows[0][0]['on'], 'NekoServer reads its speed only.')
+        self.assertIn('Use Detect fans', rows[1][0]['on'])
+
 
 HDD_AWAY = 'The media drive is not connected, so this backup can’t run until it is connected again.'
 

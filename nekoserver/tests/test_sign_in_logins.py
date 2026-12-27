@@ -369,7 +369,7 @@ class StepTests(unittest.TestCase):
         self.assertIn('Do what the line of Navidrome administrator says first', said[0])
         self.assertNotIn('answers', said[0])
         # No "Finish" page for the listener while Navidrome's own login is still not right.
-        ctx = SimpleNamespace(config={}, apply=True, log=said.append)
+        ctx = SimpleNamespace(config={'data_mount': '/nonexistent'}, apply=True, log=said.append)
         with (
             mock.patch.object(account_setup, 'running', return_value=True),
             mock.patch.object(guided_setup, 'checkpoint', lambda *a, **k: asked.append(a[1]) and False),
