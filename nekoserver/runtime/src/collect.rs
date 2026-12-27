@@ -4046,6 +4046,34 @@ fn setup_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// The alert for a battery that runs down while its charger is connected.
+pub(crate) const WEAK_CHARGER: &str = "battery:charger";
+/// An alert about the battery that runs down: its id and its words.
+struct BatteryWords {
+    id: &'static str,
+    title: &'static str,
+    title_left: &'static str,
+    detail: &'static str,
+}
+/// The words for whether the charger is connected, as `battery` found it (null: unknown).
+fn battery_words(charger: &Value) -> BatteryWords {
+    let on_battery = |detail| BatteryWords {
+        id: "battery",
+        title: "Your server is running on battery power",
+        title_left: "Your server is running on battery power ({left}% left)",
+        detail,
+    };
+    match charger.as_bool() {
+        Some(true) => BatteryWords {
+            id: WEAK_CHARGER,
+            title: "Your server's battery is running down while its charger is connected",
+            title_left: "Your server's battery is running down while its charger is connected ({left}% left)",
+            detail: "The charger is connected, but it gives less power than your server uses now. When the battery runs out, your server switches off at once, even in the middle of a backup. Use the charger that came with the computer, or one with at least as many watts. If it is that charger, check its cable and plug.",
+        },
+        Some(false) => on_battery("Its charger is unplugged, or the power is off. When the battery runs out, your server switches off at once, even in the middle of a backup. Plug in the charger. During a power cut, shut down your server before the battery runs out: sudo poweroff"),
+        None => on_battery("Your server can't tell whether its charger is connected. When the battery runs out, your server switches off at once, even in the middle of a backup. Check that the charger is plugged in and that the power is on. During a power cut, shut down your server before the battery runs out: sudo poweroff"),
+    }
+}
 /// Phone alerts, the battery, the home network and the outside monitor.
 fn delivery_alerts(out: &mut Alerts, s: &Value) {
     // A check-in switched off by choice keeps its last result in /run until a restart
@@ -4071,19 +4099,12 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
         );
     }
     if s["battery"]["discharging"] == true {
+        let said = battery_words(&s["battery"]["charger"]);
         let title = match s["battery"]["percent"].as_f64() {
-            Some(left) => filled(
-                "Your server is running on battery power ({left}% left)",
-                &[("left", &format!("{left:.0}"))],
-            ),
-            None => "Your server is running on battery power".to_string(),
+            Some(left) => filled(said.title_left, &[("left", &format!("{left:.0}"))]),
+            None => said.title.to_string(),
         };
-        out.add(
-            "battery".into(),
-            "warning",
-            title,
-            "Its charger is unplugged, or the power is off. When the battery runs out, your server switches off at once, even in the middle of a backup. Plug in the charger. During a power cut, shut down your server before the battery runs out: sudo poweroff",
-        );
+        out.add(said.id.into(), "warning", title, said.detail);
     }
     if s["home_network"]["status"] == "moved" {
         out.add(
@@ -4916,11 +4937,14 @@ fn notification_status(now: f64) -> Value {
         .filter(|r| status == "fail" && ["unreachable", "refused"].contains(r));
     json!({"status":status,"reason":reason,"timer":timer,"last_success":common::shown_time(&saved["last_success"],now),"last_attempt":num(&saved["last_attempt"],0.0,now+30.0),"pending":num(&saved["pending"],0.0,100.0)})
 }
-/// A laptop running on its battery (the charger unplugged, or a power cut): when it runs
-/// out the PC goes off at once, in the middle of a backup if it comes to that.
+/// A laptop running on its battery (the charger unplugged, a power cut, or a charger too
+/// weak for what the server does): when it runs out the PC goes off at once, in the middle
+/// of a backup if it comes to that. `charger`: what Linux says of the power supplies
+/// beside it, whether one is connected ("online"), or null when none says so.
 /// Batteries of a mouse or a keyboard (scope "Device") don't count.
 fn battery(root: &Path) -> Value {
     let mut found = json!({"discharging": false});
+    let mut charger = None;
     for entry in fs::read_dir(root).into_iter().flatten().flatten().take(32) {
         let path = entry.path();
         let read = |name: &str| {
@@ -4928,14 +4952,24 @@ fn battery(root: &Path) -> Value {
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default()
         };
-        if read("type") == "Battery" && read("scope") != "Device" && read("status") == "Discharging"
-        {
+        if read("scope") == "Device" {
+            continue;
+        }
+        if read("type") != "Battery" {
+            // 1, or 2 for one that sets its own voltage (USB-C).
+            if let Ok(online) = read("online").parse::<u8>() {
+                charger = Some(online > 0 || charger == Some(true));
+            }
+        } else if read("status") == "Discharging" {
             let percent = read("capacity")
                 .parse::<f64>()
                 .ok()
                 .filter(|v| (0.0..=100.0).contains(v));
             found = json!({"discharging": true, "percent": percent});
         }
+    }
+    if found["discharging"] == true {
+        found["charger"] = json!(charger);
     }
     found
 }
@@ -8002,13 +8036,41 @@ mod os_tests {
         assert_eq!(battery(&dir), json!({"discharging": false}));
         supply("BAT0", &[("status", "Discharging"), ("capacity", "41")]);
         let found = battery(&dir);
-        assert_eq!(found, json!({"discharging": true, "percent": 41.0}));
+        // The charger is connected and too weak: never said as unplugged.
+        assert_eq!(
+            found,
+            json!({"discharging": true, "percent": 41.0, "charger": true})
+        );
         let shown = alerts(&json!({ "battery": found }));
+        assert_eq!(shown[0]["id"], WEAK_CHARGER);
+        assert_eq!(
+            shown[0]["title"],
+            "Your server's battery is running down while its charger is connected (41% left)"
+        );
+        assert!(!text(&shown[0]["detail"]).contains("unplugged"));
+        // Unplugged, beside a USB-C port that gives nothing either.
+        supply("AC", &[("online", "0")]);
+        supply("ucsi", &[("type", "USB"), ("online", "0")]);
+        let found = battery(&dir);
+        assert_eq!(found["charger"], false);
+        let shown = alerts(&json!({ "battery": found }));
+        assert_eq!(shown[0]["id"], "battery");
         assert_eq!(
             shown[0]["title"],
             "Your server is running on battery power (41% left)"
         );
         assert!(text(&shown[0]["detail"]).contains("Plug in the charger"));
+        // One of two is enough to be connected.
+        supply("ucsi", &[("online", "1")]);
+        assert_eq!(battery(&dir)["charger"], true);
+        // Nothing says whether a charger is there: neither is claimed.
+        fs::remove_dir_all(dir.join("AC")).unwrap();
+        fs::remove_dir_all(dir.join("ucsi")).unwrap();
+        let found = battery(&dir);
+        assert_eq!(found["charger"], Value::Null);
+        let shown = alerts(&json!({ "battery": found }));
+        let detail = text(&shown[0]["detail"]);
+        assert!(!detail.contains("unplugged") && !detail.contains("less power"));
         assert_eq!(battery(&dir.join("none")), json!({"discharging": false}));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -9605,7 +9667,7 @@ mod behaviour_pins {
             "backup_place": {"same_drive": true},
             "setup": {"unfinished": [{"id": "apps", "title": "the apps"}]},
             "notifications": {"status": "fail", "reason": "unreachable"},
-            "battery": {"discharging": true, "percent": 40},
+            "battery": {"discharging": true, "percent": 40, "charger": false},
             "home_network": {"status": "moved", "address": "192.168.1.5"},
             "heartbeat": {"status": "stale"},
             "tailscale": {"state": "Stopped"},
