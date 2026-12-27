@@ -1813,12 +1813,17 @@ function panelMoods(s, issues, now = {}) {
   }
   return moods;
 }
-/* The pages with something wrong on them: their panel is outlined (data-alert). */
+/* Alerts that Server health's two other panels are about: a service, and a health check. */
+const STARTUP_ISSUE = /^startup:/;
+const CHECK_ISSUE = /^(media-stale|media-failure|heartbeat:delivery|notifications:delivery)$/;
+/* The panels with something wrong in them, which are outlined (data-alert): each page's own
+ * panel by its cat (data-cat), and Server health's others by name (data-alert-for). */
 function panelAlerts(s, issues) {
   if (!s) {
     return {};
   }
-  const warm = hot(s);
+  const warm = hot(s),
+    about = kind => issues.some(i => kind.test(i.id));
   return {
     attention: issues.length > 0,
     home: warm,
@@ -1826,7 +1831,9 @@ function panelAlerts(s, issues) {
     backups: list(s.backups).some(j => ['fail', 'partial', 'stale'].includes(j.status)),
     hardware: warm,
     sensors: warm,
-    health: issues.some(i => STORAGE_ISSUE.test(i.id))
+    drives: about(STORAGE_ISSUE),
+    startup: about(STARTUP_ISSUE),
+    health: about(CHECK_ISSUE)
   };
 }
 /* The words beside the cat: [state, title, text, action, where it leads]. They are the
@@ -2012,6 +2019,9 @@ function renderCats() {
   $('hero-state').textContent = label;
   $('hero-title').textContent = title;
   $('hero-text').textContent = words;
+  for (const panel of document.querySelectorAll('[data-alert-for]')) {
+    panel.toggleAttribute('data-alert', !!alerts[panel.dataset.alertFor]);
+  }
   $('hero-text').hidden = !words;
   $('hero-action').textContent = action;
   $('hero-action').setAttribute('href', where);
