@@ -53,6 +53,7 @@ Every text a person sees is rewritten in plain, exact English, subtitles arrive 
 - The battery alert tells a charger that is unplugged from one that is too weak for the server.
 - GitHub's limit on requests is said as that, with the time it ends, and no longer as a possible internet problem.
 - A fan that NekoServer can read but not control no longer brings advice about drivers.
+- A command that did not finish in time gets the advice for a cut-off download only when it was downloading. Any other gets advice that fits: the server was busy or short of memory.
 
 ### Drives and backups
 
