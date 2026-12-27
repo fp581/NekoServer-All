@@ -260,6 +260,10 @@ const REBUILT: [&str; 4] = [
 /// which cannot be downloaded again: left out only when the snapshot would otherwise
 /// hold more than `MOST_FILES`.
 const JELLYFIN_PICTURES: &str = "appdata/jellyfin/data/metadata";
+/// Python's compiled files. They are left out without a word: Python makes them again, and a
+/// NekoServer job's first run writes them into a release folder at any moment, also during a
+/// backup (as host_snapshot::walk).
+const PYTHON_CACHE: &str = "__pycache__";
 /// Most files and folders one snapshot holds (snapshot_restore.py refuses more);
 /// small in tests, so a test can pass it.
 const MOST_FILES: usize = if cfg!(test) { 100 } else { 200000 };
@@ -277,7 +281,7 @@ fn entries(
 ) -> Result<()> {
     // Past the limit the walk stops at once; `listing` then names the folders that hold
     // the most.
-    if out.len() > MOST_FILES {
+    if out.len() > MOST_FILES || relative.file_name() == Some(PYTHON_CACHE.as_ref()) {
         return Ok(());
     }
     // Check the parents for symlinks; the entry itself may be one (and is then skipped).
@@ -465,6 +469,21 @@ fn too_many(data: &Path, files: &[Value]) -> Error {
         ],
     ))
 }
+/// A listed file or folder as two listings compare it: without the checksum the copy added.
+/// A folder's own time says nothing more: what was added to it or removed is seen by name,
+/// and what is left out on purpose (PYTHON_CACHE) changes that time too.
+fn as_compared(row: &Value) -> Value {
+    let mut row = row.clone();
+    let folder = row["kind"] == "directory";
+    if let Some(fields) = row.as_object_mut() {
+        fields.remove("sha256");
+        if folder {
+            fields.remove("mtime");
+            fields.remove("mtime_nsec");
+        }
+    }
+    row
+}
 fn unchanged_since_listing(
     data: &Path,
     names: &[String],
@@ -474,22 +493,13 @@ fn unchanged_since_listing(
 ) -> Result<()> {
     let (mut again, mut skipped_again) = (vec![], vec![]);
     listing(data, names, devices, &mut again, &mut skipped_again)?;
-    let strip = |rows: &[Value]| -> Vec<Value> {
-        rows.iter()
-            .map(|r| {
-                let mut r = r.clone();
-                if let Some(m) = r.as_object_mut() {
-                    m.remove("sha256");
-                }
-                r
-            })
-            .collect()
-    };
-    if strip(files) != again || skipped != skipped_again.as_slice() {
-        let changed = files
+    let before: Vec<Value> = files.iter().map(as_compared).collect();
+    let now: Vec<Value> = again.iter().map(as_compared).collect();
+    if before != now || skipped != skipped_again.as_slice() {
+        let changed = before
             .iter()
-            .zip(&again)
-            .find(|(a, b)| strip(&[(*a).clone()])[0] != **b)
+            .zip(&now)
+            .find(|(a, b)| a != b)
             .map(|(a, _)| common::printable(a["path"].as_str().unwrap_or("")))
             .unwrap_or_else(|| "a file was added or removed".into());
         return Err(Error::new(&filled(
@@ -1729,6 +1739,26 @@ mod tests {
         }
         unchanged_since_listing(&data, &names, &Devices::plain(device), &files, &skipped).unwrap();
         verify_staged(&payload, &files).unwrap();
+        let _ = fs::remove_dir_all(data);
+    }
+    /// A NekoServer job that runs for the first time while the copy is made leaves Python's
+    /// compiled files in the release folder. That is no change, and they are not kept.
+    #[test]
+    fn python_writing_its_compiled_files_meanwhile_is_no_change() {
+        let data = scratch("python-cache");
+        let release = data.join("installer/releases/v1");
+        dir(&release);
+        fs::write(release.join("host.py"), b"program").unwrap();
+        let devices = Devices::plain(fs::metadata(&data).unwrap().dev());
+        let (mut files, mut skipped) = (vec![], vec![]);
+        listing(&data, &[], &devices, &mut files, &mut skipped).unwrap();
+        dir(&release.join("__pycache__"));
+        fs::write(release.join("__pycache__/host.cpython-315.pyc"), b"pyc").unwrap();
+        crate::testkit::set_times(&release, 1_000_000_000);
+        unchanged_since_listing(&data, &[], &devices, &files, &skipped).unwrap();
+        // Any other new file still is one.
+        fs::write(release.join("new.py"), b"program").unwrap();
+        assert!(unchanged_since_listing(&data, &[], &devices, &files, &skipped).is_err());
         let _ = fs::remove_dir_all(data);
     }
     #[test]
