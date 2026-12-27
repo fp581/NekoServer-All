@@ -1085,16 +1085,10 @@ fn missing_from(root: &Path, ledger: &Ledger, report: &mut Integrity) -> Result<
     clear_partials(root)?;
     let present: std::collections::BTreeSet<String> =
         tree_files(root)?.into_iter().map(|(key, _)| key).collect();
-    // A record older than this archive folder is not this archive's: it came from the USB
-    // drive's records (after a new HDD, say) and is the USB drive's own.
-    let since = archive_birth(root).unwrap_or(f64::NEG_INFINITY);
-    for (key, entry) in ledger.entries() {
-        if present.contains(key) || report.missing.contains(key) {
-            continue;
-        }
-        if entry.verified_at < since {
-            report.usb_only += 1;
-        } else {
+    // Whatever its date: an archive moved to another drive is a new folder with older records,
+    // so a record from before the folder was made does not make a lost file the USB drive's.
+    for key in ledger.keys() {
+        if !present.contains(key) && !report.missing.contains(key) {
             report.missing.push(key.clone());
         }
     }
@@ -1538,25 +1532,19 @@ impl ArchiveRun {
         );
     }
 }
-/// When the HDD archive folder was made (the filesystem's birth time), as seconds since
-/// the epoch: no record of this archive can be older. None where the filesystem keeps
-/// no birth time.
-pub(crate) fn archive_birth(source: &Path) -> Option<f64> {
-    fs::metadata(source)
-        .ok()?
-        .created()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs_f64())
-}
 /// When the photo archive at `archive` began: its folder made, or its oldest record. An
 /// archive moved to another drive is a new folder that keeps its records.
 fn archive_began(archive: &Path, ledger: &Ledger) -> Option<f64> {
-    let records = ledger.entries().map(|(_, entry)| entry.verified_at);
-    archive_birth(archive)
+    common::born(archive)
         .into_iter()
-        .chain(records)
+        .chain(oldest_record(ledger))
+        .reduce(f64::min)
+}
+/// When the oldest record of a checksum list was made; None for an empty list.
+fn oldest_record(ledger: &Ledger) -> Option<f64> {
+    ledger
+        .entries()
+        .map(|(_, entry)| entry.verified_at)
         .reduce(f64::min)
 }
 /// How a ledger entry says its file is the USB drive's alone (a dated version added there
@@ -1756,13 +1744,9 @@ fn mirror_on(
     // the ones it lacks. Two ledgers recording different checksums decide nothing.
     // When this HDD archive's own records begin: a USB record from before that is the
     // USB drive's own history (the archive was made anew, after a new HDD, say), never
-    // something this archive lost.
-    let archive_since = archive_birth(&source).unwrap_or_else(|| {
-        ledger
-            .entries()
-            .map(|(_, entry)| entry.verified_at)
-            .fold(f64::INFINITY, f64::min)
-    });
+    // something this archive lost. Its folder's age does not say: an archive moved to
+    // another drive is a new folder, and a file it lost since would pass for USB history.
+    let archive_since = oldest_record(&ledger).unwrap_or(f64::INFINITY);
     let usb_ledger = open_usb_ledger(&dest, apply)?;
     let conflicting = adopt_usb_records(
         &mut ledger,
@@ -8427,6 +8411,31 @@ mod tests {
         std::os::unix::fs::symlink("/etc", root.join("hdd/upload/escape")).unwrap();
         let error = tree_files(&root.join("hdd")).unwrap_err().to_string();
         assert!(error.contains("symlink"), "{error}");
+        let _ = fs::remove_dir_all(root);
+    }
+    /// The archive moved to a bigger drive with its records: a new folder, younger than
+    /// all of them. A file it loses there is still missing, never taken for the USB drive's own.
+    #[test]
+    fn a_file_a_moved_archive_loses_is_reported_missing() {
+        let root = scratch("moved-missing");
+        let (library, hdd, usb) = (root.join("library"), root.join("hdd"), root.join("usb"));
+        for name in ["upload/u/a.jpg", "upload/u/b.jpg"] {
+            write(&library.join(name), name.as_bytes());
+            crate::testkit::set_times(&library.join(name), 1_000_000_000);
+        }
+        archive(&library, &hdd, true, 60, Check::Quick).unwrap();
+        copy_tree(&hdd, &usb, true, Check::Quick).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let bigger = root.join("bigger");
+        let (from, to) = (hdd.to_string_lossy(), bigger.to_string_lossy());
+        assert_eq!(common::command(&["cp", "-a", &from, &to], 60).unwrap().0, 0);
+        fs::remove_file(library.join("upload/u/a.jpg")).unwrap();
+        fs::remove_file(bigger.join("upload/u/a.jpg")).unwrap();
+        let (_, report) = archive_checked(&library, &bigger, true, 60, Check::Quick).unwrap();
+        assert_eq!(report.missing, ["upload/u/a.jpg"], "{report:?}");
+        let (_, report) = mirror(&bigger, &usb, true, Check::Quick).unwrap();
+        assert_eq!(report.missing, ["upload/u/a.jpg"], "{report:?}");
+        assert_eq!(report.usb_only, 0);
         let _ = fs::remove_dir_all(root);
     }
     #[test]

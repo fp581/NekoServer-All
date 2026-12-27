@@ -133,13 +133,9 @@ pub(crate) fn system() -> Result<Origin> {
     system_at(Path::new(MACHINE_ID))
 }
 
-/// When `path` came into being (its birth time; 0 when the filesystem does not keep it).
+/// When `path` came into being (0 when the filesystem does not keep it).
 fn born(path: &Path) -> f64 {
-    fs::metadata(path)
-        .and_then(|meta| meta.created())
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0.0, |since| since.as_secs_f64())
+    common::born(path).unwrap_or(0.0)
 }
 
 /// Which backups of one kind are held: those of another origin than `now`, but those the

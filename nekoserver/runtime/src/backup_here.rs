@@ -242,7 +242,7 @@ pub(crate) fn archive_is_the_checked_one(cfg: &Value, section: &Value, look: boo
 pub(crate) fn archive_checked_here(cfg: &Value, at: f64, look: bool) -> bool {
     let media = Path::new(cfg["media_mount"].as_str().unwrap_or(""));
     !(look && media_named(cfg))
-        || crate::backup::archive_birth(&archive_folder(cfg, media)).is_none_or(|made| made <= at)
+        || common::born(&archive_folder(cfg, media)).is_none_or(|made| made <= at)
 }
 /// `immich-<UTC stamp>.sql`.
 fn dump_made(name: &str) -> Option<f64> {

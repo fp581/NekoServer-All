@@ -1109,6 +1109,40 @@ pub(crate) fn shut_down(look: &std::io::Result<fs::Metadata>) -> bool {
     look.as_ref()
         .is_err_and(|e| e.raw_os_error() == Some(libc::EIO))
 }
+// The kernel fills all 256 bytes of its struct statx; libc's must not be smaller.
+const _: () = assert!(std::mem::size_of::<libc::statx>() == 256);
+/// When the file or folder at `path` (a link's target) was made, its birth time, as seconds
+/// since the epoch. None when nothing is there, or its filesystem keeps no birth time.
+///
+/// Linux is asked directly. `Metadata::created()` answers "not available" in the static musl
+/// build servers get, whatever the filesystem keeps, and musl has a statx function of its own
+/// only since 1.2.5, which the oldest Rust that builds this does not carry.
+pub(crate) fn born(path: &Path) -> Option<f64> {
+    let name = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut answer = std::mem::MaybeUninit::<libc::statx>::uninit();
+    // SAFETY: a NUL-terminated path that outlives the call, and a buffer of the size the kernel
+    // writes (asserted above), which it fills on success.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+    let refused = unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            libc::AT_STATX_SYNC_AS_STAT,
+            libc::STATX_BTIME,
+            answer.as_mut_ptr(),
+        )
+    } != 0;
+    if refused {
+        return None;
+    }
+    // SAFETY: statx returned 0, so it filled the buffer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+    let answer = unsafe { answer.assume_init() };
+    let made = answer.stx_btime.tv_sec as f64 + f64::from(answer.stx_btime.tv_nsec) / 1e9;
+    // A time of 0 is a field nobody filled in, not a file made in 1970.
+    (answer.stx_mask & libc::STATX_BTIME != 0 && made > 0.0).then_some(made)
+}
 /// (total, free) bytes of the filesystem holding `path`; free is what this program
 /// may use.
 pub fn room(path: &Path) -> Result<(u64, u64)> {
@@ -3193,10 +3227,28 @@ mod lock_tests {
         );
         assert_eq!(first_error(Ok(1), Ok(())).unwrap(), 1);
     }
+    /// The birth time, on every build: not changed by writing to the file, and None (never a
+    /// time) where nothing is there or the filesystem keeps none, as /proc.
+    #[test]
+    fn a_file_says_when_it_was_made() {
+        // Linux stamps files with the time of its last clock tick, a little before now.
+        const CLOCK_STEP: f64 = 1.0;
+        let before = now() - CLOCK_STEP;
+        let file = crate::testkit::temp_dir().join(format!("neko-born-{}", std::process::id()));
+        fs::write(&file, b"made").unwrap();
+        let made = born(&file).expect("the test folder's filesystem keeps birth times");
+        assert!((before..=now()).contains(&made), "{made}");
+        crate::testkit::set_times(&file, 1_000_000_000);
+        assert_eq!(born(&file), Some(made));
+        fs::remove_file(&file).unwrap();
+        assert_eq!(born(&file), None);
+        assert_eq!(born(Path::new("/proc/self/status")), None);
+    }
     #[test]
     fn a_system_error_keeps_its_reason() {
         let error = Error::from(std::io::Error::from_raw_os_error(libc::EIO)).to_string();
-        assert!(error.contains("Input/output error"), "{error}");
+        // The words are the C library's ("I/O error" in the static build): the number is not.
+        assert!(error.contains("error (os error 5)"), "{error}");
         assert!(error.starts_with("Your server couldn't read or save a file, or start a program"));
     }
     /// A full drive (the real `copy` command against a drive with 3 MB free) is said in
