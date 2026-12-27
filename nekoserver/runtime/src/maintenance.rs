@@ -3,6 +3,7 @@
 use crate::{
     apps::app_name,
     backup,
+    clean_stop::{self, Control, Ending},
     common::{self, Error, ErrorKind, Result},
     media,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
@@ -1130,38 +1131,67 @@ fn containers(name: &str, model: &mut Value) -> Result<Vec<Value>> {
     }
     Ok(out)
 }
+/// Every container of `rows` stopped cleanly, so the snapshot can copy its files.
 fn stop(rows: &[Value]) -> Result<()> {
-    // Stop frontends/cron before databases, then verify clean exits.
-    let mut rows = rows.to_vec();
-    rows.sort_by_key(|r| r["service"] == "database");
-    for row in &rows {
-        docker(&["stop", "--time", "60", string(row, "id")?])?;
+    let docker = clean_stop::Docker {
+        docker,
+        // The resume of a cut-off run stops every app first (stop_every_app), so this
+        // run's record is right as it is.
+        before_second_stop: &|| Ok(()),
+    };
+    stop_with(&docker, rows)
+}
+fn stop_with(ctl: &dyn Control, rows: &[Value]) -> Result<()> {
+    // The media apps first, so one ended by force gets its second try (clean_stop) while
+    // what it needs still runs: the VPN's container is qBittorrent's network. Then the
+    // other containers, frontends and cron before the databases.
+    let (media, mut others): (Vec<&Value>, Vec<&Value>) =
+        rows.iter().partition(|row| is_media_app(row));
+    others.sort_by_key(|row| row["service"] == "database");
+    let mut apps = vec![];
+    for row in media {
+        apps.push((string(row, "service")?, string(row, "id")?));
     }
-    for row in &rows {
-        let info: Value = serde_json::from_str(&docker(&["inspect", string(row, "id")?])?)?;
-        let state = &info[0]["State"];
-        let why = if state["Running"] == true {
-            Some("It was still running after 60 seconds.")
-        } else if state["OOMKilled"] == true {
-            Some("It ran out of memory, so Linux ended it.")
-        } else if state["ExitCode"] == 137 {
-            Some("It didn't stop within 60 seconds and was ended by force (exit code 137).")
-        } else {
-            None
-        };
-        if let Some(why) = why {
-            return Err(Error::new(&filled(
-                "{app} did not shut down cleanly ({service}). {why} The snapshot would not be complete, so nothing was updated, and the apps are started again. To see its log: docker logs {id}",
-                &[
-                    ("app", &app_name(string(row, "project")?.trim_start_matches("neko-"))),
-                    ("service", &Technical(string(row, "service")?)),
-                    ("why", &why),
-                    ("id", &Technical(string(row, "id")?)),
-                ],
-            )));
+    if let Some((app, ending)) = clean_stop::stop_all(ctl, &apps)? {
+        let row = rows.iter().find(|row| row["service"] == app);
+        return Err(not_stopped(row.unwrap_or(&Value::Null), ending));
+    }
+    for row in others {
+        ctl.stop(&[string(row, "id")?])?;
+    }
+    for row in rows {
+        match clean_stop::ending(&ctl.state(string(row, "id")?)?) {
+            Ending::Clean => {}
+            ending => return Err(not_stopped(row, ending)),
         }
     }
     Ok(())
+}
+/// The container is a media app itself: it answers on its own address and needs no other
+/// container of its app to stop cleanly, as Immich's server needs its database.
+fn is_media_app(row: &Value) -> bool {
+    let service = row["service"].as_str().unwrap_or("");
+    MEDIA.contains(&service) && row["project"] == format!("neko-{service}")
+}
+/// Why the snapshot is not made when a container did not stop cleanly.
+fn not_stopped(row: &Value, ending: Ending) -> Error {
+    let why = match ending {
+        Ending::StillRunning => "It was still running after it was stopped.",
+        Ending::OutOfMemory => "It ran out of memory.",
+        Ending::NeverCameUp => "It was ended by force (exit code 137). NekoServer started it for a second try, but it did not respond.",
+        Ending::KilledTwice => "It was ended by force, also on a second try (exit code 137).",
+        Ending::Killed | Ending::Clean => "It was ended by force (exit code 137).",
+    };
+    let text = |key: &str| row[key].as_str().unwrap_or("");
+    Error::new(&filled(
+        "{app} did not shut down cleanly ({service}). {why} The snapshot would not be complete, so nothing was updated, and the apps are started again. To see its log: docker logs {id}",
+        &[
+            ("app", &app_name(text("project").trim_start_matches("neko-"))),
+            ("service", &Technical(text("service"))),
+            ("why", &why),
+            ("id", &Technical(text("id"))),
+        ],
+    ))
 }
 fn no_other_writers(
     rows: &[Value],
@@ -12945,5 +12975,65 @@ mod vpn_compose {
         assert_eq!(q["networks"], json!(["restore"]));
         assert!(q["depends_on"].as_object().is_none_or(|d| d.is_empty()));
         let _ = fs::remove_dir_all(&stage);
+    }
+}
+/// The stop before a snapshot, with a stand-in for Docker.
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+    use crate::clean_stop::fake::*;
+
+    fn row(app: &str, service: &str) -> Value {
+        json!({"id": service, "project": format!("neko-{app}"), "service": service})
+    }
+    /// The monthly check is made after one forced stop of a media app: qBittorrent gets its
+    /// second try while the VPN's container, its network, still runs.
+    #[test]
+    fn a_media_app_ended_by_force_once_does_not_fail_the_snapshot() {
+        let rows = [
+            row("immich", "database"),
+            row("qbittorrent", "gluetun"),
+            row("qbittorrent", "qbittorrent"),
+            row("immich", "immich-server"),
+        ];
+        let docker = FakeDocker::ending(&[("qbittorrent", &[killed()])]);
+        stop_with(&docker, &rows).unwrap();
+        assert_eq!(
+            docker.asked(),
+            [
+                "stop qbittorrent",
+                "start qbittorrent",
+                "wait for qbittorrent",
+                "note",
+                "stop qbittorrent",
+                "stop gluetun",
+                "stop immich-server",
+                "stop database"
+            ]
+        );
+    }
+    #[test]
+    fn a_snapshot_is_never_made_of_an_app_that_did_not_stop_cleanly() {
+        let rows = [row("bazarr", "bazarr"), row("immich", "database")];
+        let said = |id: &str, endings: &[Value]| {
+            let docker = FakeDocker::ending(&[(id, endings)]);
+            let error = stop_with(&docker, &rows).unwrap_err().to_string();
+            (error, docker.asked())
+        };
+        let (error, _) = said("bazarr", &[killed(), killed()]);
+        assert!(
+            error.starts_with("Bazarr did not shut down cleanly (bazarr). It was ended by force, also on a second try (exit code 137)."),
+            "{error}"
+        );
+        let (error, asked) = said("bazarr", &[out_of_memory()]);
+        assert!(error.contains("(bazarr). It ran out of memory."), "{error}");
+        assert_eq!(asked, ["stop bazarr"]);
+        // A database is not started a second time: the apps that use it are stopped.
+        let (error, asked) = said("database", &[killed()]);
+        assert!(
+            error.starts_with("Immich did not shut down cleanly (database). It was ended by force (exit code 137)."),
+            "{error}"
+        );
+        assert_eq!(asked, ["stop bazarr", "stop database"]);
     }
 }

@@ -77,6 +77,8 @@ pub enum ErrorKind {
     /// An update or check failed, and putting things back as they were failed too
     /// (maintenance.rs): the report says so ("way_back_failed").
     WayBackFailed,
+    /// An app did not stop cleanly for its backup, so nothing was copied (app_snapshot.rs).
+    AppNotStopped,
 }
 #[derive(Debug)]
 pub struct Error {
