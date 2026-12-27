@@ -35,38 +35,17 @@ def new_version():
     return re.search(r"^VERSION = '([0-9a-z.-]+)'$", text, re.MULTILINE)[1]
 
 
-def rank(name):
-    """A release folder's place in order (neko_common.release_rank's rule: a beta, then a
-    release candidate, then the release). Not imported from neko_common: this tool then
-    runs the OLD release's upgrade.py in this same Python, and an earlier import of the new
-    neko_common would make the old upgrade read the new VERSION (and refuse the new
-    release as "not newer than this release")."""
-    found = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)\.(\d+))?', name)
+# The service the dashboard's button starts, as the release the server runs installed it.
+UPGRADE_UNIT = Path('/etc/systemd/system/nekoserver-upgrade@.service')
+
+
+def installed_release():
+    """The folder of the release the server runs now, on the SSD: the one whose upgrade.py
+    its upgrade service runs. A newer one can be kept beside it (an upgrade put back)."""
+    found = re.search(r' (/\S+)/upgrade\.py run ', UPGRADE_UNIT.read_text()) if UPGRADE_UNIT.is_file() else None
     if not found:
-        return (0,)
-    major, minor, patch, stage, number = found.groups()
-    return (int(major), int(minor), int(patch), {'beta': 0, 'rc': 1}.get(stage, 2), int(number or 0))
-
-
-def installed_release(data):
-    """The release the server runs now: the newest one kept on the SSD."""
-    kept = sorted(
-        (p for p in (data / 'installer' / 'releases').glob('v*') if (p / 'upgrade.py').is_file()),
-        # By release rank: all the digits in a row put v2.0.0-beta.2 after v2.0.0.
-        key=lambda p: rank(p.name),
-    )
-    if not kept:
-        sys.exit(f'No release is kept in {data}/installer/releases: install one first')
-    return kept[-1]
-
-
-def data_folder():
-    """The apps drive that keeps the releases: my-config.json's here, else the default
-    in config.json (a fresh checkout has no my-config.json)."""
-    settings = HERE / 'my-config.json'
-    if not settings.is_file():
-        settings = HERE / 'config.json'
-    return Path(json.loads(settings.read_text())['data_mount'])
+        sys.exit(f'{UPGRADE_UNIT} names no installed release: install one first')
+    return Path(found[1])
 
 
 def packed(version):
@@ -113,7 +92,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--fail-late', action='store_true', help="the offered release's last step fails")
     asked = parser.parse_args()
-    old = installed_release(data_folder())
+    old = installed_release()
     version = new_version()
     tag = 'v' + version
     payload = failing_late(packed(version)) if asked.fail_late else packed(version)
