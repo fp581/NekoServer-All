@@ -289,7 +289,14 @@ class ComposeTests(unittest.TestCase):
         byparr = text[text.index('  byparr:') : text.index('\nnetworks:')]
         self.assertIn('healthcheck:', byparr)
         self.assertIn('interval: 30s', byparr)
-        self.assertIn('http://127.0.0.1:8191/health', byparr)
+        self.assertIn('"http://127.0.0.1:8191/"', byparr)
+
+    def test_byparrs_health_check_never_opens_a_browser(self):
+        # Byparr's /health and /v1 each start a browser and load a page (its src/endpoints.py):
+        # every 30 seconds, that keeps a slow server busy all the time.
+        text = (ROOT / 'compose' / 'prowlarr.yaml').read_text()
+        test = next(line for line in text.splitlines() if 'http://127.0.0.1:8191' in line)
+        self.assertNotRegex(test, '8191/(health|v1)')
 
 
 if __name__ == '__main__':
