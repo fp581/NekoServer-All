@@ -186,7 +186,7 @@ class OutageFormTests(unittest.TestCase):
         ctx, logs = context()
         with mock.patch.object(heartbeat, 'send_test_checkin', return_value={'server': 'accepted'}):
             self.assertIsNone(heartbeat.test_checkin(ctx, PING))
-        self.assertTrue(any('The monitor accepted a check-in.' in line for line in logs))
+        self.assertTrue(any('The outside service accepted a check-in.' in line for line in logs))
         self.assertTrue(any('Whether its warning reaches you is not tested yet' in line for line in logs))
         self.assertFalse([line for line in logs if PING in line])
 

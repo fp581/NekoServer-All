@@ -369,7 +369,7 @@ class SourceWizardTests(unittest.TestCase):
                 self.assertRaises(SystemExit) as stopped,
             ):
                 wizard.main()
-            self.assertIn('data SSD is not mounted', str(stopped.exception.code))
+            self.assertIn('the apps drive is not open at', str(stopped.exception.code))
             self.assertFalse((Path(d) / 'config').exists())
 
 
@@ -676,7 +676,7 @@ class ExistingDockerTests(unittest.TestCase):
             mock.patch.object(recovery_tools, 'json_command', return_value=info('unknown')),
         ):
             with self.assertRaisesRegex(
-                RuntimeError, r'overlay2 Docker at the application SSD only \(found: driver overlay2.*version unknown\)'
+                RuntimeError, r'overlay2 Docker on the apps drive only \(found: driver overlay2.*version unknown\)'
             ):
                 recovery_tools.checkpoint(config)
 
@@ -960,7 +960,7 @@ class AccountSetupReasonTests(unittest.TestCase):
         self.assertEqual(pending, ['jellyfin'])
         # Said as what it is (the app is not ready), with the answer's number kept.
         self.assertIn(
-            'Jellyfin administrator: login details not verified: it stopped answering part-way through', logged[-1]
+            'Jellyfin administrator: login details not verified: it stopped answering half way through', logged[-1]
         )
         self.assertIn('(HTTP 503: it may be starting again', logged[-1])
         self.assertNotIn('hunter2', ' '.join(logged))
@@ -979,7 +979,7 @@ class AccountSetupReasonTests(unittest.TestCase):
 
         entry = {'username': 'admin', 'password': 'hunter2hunter2', 'state': 'verified', 'allow_create': False}
         # No answer, or the app's own error while it is busy: each is said as what it is.
-        for code, said in ((0, 'it stopped answering part-way through'), (500, 'it answered with a server error')):
+        for code, said in ((0, 'it stopped answering half way through'), (500, 'it answered with a server error')):
             answers = iter([account_setup.HTTPFailure(code), 'verified again'])
 
             def step(*args, **kwargs):
@@ -2589,7 +2589,7 @@ class ImportLayoutTests(unittest.TestCase):
         # a problem with the person's folder.
         full_now = OSError(28, 'No space left on device')
         with mock.patch.object(source_import, 'copy_source', side_effect=full_now):
-            self.assertIn('Copying stopped part-way, because the library drive is full', reason(self.entry))
+            self.assertIn('Copying stopped half way, because the library drive is full', reason(self.entry))
         noted = reason({'type': 'remote', 'uri': 'nfs://nas/films', 'category': 'movies'})
         self.assertIn('this server has no folder where it opens', noted)
         for said in (full, noted):
@@ -4470,7 +4470,9 @@ class PlainRefusalTests(unittest.TestCase):
             args = mock.Mock(data_root=str(Path(d) / 'link' / 'ssd'))
             with self.assertRaises(SystemExit):
                 module.mounted_ssd(parser, args, {})
-        parser.error.assert_called_once_with('Data SSD must be mounted at --data-root (its real path: no links, no //)')
+        parser.error.assert_called_once_with(
+            'The apps drive must be open at --data-root (its real path: no links, no //)'
+        )
 
 
 class AccountHintTests(unittest.TestCase):
