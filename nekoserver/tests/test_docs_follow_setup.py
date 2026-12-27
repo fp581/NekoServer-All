@@ -454,7 +454,7 @@ class CardGuideTests(unittest.TestCase):
 
 class BeginnerFirstTests(unittest.TestCase):
     """The pages README.md sends a home user to (phone alerts, the outage warning, Nextcloud,
-    this PC's own backups, sleep and logs) start with what it is, what you do and what to do
+    the system backups, sleep and logs) start with what it is, what you do and what to do
     when it stops. The administrator's reference ("an OS-local Rust oneshot worker and
     timer") comes after, under "For administrators"."""
 
@@ -463,7 +463,7 @@ class BeginnerFirstTests(unittest.TestCase):
         'HEARTBEAT.md': ('## Set it up', '**Warn me if the server stops checking in**'),
         'NEXTCLOUD.md': ('**Open it.**', '**Personal files - Nextcloud**'),
         'HOST-BACKUPS.md': ('**Getting something back:**', '**Steam and Samba settings, from a nightly backup**'),
-        'SERVER-OS.md': ('**The PC no longer goes to sleep.**', '`"server_os"`'),
+        'SERVER-OS.md': ('**The server no longer goes to sleep.**', '`"server_os"`'),
     }
     JARGON = (
         'oneshot',
