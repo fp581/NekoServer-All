@@ -10,7 +10,6 @@
 //! After a slow start of the whole server, most media apps can be like that at once. So
 //! they are stopped together and get their second try together, which keeps them away for
 //! about ten minutes at most.
-#![allow(dead_code)] // The second try is made in the next commit.
 use crate::{
     app_snapshot::named,
     common::{self, Error, Result},
@@ -58,7 +57,7 @@ pub(crate) type App<'a> = (&'a str, &'a str);
 pub(crate) trait Control {
     /// Stops all of `ids` at the same time.
     fn stop(&self, ids: &[&str]) -> Result<()>;
-    fn start(&self, ids: &[&str]) -> Result<()>;
+    fn start(&self, id: &str) -> Result<()>;
     /// The container's "State", as `docker inspect` gives it.
     fn state(&self, id: &str) -> Result<Value>;
     /// Waits until every started app answers: the first that stopped instead or did not
@@ -80,15 +79,12 @@ impl Control for Docker<'_> {
         command.extend_from_slice(ids);
         (self.docker)(&command).map(drop)
     }
-    fn start(&self, ids: &[&str]) -> Result<()> {
+    fn start(&self, id: &str) -> Result<()> {
         // A drive move or Drives change left unfinished keeps the apps stopped on purpose.
         if let Some(job) = drive_return::drives_job() {
             return Err(Error::new(&job));
         }
-        for id in ids {
-            (self.docker)(&["start", id])?;
-        }
-        Ok(())
+        (self.docker)(&["start", id]).map(drop)
     }
     fn state(&self, id: &str) -> Result<Value> {
         let found: Value = serde_json::from_str(&(self.docker)(&["inspect", id])?)?;
@@ -179,7 +175,7 @@ pub(crate) fn stop_all<'a>(
     if apps.is_empty() {
         return Ok(None);
     }
-    ctl.stop(&ids(apps))?;
+    stop_together(ctl, apps)?;
     let mut killed = vec![];
     for (app, id) in apps {
         match ending(&named(app, ctl.state(id))?) {
@@ -192,16 +188,18 @@ pub(crate) fn stop_all<'a>(
     if killed.is_empty() {
         return Ok(None);
     }
-    Ok(Some((killed[0].0, Ending::Killed)))
+    second_try(ctl, &killed)
 }
 /// Starts `apps`, which were ended by force, and stops them once more when all answer.
 fn second_try<'a>(ctl: &dyn Control, apps: &[App<'a>]) -> Result<Option<(&'a str, Ending)>> {
-    ctl.start(&ids(apps))?;
+    for (app, id) in apps {
+        named(app, ctl.start(id))?;
+    }
     if let Some((app, _)) = ctl.not_up(apps) {
         return Ok(Some((app, Ending::NeverCameUp)));
     }
     ctl.before_second_stop()?;
-    ctl.stop(&ids(apps))?;
+    stop_together(ctl, apps)?;
     for (app, id) in apps {
         match ending(&named(app, ctl.state(id))?) {
             Ending::Clean => {}
@@ -210,6 +208,21 @@ fn second_try<'a>(ctl: &dyn Control, apps: &[App<'a>]) -> Result<Option<(&'a str
         }
     }
     Ok(None)
+}
+/// Stops all of `apps` at the same time: no media app needs another one to stop cleanly.
+/// Docker's refusal is said of the app it could not stop.
+fn stop_together(ctl: &dyn Control, apps: &[App<'_>]) -> Result<()> {
+    let Err(refused) = ctl.stop(&ids(apps)) else {
+        return Ok(());
+    };
+    let stopped = |id: &str| {
+        ctl.state(id)
+            .is_ok_and(|state| ending(&state) != Ending::StillRunning)
+    };
+    match apps.iter().find(|(_, id)| !stopped(id)) {
+        Some((app, _)) => named(app, Err(refused)),
+        None => Err(refused),
+    }
 }
 fn ids<'a>(apps: &[App<'a>]) -> Vec<&'a str> {
     apps.iter().map(|(_, id)| *id).collect()
@@ -236,6 +249,8 @@ pub(crate) mod fake {
         /// The state after each stop of a container, by its ID; clean when none is left.
         pub endings: RefCell<BTreeMap<String, Vec<Value>>>,
         pub states: RefCell<BTreeMap<String, Value>>,
+        /// Containers Docker refuses to stop.
+        pub stuck: Vec<String>,
         /// Containers that never answer after a start.
         pub silent: Vec<String>,
         /// Everything asked of it, in order.
@@ -264,6 +279,11 @@ pub(crate) mod fake {
         fn stop(&self, ids: &[&str]) -> Result<()> {
             self.note("stop", ids);
             for id in ids {
+                if self.stuck.iter().any(|stuck| stuck == id) {
+                    let running = json!({"Running": true});
+                    self.states.borrow_mut().insert(id.to_string(), running);
+                    continue;
+                }
                 let mut endings = self.endings.borrow_mut();
                 let state = match endings.get_mut(*id) {
                     Some(left) if !left.is_empty() => left.remove(0),
@@ -271,14 +291,15 @@ pub(crate) mod fake {
                 };
                 self.states.borrow_mut().insert(id.to_string(), state);
             }
-            Ok(())
-        }
-        fn start(&self, ids: &[&str]) -> Result<()> {
-            self.note("start", ids);
-            for id in ids {
-                let running = json!({"Running": true});
-                self.states.borrow_mut().insert(id.to_string(), running);
+            match self.stuck.is_empty() {
+                true => Ok(()),
+                false => Err(Error::new("Docker refused")),
             }
+        }
+        fn start(&self, id: &str) -> Result<()> {
+            self.note("start", &[id]);
+            let running = json!({"Running": true});
+            self.states.borrow_mut().insert(id.to_string(), running);
             Ok(())
         }
         fn state(&self, id: &str) -> Result<Value> {
@@ -330,7 +351,7 @@ mod tests {
     fn apps_ended_by_force_get_their_second_try_together() {
         let docker = FakeDocker::ending(&[("s", &[killed()]), ("r", &[killed()])]);
         assert_eq!(stopped(&docker), None);
-        let asked = ["start s r", "wait for s r", "note", "stop s r"];
+        let asked = ["start s", "start r", "wait for s r", "note", "stop s r"];
         assert_eq!(docker.asked()[1..], asked);
     }
     #[test]
@@ -341,7 +362,7 @@ mod tests {
         ]);
         assert_eq!(stopped(&docker), Some(("bazarr", Ending::KilledTwice)));
         assert_eq!(docker.asked().last().unwrap(), "stop s b");
-        assert_eq!(docker.asked().len(), 5);
+        assert_eq!(docker.asked().len(), 6);
     }
     #[test]
     fn an_app_that_does_not_come_up_is_given_up() {
@@ -349,6 +370,15 @@ mod tests {
         docker.silent.push("b".to_string());
         assert_eq!(stopped(&docker), Some(("bazarr", Ending::NeverCameUp)));
         assert_eq!(docker.asked().last().unwrap(), "wait for s b");
+    }
+    #[test]
+    fn an_app_docker_could_not_stop_is_named() {
+        let docker = FakeDocker {
+            stuck: vec!["b".to_string()],
+            ..Default::default()
+        };
+        let error = stop_all(&docker, &APPS).unwrap_err();
+        assert_eq!(error.to_string(), "Bazarr: Docker refused");
     }
     /// The app would only run into the same limit again, and no other app is started for a
     /// copy that is not made anyway.

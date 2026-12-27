@@ -98,6 +98,10 @@ This checks the full list of files and their checksums, then copies the files in
 
 The `restore-report.json` it writes records that every file was checked, and says plainly that the apps' start was not tested. A complete test of the restore still needs a separate Docker host or VM, or a carefully separated project with changed paths, no network, and no live media or database folders. Check that the databases, users, libraries, API settings and request and download routing really work before you count the snapshot as a proven restore. This release does not do that container test for you.
 
+### An app that does not stop
+
+Files are copied only after every app stopped cleanly. Each app has two minutes to stop. One that takes longer is ended by force, and gets one second try: NekoServer starts it, waits up to about five minutes until it answers, and stops it again. Several apps get their second try together, so it adds about ten minutes at most. If it is ended by force again or does not answer, or if an app ran out of memory, the media apps are not backed up that night. The apps are started again, and the earlier backups stay. Nextcloud's backup is still made.
+
 ### Interrupted runs
 
 Before it stops any container, the backup saves a private note of which containers it stops. When it fails in an ordinary way, it tries to start every one of them again, and keeps the note if one does not start. The backup service runs the resume command through `ExecStopPost`, and a service at start tries again once Docker is running. The resume uses the saved container IDs and exact Compose labels, and never starts containers that were already stopped.
