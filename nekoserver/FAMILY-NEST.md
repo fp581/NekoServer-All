@@ -85,7 +85,7 @@ The first backup starts by itself. After that, backups run every day at the time
 
 | What you see | What to do |
 | --- | --- |
-| **Failed to accept invite** (Tailscale) | You may be signed in to another Tailscale account. Switch to the one your server uses and open the link again. |
+| **Failed to accept invite** (Tailscale) | Check that you are signed in to your own Tailscale account (the one your server uses), not the one that shared the server. Then open the link again. |
 | **Step 1 is missing** | The Tailscale share isn't accepted yet. Open the link in line 1, accept it, then select **Test the connection** again. |
 | The Tailscale link has expired or was already used | Ask Home A for a new link for the same **`-nest`** machine. Unused links stop working after 30 days. [Tailscale's help on sharing](https://tailscale.com/docs/features/sharing) |
 | **The nest is offline** | Ask Home A to check that their server is on and connected to the internet. Backups try again by themselves. |
@@ -240,7 +240,14 @@ Machines** link to check.
 3. Under **What is backed up, and when**, put one folder per line and choose **Every day at**
    a time (or **Only when I press Back up now**). If you like, set an **Upload speed limit
    (Mbps)**, so the backup leaves room on your internet. Press **Save settings**.
-4. **Save the Recovery Kit** (next section). Then press **Back up now** for the first backup.
+4. **Save the Recovery Kit** (next section).
+
+The first backup starts by itself, within about ten minutes of your server reaching the nest,
+or at the time you chose if that is still to come today. It does not wait for you to choose
+folders or save the Recovery Kit. Without folders, it holds only what the apps need (see
+[What a backup does](#what-a-backup-does)). To back up your folders before the next daily
+backup, press **Back up now** once you have saved them. If you chose **Only when I press
+Back up now**, no backup starts by itself.
 
 ## More than one nest
 
