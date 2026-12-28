@@ -55,16 +55,18 @@ class WordsTests(unittest.TestCase):
         page = questions.window('alert_arrived', said='The alert server accepted the test message.')
         self.assertEqual(page['title'], 'Did the test message arrive on your phone?')
         self.assertEqual(
-            page['choices'], [{'answer': 'yes', 'label': 'Yes, it arrived'}, {'answer': 'no', 'label': 'Not yet'}]
+            page['choices'],
+            [{'answer': 'yes', 'label': 'Yes, it arrived'}, {'answer': 'no', 'label': 'Not yet, show the steps again'}],
         )
         page = questions.window('alerts_token')
         self.assertEqual(
-            (page['kind'], page['send'], page['skip'], page['skip_label']), ('secret', 'Save token', '', 'It has none')
+            (page['kind'], page['send'], page['skip'], page['skip_label']),
+            ('secret', 'Save token', '', 'Continue without a token'),
         )
         page = questions.window('nas_folder', words='your films')
         self.assertEqual(
             (page['title'], page['skip_label']),
-            ('Which shared folder is for your films?', 'Use a drive on this PC instead'),
+            ('Which shared folder is for your films?', 'Use a drive on this server instead'),
         )
         self.assertTrue(page['above'])
 
@@ -102,7 +104,9 @@ class WordsTests(unittest.TestCase):
         setup_progress.enable()
         self.addCleanup(setup_progress.disable)
         with setup_progress._lock:
-            setup_progress._recent.extend(['A list of drives.', 'Is this server connected to Tailscale?'])
+            setup_progress._recent.extend(
+                [(None, 'A list of drives.'), (None, 'Is this server connected to Tailscale?')]
+            )
         record = setup_progress.question(questions.terminal('tailscale_connected'))
         setup_progress.answered()
         self.assertEqual(record['context'], ['A list of drives.'])

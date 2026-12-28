@@ -96,7 +96,7 @@ class RowTests(unittest.TestCase):
     def test_what_each_rows_installation_drive_holds(self):
         self.assertEqual(placement.apps_of('photos'), ['immich'])
         self.assertEqual(
-            placement.apps_of('movies'), ['jellyfin', 'seerr', 'sonarr', 'radarr', 'prowlarr', 'qbittorrent']
+            placement.apps_of('movies'), ['jellyfin', 'seerr', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'qbittorrent']
         )
         self.assertEqual(placement.apps_of('music'), ['navidrome', 'lidarr'])
         self.assertEqual(placement.apps_of('cloud'), ['nextcloud'])
@@ -130,7 +130,10 @@ class RowTests(unittest.TestCase):
         self.assertEqual(len(used['ssd']), 7)  # five installations, the photos and the music
         self.assertEqual(
             placement.said(configuration('media-drive'))[-2:],
-            ['Backup: the backup copies on media', 'Offline backup (optional): a copy on a removable drive on none'],
+            [
+                'Backup: the backup copies on media',
+                'Weekly USB copy (optional): a copy on a drive you can unplug on none',
+            ],
         )
 
 
@@ -153,8 +156,8 @@ class SavedTableTests(unittest.TestCase):
     def test_a_table_that_cannot_be_trusted_stops_with_the_reason(self):
         cases = {
             'names the drive \'gone\', which is not under "drives"': {'photos': {'install': 'ssd', 'data': 'gone'}},
-            'has no row "backup"': {'backup': 'media'},
-            '"install" of "core" under "placement" names the drive None': {'core': {}},
+            'has no usable entry "backup"': {'backup': 'media'},
+            '"install" of "core" under "placement" in my-config.json names the drive None': {'core': {}},
         }
         for words, change in cases.items():
             saved = self.saved(**change)
@@ -162,11 +165,11 @@ class SavedTableTests(unittest.TestCase):
                 placement.table(saved)
         config = self.saved()
         config['placement'] = ['ssd']
-        with self.assertRaisesRegex(RuntimeError, '"placement" in my-config.json must be an object'):
+        with self.assertRaisesRegex(RuntimeError, '"placement" in my-config.json is not written as setup writes it'):
             placement.table(config)
         config = self.saved()
         config['drives'] = {'ssd': 'uuid'}
-        with self.assertRaisesRegex(RuntimeError, '"drives" in my-config.json must be an object of drives'):
+        with self.assertRaisesRegex(RuntimeError, '"drives" in my-config.json is not written as setup writes it'):
             placement.table(config)
         # Only the offline backup may be none.
         saved = self.saved(backup={'data': None})
@@ -212,7 +215,7 @@ class DataOnAnyDriveTests(unittest.TestCase):
             with self.subTest(drive=wrong), self.assertRaisesRegex(RuntimeError, 'a drive under "storage"'):
                 neko_common.files_root(config, 'photos')
         placed = self.placed(photos='d4')
-        with self.assertRaisesRegex(RuntimeError, 'each "ssd", "media" or a drive under "storage"'):
+        with self.assertRaisesRegex(RuntimeError, 'each set to "ssd", "media" or a drive under "storage"'):
             config_checks.validate(placed, [])
         config_checks.validate(self.placed(photos='d3', movies='media'), [])
         # A name that could leave the drives' folder is never one, even when listed.
@@ -232,7 +235,7 @@ class DataOnAnyDriveTests(unittest.TestCase):
         for check in (lambda: neko_common.files_root(config, 'music'), lambda: config_checks.validate(config, [])):
             with self.assertRaisesRegex(RuntimeError, 'not a name a drive can have') as said:
                 check()
-            self.assertIn('locations.music', str(said.exception))
+            self.assertIn('"music" under "locations"', str(said.exception))
             self.assertNotIn('is not a drive under', str(said.exception))
 
     def test_setup_mounts_only_the_drives_something_is_placed_on(self):
@@ -246,11 +249,11 @@ class DataOnAnyDriveTests(unittest.TestCase):
         # The same rules as the two: a filesystem of its own, a Linux one.
         clone = self.placed(movies='d3')
         clone['storage']['d3']['uuid'] = golden.HDD_UUID
-        with self.assertRaisesRegex(RuntimeError, 'different UUIDs'):
+        with self.assertRaisesRegex(RuntimeError, 'names one drive, or one folder to open a drive at, twice'):
             storage.mount_specs(clone)
         wrong = self.placed(movies='d3')
         wrong['storage']['d3']['fstype'] = 'ntfs'
-        with self.assertRaisesRegex(RuntimeError, 'storage.d3.fstype must be ext4, xfs or btrfs'):
+        with self.assertRaisesRegex(RuntimeError, '"fstype" of "d3" .* must be ext4, xfs or btrfs'):
             storage.mount_specs(wrong)
 
     def test_every_job_is_told_the_folders_and_checks_the_drive(self):

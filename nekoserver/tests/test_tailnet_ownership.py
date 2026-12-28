@@ -54,7 +54,7 @@ class OwnershipTests(unittest.TestCase):
         with (
             mock.patch.object(g.recovery_tools, 'require_root'),
             mock.patch.object(g.recovery_tools, 'mounts'),
-            mock.patch.object(g, 'readiness'),
+            mock.patch.object(g, 'readiness', return_value=getattr(self, 'left', {})),
             mock.patch.object(g, 'configure_cloud_origin'),
             mock.patch.object(g, 'tailnode', side_effect=lambda: self.ts.host),
             mock.patch.object(g, 'dashboard_target', side_effect=lambda config: self.board),
@@ -81,6 +81,29 @@ class OwnershipTests(unittest.TestCase):
             self.apply()
             self.assertEqual(self.ts.state['Web']['neko.tail1.ts.net:8448']['Handlers']['/']['Proxy'], self.board)
 
+    def test_an_app_not_ready_leaves_the_others_their_routes(self):
+        """Not ready and new: no route. Not ready with a route from before: kept while the app is
+        still the one setup made, else switched off. The other app's route is made each time."""
+        self.config['gateway'].update(services=['jellyfin', 'immich'], confirmed_services=['jellyfin', 'immich'])
+
+        def ports():
+            return sorted(self.ts.state['TCP'])
+
+        busy = g.NotReady('Immich got no new address.', itself=True, waits=True)
+        with mock.patch.object(self, 'left', create=True, new={'immich': busy}):
+            said = self.apply()
+        self.assertEqual((ports(), said['services']), (['8443', '8448'], ['jellyfin']))
+        self.assertEqual(said['left_out'], 'Immich got no new address. The addresses of your other apps are ready.')
+        self.assertNotIn('left_out', self.apply())
+        self.assertEqual(ports(), ['8443', '8445', '8448'])
+        with mock.patch.object(self, 'left', create=True, new={'immich': busy}):
+            self.apply()
+        self.assertEqual(ports(), ['8443', '8445', '8448'])
+        with mock.patch.object(self, 'left', create=True, new={'immich': busy._replace(itself=False)}):
+            said = self.apply()
+        self.assertEqual(ports(), ['8443', '8448'])
+        self.assertIn('The address Immich had before is switched off until then.', said['left_out'])
+
     def test_a_route_of_your_own_on_another_port_stays_and_does_not_stop_setup(self):
         self.ts.state = {
             'TCP': {'443': {'HTTPS': True}},
@@ -97,7 +120,7 @@ class OwnershipTests(unittest.TestCase):
             'TCP': {'8443': {'HTTPS': True}},
             'Web': {'neko.tail1.ts.net:8443': {'Handlers': {'/': {'Proxy': 'http://127.0.0.1:9999'}}}},
         }
-        with self.assertRaisesRegex(RuntimeError, 'port 8443 already has a route of your own'):
+        with self.assertRaisesRegex(RuntimeError, 'already use Tailscale port 8443 for an address of your own'):
             self.apply()
         self.assertEqual(self.ts.calls, [])
 
@@ -115,7 +138,7 @@ class OwnershipTests(unittest.TestCase):
         # The same port to another place on this PC is still yours: refused, untouched.
         (self.data / 'gateway/tailnet-owned.json').unlink()
         self.ts.state['Web']['neko.tail1.ts.net:8443']['Handlers']['/']['Proxy'] = 'http://127.0.0.1:9999'
-        with self.assertRaisesRegex(RuntimeError, 'port 8443 already has a route of your own'):
+        with self.assertRaisesRegex(RuntimeError, 'already use Tailscale port 8443 for an address of your own'):
             self.apply()
 
     def test_an_app_taken_out_loses_only_its_own_route(self):
@@ -156,7 +179,7 @@ class OwnershipTests(unittest.TestCase):
                 }
             )
         )
-        with self.assertRaisesRegex(RuntimeError, 'Malformed'):
+        with self.assertRaisesRegex(RuntimeError, 'is damaged, so setup cannot tell'):
             self.apply()
 
 

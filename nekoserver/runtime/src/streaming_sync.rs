@@ -21,8 +21,10 @@
 //! REFRESH_GAP. A scan asked for is looked at again after VERIFY, which also catches the
 //! episodes the plugin writes for a few minutes after a show was found.
 use crate::{
-    common::{self, Error, Result},
-    media, Args,
+    common::{self, Error, ErrorKind, Result},
+    media,
+    words::{counted, filled, Forms, Given},
+    Args,
 };
 use serde_json::{json, Value};
 use std::{
@@ -234,9 +236,9 @@ impl Jellyfin for Local {
                 None,
                 media::QUICK,
             )?;
-            let items = answer["Items"]
-                .as_array()
-                .ok_or_else(|| Error::new("Jellyfin's list of items was not understood"))?;
+            let items = answer["Items"].as_array().ok_or_else(|| {
+                Error::new("NekoServer couldn't read Jellyfin's list of films and shows")
+            })?;
             for item in items {
                 if let Some(path) = item["Path"].as_str() {
                     listed.insert(
@@ -324,7 +326,10 @@ fn round(
             match jellyfin.listed(&id) {
                 Ok(listed) => missing(&wanted, &listed),
                 Err(e) => {
-                    log(format!("Streaming in Jellyfin: could not read what \"{name}\" lists ({e}); scanning it to be sure"));
+                    log(filled(
+                        "Streaming in Jellyfin: NekoServer couldn't read what \"{library}\" lists ({error}), so it asks Jellyfin to scan that library.",
+                        &[("library", &Given(&name)), ("error", &e)],
+                    ));
                     wanted.len()
                 }
             }
@@ -333,7 +338,14 @@ fn round(
             clock.wait(turn_in(state[folder]["refreshed"].as_f64(), clock.now()));
             jellyfin.refresh(&id)?;
             state[folder]["refreshed"] = json!(clock.now());
-            log(format!("Streaming in Jellyfin: {absent} new film(s), show(s) or episode(s) found in search were missing from \"{name}\" or had no poster; asked Jellyfin to scan that library"));
+            log(counted(
+                absent,
+                &Forms::new(
+                    "Streaming in Jellyfin: {count} new film, show or episode found in search was missing from \"{library}\" or had no poster. NekoServer asked Jellyfin to scan that library.",
+                    "Streaming in Jellyfin: {count} new films, shows or episodes found in search were missing from \"{library}\" or had no poster. NekoServer asked Jellyfin to scan that library.",
+                ),
+                &[("library", &name)],
+            ));
             scanned = true;
         }
         // A title still missing after a scan is looked at again once, after VERIFY.
@@ -365,7 +377,7 @@ pub fn run(a: &Args) -> Result<()> {
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     let _lock = common::lock(Path::new(LOCK))?;
     let Some(key) = media::jellyfin_key(&data, &Value::Null, "") else {
-        println!("Streaming in Jellyfin: NekoServer has no key for Jellyfin yet (setup makes it); nothing to do");
+        println!("Streaming in Jellyfin: NekoServer has no key for Jellyfin yet, so nothing was checked. Setup makes the key.");
         return Ok(());
     };
     let mut state = common::json(Path::new(STATE), 64000);
@@ -386,11 +398,17 @@ pub fn run(a: &Args) -> Result<()> {
 fn unless_job_at_work(result: Result<()>, lock: &Path) -> Result<()> {
     match result {
         Err(e) if crate::assist::held(lock) => {
-            println!("Streaming in Jellyfin: skipped while a NekoServer job is at work ({e}); the next run catches up");
+            println!("{}", filled(
+                "Streaming in Jellyfin: another NekoServer task is running, so nothing was checked now ({error}). The next run does it.",
+                &[("error", &e)],
+            ));
             Ok(())
         }
-        Err(e) if e.to_string().ends_with(media::STARTING) => {
-            println!("Streaming in Jellyfin: Jellyfin is not answering yet ({e}); trying again at the next run");
+        Err(e) if e.is(ErrorKind::NotReady) => {
+            println!("{}", filled(
+                "Streaming in Jellyfin: Jellyfin is not responding yet ({error}). The next run tries again.",
+                &[("error", &e)],
+            ));
             Ok(())
         }
         other => other,
@@ -420,11 +438,19 @@ mod tests {
     fn a_jellyfin_still_starting_is_tried_again_at_the_next_run() {
         let lock =
             crate::testkit::temp_dir().join(format!("neko-sync-starting-{}", std::process::id()));
-        let silent = Error::new(&format!(
-            "The app did not answer within 5 seconds. {}",
-            media::STARTING
-        ));
+        let silent = Error::of(
+            ErrorKind::NotReady,
+            &format!(
+                "The app did not answer within 5 seconds. {}",
+                media::STARTING
+            ),
+        );
         assert!(unless_job_at_work(Err(silent), &lock).is_ok());
+        // Told by its kind, not by how its words end (a full stop dropped, a rewording).
+        let reworded = Error::of(ErrorKind::NotReady, "Reworded");
+        assert!(unless_job_at_work(Err(reworded), &lock).is_ok());
+        let words = Error::new(&format!("Refused. {}", media::STARTING));
+        assert!(unless_job_at_work(Err(words), &lock).is_err());
     }
     use std::cell::{Cell, RefCell};
     use std::time::Duration;
@@ -724,7 +750,10 @@ mod tests {
         let (mut state, mut said) = (json!({}), Vec::new());
         sync(&dir.0, &mut state, &server, &clock, &mut |l| said.push(l)).unwrap();
         assert_eq!(server.scans.borrow().len(), 2);
-        assert!(said[0].contains("scanning it to be sure"), "{said:?}");
+        assert!(
+            said[0].contains("asks Jellyfin to scan that library"),
+            "{said:?}"
+        );
     }
 
     #[test]

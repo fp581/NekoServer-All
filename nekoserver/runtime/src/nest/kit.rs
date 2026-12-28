@@ -19,6 +19,7 @@
 //! ```
 use super::invite::Invite;
 use crate::common::{self, Error, Result};
+use crate::words::filled;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -49,7 +50,13 @@ pub fn kits_on(mount: &Path) -> Vec<PathBuf> {
     found.sort();
     found
 }
+/// The first line of every Recovery Kit file. A format, never reworded or translated:
+/// kits stay on USB keys for years and are opened by whatever release a household runs
+/// then (`open`, and by hand as FAMILY-NEST.md says).
 const FIRST_LINE: &str = "NekoServer Recovery Kit 1";
+/// How the kit's second line begins, before the day it was saved and its nest. A format
+/// like FIRST_LINE: `open` skips this line, and `find_command` reads the rest of it.
+const SAVED_LABEL: &str = "Saved:";
 /// The shortest passphrase a kit takes.
 pub const SHORTEST: usize = 12;
 const OPENSSL: [&str; 7] = [
@@ -65,8 +72,9 @@ const OPENSSL: [&str; 7] = [
 /// A passphrase a kit may be saved with, or why not.
 pub fn check_passphrase(passphrase: &str) -> Result<()> {
     if passphrase.chars().count() < SHORTEST {
-        return Err(Error::new(&format!(
-            "Choose a passphrase of at least {SHORTEST} characters. A few words you will remember work well"
+        return Err(Error::new(&filled(
+            "Choose a passphrase of at least {least} characters. A few words you will remember work well",
+            &[("least", &SHORTEST)],
         )));
     }
     if passphrase.chars().all(|c| c.is_ascii_digit()) {
@@ -88,7 +96,7 @@ fn openssl(extra: &[&str], input: &[u8], passphrase: &str) -> Result<Vec<u8>> {
 fn run_openssl(program: &str, extra: &[&str], input: &[u8], passphrase: &str) -> Result<Vec<u8>> {
     // OpenSSL takes the first line as the passphrase; the rest would be read as the kit.
     if passphrase.contains(['\n', '\r']) {
-        return Err(Error::new("A passphrase cannot have a line break in it"));
+        return Err(Error::new("A passphrase can't have a line break in it"));
     }
     let mut child = Command::new(program)
         .args(OPENSSL)
@@ -103,7 +111,7 @@ fn run_openssl(program: &str, extra: &[&str], input: &[u8], passphrase: &str) ->
     let mut to = child
         .stdin
         .take()
-        .ok_or_else(|| Error::new("OpenSSL could not be started"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't start OpenSSL"))?;
     let written = to
         .write_all(passphrase.as_bytes())
         .and_then(|()| to.write_all(b"\n"))
@@ -111,7 +119,9 @@ fn run_openssl(program: &str, extra: &[&str], input: &[u8], passphrase: &str) ->
     drop(to);
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        return Err(Error::new("The passphrase is wrong, or the kit is damaged"));
+        return Err(Error::new(
+            "The passphrase is wrong, or the Recovery Kit is damaged",
+        ));
     }
     written?;
     Ok(out.stdout)
@@ -131,7 +141,7 @@ pub fn seal(invite: &Invite, passphrase: &str) -> Result<String> {
         invite.from.as_str()
     };
     Ok(format!(
-        "{FIRST_LINE}\nSaved: {} (nest: {who})\n{}",
+        "{FIRST_LINE}\n{SAVED_LABEL} {} (nest: {who})\n{}",
         chrono::Local::now().format("%Y-%m-%d"),
         String::from_utf8_lossy(&sealed)
     ))
@@ -144,7 +154,7 @@ pub fn open(text: &str, passphrase: &str) -> Result<Invite> {
         return Err(Error::new("This is not a NekoServer Recovery Kit"));
     }
     let body: String = lines
-        .filter(|l| !l.starts_with("Saved:"))
+        .filter(|l| !l.starts_with(SAVED_LABEL))
         .map(|l| format!("{}\n", l.trim()))
         .collect();
     let plain = openssl(&["-d", "-a"], body.as_bytes(), passphrase)?;
@@ -173,11 +183,11 @@ pub fn save(invite: &Invite, nest: &str, passphrase: &str, mount: &Path) -> Resu
         return Err(e);
     }
     let back = String::from_utf8(common::bytes(&path, 65536)?).map_err(|_| {
-        Error::new("The kit was written, but it could not be read back from the USB key")
+        Error::new("The Recovery Kit was written, but it couldn't be read back from the USB key. Try another USB key")
     })?;
     if open(&back, passphrase)? != *invite {
         return Err(Error::new(
-            "The kit on the USB key does not match what was written. Try another USB key",
+            "The Recovery Kit on the USB key doesn't match what was written. Try another USB key",
         ));
     }
     Ok(Saved { path, kept })
@@ -210,11 +220,14 @@ fn keep_other_kit(path: &Path, invite: &Invite, passphrase: &str) -> Result<Opti
         })
         .find(|aside| std::fs::symlink_metadata(aside).is_err())
         .ok_or_else(|| {
-            Error::new("The USB key already holds too many older kits. Use another USB key")
+            Error::new(
+                "The USB key already holds too many older Recovery Kits. Use another USB key",
+            )
         })?;
     moved_aside(path, &aside).map_err(|e| {
-        Error::new(&format!(
-            "Nothing was written: the USB key already holds a different Recovery Kit, and it could not be moved aside. Use another USB key. The reason: {e}"
+        Error::new(&filled(
+            "Nothing was written. The USB key already holds a different Recovery Kit, and NekoServer couldn't rename it to keep both. Use another USB key. The error: {error}",
+            &[("error", &e)],
         ))
     })?;
     Ok(Some(aside))
@@ -244,7 +257,9 @@ fn moved_aside(from: &Path, aside: &Path) -> std::io::Result<()> {
 fn write_on_stick(path: &Path, data: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     common::safe(path)?;
-    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new("The Recovery Kit has no folder to be saved in"))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temp = parent.join(format!(".{name}.{}.new", std::process::id()));
     let written = (|| -> Result<()> {
@@ -264,8 +279,9 @@ fn write_on_stick(path: &Path, data: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&temp);
     }
     written.map_err(|e| {
-        Error::new(&format!(
-            "The kit could not be saved on the USB key. It may be full or read-only. The reason: {e}"
+        Error::new(&filled(
+            "The Recovery Kit couldn't be saved on the USB key. The key may be full or read-only. The error: {error}",
+            &[("error", &e)],
         ))
     })
 }
@@ -308,7 +324,7 @@ fn find_command(folder: &Path) -> Result<()> {
                 .unwrap_or_default();
             let saved = text
                 .lines()
-                .find_map(|l| l.strip_prefix("Saved: "))
+                .find_map(|l| l.strip_prefix(SAVED_LABEL).map(str::trim_start))
                 .unwrap_or("");
             let found = serde_json::json!({"kit": kit, "label": drive.label, "size": drive.size, "saved": saved});
             println!("{found}");
@@ -365,6 +381,39 @@ mod tests {
         assert!(check_passphrase("short").is_err());
         assert!(check_passphrase("123456789012").is_err());
         assert!(check_passphrase("correct horse battery").is_ok());
+    }
+
+    /// A kit as releases since 2.0.0-rc.1 save it, with the test invite `sample()`
+    /// sealed with the passphrase "correct horse battery".
+    const SAVED_KIT: &str = "NekoServer Recovery Kit 1
+Saved: 2026-11-30 (nest: Gran)
+U2FsdGVkX1+nnWHYUMsRVTh4r0RrAzj6QufaVLNdFw8cUhY0j/OCGUXEQeA8JuRd
++1WkeYuRY2Eu+/+wp9dMUk4mjEn0xfKJOaJbtcaFol4s3l8UffDcB48in907aq6t
+NtRl5b9jOWVQIAzmlCAXGnnpr8hU2CBWFymsbE4yeRmvKdD0tV29gtS01I4ujfit
+E1p8BLa90C+UJJF/dKGcNogwPmvmglI1zJtrra2rdLSMWsWkJ0pxU70vfHERYbVR
+dwh5watdTg9nZIapJ+aYheKQP2dydVxq85Ju4p+m3oPC7zToo5VvozJL2Wog7olm
+QHEhYMIjDLx5hK1PrxPoluyhK9gryD2hH+v3BSLQsi+O6lr6a55S01LTWi5mPl27
+0LZ5MAuwCnm7/DfpWGq3veXNvfwbD+2ZZk9MUslS2eO36TY57lmgx3Q33dn8URRC
+";
+
+    /// The kit's first line and its "Saved:" label are a file format: their bytes never
+    /// change, and a kit saved by an earlier release still opens.
+    #[test]
+    fn the_kit_format_is_pinned_and_an_earlier_kit_opens() {
+        assert_eq!(FIRST_LINE.as_bytes(), b"NekoServer Recovery Kit 1");
+        assert_eq!(SAVED_LABEL.as_bytes(), b"Saved:");
+        if !openssl_here() {
+            return;
+        }
+        assert_eq!(open(SAVED_KIT, "correct horse battery").unwrap(), sample());
+        let text = seal(&sample(), "correct horse battery").unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some(FIRST_LINE));
+        let saved = lines.next().unwrap();
+        assert!(
+            saved.starts_with("Saved: ") && saved.ends_with(" (nest: Gran)"),
+            "{saved}"
+        );
     }
 
     #[test]

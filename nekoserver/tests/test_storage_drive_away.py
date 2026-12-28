@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import neko_common  # noqa: E402
 import storage_jobs  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, copy, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, copy, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 from tests.test_storage_refusals import world  # noqa: E402
 
 OLD = 'f' * 16
@@ -125,6 +125,7 @@ class BeforeTheStartTests(Jobs):
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Extra drive d3 is not connected', result['message'])
         self.assertIn('Nothing was changed', result['message'])
+        self.assertTrue(promises_nothing_changed(result), 'by its code too')
         self.assertIn('Plug Extra drive d3 back in', result['advice'])
         self.assertEqual(listing(self.root / 'drives/d3'), [])
         self.assertIsNone(saved_journal(self.root))
@@ -135,7 +136,7 @@ class BeforeTheStartTests(Jobs):
         self.files(self.root / 'drives/d3/photos/immich-library', **{'x.jpg': 'one'})
         self.unplug('d3', 'other')
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
-        self.assertIn('another disk is in its place', last_result(self.root)['message'])
+        self.assertIn('a different drive is connected in its place', last_result(self.root)['message'])
         self.assertEqual(listing(self.root / 'media'), [])
 
     def test_a_drive_that_is_away_is_not_offered_as_a_place(self):
@@ -180,16 +181,17 @@ class BeforeTheStartTests(Jobs):
         )
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('Media and backups drive is not connected', result['message'])
-        self.assertIn('only copy of them you can reach', result['message'])
+        self.assertIn('Media drive is not connected', result['message'])
+        self.assertIn('may be the only copy of it you can reach', result['message'])
         self.assertIn('Nothing was deleted.', result['message'])
-        self.assertIn('Plug Media and backups drive back in', result['advice'])
+        self.assertEqual(result['promise'], 'nothing_deleted', 'by its code too')
+        self.assertIn('Plug Media drive back in', result['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}/photos/immich-library/x.jpg').exists())
         # The page is told before anyone presses the button, and a Move back says what it can
         # not bring (storage_jobs.back: the old copy as it is).
         shown = self.look_at_old_copies()[0]
-        self.assertIn('only copy of them you can reach', shown['delete_why_not'])
-        self.assertIn('Media and backups drive is not connected', shown['here_away'])
+        self.assertIn('may be the only copy of it you can reach', shown['delete_why_not'])
+        self.assertIn('Media drive is not connected', shown['here_away'])
         self.plug_in('media')
         shown = self.look_at_old_copies()[0]
         self.assertEqual((shown['delete_why_not'], shown['here_away']), (None, None))
@@ -212,7 +214,7 @@ class BeforeTheStartTests(Jobs):
                 ),
                 1,
             )
-        self.assertIn('cannot read your photos', last_result(self.root)['message'])
+        self.assertIn('cannot read Photos', last_result(self.root)['message'])
         self.assertIn('Check that drive', last_result(self.root)['advice'])
         self.assertTrue((self.root / f'ssd/nekoserver-old-photos-{ID}').exists())
 
@@ -248,7 +250,7 @@ class MidJobTests(Jobs):
             self.assertEqual(self.run_job('move', kind='photos', to='d3'), 1)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('stay on Apps drive', result['message'])
+        self.assertIn('stays on Apps drive', result['message'])
         self.assertNotIn('photos', self.saved().get('locations', {}))
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
         self.assertIsNone(saved_journal(self.root))
@@ -273,8 +275,8 @@ class LostDriveBackTests(Jobs):
         self.assertEqual(self.run_job('back', kind='movies', copy=ID), 0)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'done')
-        self.assertIn('as the old copy had them', result['message'])
-        self.assertIn('is not in the old copy', result['message'])
+        self.assertIn('older copy of Films and shows on Media drive again, as it was', result['message'])
+        self.assertIn('are not in that copy', result['message'])
         self.assertEqual((films / 'old.mkv').read_text(), 'from before')
         self.assertFalse((films / 'new.mkv').exists())
         self.assertEqual(self.saved()['locations']['movies'], 'media')
@@ -299,7 +301,7 @@ class LostDriveBackTests(Jobs):
             self.assertEqual(self.run_job('back', kind='movies', copy=ID), 1)  # done, with what setup said
         result = last_result(self.root)
         self.assertEqual(result['state'], 'problem')
-        self.assertIn('are on Media and backups drive now', result['message'])
+        self.assertIn('is on Media drive now', result['message'])
         self.assertEqual(self.saved()['locations']['movies'], 'media')
         self.assertIsNone(saved_journal(self.root))
 
@@ -366,7 +368,7 @@ class AtTheStartTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
         self.assertIn('Extra drive d3 is not connected', result['message'])
-        self.assertIn('stay on Apps drive', result['message'])
+        self.assertIn('stays on Apps drive', result['message'])
         self.assertIsNone(saved_journal(self.root))
 
     def test_a_copy_cut_off_on_a_drive_that_is_away_is_named(self):
@@ -440,7 +442,7 @@ class AtTheStartTests(Jobs):
         self.assertIsNotNone(saved_journal(self.root))
         self.assertIn('Finish without that drive', last_result(self.root)['advice'])
         self.assertEqual(self.run_job('move', kind='music', to='ssd'), 1)
-        self.assertIn('Try again', last_result(self.root)['advice'])
+        self.assertIn('press Retry', last_result(self.root)['advice'])
         self.started.clear()
         self.run_job('give_up')
         self.assertIsNone(saved_journal(self.root))
@@ -474,7 +476,7 @@ class AtTheStartTests(Jobs):
         # Setup never ran for the new place, so the apps still use the old folders: nothing waits to
         # move them aside (the fifth review, 912).
         self.assertEqual(storage_jobs.waiting(self.root / 'state'), [])
-        self.assertIn('still use the old folders on Media and backups drive', said)
+        self.assertIn('still use the old folders on Media drive', said)
 
     def test_a_job_the_start_could_not_finish_is_tried_again_once_its_drive_is_back(self):
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})
@@ -555,7 +557,7 @@ class AtTheStartTests(Jobs):
             was='media',
         )
         self.assertEqual(self.run_job('give_up'), 1)
-        self.assertIn('press Try again first', last_result(self.root)['message'])
+        self.assertIn('press Retry first', last_result(self.root)['message'])
         self.assertIsNotNone(saved_journal(self.root))
         self.assertEqual(self.saved()['locations']['photos'], 'd3')
 

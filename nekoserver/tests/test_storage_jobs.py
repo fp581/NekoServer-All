@@ -27,8 +27,32 @@ from tests.test_storage_refusals import TB4, disk, part, world  # noqa: E402
 
 ID = '0123456789abcdef'
 GB = 10**9
-# What a result may say only of drives left exactly as they were (Jobs.promise_checked).
+# Today's words of the promise a result may make only of drives left exactly as they were: the
+# promise itself is its code (Jobs.promise_checked), and these words are held to it.
 PROMISES = re.compile(r'Nothing was changed|Everything is as it was before', re.IGNORECASE)
+# The words of today's results that name a power cut (Jobs.promise_checked holds power_cut_said to them).
+POWER_CUT_WORDS = 'perhaps because your server restarted'
+# The narrower promises, each by its code: their words come with their code and never without it.
+NARROW_PROMISES = {
+    'nothing_deleted': re.compile(r'Nothing was deleted|deleted nothing', re.IGNORECASE),
+    'nothing_erased': re.compile(r'Nothing was erased|erased nothing', re.IGNORECASE),
+}
+# The programs that write to a disk when it is erased (storage_jobs.erase).
+ERASE_WRITES = ('wipefs', 'sfdisk', 'mkfs.ext4')
+
+
+def held_files(listing):
+    """What a tree listing (foreign_files.tree_listing) holds, whatever the names: how many entries of
+    each mode and contents (a file's bytes, a link's target); folders left out."""
+    import collections
+    import stat
+
+    return collections.Counter((mode, content) for _path, mode, content in listing if not stat.S_ISDIR(mode))
+
+
+def promises_nothing_changed(result):
+    """Whether a result promises nothing was changed: its promise's code, never its words."""
+    return result.get('promise') in storage_jobs.NOTHING_CHANGED_PROMISES
 
 
 def last_result(root):
@@ -163,18 +187,24 @@ class Jobs(unittest.TestCase):
         self.promise_checked()
 
     def promise_checked(self):
-        """Every job of every test that uses this harness: a result that says nothing was changed
-        (PROMISES) comes only with drives whose whole tree is as it was when the job's request was
-        sent (also when it is finished or undone after a cut; a journal a test wrote by hand has no
-        such moment and is not checked). A drive whose folder is gone (unplugged) is not compared.
-        Checked when the test ends, so an error handler in the job can not swallow it."""
+        """Every job of every test that uses this harness: a result that promises nothing was changed
+        (its promise's code: promises_nothing_changed) comes only with drives whose whole tree is as
+        it was when the job's request was sent (also when it is finished or undone after a cut; a
+        journal a test wrote by hand has no such moment and is not checked). A drive whose folder is
+        gone (unplugged) is not compared. Checked when the test ends, so an error handler in the job
+        can not swallow it. The flags are held to today's words too (PROMISES, POWER_CUT_WORDS), so
+        a promise said without its code, or a code without its words, is caught: in the whole message,
+        what it quotes included (setup's words, whose steps make promises of their own; the fake
+        setup of test_storage_setup_refused ends every refusal with one)."""
         from tests.foreign_files import tree_listing
 
         drives = [self.root / name for name in ('ssd', 'media', 'drives')]
         # A test that writes as the owner or an app would in the middle of a job, other than with
         # files(), notes it here (self.began[job id] = tree_listing(*self.drives)).
-        began, broken = {}, []
+        began, broken, flagged = {}, [], []
         self.began, self.drives, self.not_the_jobs = began, drives, set()
+        # A test that says a power cut in other words on purpose clears what that flagged.
+        self.flagged = flagged
         real_result = storage_jobs.Job.result
         real_run = storage_jobs.run_request
 
@@ -189,11 +219,45 @@ class Jobs(unittest.TestCase):
             # again and Cancel this change go on with the change that stopped (often its id here).
             if request.get('job') not in ('retry', 'give_up') or request['id'] not in began:
                 began[request['id']] = tree_listing(*drives)
-            return real_run(request, *given, **named)
+                erased[request['id']] = []
+            at_work.append(request['id'])
+            try:
+                return real_run(request, *given, **named)
+            finally:
+                at_work.pop()
+
+        # What wrote to a disk during each request (an erase's programs, run through storage_jobs.run).
+        erased, at_work = {}, []
+        real_command = storage_jobs.run
+
+        def command(argv, *given, **named):
+            if at_work and argv and argv[0] in ERASE_WRITES:
+                erased.setdefault(at_work[-1], []).append(argv[0])
+            return real_command(argv, *given, **named)
 
         def result(job, state, message, *given, **named):
             real_result(job, state, message, *given, **named)
-            if state != 'working' and PROMISES.search(message or '') and job.id in began:
+            written = storage_jobs.read_state(storage_jobs.RESULT, job.state)
+            words = written['message'] or ''
+            # The flags say what today's words say (the words are read here only).
+            if written['power_cut_said'] != (POWER_CUT_WORDS in words):
+                flagged.append((words, f'power_cut_said {written["power_cut_said"]}'))
+            if promises_nothing_changed(written) != bool(PROMISES.search(words)):
+                flagged.append((words, f'promise {written["promise"]}'))
+            for code, said in NARROW_PROMISES.items():
+                if (written['promise'] == code) != bool(said.search(words)):
+                    flagged.append((words, f'promise {written["promise"]}'))
+            if state != 'working' and written['promise'] == 'nothing_deleted' and job.id in began:
+                # Nothing deleted: every file there when the request was sent is still there, with the same
+                # contents, under its own name or another (a delete renames before it deletes).
+                gone = held_files(item for item in began[job.id] if not unplugged(item[0])) - held_files(
+                    tree_listing(*drives)
+                )
+                if gone:
+                    broken.append((message, sorted(gone.elements())[:5], []))
+            if state != 'working' and written['promise'] == 'nothing_erased' and erased.get(job.id):
+                broken.append((message, [f'the disk, written by {erased[job.id]}'], []))
+            if state != 'working' and promises_nothing_changed(written) and job.id in began:
                 before, now = began[job.id], tree_listing(*drives)
                 before = {item for item in before if not unplugged(item[0])}
                 # What the test wrote as the owner or an app (files, Sentinel.plant) is not the job's.
@@ -217,6 +281,7 @@ class Jobs(unittest.TestCase):
             (storage_jobs, 'waiting_work', waiting_work),
             (storage_jobs.Job, 'result', result),
             (storage_jobs, 'run_request', run_request),
+            (storage_jobs, 'run', command),
         ):
             patch = mock.patch.object(owner, name, replacement)
             patch.start()
@@ -225,6 +290,8 @@ class Jobs(unittest.TestCase):
         def none_broken():
             for message, went, came in broken:
                 self.fail(f'said {message!r}, but the drives changed: gone {went}, new {came}')
+            for message, flag in flagged:
+                self.fail(f'said {message!r} with {flag}')
 
         self.addCleanup(none_broken)
 
@@ -314,6 +381,13 @@ class Jobs(unittest.TestCase):
 
     def saved(self, index=-1):
         return json.loads(self.settings[index].read_text())
+
+    def page_showed(self, *lsblk):
+        """The look the page showed before an erase was pressed, of the disks `lsblk` as they are
+        (an erase goes on only while the disk holds what it said: storage_jobs.as_shown)."""
+        rows = storage_jobs.describe(dict(world(*lsblk), named={}))
+        look = {'at': 1, 'disks': [storage_jobs.disk_entry(self.config, row, 0, []) for row in rows]}
+        storage_jobs.write_state(storage_jobs.LOOK, look, self.root / 'state')
 
 
 class MoveTests(Jobs):
@@ -446,6 +520,27 @@ class PowerCutTests(Jobs):
         self.assertEqual((self.root / 'ssd/photos/immich-library/x.jpg').read_text(), 'one')
         self.assertEqual((last_result(self.root)['state'], last_result(self.root)['power_cut']), ('undone', True))
         self.assertIsNone(saved_journal(self.root))
+
+    def test_the_result_says_whether_its_own_words_name_the_power_cut(self):
+        """The page adds "It stopped half way, perhaps because your server restarted." only where the job's words do not say
+        so: the result tells it (power_cut_said), in whatever words the job said it."""
+        reworded = {'move': 'Le courant a été coupé pendant le changement. Tout est comme avant.'}
+        # (The promise's words are another matter: PromiseByItsCode in test_storage_after_commit.)
+        for words in (storage_jobs.UNDONE_WORDS, reworded):
+            with self.subTest(words=words['move']), mock.patch.object(storage_jobs, 'UNDONE_WORDS', words):
+                self.cut('copy', False)
+                self.assertEqual(self.resume(), 0)
+                result = last_result(self.root)
+                self.assertEqual(result['message'], str(words['move']))
+                self.assertEqual((result['power_cut'], result['power_cut_said']), (True, True))
+                self.flagged.clear()  # the words that say it are not today's here, on purpose
+        # Stopped by something else and finished at the start: no power cut, none said.
+        self.cut('copy', False)
+        stopped = dict(saved_journal(self.root), stopped='the copy stopped')
+        storage_jobs.write_state(storage_jobs.JOURNAL, stopped, self.root / 'state')
+        self.assertEqual(self.resume(), 0)
+        result = last_result(self.root)
+        self.assertEqual((result['power_cut'], result['power_cut_said']), (False, False))
 
     def test_a_cut_during_the_switch_puts_the_new_copy_out_of_the_way_again(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
@@ -692,12 +787,15 @@ class DriveTests(Jobs):
         with mock.patch.object(migrate, 'nothing_at_work', return_value=waits):
             self.assertEqual(self.run_job('move', kind='photos', to='media'), 1)
         self.assertEqual(last_result(self.root)['message'], f'{waits}. Nothing was changed.')
+        self.assertEqual(last_result(self.root)['promise'], 'nothing_changed')
         self.assertEqual(self.setups, [])
 
     def test_a_drive_with_data_on_it_is_never_given_up(self):
         self.config['locations']['music'] = 'd3'
         self.assertEqual(self.run_job('release', drive='d3'), 1)
-        self.assertIn('Your music is on it. Move it to another drive first', last_result(self.root)['message'])
+        self.assertIn(
+            'Everything in Music is on this drive. First move it to another drive', last_result(self.root)['message']
+        )
 
     def test_a_drive_with_a_media_folder_of_the_person_on_it_is_never_given_up(self):
         self.config['placement'] = {'movies': {'extra': [{'path': str(self.root / 'drives/d3/My films')}]}}
@@ -760,6 +858,7 @@ class MirrorTests(Jobs):
         return {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
 
     def test_the_mirror_job_gets_the_one_erase_after_the_words_of_the_disk(self):
+        self.page_showed(self.disk)
         self.assertEqual(self.run_job('mirror_add', array='md-md0', disk=self.asked(), confirm='4 tb aaaa'), 0)
         self.assertIs(self.handed[0]['refused'], storage_jobs.Refused)
         self.assertEqual(last_result(self.root)['state'], 'done')
@@ -921,6 +1020,101 @@ class WhatTheToolReadsTests(unittest.TestCase):
                 self.assertEqual(storage_jobs.card_uuids({'data_mount': unsafe}), set())
 
 
+class PromiseWordsTests(unittest.TestCase):
+    def test_the_promise_is_said_only_by_its_code(self):
+        """The words that promise nothing was changed are written in one place, PROMISE_WORDS: a
+        message that typed them itself would make the promise without its code, which no undo
+        could take back."""
+        import ast
+
+        tree = ast.parse(Path(storage_jobs.__file__).read_text())
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+        }
+        typed = [
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+            and PROMISES.search(node.value)
+        ]
+        # Besides, only the frozen forms by which a step's own promise is found in setup's words.
+        found_by = storage_jobs.OLD_STEP_PROMISES.pattern
+        self.assertEqual(
+            sorted(typed),
+            sorted([found_by, *(storage_jobs.PROMISE_WORDS[c] for c in storage_jobs.NOTHING_CHANGED_PROMISES)]),
+        )
+
+    def test_the_words_around_a_promise_are_joined_as_strings_are(self):
+        said = 'The copy stopped.' + storage_jobs.AND_NOTHING_CHANGED
+        self.assertEqual(str(said), 'The copy stopped. Nothing was changed.')
+        trouble = storage_jobs.JobWords('A drive is full.', detail='[Errno 28] No space left on device')
+        joined = said + ' ' + trouble
+        self.assertEqual(
+            str(joined),
+            'The copy stopped. Nothing was changed. A drive is full. Technical detail: [Errno 28] No space left on device',
+        )
+        # More words go after the detail, as they would after a string; then() puts them before it.
+        self.assertTrue(str(joined + ' More.').endswith('on device More.'))
+        self.assertIn('A drive is full. More. Technical detail', str(joined.then(' More.')))
+        self.assertEqual(str(joined.instead('settings_kept')).split('.')[1], ' Your settings were not changed')
+        self.assertEqual(str(said.unpromised()), 'The copy stopped.')
+        with self.assertRaises(ValueError):
+            said + said  # noqa: B018
+
+    def test_a_quoted_steps_promise_is_said_only_while_the_job_makes_it(self):
+        """What setup said when it stopped may end with a step's own "Nothing was changed.": a
+        job's words that quote it keep it while the job promises the same, and drop it as soon
+        as the job's own promise is taken back or was never made, also from the detail."""
+        JobWords, Quoted, quoting = storage_jobs.JobWords, storage_jobs.Quoted, storage_jobs.quoting
+        quote = Quoted('its setup ended with a failed step (FAILED storage: No NAS. Nothing was changed.; the log: x)')
+        promised = quoting(f'Setup stopped: {quote}.', quote) + storage_jobs.AND_NOTHING_CHANGED
+        self.assertEqual(promised.promise, 'nothing_changed')
+        self.assertEqual(str(promised).count('Nothing was changed'), 2)
+        unsaid = 'Setup stopped: its setup ended with a failed step (FAILED storage: No NAS.; the log: x). '
+        self.assertEqual(str(promised.instead('settings_kept')), unsaid + 'Your settings were not changed.')
+        self.assertEqual(str(promised.unpromised()), unsaid.rstrip())
+        self.assertEqual(str(quoting(f'It stopped: {quote}', quote)), 'It stopped: ' + quote.unpromised)
+        # A detail that quotes it, and a quote whose last full stop the words left out.
+        detailed = JobWords('The change stopped.', detail=f'{quote}', quoted=[quote])
+        self.assertNotIn('Nothing was changed', str(detailed))
+        why = Quoted('FAILED photos: the paths differ. Nothing was changed.')
+        self.assertEqual(
+            str(quoting(f'(Setup could not use them: {str(why).rstrip(".")}).', why)),
+            '(Setup could not use them: FAILED photos: the paths differ).',
+        )
+
+    def test_the_examples_in_the_docstring_of_job_words(self):
+        words = storage_jobs.JobWords('The disk is full. ', 'nothing_changed', '.')
+        self.assertEqual(str(words), 'The disk is full. Nothing was changed.')
+        kept = 'The disk is full. Your files are still where they were, and your settings were not changed.'
+        self.assertEqual(str(words.instead('files_and_settings_kept')), kept)
+        step = storage_jobs.Quoted('No NAS. Nothing was changed.')
+        words = storage_jobs.JobWords(f'Setup stopped: {step} ', 'nothing_changed', '.', quoted=[step])
+        self.assertEqual(str(words.instead('settings_kept')), 'Setup stopped: No NAS. Your settings were not changed.')
+
+    def test_a_steps_promise_is_found_in_setups_plain_words_by_its_frozen_sentences(self):
+        """Setup's reasons come back from its log as plain words (also an older release's, from a
+        journal): each frozen form a step ends a reason with is taken out whole, and nothing else."""
+        dropped = storage_jobs.old_step_promises_dropped
+        for said, plain in (
+            ('No NAS. Nothing was changed.', 'No NAS.'),
+            ('Docker refuses it (x). Nothing was changed', 'Docker refuses it (x).'),
+            ('Docker refuses it (x). Nothing was changed; the log: y', 'Docker refuses it (x).; the log: y'),
+            ('It could not be read (x); nothing was changed. Try again.', 'It could not be read (x). Try again.'),
+            ('Then try again (nothing was changed)', 'Then try again'),
+            ('Undone. Everything is as it was before the job.', 'Undone.'),
+            ('Nothing was changed yet: a backup runs.', 'Nothing was changed yet: a backup runs.'),
+            ('so nothing was changed in it.', 'so nothing was changed in it.'),
+        ):
+            self.assertEqual(dropped(said), plain)
+
+
 class UnitTests(unittest.TestCase):
     FACTS = {
         'unit': 'nekoserver-storage.service',
@@ -930,6 +1124,15 @@ class UnitTests(unittest.TestCase):
         'state': '/etc/nekoserver-backups/storage',
         'journal': 'journal.json',
     }
+
+    def test_a_job_waits_for_a_docker_that_is_starting_but_not_for_ever(self):
+        now = [0.0]
+        starting = iter([True, True, False])
+        clock = {'sleep': lambda s: now.__setitem__(0, now[0] + s), 'clock': lambda: now[0]}
+        storage_jobs.docker_settled(lambda: next(starting), **clock)
+        self.assertEqual(now[0], 4)
+        storage_jobs.docker_settled(lambda: True, **clock)  # it waits for a missing drive
+        self.assertEqual(now[0], 4 + storage_jobs.DOCKER_WAIT)
 
     def test_the_job_runs_this_release_with_both_settings_and_the_resume_comes_before_docker(self):
         from modules import dashboard
@@ -944,6 +1147,8 @@ class UnitTests(unittest.TestCase):
             job,
         )
         self.assertIn('TimeoutStartSec=infinity', job)
+        # A scan runs also while Docker waits for a missing drive.
+        self.assertNotIn('docker', job)
         self.assertNotIn('[Install]', job)
         resume = units['nekoserver-storage-resume.service']
         # Before the apps and the shared folders: nothing writes at a new place before an undo there.

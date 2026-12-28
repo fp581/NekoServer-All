@@ -1,12 +1,13 @@
 """Collect account choices once before app deployment; never print passwords."""
 
+from translatable import counted, listed
 import os
 import sys
 import account_store
 from neko_common import ADMINISTRATOR, mount_path, verify_storage
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Console per-app login/password choices and private credential inventory'
+DESCRIPTION = 'Choose the login for each app, and save them privately'
 
 
 def navidrome_is_new(config):
@@ -36,7 +37,7 @@ def run(ctx):
     if not account_store.enabled(ctx.config):
         return
     if not ctx.apply:
-        ctx.log('Account credentials: prompt/generate only during apply; no passwords in config/logs')
+        ctx.log('This run only looked: no login was asked for or made.')
         return
     verify_storage(ctx.config)
     plan = getattr(ctx, 'plan', ('media', 'photos', 'nextcloud'))
@@ -58,7 +59,7 @@ def run(ctx):
         account_store.made_for_you(ctx.config, sorted(missing), output=ctx.log)
     else:
         account_store.collect(ctx.config, apps, allow_corrections=sys.stdin.isatty())
-    ctx.log('Account choices saved under the private SSD secrets/accounts directory')
+    ctx.log('Your choices of logins are saved on the apps drive, in a private folder (secrets/accounts).')
 
 
 def set_up_already(ctx):
@@ -71,6 +72,19 @@ def set_up_already(ctx):
     return isinstance(record, dict) and record.get('status') == 'success'
 
 
+# Apps whose data already needs the login it knows, which only a person can give.
+HAS_DATA = {
+    'one': (
+        '{apps} already has data of its own, so setup needs the login it knows. Run  sudo bash install.sh  in a '
+        'terminal on the server and type it in.'
+    ),
+    'other': (
+        '{apps} already have data of their own, so setup needs the logins they know. Run  sudo bash install.sh  in '
+        'a terminal on the server and type them in.'
+    ),
+}
+
+
 def without_you(config, missing, first):
     """Setup runs without a keyboard (an app added from the dashboard's Add apps page) and
     these apps have no login yet: None when each one can be given a strong login made for
@@ -81,16 +95,9 @@ def without_you(config, missing, first):
     if first:
         return {
             'status': 'needs_setup',
-            'reason': 'Run  sudo bash install.sh  in a terminal window to choose each app\'s login and password',
+            'reason': 'The logins for the apps are not chosen yet. Run  sudo bash install.sh  in a terminal on the server to choose them.',
         }
     known = sorted({account_store.APPS[app][0] for app in missing if not account_store.fresh(config, app)})
     if known:
-        return {
-            'status': 'needs_setup',
-            'reason': ' and '.join(known)
-            + ' already '
-            + ('has' if len(known) == 1 else 'have')
-            + ' data of its own, so setup needs the login it knows. Run  sudo bash install.sh  in a terminal '
-            'window on the server and type it in',
-        }
+        return {'status': 'needs_setup', 'reason': counted(len(known), HAS_DATA, apps=listed(known))}
     return None

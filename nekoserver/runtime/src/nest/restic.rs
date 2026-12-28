@@ -10,6 +10,7 @@
 //! 0 done, 1 failed, 3 a snapshot was made but some files could not be read, 10 no
 //! repository there, 11 the repository is locked, 12 wrong password, 130 interrupted.
 use crate::common::{Error, Result};
+use crate::words::{filled, Technical};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -72,18 +73,20 @@ impl Restic {
         limit: Duration,
         line: &mut dyn FnMut(&str),
     ) -> Result<Finished> {
-        let mut child = self
-            .command(args)
-            .spawn()
-            .map_err(|e| Error::new(&format!("restic could not be started: {e}")))?;
+        let mut child = self.command(args).spawn().map_err(|e| {
+            Error::new(&filled(
+                "NekoServer couldn't start restic, the program that makes these backups: {error}",
+                &[("error", &e)],
+            ))
+        })?;
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| Error::new("No restic output"))?;
+            .ok_or_else(|| Error::new("NekoServer couldn't read what restic said"))?;
         let mut stderr = child
             .stderr
             .take()
-            .ok_or_else(|| Error::new("No restic output"))?;
+            .ok_or_else(|| Error::new("NekoServer couldn't read what restic said"))?;
         let (send, lines) = mpsc::channel();
         // restic --json writes its "error" lines (the files it could not read) to its error
         // output, not with the progress: they are handed on with the progress too, so the
@@ -417,18 +420,21 @@ pub fn new_enough(program: &Path) -> Result<()> {
         .stdin(Stdio::null())
         .output()
         .map_err(|_| {
-            Error::new("restic is not installed. Run setup again with Family Nest switched on")
+            Error::new("restic, the program that makes these backups, is not installed. Run setup again with Family Nest switched on: sudo bash install.sh")
         })?;
     let found = version(&String::from_utf8_lossy(&out.stdout));
     let wanted =
         version(&format!("restic {}", super::fact("minimum_restic"))).unwrap_or((0, 16, 0));
     match found {
         Some(v) if v >= wanted => Ok(()),
-        Some((a, b, c)) => Err(Error::new(&format!(
-            "Your server's restic {a}.{b}.{c} is too old for Family Nest. It needs version {} or newer",
-            super::fact("minimum_restic")
+        Some((a, b, c)) => Err(Error::new(&filled(
+            "restic, the program that makes these backups, is too old on your server: it has version {found}, and Family Nest needs {wanted} or newer",
+            &[
+                ("found", &Technical(format!("{a}.{b}.{c}"))),
+                ("wanted", &Technical(super::fact("minimum_restic"))),
+            ],
         ))),
-        None => Err(Error::new("restic did not say its version")),
+        None => Err(Error::new("NekoServer couldn't tell which version of restic is installed")),
     }
 }
 

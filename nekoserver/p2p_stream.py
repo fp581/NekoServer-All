@@ -37,7 +37,8 @@ import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defuse
 from pathlib import Path
 
 import jellyfin_requests
-from media_libraries import SetupRequired, folders, row
+from translatable import counted
+from media_libraries import SetupRequired, ask_for_library, folders, row
 from neko_common import SHARED, app_port, atomic_write, local_opener, media_services, read_settings, safe_path
 
 NAME = 'P2P Stream'
@@ -45,7 +46,7 @@ NAME = 'P2P Stream'
 GUID = 'fb38a8c4-7fa6-48e6-9c52-c093e7263aff'
 REPOSITORY = 'https://raw.githubusercontent.com/rejectedwaffle/jellyfin-plugin-p2pstream/main/manifest.json'
 CHECK = 'jellyfin:streaming'
-WAITS = 'streaming what the server does not have waits; your own films and shows play as before'
+WAITS = 'Until then you cannot stream films and shows you do not have. Your own films and shows play as before'
 
 # Where Jellyfin's container sees the cache of what is being watched (compose/jellyfin.yaml:
 # library/streaming on the films' drive) and how much of it may be used.
@@ -103,14 +104,21 @@ def prowlarr_sources(key, opener=None):
         with (opener or local_opener()).open(request, timeout=30) as answer:
             listed = json.loads(answer.read(64_000_000) or b'[]')
     except (OSError, ValueError, urllib.error.URLError) as exc:
-        raise RuntimeError(f'Prowlarr did not list its download sources ({exc.__class__.__name__})') from None
+        raise RuntimeError(
+            f'Prowlarr did not say which download sources it has. The error: {exc.__class__.__name__}'
+        ) from None
     if not isinstance(listed, list):
-        raise RuntimeError('Prowlarr gave a list of download sources setup does not understand')
+        raise RuntimeError('Prowlarr gave no answer setup can read about its download sources.')
     return [
         {'id': s['id'], 'name': str(s.get('name') or s['id'])}
         for s in listed
         if isinstance(s, dict) and isinstance(s.get('id'), int) and s.get('enable', True)
     ]
+
+
+# What P2P Stream lists each of Prowlarr's sources as (found again by its address, ours();
+# the lab's check of real sources reads it, lab/real_sources.py).
+INDEXER_NAME = 'Prowlarr: {source}'
 
 
 def ours(indexer):
@@ -122,7 +130,12 @@ def wanted_indexers(current, sources, key):
     own Torznab address for it; any of the person's own (another address) kept as it is."""
     kept = [i for i in current or [] if isinstance(i, dict) and not ours(i)]
     made = [
-        {'Name': f'Prowlarr: {s["name"]}', 'Url': f'{PROWLARR}/{s["id"]}/api', 'ApiKey': key, 'Enabled': True}
+        {
+            'Name': INDEXER_NAME.format(source=s['name']),
+            'Url': f'{PROWLARR}/{s["id"]}/api',
+            'ApiKey': key,
+            'Enabled': True,
+        }
         for s in sources
     ]
     return kept + made
@@ -219,13 +232,18 @@ def ensure_libraries(client, root, log):
         if path in known:
             scan = scan or (lists_nothing(client, known[path]) and holds_titles(root, folder))
             continue
-        query = urllib.parse.urlencode({'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'false'})
-        client.call('/Library/VirtualFolders?' + query, 'POST', {'LibraryOptions': {'EnableRealtimeMonitor': True}})
-        log(f'jellyfin: made the library "{name}" for what you find and stream')
+        asked = {'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'false'}
+        ask_for_library(client, asked, lambda path=path: library_at(client, path))
+        log(f'Jellyfin: setup made the library "{name}" for what you find and stream.')
         scan = True
     if scan:
         client.call('/Library/Refresh', 'POST')
-        log('jellyfin: scanning the libraries, so what you find and stream appears in them')
+        log('Jellyfin: it looks through its libraries now, so what you find and stream appears in them.')
+
+
+def library_at(client, path):
+    """Jellyfin's library with the folder `path`, once it is added (it has its ID then)."""
+    return next((f for f in folders(client) if path in f['Locations'] and f.get('ItemId')), None)
 
 
 def lists_nothing(client, library):
@@ -246,6 +264,12 @@ def holds_titles(root, folder):
 # ---- Setting it up (the step that connects the apps) ----------------------------------------
 
 
+USES_SOURCES = {
+    'one': "Jellyfin: its plugin P2P Stream uses {count} download source of Prowlarr's.",
+    'other': "Jellyfin: its plugin P2P Stream uses {count} download sources of Prowlarr's.",
+}
+
+
 def connect(
     client, root, apply, wanted=True, with_prowlarr=True, ask=None, log=print, clock=None, sleep=None, given=None
 ):
@@ -262,12 +286,12 @@ def connect(
         return switched_off(root, apply)
     plugin = active_plugin(client, apply, log, clock, sleep)
     if plugin is None:
-        return [row(CHECK, 'needs_setup', 'Preview: P2P Stream would be installed in Jellyfin')]
+        return [row(CHECK, 'needs_setup', 'Not installed yet. Setup installs P2P Stream in Jellyfin.')]
     if not apply:
         return [row(CHECK, 'pass')]
     current = client.call(settings_endpoint())
     if not isinstance(current, dict):
-        raise RuntimeError('jellyfin: unsupported P2P Stream settings')
+        raise RuntimeError('Jellyfin gave no answer setup can read about the settings of its plugin P2P Stream.')
     key = prowlarr_key(root) if with_prowlarr else ''
     sources = prowlarr_sources(key) if key else []
     waiting = usable_waiting_key(root, given, log)
@@ -277,7 +301,7 @@ def connect(
     if wanted_now != current:
         client.call(settings_endpoint(), 'POST', wanted_now)
         if with_prowlarr:
-            log(f'jellyfin: P2P Stream finds what it plays through Prowlarr\'s {len(sources)} download sources')
+            log(counted(len(sources), USES_SOURCES))
     if waiting:
         forget_key(root)
     catalog_folders(root)
@@ -290,7 +314,7 @@ def switched_off(root, apply):
     """The row of streaming switched off."""
     if apply:
         key_needed(root, False)  # the dashboard stops asking for a key it does not need
-    return [row(CHECK, 'pass', 'Switched off (onboarding.streaming)')]
+    return [row(CHECK, 'pass', 'Switched off in my-config.json ("streaming" under "onboarding").')]
 
 
 def active_plugin(client, apply, log, clock, sleep):
@@ -303,7 +327,8 @@ def active_plugin(client, apply, log, clock, sleep):
         plugin = jellyfin_requests.install(client, log, clock, sleep, NAME, GUID, REPOSITORY, WAITS)
     if plugin.get('Status') != 'Active':
         raise SetupRequired(
-            f'P2P Stream is {plugin.get("Status") or "not active"} in Jellyfin (Dashboard, Plugins): {WAITS}'
+            f'The plugin P2P Stream is not active in Jellyfin. {WAITS}. In Jellyfin, open Dashboard, Plugins to see why, then '
+            f'run setup again. (Its state there: {plugin.get("Status") or "none"}.)'
         )
     return plugin
 
@@ -313,7 +338,7 @@ def usable_waiting_key(root, given, log):
     was just `given`; one TMDB refuses is said and forgotten."""
     waiting = None if given else waiting_key(root)
     if waiting and tmdb_check(waiting) == REFUSED:
-        log(f'jellyfin: {NOT_ACCEPTED}')
+        log(NOT_ACCEPTED)
         forget_key(root)
         waiting = None
     return waiting
@@ -324,15 +349,18 @@ def set_up_rows(wanted_now, with_prowlarr, sources):
     if not wanted_now.get('TmdbApiKey'):
         return [row(CHECK, 'needs_setup', NO_TMDB)]
     if not with_prowlarr:
-        return [row(CHECK, 'pass', 'Installed; it uses only its own sources while the Downloads apps are switched off')]
+        return [
+            row(CHECK, 'pass', 'Installed. It uses only its own sources, because the download apps are switched off.')
+        ]
     if not sources:
-        return [row(CHECK, 'pass', 'Installed; it finds releases once Prowlarr has download sources')]
+        return [row(CHECK, 'pass', 'Installed. It finds films and shows once Prowlarr has download sources.')]
     return [row(CHECK, 'pass')]
 
 
 NO_TMDB = (
-    'Streaming in Jellyfin needs a free TMDB API key (themoviedb.org: make an account, then Settings, API). '
-    'Paste it on the dashboard (Apps page), or run  sudo bash install.sh  in a terminal and paste it when asked'
+    'Streaming in Jellyfin needs a free key from themoviedb.org (TMDB). Make an account there, then open Settings, API. '
+    'Paste the key on the Apps page of the dashboard, or run  sudo bash install.sh  in a terminal and paste it when setup '
+    'asks.'
 )
 
 
@@ -388,7 +416,7 @@ def refresh_sources(config, log=print, factory=None, installs=True):
             if result.get('status') != 'pass':
                 log(f'Streaming in Jellyfin: {result.get("reason")}')
     except (RuntimeError, OSError, ValueError, TypeError, KeyError) as exc:  # SetupRequired included
-        log(f'Streaming in Jellyfin could not be set up yet ({exc})')
+        log(f'Streaming in Jellyfin is not set up yet. Setup tries again the next time it runs. {exc}')
     finally:
         if client is not None:
             client.close()
@@ -417,8 +445,8 @@ def tmdb_check(key, send=None):
 
 
 NOT_ACCEPTED = (
-    'TMDB did not accept that key, so it was not saved: copy it again from themoviedb.org '
-    '(Settings, API, "API Key") and paste it on the dashboard'
+    'TMDB did not accept that key, so it was not saved. Copy it again from themoviedb.org (Settings, API, "API Key") and '
+    'paste it on the dashboard.'
 )
 # How often the pasted key is tried while Jellyfin or Prowlarr is busy (restarting, or
 # scanning), and the seconds between tries: within the service's time limit (15 minutes).
@@ -456,11 +484,11 @@ def give_key(config, log=print, factory=None, sleep=None):
         # Switched off (or Jellyfin taken out): nothing is installed, and nothing is asked.
         forget_key(root)
         key_needed(root, False)
-        log('Streaming in Jellyfin is switched off, so the key was not given')
+        log('Streaming in Jellyfin is switched off, so the key was not used.')
         return 1
     key = waiting_key(root)
     if not key:
-        log('No TMDB key is waiting: paste it on the dashboard again')
+        log('There is no TMDB key to use. Paste it on the dashboard again.')
         return 1
     for attempt in range(TRIES):
         if attempt:
@@ -476,22 +504,22 @@ def give_key(config, log=print, factory=None, sleep=None):
             return 1
         if why is None:
             break
-        log(f'Streaming in Jellyfin could not take the key yet ({why})')
+        log(f'Streaming in Jellyfin could not take the key yet. {why}')
     else:
         key_needed(
             root,
             True,
-            f'Streaming in Jellyfin could not take the key yet ({why}). It is kept, and given when setup '
-            'or an upgrade next runs; to try now, paste it again in a few minutes.',
+            'Streaming in Jellyfin could not take the key yet. The key is saved, and the next setup or upgrade tries again. To '
+            f'try sooner, paste it again in a few minutes. {why}',
         )
         return 1
     forget_key(root)
     if checked == UNCHECKED:
         log(
-            'TMDB could not be reached to check the key, so it was saved without being checked. '
-            'If films you do not have still never play, copy the key again from themoviedb.org and paste it again'
+            'The key is saved, but not checked, because NekoServer could not reach TMDB. If films you do not have never play, '
+            'copy the key again from themoviedb.org and paste it again.'
         )
-    log('Streaming in Jellyfin has its TMDB key: search in Jellyfin for a film you do not have')
+    log('Streaming in Jellyfin has its TMDB key. Try it: search in Jellyfin for a film you do not have.')
     return 0
 
 
@@ -502,7 +530,7 @@ def given_once(config, root, key, log, factory):
     try:
         client = signed_in(config, factory)
         if client is None:
-            raise SetupRequired("Jellyfin's login is not saved yet: run  sudo bash install.sh  first")
+            raise SetupRequired("Jellyfin's login is not saved yet. Run  sudo bash install.sh  first.")
         checked = tmdb_check(key)
         if checked == REFUSED:
             return checked, None
@@ -513,7 +541,7 @@ def given_once(config, root, key, log, factory):
         if client is not None:
             client.close()
     left = [str(r.get('reason')) for r in rows if r.get('status') != 'pass']
-    return checked, '; '.join(left) or None
+    return checked, ' '.join(left) or None
 
 
 if __name__ == '__main__':

@@ -1,0 +1,107 @@
+{
+ "backup_plan.py": {
+  "covers": {
+   "grammar in code": 1
+  },
+  "music_row": {
+   "English list": 1
+  },
+  "offline_row": {
+   "English list": 1
+  },
+  "review": {
+   "grammar in code": 2
+  }
+ },
+ "backup_secrets.py": {
+  "openssl": {
+   "spliced value": 1
+  }
+ },
+ "dashboard/app.js": {
+  "moveWords": {
+   "spliced value": 1
+  }
+ },
+ "existing_media.py": {
+  "FSTAB_UNENDED": {
+   "spliced value": 1
+  }
+ },
+ "favourite_shows.py": {
+  "said": {
+   "English list": 1
+  }
+ },
+ "gateway_tools.py": {
+  "portal": {
+   "spliced value": 1
+  },
+  "unit": {
+   "spliced value": 1
+  }
+ },
+ "guided_setup.py": {
+  "remember_media_apps": {
+   "English list": 1
+  }
+ },
+ "install_state.py": {
+  "missing_group_drives": {
+   "English list": 1
+  }
+ },
+ "media-connect.py": {
+  "configure_indexers": {
+   "English list": 2
+  }
+ },
+ "modules/dashboard.py": {
+  "control_units": {
+   "spliced value": 1
+  },
+  "units": {
+   "spliced value": 2
+  }
+ },
+ "modules/maintenance.py": {
+  "definitions": {
+   "spliced value": 1
+  }
+ },
+ "network_access.py": {
+  "keep_saved": {
+   "spliced value": 1
+  }
+ },
+ "phone_status.py": {
+  "phone_in_tailnet": {
+   "English list": 1
+  },
+  "private_https": {
+   "English list": 2,
+   "spliced value": 1
+  }
+ },
+ "placement.py": {
+  "said": {
+   "English list": 1
+  }
+ },
+ "storage_jobs.py": {
+  "finish_cut_move": {
+   "case change": 1
+  },
+  "member_table": {
+   "English list": 1
+  },
+  "trouble": {
+   "case change": 1
+  }
+ },
+ "uninstaller.py": {
+  "phrase": {
+   "English list": 1
+  }
+ }
+}

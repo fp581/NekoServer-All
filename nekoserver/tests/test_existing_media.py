@@ -165,7 +165,7 @@ class CheckTests(unittest.TestCase):
         self.assertIn('only until the next restart', str(refused))
 
     def test_films_on_the_drive_chosen_as_the_media_hdd_are_not_sent_to_fstab(self):
-        # The HDD just chosen as the media and backups drive, opened by the desktop (udisks) at
+        # The HDD just chosen as the media drive, opened by the desktop (udisks) at
         # /media/<account>/media with the films on it: not in /etc/fstab. No advice to make
         # that mount permanent: a line for the drive would then stop the storage step
         # ("/etc/fstab already has a line for this drive").
@@ -173,11 +173,11 @@ class CheckTests(unittest.TestCase):
         films = desktop / 'Movies'
         (films / 'Alien (1979)').mkdir(parents=True)
         self.pc.mounts[str(desktop)] = ('/dev/sdb1', 'ext4')
-        self.pc.uuids[str(desktop)] = 'hdd-uuid'  # the media and backups drive's, as the storage page saved it
+        self.pc.uuids[str(desktop)] = 'hdd-uuid'  # the media drive's, as the storage page saved it
         refused = self.refusal(folder=films)
         self.assertEqual(refused.code, 'nekoserver_drive')
         said = str(refused)
-        self.assertIn('the drive you chose as the media and backups drive', said)
+        self.assertIn('the drive you chose as the media drive', said)
         self.assertNotIn('Mount at system startup', said)
         self.assertIn('Press Enter here for now', said)
         media = self.pc.media
@@ -652,7 +652,7 @@ class MountTests(unittest.TestCase):
         (row,) = self.use(config)
         self.assertEqual(self.ran, [['umount', point], ['mount', '-o', 'remount,bind,ro', point]])
         self.assertFalse(row['mounted'])
-        self.assertIn('Restart the PC, then run setup again', row['reason'])
+        self.assertIn('Restart the server, then run setup again', row['reason'])
 
     def test_a_folder_that_stays_connected_is_closed_to_new_files(self):
         """A folder that took new files, replaced or taken back while an app holds it open,
@@ -673,13 +673,14 @@ class MountTests(unittest.TestCase):
         (row,) = use(self.pc.chosen())
         self.assertEqual(self.ran[-2:], [['umount', point], closed])
         self.assertIn(
-            'is still connected to the library (an app has it open). Nothing new is written there.', row['reason']
+            'is still connected to the library, because an app has a file in it open. Nothing new is written there.',
+            row['reason'],
         )
         # Taken back instead: the same.
         self.ran.clear()
         use(self.pc.config)
         self.assertEqual(self.ran[-2:], [['umount', point], closed])
-        self.assertIn('so it was left. Nothing new is written there. Restart the PC', said[-1])
+        self.assertIn('has a file in it open. Nothing new is written there. Restart the server', said[-1])
         # An app is writing a file there this moment: said as it is, never promised.
         use(self.pc.chosen(new_files=True))
         self.written.add(point)
@@ -707,7 +708,7 @@ class MountTests(unittest.TestCase):
         broken = '\n'.join(['UUID=1 / ext4 defaults 0 1', existing_media.BEGIN, 'old line', mine]) + '\n'
         self.pc.fstab.write_text(broken)
         chosen = self.pc.chosen()
-        with self.assertRaisesRegex(RuntimeError, 'Nothing was changed'):
+        with self.assertRaisesRegex(RuntimeError, 'did not change the file'):
             self.use(chosen)
         self.assertEqual(self.pc.fstab.read_text(), broken, "the person's own mount is still there")
         self.assertEqual(self.ran, [])
@@ -882,6 +883,26 @@ class LibraryTests(unittest.TestCase):
         client.calls.clear()
         self.assertEqual(self.libraries(client)[0]['status'], 'pass')
         self.assertEqual({method for method, _ in client.calls}, {'GET'})
+
+    def test_a_library_jellyfin_adds_slowly_is_waited_for(self):
+        class Slow(Jellyfin):
+            def call(self, endpoint, method='GET', payload=None):
+                super().call(endpoint, method, payload)
+                if method == 'POST':
+                    raise media_libraries.AppUnavailable('jellyfin')  # it goes on adding it
+                return self.libraries
+
+        self.assertEqual(self.libraries(Slow()), [{'check': 'jellyfin:existing:movies', 'status': 'pass'}])
+
+    def test_a_library_jellyfin_does_not_keep_is_not_passed(self):
+        class Forgets(Jellyfin):
+            def call(self, endpoint, method='GET', payload=None):
+                return [] if endpoint == '/Library/VirtualFolders' else None
+
+        (row,) = self.libraries(Forgets())
+        self.assertEqual((row['status'], row['reason']), ('fail', existing_media.API_FAILED))
+        (row,) = self.libraries(Forgets(), apply=False)
+        self.assertEqual((row['status'], row['reason']), ('needs_setup', media_libraries.LIBRARY_NOT_MADE))
 
     def test_the_folder_in_a_library_of_another_kind_is_not_passed(self):
         """A library of the wrong kind (the films folder in a music library) does not pass on
@@ -1443,6 +1464,17 @@ class MusicTests(unittest.TestCase):
         navidrome.may_play = {'b': [1], 'c': [1]}
         return navidrome
 
+    def test_a_library_navidrome_does_not_keep_is_not_passed(self):
+        class Forgets(Navidrome):
+            def open(self, asked, timeout=None):
+                answer = super().open(asked, timeout)
+                self.have = self.have[:1]
+                return answer
+
+        call = existing_media.navidrome_api('neko', 'right', opener=Forgets())
+        (row,) = existing_media.navidrome_library(call, self.config, True, **self.pc.how())
+        self.assertEqual((row['status'], row['reason']), ('fail', existing_media.API_FAILED))
+
     def test_the_listener_may_play_a_folder_added_after_it_was_made(self):
         """Navidrome shows a user who is not an administrator only the libraries given to
         them, so a new music folder is given to the listener too: otherwise the music check
@@ -1499,9 +1531,9 @@ class MusicTests(unittest.TestCase):
 
     def test_what_is_in_the_way_is_a_step_left_with_its_reason(self):
         for navidrome, saved, said in (
-            (Navidrome(), None, 'administrator login is not set up yet'),
-            (Navidrome(), {'username': 'neko', 'password': 'wrong'}, 'did not accept its administrator login'),
-            (Navidrome(admin=False), {'username': 'neko', 'password': 'right'}, 'not an administrator'),
+            (Navidrome(), None, 'no saved administrator login yet'),
+            (Navidrome(), {'username': 'neko', 'password': 'wrong'}, 'did not accept its saved administrator login'),
+            (Navidrome(admin=False), {'username': 'neko', 'password': 'right'}, "is not an administrator's"),
             (Navidrome(libraries=False), {'username': 'neko', 'password': 'right'}, 'version 0.58'),
         ):
             (row,), _ = self.libraries(navidrome, saved)

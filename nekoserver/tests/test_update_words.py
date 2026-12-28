@@ -36,13 +36,13 @@ class UpdateWordsTests(unittest.TestCase):
         self.assertIn('Apps on this server', update)
         self.assertNotIn('Apps to install', update)
         self.assertIn('The dashboard, with the PIN it has', update['Always set up'])
-        self.assertIn('Your accounts, settings and files stay as they are.', update['What happens next'][0])
+        self.assertIn('Your accounts, settings and files stay as they are.', update['What happens next'])
 
-    def test_the_update_welcome_is_short_and_says_nothing_changes_before_the_approval(self):
+    def test_the_update_welcome_is_short_and_says_no_app_changes_before_the_approval(self):
         import wizard
 
         said = ' '.join(wizard.UPDATE_WELCOME)
-        self.assertIn('nothing changes until you approve', said)
+        self.assertIn('no app is changed until you approve', said)
         self.assertNotIn('Have ready', said)
 
     def test_a_first_install_has_no_settings_yet_and_gets_the_full_welcome(self):
@@ -61,7 +61,7 @@ class UpdateWordsTests(unittest.TestCase):
 class SourcesSaidTests(unittest.TestCase):
     def test_the_review_says_the_sources_are_asked_once_prowlarr_runs(self):
         asked = sections(False)['Setup stops to ask you']
-        self.assertIn('Which download sources to add (the recommended ones are ticked), once Prowlarr runs', asked)
+        self.assertIn('Which download sources to add (the recommended ones are selected), once Prowlarr runs', asked)
         none = {**SETTINGS, 'media_apps': {'photos': True, 'movies': False, 'music': False}}
         with mock.patch.object(neko_common, 'server_exists', return_value=False):
             asked = dict(explanations.review(none))['Setup stops to ask you']
@@ -70,7 +70,7 @@ class SourcesSaidTests(unittest.TestCase):
     def test_a_first_install_says_the_backup_password_is_asked(self):
         """The monthly-backup step stops for the backup password after the approval, and the
         welcome says so."""
-        line = 'Choose a password to encrypt your saved app logins. Enter it twice'
+        line = explanations.BACKUP_PASSWORD_ASKED
         self.assertIn(line, sections(False)['Setup stops to ask you'])
         self.assertNotIn(line, sections(True)['Setup stops to ask you'])
 
@@ -106,9 +106,10 @@ class SecondRunWindowWordsTests(unittest.TestCase):
         first = self.review(False)
         self.assertEqual(
             first['intro'],
-            'The programs setup needs are installed. Setup installs the apps you chose after you approve. Check your choices first.',
+            explanations.REVIEW_INTRO,
         )
+        self.assertIn('when you press Install selected apps', first['intro'])
         self.assertEqual(
             first['note'],
-            'The programs setup needs are installed. Setup installs the apps you chose after you approve. Next, you choose where to store your apps and files.',
+            explanations.CHOOSE_NOTE,
         )

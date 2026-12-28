@@ -10,7 +10,9 @@ import sys
 
 import account_store
 import account_setup
+import setup_progress
 from guided_setup import terminal_qr
+from translatable import filled, listed, technical
 from modules.accounts import finish_pending, where_saved
 from types import SimpleNamespace
 from neko_common import (
@@ -22,6 +24,7 @@ from neko_common import (
     default_settings,
     media_services,
     navidrome_login,
+    without_stop,
 )
 from recovery_tools import lock
 
@@ -66,10 +69,9 @@ def show_refused(screen):
     they come from is root's alone) and only on a terminal screen: never into a pipe, a
     file or a log, where a password would stay behind."""
     if os.geteuid() != 0:
-        return (
-            'Run it with sudo (only the administrator may see the passwords):  sudo python3 '
-            + str(Path(__file__).resolve())
-            + ' show'
+        return filled(
+            'Run it with sudo (only the administrator may see the passwords):  {command}',
+            command=technical(filled('sudo python3 {tool} show', tool=str(Path(__file__).resolve()))),
         )
     if not screen.isatty():
         return (
@@ -84,6 +86,11 @@ def saved_logins(settings):
     config = json.loads(settings_path(settings).read_text())
     verify_storage(config, keys=('data_ssd',))
     return account_store.load(config)['apps']
+
+
+# The login screen's questions, in the setup window's words (where Enter is its Send).
+HIDE_ASKED = 'Press Send to hide it (the screen is cleared).'
+SHOW_ASKED = 'Type a number to show that login'
 
 
 def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
@@ -106,7 +113,8 @@ def show_entry(app, entry, prompt, output, qr, hints=SHOW_HINT):
         )
     output('  Capital letters matter: type it exactly as shown.')
     try:
-        prompt('\nPress Enter to hide it (the screen is cleared). ')
+        with setup_progress.asked_as('text', HIDE_ASKED):
+            prompt('\nPress Enter to hide it (the screen is cleared). ')
     except (EOFError, KeyboardInterrupt):
         pass
     finally:
@@ -118,10 +126,12 @@ def show_menu(logins, prompt, output, qr, hints=SHOW_HINT):
     names = [app for app in account_store.APPS if app in logins]
     while True:
         output('Saved logins:')
-        for number, app in enumerate(names, 1):
-            output(f'  {number}. {account_store.APPS[app][0]}')
+        menu = [(str(number), account_store.APPS[app][0]) for number, app in enumerate(names, 1)]
+        for number, name in menu:
+            setup_progress.say_as(setup_progress.CHOICE, output, f'  {number}. {name}')
         try:
-            answer = prompt('Type a number to show that login (press Enter to stop): ').strip()
+            with setup_progress.asked_as('choice', SHOW_ASKED, menu):
+                answer = prompt('Type a number to show that login (press Enter to stop): ').strip()
         except (EOFError, KeyboardInterrupt):
             return
         if not answer:
@@ -143,11 +153,16 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
     try:
         logins = saved_logins(settings)
     except RuntimeError as exc:
-        output('The saved logins could not be read: ' + str(exc) + '. Check that the SSD is connected, then try again.')
+        output(
+            filled(
+                "The saved logins couldn't be read: {why}. Check that the apps drive is connected, then try again.",
+                why=without_stop(exc),
+            )
+        )
         return 2
     except (OSError, ValueError, KeyError, TypeError):
         output(
-            'The saved logins could not be read. Check that the SSD is connected and that the settings file '
+            "The saved logins couldn't be read. Check that the apps drive is connected and that the settings file "
             'is the one setup uses (add  --config /path/to/my-config.json), then try again.'
         )
         return 2
@@ -161,11 +176,11 @@ def show(settings, app=None, prompt=input, output=print, qr=terminal_qr, screen=
     key = app.strip().lower().replace('-', '_')
     if key not in logins:
         output(
-            'There is no saved login called "'
-            + app
-            + '". Saved: '
-            + ', '.join(name for name in account_store.APPS if name in logins)
-            + '.'
+            filled(
+                'There is no saved login called "{app}". Saved logins: {saved}.',
+                app=app,
+                saved=listed([name for name in account_store.APPS if name in logins], 'plain'),
+            )
         )
         return 2
     show_entry(key, logins[key], prompt, output, qr, hints)
@@ -207,7 +222,7 @@ def signin(settings, app, output=print):
         output(
             app + ': no saved login could be tried (none is saved, or the app takes no password now: '
             'two-factor sign-in in Nextcloud, password sign-in switched off in Seerr, qBittorrent letting '
-            'this PC in without one)'
+            'this server in without one)'
         )
         return NO_LOGIN
     output(app + ': signed in with its saved login')
@@ -317,7 +332,12 @@ def pass_on_qbittorrent(settings, config, apps, before, run=subprocess.run):
     managers = [app for app in ('sonarr', 'radarr', 'lidarr') if app in media_services(config)]
     if not managers:
         return True
-    print('qBittorrent: its login changed; passing it on to the download client in ' + ', '.join(managers))
+    print(
+        filled(
+            'qBittorrent: its login changed; passing it on to the download client in {apps}.',
+            apps=listed(managers),
+        )
+    )
     script = Path(__file__).with_name('media-connect.py')
     # It writes to the apps and may restart qBittorrent: never in the middle of a backup,
     # an app update or a drive job, which hold this lock.

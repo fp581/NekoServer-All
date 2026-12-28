@@ -6,6 +6,7 @@
 use crate::{
     apps, backup,
     common::{self, Error, Result},
+    words::{filled, listed, How, Technical},
     Args,
 };
 use std::{
@@ -39,8 +40,8 @@ fn decide(mounted: Option<&str>, alive: bool, present: bool) -> Step {
 /// The services NekoServer keeps on its drives; each is started again only when it is
 /// switched on (enabled) and not running.
 /// Said when the drives came back under a running setup, which brings the apps back itself.
-const LEFT_TO_SETUP: &str = "Drive return: setup (sudo bash install.sh) is running and starts the apps itself once the drives are in place; nothing to do here";
-const HELD_FOR_NAS: &str = "Drive return: the drives are back, but a drive on the network storage box does not take writes, so the apps stay stopped (the NAS check starts them once it does; check it with  sudo bash install.sh --recover)";
+const LEFT_TO_SETUP: &str = "Drive return: setup (sudo bash install.sh) is running. It starts the apps itself when the drives are connected, so nothing is done here.";
+const HELD_FOR_NAS: &str = "Drive return: the drives are connected again, but a drive on the network storage box can't save files, so the apps stay stopped. NekoServer starts them when it can save files again. To check the drive: sudo bash install.sh --recover";
 
 pub(crate) const SERVICES: [&str; 4] = [
     "docker.service",
@@ -181,8 +182,9 @@ fn pool_lacks_a_drive(shown: &str) -> bool {
 /// What to say once a pool was opened on the drives left: the data there has one copy
 /// fewer until the missing drive is replaced (RECOVERY.md shows how).
 fn degraded_notice(path: &str) -> String {
-    format!(
-        "Drive return: a drive of the Btrfs pool for {path} is missing, so the pool was mounted on the drives left (degraded). Your data there has one copy fewer until the drive is replaced; the dashboard's Server health → Drives shows the pool, and RECOVERY.md how to replace the drive"
+    filled(
+        "Drive return: a drive of the Btrfs pool for {path} is missing, so the pool was opened with the drives that are left (degraded). Your files there have one copy fewer until the drive is replaced. The dashboard shows the pool on Server health, under Drive space and health. RECOVERY.md says how to replace the drive.",
+        &[("path", &Technical(&path))],
     )
 }
 
@@ -192,7 +194,13 @@ fn degraded_notice(path: &str) -> String {
 fn mount_again(path: &str, uuid: &str, fstype: &str) -> Result<()> {
     let unit = run_ok(&["systemd-escape", "--path", "--suffix=mount", path], 10)?;
     match run_ok(&["systemctl", "start", unit.trim()], 120) {
-        Ok(_) => println!("Drive return: mounted {path} again"),
+        Ok(_) => println!(
+            "{}",
+            filled(
+                "Drive return: {path} is connected again.",
+                &[("path", &Technical(&path))]
+            )
+        ),
         Err(e) => {
             let (_, shown) = common::probe(&["btrfs", "filesystem", "show", uuid], 30);
             if fstype != "btrfs" || !pool_lacks_a_drive(&shown) {
@@ -211,7 +219,7 @@ pub fn run(a: &Args) -> Result<()> {
     let mut told = false;
     while changes_at_work() {
         if !told {
-            println!("Drive return: an upgrade, a Drives page job, a drive move or setup (a drive check or an Add) is at work and starts the apps itself; waiting for it to finish");
+            println!("Drive return: an upgrade, a change on the Drives page, a drive move or setup is running and starts the apps itself. Waiting for it to finish.");
             told = true;
         }
         thread::sleep(Duration::from_secs(10));
@@ -225,7 +233,7 @@ pub fn run(a: &Args) -> Result<()> {
         let path = common::mount_path(cfg[key].as_str().unwrap_or(""))?;
         let uuid = cfg["storage"][drive]["uuid"].as_str().unwrap_or("");
         if uuid.is_empty() || !uuid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-            return Err(Error::new("Drive identity missing from the settings"));
+            return Err(Error::new("Your settings don't say which drive this is"));
         }
         let fstype = cfg["storage"][drive]["fstype"].as_str().unwrap_or("");
         drives.push((path, uuid.to_string(), fstype.to_string()));
@@ -250,9 +258,10 @@ pub fn run(a: &Args) -> Result<()> {
                 Step::Nothing => {}
                 Step::Wait => {
                     if !told {
-                        println!(
-                            "Drive return: waiting for the drive for {shown} to be connected again"
-                        );
+                        println!("{}", filled(
+                            "Drive return: waiting for the drive of {folder} to be connected again.",
+                            &[("folder", &Technical(&shown))],
+                        ));
                         told = true;
                     }
                     waiting = true;
@@ -270,7 +279,7 @@ pub fn run(a: &Args) -> Result<()> {
             break;
         }
         if Instant::now() >= deadline {
-            println!("Drive return: a drive is still not connected after 10 minutes; this runs again as soon as it is");
+            println!("Drive return: a drive is still not connected after 10 minutes. This runs again when it is connected.");
             return Ok(());
         }
         thread::sleep(Duration::from_secs(5));
@@ -293,7 +302,13 @@ pub fn run(a: &Args) -> Result<()> {
         return Ok(());
     }
     if let Some(job) = drives_job() {
-        println!("Drive return: the drives are back, but the apps stay stopped. {job}");
+        println!(
+            "{}",
+            filled(
+                "Drive return: the drives are connected again, but the apps stay stopped. {job}",
+                &[("job", &job)]
+            )
+        );
         return Ok(());
     }
     // The NAS check stopped the apps for a NAS drive that does not take writes: they stay
@@ -403,7 +418,10 @@ fn step_for(path: &Path, present: bool) -> Result<Step> {
 /// released first when there is one.
 fn remount(shown: &str, uuid: &str, fstype: &str, release: bool) -> Result<()> {
     if release {
-        println!("Drive return: the drive for {shown} is back; releasing the mount it left behind");
+        println!("{}", filled(
+            "Drive return: the drive of {folder} is connected again. Clearing what its old connection left behind.",
+            &[("folder", &Technical(&shown))],
+        ));
         run_ok(&["umount", "-l", shown], 60)?;
     }
     mount_again(shown, uuid, fstype)
@@ -457,7 +475,13 @@ fn bring_back_binds(
             Ok(true) => back.push(target.clone()),
             Ok(false) => {}
             Err(e) => {
-                println!("Drive return: {shown} did not come back ({e})");
+                println!(
+                    "{}",
+                    filled(
+                        "Drive return: {folder} couldn't be connected again: {error}",
+                        &[("folder", &Technical(&shown)), ("error", &e)]
+                    )
+                );
                 missed.push(shown.into_owned());
             }
         }
@@ -477,7 +501,13 @@ fn binds_back(folder: &Path, back: &mut Vec<PathBuf>) -> Vec<String> {
             }
             let unit = run_ok(&["systemd-escape", "--path", "--suffix=mount", target], 10)?;
             run_ok(&["systemctl", "start", unit.trim()], 120)?;
-            println!("Drive return: mounted {target} again");
+            println!(
+                "{}",
+                filled(
+                    "Drive return: {folder} is connected again.",
+                    &[("folder", &Technical(&target))]
+                )
+            );
             Ok(())
         },
         back,
@@ -489,9 +519,9 @@ fn left_out(missed: &[String]) -> Result<()> {
     if missed.is_empty() {
         return Ok(());
     }
-    Err(Error::new(&format!(
-        "not everything came back with its drive: {} (journalctl -u nekoserver-drive-return)",
-        missed.join(", ")
+    Err(Error::new(&filled(
+        "These folders didn't come back with their drive: {folders}. The log shows why: journalctl -u nekoserver-drive-return",
+        &[("folders", &Technical(listed(missed.iter(), How::And)))],
     )))
 }
 
@@ -517,9 +547,10 @@ fn bring_back_placed(
         match step_for(&folder, connected(common::nfs_export(record), uuid))? {
             // Mounted by systemd when it was plugged in: its binds may still be down.
             Step::Nothing => missed.extend(binds_back(&folder, back)),
-            Step::Wait => println!(
-                "Drive return: the drive for {shown} is not connected; the apps with files there stay stopped until it is back, the others run"
-            ),
+            Step::Wait => println!("{}", filled(
+                "Drive return: the drive of {folder} is not connected. The apps with files on it stay stopped until it is connected again. The other apps run.",
+                &[("folder", &Technical(&shown))],
+            )),
             Step::Remount { release } => {
                 let fstype = record["fstype"].as_str().unwrap_or("");
                 match remount(&shown, uuid, fstype, release) {
@@ -529,7 +560,10 @@ fn bring_back_placed(
                         remounted = true;
                     }
                     Err(e) => {
-                        println!("Drive return: the drive for {shown} did not mount again ({e}); the apps with files there stay stopped");
+                        println!("{}", filled(
+                            "Drive return: the drive of {folder} couldn't be opened again: {error}. The apps with files on it stay stopped.",
+                            &[("folder", &Technical(&shown)), ("error", &e)],
+                        ));
                         missed.push(shown);
                     }
                 }
@@ -560,15 +594,29 @@ fn start_failed_apps(who: &str, missed: &[String]) {
     let inspected = compose_containers(&["status=exited", "status=created"]);
     for (id, name) in failed_to_start(&inspected) {
         if let Some(bind) = held_by_missed_bind(&inspected, &id, missed) {
-            println!("{who}: {name} stays stopped: {bind} did not come back");
+            println!(
+                "{}",
+                filled(
+                    "{who}: {name} stays stopped, because {folder} did not come back.",
+                    &[
+                        ("who", &who),
+                        ("name", &name),
+                        ("folder", &Technical(&bind))
+                    ]
+                )
+            );
             continue;
         }
         match run_ok(&["docker", "start", &id], 120) {
-            Ok(_) => println!(
-                "{who}: started {name} again (Docker could not start it while its drive was away)"
-            ),
+            Ok(_) => println!("{}", filled(
+                "{who}: {name} runs again. Docker couldn't start it while its drive was not connected.",
+                &[("who", &who), ("name", &name)],
+            )),
             Err(e) => {
-                println!("{who}: {name} cannot start yet ({e}); it starts once its drive is back")
+                println!("{}", filled(
+                    "{who}: {name} can't start yet: {error}. It starts when its drive is connected again.",
+                    &[("who", &who), ("name", &name), ("error", &e)],
+                ))
             }
         }
     }
@@ -617,12 +665,28 @@ fn restart_apps_on(who: &str, back: &[PathBuf], missed: &[String]) {
     let inspected = compose_containers(&["status=running"]);
     for (id, name) in on_returned(&inspected, back) {
         if let Some(bind) = held_by_missed_bind(&inspected, &id, missed) {
-            println!("{who}: {name} is left as it is: {bind} did not come back");
+            println!(
+                "{}",
+                filled(
+                    "{who}: {name} was not restarted, because {folder} did not come back.",
+                    &[
+                        ("who", &who),
+                        ("name", &name),
+                        ("folder", &Technical(&bind))
+                    ]
+                )
+            );
             continue;
         }
         match run_ok(&["docker", "restart", &id], 180) {
-            Ok(_) => println!("{who}: restarted {name}: its files are on a drive that came back"),
-            Err(e) => println!("{who}: {name} did not restart ({e})"),
+            Ok(_) => println!("{}", filled(
+                "{who}: {name} was restarted, because its files are on a drive that is connected again.",
+                &[("who", &who), ("name", &name)],
+            )),
+            Err(e) => println!("{}", filled(
+                "{who}: {name} couldn't be restarted: {error}",
+                &[("who", &who), ("name", &name), ("error", &e)],
+            )),
         }
     }
 }
@@ -736,9 +800,21 @@ fn start_services(who: &str, systemctl: &dyn Fn(&[&str], u64) -> Result<i32>) ->
         if enabled && !active {
             let _ = systemctl(&["systemctl", "reset-failed", unit], 15);
             if systemctl(&["systemctl", "start", unit], 300).is_ok_and(|c| c == 0) {
-                println!("{who}: started {unit} again");
+                println!(
+                    "{}",
+                    filled(
+                        "{who}: {unit} runs again.",
+                        &[("who", &who), ("unit", &Technical(&unit))]
+                    )
+                );
             } else {
-                println!("{who}: {unit} did not start (journalctl -u {unit})");
+                println!(
+                    "{}",
+                    filled(
+                        "{who}: {unit} did not start. The log shows why: journalctl -u {unit}",
+                        &[("who", &who), ("unit", &Technical(&unit))]
+                    )
+                );
                 failed.push(unit);
             }
         }
@@ -756,7 +832,10 @@ fn wait_for_jobs(lock: &Path, max: Duration, who: &str) -> Option<std::fs::File>
     match common::shared_lock_wait(lock, max, max) {
         Ok(held) => Some(held),
         Err(e) => {
-            println!("{who}: {e}; starting the apps anyway. If that job is stuck, the dashboard's Needs attention or  sudo journalctl -u 'nekoserver-*' -n 50  shows which one");
+            println!("{}", filled(
+                "{who}: {error}. The apps are started anyway. If that task is stuck, the Alerts page shows which one, or this command: sudo journalctl -u 'nekoserver-*' -n 50",
+                &[("who", &who), ("error", &e)],
+            ));
             None
         }
     }
@@ -768,7 +847,10 @@ fn wait_for_jobs(lock: &Path, max: Duration, who: &str) -> Option<std::fs::File>
 pub(crate) fn start_again(cfgpath: &Path, data: &Path, media: &Path, who: &str) -> Result<()> {
     // A drive of a group's own that is away keeps only that group's apps stopped.
     for name in backup::guard_present(cfgpath, data, media)? {
-        println!("{who}: the drive {name} is not connected; the apps with files there stay stopped until it is back");
+        println!("{}", filled(
+            "{who}: the drive {name} is not connected. The apps with files on it stay stopped until it is connected again.",
+            &[("who", &who), ("name", &name)],
+        ));
     }
     // Docker, Samba and the gateway wait for a job that holds the jobs' lock (a monthly
     // update rolling back, a backup), so they are not started in the middle of it.
@@ -779,7 +861,7 @@ pub(crate) fn start_again(cfgpath: &Path, data: &Path, media: &Path, who: &str) 
     if failed.contains(&SERVICES[0]) {
         // Without Docker no app and no resume can run: tried again later.
         return Err(Error::new(
-            "Docker did not start (journalctl -u docker.service)",
+            "Docker did not start. The log shows why: journalctl -u docker.service",
         ));
     }
     let enabled = |unit: &str| {
@@ -802,8 +884,9 @@ pub(crate) fn start_again(cfgpath: &Path, data: &Path, media: &Path, who: &str) 
         run_ok(&["systemctl", "start", unit], 3 * 3600).map(|_| ())
     });
     match failed.first() {
-        Some(unit) => Err(Error::new(&format!(
-            "{unit} did not start (journalctl -u {unit})"
+        Some(unit) => Err(Error::new(&filled(
+            "{unit} did not start. The log shows why: journalctl -u {unit}",
+            &[("unit", &Technical(&unit))],
         ))),
         None => resumed,
     }
@@ -826,7 +909,7 @@ fn cut_off_job(unit: &str) -> bool {
 /// both drives are back: each installed recovery service runs, in RESUMES order. Every
 /// one is tried; the first failure is returned, so the run shows as failed. Each line
 /// says what was true (`cut_off`): only a service that had a cut-off job's journal is
-/// said to have "finished what a cut-off job left".
+/// said to have "finished what a cut-off task had left".
 fn finish_interrupted_jobs(
     installed: impl Fn(&str) -> bool,
     cut_off: impl Fn(&str) -> bool,
@@ -838,7 +921,13 @@ fn finish_interrupted_jobs(
         match start(unit) {
             Ok(()) => println!("{}", resume_line(unit, had_work)),
             Err(e) => {
-                println!("Drive return: {unit} failed ({e})");
+                println!(
+                    "{}",
+                    filled(
+                        "Drive return: {unit} failed: {error}",
+                        &[("unit", &Technical(&unit)), ("error", &e)]
+                    )
+                );
                 first.get_or_insert(e);
             }
         }
@@ -848,9 +937,15 @@ fn finish_interrupted_jobs(
 /// What is said about a recovery service that ran without error.
 fn resume_line(unit: &str, had_work: bool) -> String {
     if had_work {
-        format!("Drive return: {unit} finished what a cut-off job left")
+        filled(
+            "Drive return: {unit} finished what a cut-off task had left.",
+            &[("unit", &Technical(&unit))],
+        )
     } else {
-        format!("Drive return: {unit} checked: no job was cut off, nothing to finish")
+        filled(
+            "Drive return: {unit} found no cut-off task, so there was nothing to finish.",
+            &[("unit", &Technical(&unit))],
+        )
     }
 }
 
@@ -1142,7 +1237,7 @@ mod tests {
     #[test]
     fn a_recovery_service_with_nothing_to_finish_is_not_said_to_have_finished_a_job() {
         let unit = RESUMES[1];
-        assert!(resume_line(unit, true).ends_with("finished what a cut-off job left"));
+        assert!(resume_line(unit, true).ends_with("finished what a cut-off task had left."));
         let idle = resume_line(unit, false);
         assert!(!idle.contains("finished what"), "{idle}");
         assert!(
@@ -1289,7 +1384,7 @@ mod tests {
         // A pool the tool cannot find at all (nothing said) is not mounted degraded.
         assert!(!pool_lacks_a_drive(""));
         let said = degraded_notice("/mnt/nekoserver-media");
-        assert!(said.contains("mounted on the drives left (degraded)"));
+        assert!(said.contains("opened with the drives that are left (degraded)"));
         assert!(said.contains("one copy fewer"));
     }
     #[test]
@@ -1374,7 +1469,7 @@ mod tests {
         assert_eq!(back, [PathBuf::from("/m"), PathBuf::from("/m/down")]);
         assert!(left_out(&[]).is_ok());
         let said = left_out(&missed).unwrap_err().to_string();
-        assert!(said.contains("/m/dead, /m/broken"), "{said}");
+        assert!(said.contains("/m/dead and /m/broken"), "{said}");
     }
     /// When the gateway does not start (so start_again fails), the apps on the drive are
     /// still tried, and the failure is still said.

@@ -1,13 +1,17 @@
 /* Runs functions of dashboard/app.js against a stand-in page. app.js is a plain page
    script, so a copy of it with one export line added is imported as a module (from a
    private temporary folder, removed afterwards). argv[2] is a JSON list of calls,
-   [name, argument]; the answers are printed as a JSON list in the same order. */
+   [name, argument]; the answers are printed as a JSON list in the same order. argv[3],
+   when given, is a JSON object {text: other text}: each of the page's own quoted texts
+   named there is put in the other's place first where the page shows it, as a rewording
+   or a translation would, so a test can show the page still behaves the same. */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const CALLS = new Set([
+  'lightState',
   'collectIssues',
   'filesIntact',
   'appState',
@@ -16,6 +20,9 @@ const CALLS = new Set([
   'raiseFixed',
   'backupSummary',
   'recentCopies',
+  'controlMessage',
+  'homeSays', // renderHome and renderAttention, on a page kept for it
+  'monitorCard',
   'integrityResult',
   'nextRun',
   'shortText',
@@ -64,6 +71,8 @@ const CALLS = new Set([
   'monitorBadge',
   'backupHolds',
   'driveOutcome',
+  'mainDrivesAway',
+  'mainDriveAwayWords',
   'diskLine',
   'confirmMatches',
   'mediaAskedDrive',
@@ -72,6 +81,7 @@ const CALLS = new Set([
   'themesRemembered',
   'mediaWays',
   'moveWords',
+  'pauseWords',
   'kindPlace',
   'besideTick',
   'oldCopyWhyNot',
@@ -81,7 +91,6 @@ const CALLS = new Set([
   'stuckNeeds',
   'stuckWords',
   'drivesReach',
-  'isOrAre',
   // Fans & lights: curve points, several temperatures, groups, Copy to…, names.
   'insertPoint',
   'withoutPoint',
@@ -94,13 +103,42 @@ const CALLS = new Set([
   'fanTargets',
   'groupState',
   'fanRows',
+  'noOutputsSaid',
+  'fansOnlyRead',
+  'nothingToDetect',
   'groupableOutputs',
-  // Family Nest: the folder a file brought back goes into.
+  'cardRange',
+  'speedText',
+  // Family Nest: the folder a file brought back goes into, and a restore folder's number.
+  'restoreNumber',
   'withoutTrailingSlashes',
   // The Updates page's System tab: which system updates NekoServer installs by itself.
   'systemUpdatesNote',
   // The page and card an alert is about (its Open button).
-  'issuePlace'
+  'issuePlace',
+  // The Sensors page and Home: temperatures by their group.
+  'processorTemperature',
+  'temperatureGroups',
+  'sensorRowLabel',
+  // A program opened on the desktop: the close at work for its row, and its menu's title.
+  'desktopAction',
+  'desktopMenu',
+  // The Processes page's search: whether a row is found by what was typed.
+  'processMatches',
+  // What two screens say of one state, said by one function (test_screens_agree.py).
+  'driveState',
+  'freeSpace',
+  'storageTile',
+  'backupsVerdict',
+  'alertsCount',
+  'chromeWords',
+  'processWords',
+  'codeLine',
+  'problem',
+  'overall',
+  'heroStatus',
+  'processCount',
+  'noProcessesMessage'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -155,7 +193,20 @@ const DETAILED = new Set([
   'appsTabWords',
   // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
   'backupsFlow',
-  'nestFlow'
+  'nestFlow',
+  // A drive array member's row: its badge.
+  'memberBadge',
+  // A row of the Processes table: its cells.
+  'processCells',
+  // A fan curve's preset buttons.
+  'fanPresets',
+  // A Mac's fan: its card, and letting NekoServer control it.
+  'fanCard',
+  'takeFanOver',
+  // The Media folders page's backup question: what it says for a share, then a new folder.
+  'mediaBackupSaid',
+  // Another call's keys and parts, in place of its words.
+  'marksOf'
 ]);
 /* What those need of the page script besides the functions above. */
 const ASK_PAGE = [
@@ -230,7 +281,20 @@ const ASK_PAGE = [
   'nestKitCard',
   'nestSettingsCard',
   'nestHostCard',
-  'nestNewSlotCard'
+  'nestNewSlotCard',
+  'nestForgetCard',
+  'memberRow',
+  // Home drawn (homeSays below).
+  'renderHome',
+  'renderAttention',
+  'processRow',
+  'mediaBackupField',
+  'presetRow',
+  // A Mac's fan beside another program (fanCard and takeFanOver below).
+  'speedWords',
+  'updateOutputCard',
+  'updateOtherProgram',
+  'takeOverDialog'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -299,12 +363,32 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(globalThis, 'navigator', { value: stub(), configurable: true });
 
-const source = readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8');
+/* The page's source with the texts argv[3] names reworded where they are shown. Where the
+   page compares something with the text (=== 'text', .startsWith('text'), case 'text':),
+   the text is left as it is, as a translation of what is shown would leave it. A text the
+   page does not show is a mistake in the test, so it stops here. */
+const COMPARED = String.raw`(?<!(?:===|!==|case|startsWith\(|endsWith\(|includes\(|indexOf\()\s*)`;
+function reworded(source, changes) {
+  return Object.entries(changes).reduce((changed, [was, now]) => {
+    const shown = new RegExp(COMPARED + "'" + was.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`) + "'", 'g');
+    if (!shown.test(changed)) throw new Error('The page shows no text ' + was + ' to reword');
+    return changed.replace(shown, () => JSON.stringify(now));
+  }, source);
+}
+const source = reworded(
+  readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8'),
+  JSON.parse(process.argv[3] ?? '{}')
+);
 const folder = mkdtempSync(join(tmpdir(), 'neko-app-'));
 let app;
 try {
   const copy = join(folder, 'app.mjs');
-  writeFileSync(copy, source + '\nexport { ' + [...CALLS, ...ASK_PAGE].join(', ') + ' };\n', { mode: 0o600 });
+  // Only what the page has: a call to a function an older page lacks then fails by itself,
+  // not every call of the run.
+  const offered = [...CALLS, ...ASK_PAGE].filter(name =>
+    new RegExp(String.raw`^(?:async )?(?:function|const|let) ${name}\b`, 'm').test(source)
+  );
+  writeFileSync(copy, source + '\nexport { ' + offered.join(', ') + ' };\n', { mode: 0o600 });
   app = await import(pathToFileURL(copy).href);
 } finally {
   rmSync(folder, { recursive: true, force: true });
@@ -334,6 +418,7 @@ const SPECIAL = {
     app.collectIssues(app.validStatus(argument)).map(i => ({ ...summary(i), detail: i.detail, guide: i.guide })),
   backupSummary: argument => app.backupSummary(app.validStatus(argument)),
   jobLine: ([label, job]) => app.jobLine(label, job),
+  restoreNumber: ([path, name]) => app.restoreNumber(path, name),
   confirmMatches: ([typed, wanted]) => app.confirmMatches(typed, wanted),
   mediaWays: ([kind]) => app.mediaWays(kind),
   // The media form opened from a drive's own button: [what is said, the form as it is left].
@@ -342,6 +427,7 @@ const SPECIAL = {
     return [said, form];
   },
   moveWords: ([words, result]) => app.moveWords(words, result),
+  pauseWords: ([result]) => app.pauseWords(result),
   // The Themes page: what the server keeps for this person is taken, and who it is
   // remembered for is said. [whether anything changed, the sentence].
   themesKept: ([answer]) => [app.takePreferences(answer), app.themesRemembered()],
@@ -361,6 +447,26 @@ const SPECIAL = {
   groupableOutputs: ([fans, group]) => app.groupableOutputs(fans, group).map(o => o.id),
   upgradeAtWork: ([release, s, asked]) => app.upgradeAtWork(release, s, asked),
   addCard: ([item, s, busy]) => app.addCard(item, s, busy),
+  // The processor's temperature from fresh live readings, or the collector's (40 here).
+  processorTemperature: live => {
+    Object.assign(app.state, { live: { ...live, generated_at: Date.now() / 1000 }, liveError: null });
+    return app.processorTemperature({ metrics: { temperature: 40 } });
+  },
+  desktopAction: ({ actions, row }) => {
+    app.state.control = { apps: { actions } };
+    return app.desktopAction(row)?.key ?? null;
+  },
+  desktopMenu: ([r, name]) => app.desktopMenu(r, name).title,
+  // With the apps as the server names them (their shown names may be translated).
+  processMatches: ([r, query, applications]) => {
+    app.state.status = { applications };
+    return app.processMatches(r, query);
+  },
+  // The Sensors page's temperature cards: each one's group, name and row labels.
+  temperatureGroups: temps =>
+    app
+      .temperatureGroups(temps)
+      .map(g => ({ id: g.id, name: g.name, labels: g.rows.map(t => app.sensorRowLabel(t, g.id)) })),
   gettingStarted: argument => app.gettingStarted(app.validStatus(argument)),
   companionWords: ([mood, s, issues]) => app.companionWords(mood, app.validStatus(s), issues),
   // The hero's words in a theme (DASHBOARD.md, "Themes"), kept as Settings keeps it.
@@ -373,6 +479,31 @@ const SPECIAL = {
     }
   },
   appsSummary: argument => app.appsSummary(app.validStatus(argument)),
+  // Home's Storage tile: [its label, what it says].
+  storageTile: argument => app.storageTile(app.validStatus(argument)),
+  // The menu's state, Home's badge and the banner's code for a status, its alerts, the page
+  // open and the feeds that failed ({live, control, processes, status}: their codes).
+  chromeWords: ([s, issues, route, failed = {}]) => {
+    Object.assign(app.state, {
+      status: s && app.validStatus(s),
+      issues,
+      route,
+      statusError: failed.status ?? null,
+      liveError: failed.live ?? null,
+      processError: failed.processes ?? null,
+      controlError: failed.control ?? null
+    });
+    const code = app.problem();
+    return { code, overall: app.overall(code, app.state.status), hero: app.heroStatus() };
+  },
+  // The Processes page for a list (or null before the first), its error and the search:
+  // [the badge, the empty table's words].
+  processWords: ([processes, error, query = '']) => {
+    Object.assign(app.state, { processes, processError: error });
+    const rows = processes?.rows ?? [];
+    const found = rows.filter(r => app.processMatches(r, query));
+    return [app.processCount(processes ?? {}, rows, query, found), app.noProcessesMessage(query)];
+  },
   assistantSetUp: argument => app.assistantSetUp(app.validStatus(argument)),
   askIntro: argument => app.askIntro(argument.status && app.validStatus(argument.status), argument.control),
   // The cat: a reading in, its moods out (with the issues the page would list for it).
@@ -403,6 +534,8 @@ const SPECIAL = {
   releaseNotes: argument => app.releaseNotes(argument.app, argument.version),
   // The apps Home offers (this stand-in page is the server's own, 127.0.0.1).
   shownApps: argument => app.shownApps(app.validStatus(argument), true).map(a => a.id),
+  // A speed as a fan's card says it, for a fan with this range in RPM.
+  speedText: argument => app.speedWords(argument.range)(argument.percent),
   raiseFixed: argument => {
     // A stand-in Speed slider: what raiseFixed leaves in it and in the draft.
     const input = { min: 20, value: argument.fixed },
@@ -523,8 +656,13 @@ function keptPage() {
   return byIdOf;
 }
 /* Every word under an element, in the order the page shows it. */
+const wordsUnder = node => [node.textContent, node.value, ...node.children.map(wordsUnder)].filter(Boolean).join('\n');
+/* The keys and parts of each element a call has shown so far, as they were when shown
+   (marksOf below). */
+let seen = [];
 function shown(node) {
-  return [node.textContent, node.value, ...node.children.map(shown)].filter(Boolean).join('\n');
+  seen.push({ keys: keysIn(node), parts: partsIn(node) });
+  return wordsUnder(node);
 }
 function find(node, wanted) {
   if (wanted(node)) return node;
@@ -535,6 +673,23 @@ function find(node, wanted) {
   return null;
 }
 const buttonNamed = (node, label) => find(node, n => n.tag === 'button' && n.textContent === label);
+/* A control by its key (keyed() on the page), or one whose key starts so; tests find
+   controls by key wherever the page gives one, so a change of words does not lose them. */
+const keyedIn = (node, key) => find(node, n => n.dataset?.focus === key);
+const keyedFrom = (node, start) => find(node, n => String(n.dataset?.focus ?? '').startsWith(start));
+/* A control by its key, or else a button by its words (`press` given by a test). */
+const control = (node, name) => keyedIn(node, name) ?? buttonNamed(node, name);
+/* The keys of the controls in a node, in order. */
+const keysIn = node => [node.dataset?.focus, ...node.children.flatMap(keysIn)].filter(Boolean);
+/* The fixed names of the parts in a node (marked() on the page), in order. */
+const partsIn = node => [node.dataset?.part, ...node.children.flatMap(partsIn)].filter(Boolean);
+/* A call as it is, then the keys and parts of each element it showed, in order: what a
+   test checks instead of the words, so a change of words keeps the check. */
+SPECIAL.marksOf = async call => {
+  seen = [];
+  await called(call);
+  return seen;
+};
 /* A press as a browser makes it: a button that is off does nothing. */
 const press = (node, ...given) => (node.disabled === true ? undefined : node.clicked(...given));
 /* The server: `answer(op or path, body)` gives each reply; every request is noted. */
@@ -618,7 +773,7 @@ SPECIAL.approveFlow = async argument => {
     sig: entry.repair.sig
   };
   // The card as it is now: its Approve button, pressed (when it still has one).
-  const again = buttonNamed(byId('ask-log'), 'Run this fix');
+  const again = keyedIn(byId('ask-log'), 'ask-run-fix');
   if (again) await again.clicked();
   return { first, second: { sent, card: shown(byId('ask-log')), state: entry.repair.state } };
 };
@@ -637,7 +792,7 @@ SPECIAL.bugBoxCopy = async argument => {
   Object.defineProperty(globalThis, 'navigator', { value: clipboard ? { clipboard } : {}, configurable: true });
   const box = app.bugBox('NekoServer x\nQuestion: why?');
   const area = find(box, n => n.tag === 'textarea');
-  await buttonNamed(box, 'Copy report').clicked();
+  await keyedIn(box, 'ask-copy-report').clicked();
   return { lines: shown(box), selected: area.selected, said: byId('toast').textContent };
 };
 // An answer that failed part-way, as the page gets it and shows it. argument: what
@@ -857,7 +1012,7 @@ SPECIAL.nestBrowse = async ({ browse, point, target, click, id }) => {
   const box = app.nestBrowseBox({ browse, id }, () => point, { value: target });
   const words = shown(box);
   if (click) {
-    await find(box, n => n.tag === 'button' && n.textContent === click).clicked();
+    await control(box, click).clicked();
     await settle();
   }
   return { words, sent: sent.filter(([, body]) => body && body.op !== 'nest-state') };
@@ -893,10 +1048,10 @@ SPECIAL.libraryAdd = async ({ lib, name, email, tick, answer }) => {
   keptPage();
   const sent = server(path => (path === '/api/control/nest-library-add' ? answer : { ok: true, library: lib }));
   const card = app.libraryAddCard(lib);
-  labelled(card, 'Their name').value = name;
-  labelled(card, 'Their Tailscale login (email)').value = email;
+  keyedIn(card, 'library-add-name').value = name;
+  keyedIn(card, 'library-add-email').value = email;
   for (const label of tick) labelled(card, label).checked = true;
-  await buttonNamed(card, 'Add the family member').clicked();
+  await keyedIn(card, 'library-add').clicked();
   await settle();
   const added = app.NEST.added;
   app.NEST.added = null;
@@ -965,18 +1120,18 @@ SPECIAL.nestRestoreAfterPick = async ({ c, choose, early }) => {
   keptPage();
   const sent = server(() => ({ ok: true }));
   const card = app.nestRestoreCard(c);
-  const before = buttonNamed(card, 'Bring back a copy');
+  const before = keyedFrom(card, 'nest-bring-back:');
   const pick = find(card, n => n.tag === 'select');
   pick.value = choose;
   pick.clicked();
-  const bring = early ? before : buttonNamed(card, 'Bring back a copy');
+  const bring = early ? before : keyedFrom(card, 'nest-bring-back:');
   if (bring) {
     await bring.clicked();
     await settle();
   }
   return {
     words: shown(card),
-    offered: Boolean(buttonNamed(card, 'Bring back a copy')),
+    offered: Boolean(keyedFrom(card, 'nest-bring-back:')),
     sent: sent.filter(([path]) => path === '/api/control/nest-restore')
   };
 };
@@ -1043,7 +1198,9 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
   const card = app.vpnCard(status);
   if (!card) return null;
   const words = shown(card);
-  if (press) await buttonNamed(card, press).clicked();
+  const keys = keysIn(card);
+  const parts = partsIn(card);
+  if (press) await control(card, press).clicked();
   if (file) {
     const form = find(card, n => n.tag === 'form');
     const input = type => find(form, n => n.tag === 'input' && n.type === type);
@@ -1055,13 +1212,15 @@ SPECIAL.vpnCard = async ({ status, press, file, user, password }) => {
     await settle();
     return {
       words,
+      keys,
+      parts,
       sent,
       password: input('password').value,
       said: globalThis.document.getElementById('toast').textContent
     };
   }
   await settle();
-  return { words, sent };
+  return { words, sent, keys, parts };
 };
 
 /* An Add apps card on a page just loaded (no tick chosen yet), for a reading: whether its
@@ -1073,9 +1232,9 @@ SPECIAL.addRetry = async ({ item, s }) => {
   const sent = server(() => ({ ok: false, error: 'E47', message: 'Not now' }));
   const card = app.addCardNode(item, [item], s, false);
   const tick = find(card, n => n.tag === 'input' && n.type === 'checkbox');
-  const pressed = find(card, n => n.tag === 'button' && ['Add', 'Try again'].includes(n.textContent));
+  const pressed = find(card, n => n.tag === 'button' && n.dataset.focus === 'add:' + item.id);
   await pressed.clicked();
-  await buttonNamed(byId('dialog-content'), 'Add ' + item.title).clicked();
+  await keyedIn(byId('dialog-content'), 'dialog-go').clicked();
   await settle();
   return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
 };
@@ -1103,7 +1262,7 @@ SPECIAL.unlockRanOut = async which => {
   const submit = form => form.clicked({ preventDefault() {} });
   if (which === 'enrol') {
     app.enrolDialog({ mount: '/run/media/amy/CARD' }, 2);
-    await buttonNamed(byId('dialog-content'), 'Use as backup card 2').clicked();
+    await keyedIn(byId('dialog-content'), 'dialog-go').clicked();
   } else {
     app.renameDialog('fan', 'f1', 'Old', 'Fan 1');
     await submit(find(byId('dialog-content'), n => n.tag === 'form'));
@@ -1199,12 +1358,12 @@ SPECIAL.nestRestoreFlow = async ({ cards, steps, answer = { ok: true, message: '
     } else if (what === 'redraw') {
       card = app.nestRestoreCard(cards[value]);
     } else if (what === 'restore') {
-      await press(buttonNamed(card, 'Restore into the new folder'));
+      await press(keyedIn(card, 'nest-restore-go'));
       await settle();
       card = app.nestRestoreCard(cards[cards.length - 1]); // drawn again after the answer
     }
   }
-  const restore = buttonNamed(card, 'Restore into the new folder');
+  const restore = keyedIn(card, 'nest-restore-go');
   return {
     words: shown(card),
     off: restore ? restore.disabled === true : null,
@@ -1231,12 +1390,12 @@ SPECIAL.cardsTakeBack = async ({ drives, answer, twice = false, after = null }) 
   });
   app.renderCards();
   const before = shown(byId('cards-drives'));
-  const open = buttonNamed(byId('cards-drives'), 'Use these cards again');
+  const open = keyedIn(byId('cards-drives'), 'cards-take-back');
   if (!open) return { before, offered: false, sent: [] };
   press(open);
   const title = byId('dialog-title').textContent,
     dialog = shown(byId('dialog-content'));
-  const go = buttonNamed(byId('dialog-content'), 'Use these cards again');
+  const go = keyedIn(byId('dialog-content'), 'dialog-go');
   const pressed = [press(go)];
   if (twice) {
     pressed.push(press(go));
@@ -1336,10 +1495,11 @@ SPECIAL.nestSlotSaves = async () => {
 /* The steps both flows below take as a person does, in the window when one is open, else on
    the page: shared so each flow keeps only its own. */
 const showing = (byId, dialog, id) => (dialog.open ? byId('dialog-content') : byId(id));
-/* The button with these words pressed; a missing one is an error that shows what is there. */
+/* The button with this key (or else these words) pressed; a missing one is an error that
+   shows what is there. */
 function pressNamed(node, words) {
-  const pressed = buttonNamed(node, words);
-  if (!pressed) throw new Error('No button ' + words + ' in:\n' + shown(node));
+  const pressed = control(node, words);
+  if (!pressed) throw new Error('No button ' + words + ' in:\n' + wordsUnder(node));
   return press(pressed);
 }
 /* A tick whose words start so ticked, or words typed into a box by its id. */
@@ -1377,6 +1537,10 @@ function seenAfter(byId, dialog, id) {
     title: dialog.open ? byId('dialog-title').textContent : null,
     buttons: buttonsIn(byId(id)),
     windowButtons: dialog.open ? buttonsIn(byId('dialog-content')) : [],
+    // The same by key, for the buttons that have one, and the page's marked parts.
+    controls: controlsIn(byId(id)),
+    windowControls: dialog.open ? controlsIn(byId('dialog-content')) : [],
+    parts: partsIn(byId(id)),
     said: byId('toast').textContent
   };
 }
@@ -1460,6 +1624,15 @@ SPECIAL.drivesFlow = async ({
 };
 const text = v => (typeof v === 'string' ? v : '');
 
+/* Each button under a node that has a key, by its key, with whether it is off. */
+function controlsIn(node) {
+  return buttonsOf(node)
+    .filter(n => n.dataset?.focus)
+    .map(n => [n.dataset.focus, n.disabled === true]);
+}
+function buttonsOf(node) {
+  return [...(node.tag === 'button' ? [node] : []), ...node.children.flatMap(buttonsOf)];
+}
 /* Each button under a node, with whether it is off. */
 function buttonsIn(node) {
   const found = [];
@@ -1567,6 +1740,130 @@ SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They 
     held,
     routes: ['/api/control/old-backups-go']
   });
+};
+
+/* Home drawn from a status, its alerts and the live readings (or their error's code): whether it
+   shows the count of the alerts and the panel that lists them, and its CPU temperature card. */
+SPECIAL.homeSays = ({ s, issues, live, liveError }) => {
+  keptPage();
+  const near = () => ({ setAttribute() {}, append() {} });
+  globalThis.document.createElementNS = near;
+  Object.assign(app.state, { route: 'home', status: app.validStatus(s), statusError: null, issues, live, liveError });
+  app.renderHome();
+  app.renderAttention();
+  const at = id => globalThis.document.getElementById(id);
+  return {
+    badge: !at('overall').hidden,
+    alerts: !at('attention-panel').hidden,
+    temperature: shown(at('glance').children[2])
+  };
+};
+/* The words of a warning's card on Server health (argument: [its guide, its state, old readings]). */
+SPECIAL.monitorCard = ([guide, value, old]) => {
+  keptPage();
+  return shown(app.monitorCard(guide, value, old));
+};
+
+/* A drive array member's row (argument: the member as status.json has it): its badge's
+   look and words. */
+SPECIAL.memberBadge = member => {
+  keptPage();
+  const shownBadge = find(app.memberRow(member), n => n.className.startsWith('badge '));
+  return { look: shownBadge.className, words: shownBadge.textContent };
+};
+
+/* A row of the Processes table (argument: a process as the live service lists it): each
+   cell's look, its label for a phone's narrow table, and whether it holds the ⋯ menu. */
+SPECIAL.processCells = process => {
+  keptPage();
+  return app.processRow(process).children.map(td => ({
+    look: td.className,
+    label: td.dataset.label,
+    menu: td.children.some(n => n.tag === 'button')
+  }));
+};
+
+/* A fan card's preset buttons: their names and keys, and the curve a new card starts with
+   next to the one each button puts in. */
+SPECIAL.fanPresets = () => {
+  keptPage();
+  const card = {
+    draft: { points: [] },
+    editor: { selected: 0 },
+    edited() {
+      /* the chart is not drawn here */
+    }
+  };
+  const presets = app.presetRow(card).children.filter(b => text(b.dataset.focus).startsWith('preset:'));
+  return {
+    buttons: presets.map(b => [b.dataset.focus, b.textContent]),
+    start: app.draftFrom(null, []).points,
+    curves: presets.map(b => {
+      b.clicked();
+      return card.draft.points;
+    })
+  };
+};
+
+/* A fan output's card as the page fills it from the control service's answer (`control`):
+   its badge, its lines, the button it offers, and whether its speed controls are there. */
+function fanCardOf(control) {
+  const fans = control.fans;
+  const [out] = fans.inventory.outputs;
+  return {
+    id: out.id,
+    target: { kind: 'output', id: out.id },
+    ...app.cardRange([out]),
+    acknowledged: fans.settings[out.id],
+    draft: app.draftFrom(fans.settings[out.id], fans.inventory.temps, app.cardRange([out]).floor)
+  };
+}
+SPECIAL.fanCard = control => {
+  keptPage();
+  const { fans } = control,
+    card = fanCardOf(control);
+  const part = () => document.createElement('div');
+  const parts = { title: part(), badgeNode: part(), now: part(), note: part(), other: part(), controls: part() };
+  app.updateOutputCard(card, fans, fans.inventory, {}, parts, card.acknowledged);
+  app.updateOtherProgram(card, [fans.state[card.id]], fans, parts);
+  return {
+    title: parts.title.textContent,
+    badge: parts.badgeNode.textContent,
+    now: parts.now.textContent,
+    note: parts.note.textContent,
+    other: parts.other.children.filter(n => n.tag !== 'button').map(n => n.textContent),
+    offers: parts.other.children.filter(n => n.tag === 'button').map(n => n.textContent),
+    controls: !parts.controls.hidden
+  };
+};
+/* "Let NekoServer control this fan" pressed on the card and in its dialog: the dialog's
+   heading and words, and what is sent. */
+SPECIAL.takeFanOver = async control => {
+  const byId = keptPage();
+  app.loading.control = new Promise(() => {});
+  app.loadingNext.control = Promise.resolve();
+  app.state.control = control;
+  const sent = server(() => ({ ok: true }));
+  app.takeOverDialog(fanCardOf(control));
+  const content = byId('dialog-content');
+  const said = content.children.filter(n => n.tag === 'p').map(n => n.textContent);
+  const go = find(content, n => n.tag === 'button' && n.textContent === 'Let NekoServer control this fan');
+  await go?.clicked();
+  await settle();
+  delete app.loading.control;
+  delete app.loadingNext.control;
+  app.state.control = null;
+  return { title: byId('dialog-title').textContent, said, sent };
+};
+
+SPECIAL.mediaBackupSaid = asked => {
+  keptPage();
+  const box = app.mediaBackupField(asked);
+  const said = find(box, n => n.className === 'hint');
+  box.said(false);
+  const share = said.textContent;
+  box.said(true);
+  return [share, said.textContent];
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

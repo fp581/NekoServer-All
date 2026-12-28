@@ -134,14 +134,14 @@ class DashboardFilesTests(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(
             noted[0],
-            "Dashboard: no PIN chosen, so fans and lights change on the server only and apps can't be changed "
-            'from it: no restarts, updates, Ask Neko, media folders or backup cards (run setup in a terminal to '
-            'choose one)',
+            'Dashboard: no PIN chosen. Fans and lights can be changed only on the server itself, and nothing about the '
+            'apps can be changed from the dashboard: no restarts, updates, Ask Neko, media folders or backup cards. '
+            'To choose a PIN, run  sudo bash install.sh  in a terminal on the server.',
         )
         self.assertEqual(
             shown[0].splitlines()[-1],
-            'Press Enter to skip: fans and lights then change on the server itself only, and none of those app '
-            'changes can be made from the dashboard.',
+            'Press Enter to go on without a PIN. Fans and lights can then be changed only on the server itself, and none '
+            'of those app changes can be made on the dashboard.',
         )
 
     def test_closing_a_desktop_app_is_confirmed_like_force_close(self):
@@ -337,7 +337,7 @@ class ReadingFreshnessTests(unittest.TestCase):
             self.assertEqual(acceptance.lighting_check()[0], 'pass')
             nets['7'], nets['8'] = 'net:[2]', HOST_NETWORK  # as 0.39.6 to 0.40.0 (or after an upgrade) left them
             self.assertEqual(acceptance.control_check()[0], 'fail')
-            self.assertIn('never answer', acceptance.control_check()[1])
+            self.assertIn('ends as a failure', acceptance.control_check()[1])
             self.assertEqual(acceptance.lighting_check()[0], 'fail')
             pids[acceptance.CONTROL_UNIT] = '0'  # not running: can't be told
             self.assertEqual(acceptance.control_check()[0], 'needs_setup')
@@ -537,8 +537,22 @@ class FanAndLightControlTests(unittest.TestCase):
             self.assertFalse(dashboard.prepare_control(self.code, definitions, True, logs.append))
         install.assert_not_called()
         self.assertEqual(set(definitions), {dashboard.CONTROL})
-        self.assertIn(' --no-lights ', definitions[dashboard.CONTROL])
+        self.assertIn(' --no-lights --lights-missing systemd-socket-proxyd ', definitions[dashboard.CONTROL])
         self.assertIn('systemd-socket-proxyd', logs[0])
+        # A Linux that offers no OpenRGB (Debian): the page is told so, not "switched off in setup".
+        definitions = dashboard.control_units(self.code, True)
+        with (
+            mock.patch.object(dashboard, 'control_group'),
+            mock.patch.object(dashboard, 'socket_proxyd', return_value=Path('/p')),
+            mock.patch.object(dashboard, 'install_openrgb', return_value=False),
+        ):
+            self.assertFalse(dashboard.prepare_control(self.code, definitions, True, logs.append))
+        self.assertIn(' --no-lights --lights-missing openrgb ', definitions[dashboard.CONTROL])
+        # Switched off in setup, nothing is missing.
+        definitions = dashboard.control_units(self.code, False)
+        with mock.patch.object(dashboard, 'control_group'):
+            self.assertFalse(dashboard.prepare_control(self.code, definitions, False, logs.append))
+        self.assertNotIn('--lights-missing', definitions[dashboard.CONTROL])
         # With the proxy there, lighting stays on.
         definitions = dashboard.control_units(self.code, True)
         with (
@@ -611,6 +625,22 @@ class FanAndLightControlTests(unittest.TestCase):
         with mock.patch.object(dashboard, 'main_pid', return_value=None):
             self.assertTrue(dashboard.openrgb_private(sleep=lambda _: None))  # not running: nothing to tell
 
+    def test_the_control_service_starts_with_the_media_drive_missing(self):
+        """Docker waits for its drives, and what waits for Docker waits with it: in the drill the
+        Drives page could not reach the control service until the drive was replaced (E21)."""
+        for lighting in (True, False):
+            control = dashboard.control_units(self.code, lighting, data=Path('/srv/n'))[dashboard.CONTROL]
+            head = control[: control.index('[Service]')]
+            for word in ('docker', '.mount', 'RequiresMountsFor', 'BindsTo'):
+                self.assertNotIn(word, head)
+            # Its folders on the drives are opened as it starts: a limited wait for them first.
+            wait = f'ExecStartPre={self.code / "nekoserver-runtime"} control --await-drives --config '
+            self.assertLess(control.index(wait), control.index('ExecStart='))
+        startup = (ROOT / 'runtime/src/startup.rs').read_text()
+        longest = int(re.search(r'const LONGEST_WAIT: u64 = (\d+);', startup).group(1))
+        self.assertLess(longest, dashboard.CONTROL_START_SECONDS)
+        self.assertIn(f'TimeoutStartSec={dashboard.CONTROL_START_SECONDS}\n', control)
+
     def test_only_the_control_service_runs_as_root_and_it_always_gives_fans_back(self):
         units = dashboard.control_units(self.code, True, data=Path('/srv/n'))
         control = units[dashboard.CONTROL]
@@ -623,7 +653,15 @@ class FanAndLightControlTests(unittest.TestCase):
             control,
         )
         self.assertIn('ExecStopPost=' + str(self.code / 'nekoserver-runtime') + ' control --restore\n', control)
-        self.assertIn('Restart=always', control)
+        # systemd runs ExecStopPost after SIGKILL and the out-of-memory killer too, with the
+        # record the service wrote in /run (kept between its runs); then the service starts
+        # again, however often it was killed. Nothing left of it may outlive that.
+        self.assertIn('Restart=always\nRestartSec=3\n', control)
+        self.assertIn('StartLimitIntervalSec=0\n', control)
+        self.assertIn('RuntimeDirectoryPreserve=yes\n', control)
+        self.assertNotIn('KillMode', control)
+        # Another program that sets a Mac's fans is stopped through systemd: no right more.
+        self.assertIn('NoNewPrivileges=yes', control)
         self.assertIn('TimeoutStopSec=600', control)
         self.assertIn('Group=' + dashboard.CONTROL_GROUP, control)
         self.assertNotIn('ProtectKernelTunables', control)  # fan outputs live in /sys
@@ -811,7 +849,7 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
         ):
             with self.assertRaises(RuntimeError) as err:
                 dashboard.start_services({dashboard.SERVICE: 'unit'}, Path('/unused'), False, lambda *_: None)
-        self.assertIn('could not be switched off', str(err.exception))
+        self.assertIn('Setup could not switch off fan and light control', str(err.exception))
         self.assertNotIn(('restart', dashboard.SERVICE), [c.args for c in ctl.call_args_list])
 
     def test_setup_stops_when_a_fan_was_not_handed_back(self):
@@ -828,7 +866,7 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
             ):
                 with self.assertRaises(RuntimeError) as err:
                     dashboard.stop_control([dashboard.CONTROL])
-            self.assertIn('did not go back', str(err.exception))
+            self.assertIn('did not take back control of some fans', str(err.exception))
 
     def test_switching_off_only_lighting_keeps_fans_under_control(self):
         """RGB off, fan control on: setup stops OpenRGB only, and the fan records of the
@@ -888,7 +926,10 @@ class SwitchingOffAndBackupTests(unittest.TestCase):
                 self.addCleanup(patch.stop)
             dashboard.start_services(definitions, Path('/x'), True, print, fans=False)  # every fan is back
             journal.write_text('{"x": {"enable": "5", "pwm": "128"}}')
-            with mock.patch.object(dashboard.time, 'sleep'), self.assertRaisesRegex(RuntimeError, 'did not go back'):
+            with (
+                mock.patch.object(dashboard.time, 'sleep'),
+                self.assertRaisesRegex(RuntimeError, 'did not take back control of some fans'),
+            ):
                 dashboard.start_services(definitions, Path('/x'), True, print, fans=False)
             # The service is still handing fans back as setup looks: a moment is given.
             ticks = iter(range(100))
@@ -1106,7 +1147,7 @@ class BackupWordingTests(unittest.TestCase):
         self.assertIn('deleted', app_backup.retention(14))
         self.assertIn('none is deleted to keep to a number', app_backup.retention(0))
         # A full HDD removes the oldest whatever the count: said with both.
-        self.assertIn('One exception: when the HDD is too full', app_backup.retention(0))
+        self.assertIn('One exception: when the media drive is too full', app_backup.retention(0))
         self.assertNotIn('No automatic backup deletion', (Path(app_backup.__file__)).read_text())
 
 
@@ -1182,14 +1223,14 @@ class RuntimeCopyTests(unittest.TestCase):
 
     def test_a_copy_without_a_record_is_never_overwritten(self):
         self.existing(b'someone else wrote this')
-        with self.assertRaisesRegex(RuntimeError, 'differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'another copy of .* than this release has'):
             dashboard.check_payloads(self.payloads)
         dashboard.write_files((self.code,), {self.runtime: b'new build'}, {})
         self.assertEqual(self.runtime.read_bytes(), b'someone else wrote this')
 
     def test_a_copy_its_record_does_not_describe_is_never_overwritten(self):
         self.existing(b'their own build', self.record_for(b'old build'))
-        with self.assertRaisesRegex(RuntimeError, 'differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'another copy of .* than this release has'):
             dashboard.check_payloads(self.payloads)
 
     def test_a_stale_record_beside_this_releases_runtime_is_refreshed(self):
@@ -1200,7 +1241,7 @@ class RuntimeCopyTests(unittest.TestCase):
 
     def test_a_changed_page_file_still_stops_the_step(self):
         self.existing(b'new build', self.record_for(b'new build'), page=b'<html>edited')
-        with self.assertRaisesRegex(RuntimeError, 'index.html differs from the one in this release'):
+        with self.assertRaisesRegex(RuntimeError, 'index.html than this release has'):
             dashboard.check_payloads(self.payloads)
 
     def test_the_record_is_part_of_what_the_step_installs(self):
@@ -1300,7 +1341,7 @@ class DashboardPortTests(unittest.TestCase):
                 log=lambda m: None,
             )
             with self.assertRaisesRegex(
-                RuntimeError, 'did not come up on port 8787.*journalctl -u nekoserver-dashboard.service'
+                RuntimeError, 'no answer on port 8787.*journalctl -u nekoserver-dashboard.service'
             ):
                 dashboard.run(ctx)
 

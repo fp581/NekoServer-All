@@ -150,11 +150,11 @@ class AccountsPageTests(unittest.TestCase):
         said = []
         saved = self.collect(['jellyfin'], person, passwords, said)
         self.assertEqual(saved['apps']['jellyfin']['username'], 'dana')
-        self.assertIn('Username: start with a letter; use 1-32 letters, digits, underscores or hyphens', said)
+        self.assertIn('A username starts with a letter and has 1 to 32 letters, digits, underscores or hyphens.', said)
         # The second time round, the page says what was wrong, beside its rows.
         self.assertEqual(
             person.pages[2]['fields']['problem'],
-            'Jellyfin administrator: ' + said[said.index(next(s for s in said if s.startswith('Username:')))],
+            'Jellyfin administrator: ' + said[said.index(next(s for s in said if s.startswith('A username starts')))],
         )
 
     def test_an_app_that_has_data_already_is_asked_for_its_login_whatever_the_choice(self):
@@ -171,7 +171,7 @@ class AccountsPageTests(unittest.TestCase):
         entry = saved['apps']['jellyfin']
         self.assertEqual((entry['username'], entry['allow_create'], entry['source']), ('mary.smith', False, 'custom'))
         self.assertEqual(saved['apps']['immich']['source'], 'generate')
-        self.assertIn('  Existing app data: enter the current login; it will not be reset.', said)
+        self.assertIn('  This app already has data. Enter its current login. Setup does not reset it.', said)
         self.assertIn('does not change or reset', account_store.EXISTING)
 
     def test_a_store_from_before_reads_and_an_app_added_later_follows_its_choice(self):

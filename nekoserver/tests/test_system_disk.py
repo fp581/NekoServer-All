@@ -77,13 +77,13 @@ class RecordTests(unittest.TestCase):
         self.assertEqual([spec[1] for spec in storage.mount_specs(mixed)], ['root-0001', 'hdd-0001'])
         # Two drives of their own must still be two filesystems.
         same = settings({'uuid': 'same-0001', 'fstype': 'ext4'}, {'uuid': 'same-0001', 'fstype': 'ext4'})
-        with self.assertRaisesRegex(RuntimeError, 'different UUIDs'):
+        with self.assertRaisesRegex(RuntimeError, 'names one drive, or one folder to open a drive at, twice'):
             storage.mount_specs(same)
 
     def test_linux_reinstalled_or_settings_from_another_pc_stop_setup(self):
         with mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', 'ext4')):
             storage.validate_system_folder('root-0001', 'ext4')
-            with self.assertRaisesRegex(RuntimeError, 'Linux now runs from another filesystem'):
+            with self.assertRaisesRegex(RuntimeError, 'Linux now runs from another one'):
                 storage.validate_system_folder('root-before', 'ext4')
 
 
@@ -164,7 +164,7 @@ class MountTests(unittest.TestCase):
 
     def test_a_drive_of_its_own_is_still_refused_as_a_folder(self):
         self.mounted('/films')
-        with self.assertRaisesRegex(RuntimeError, 'Only the folder /films of the drive is mounted'):
+        with self.assertRaisesRegex(RuntimeError, 'Only the folder /films of the drive is open'):
             storage.mount_and_check('root-0001', '/srv/nekoserver', None, 'ext4')
 
     def test_a_later_check_must_find_the_same_folder(self):
@@ -172,9 +172,9 @@ class MountTests(unittest.TestCase):
         record = role(APPS, APPS)
         self.assertEqual(storage.subvolume_of(record), APPS)
         self.assertEqual(storage.mount_and_check('root-0001', '/srv/nekoserver', APPS, 'ext4', folder=APPS), APPS)
-        with self.assertRaisesRegex(RuntimeError, 'After a restart, a different part of the drive would open'):
+        with self.assertRaisesRegex(RuntimeError, 'after a restart, a different part of the drive would open'):
             storage.mount_and_check('root-0001', '/srv/nekoserver', '/@' + APPS, 'ext4', folder=APPS)
-        with self.assertRaisesRegex(RuntimeError, 'storage subvolume must be the folder findmnt shows'):
+        with self.assertRaisesRegex(RuntimeError, 'must be the folder findmnt shows for that drive'):
             storage.subvolume_of({**record, 'subvolume': 'apps folder'})
 
 
@@ -210,7 +210,7 @@ class RoomTests(unittest.TestCase):
             apps_there = {'storage': {'data_ssd': role(APPS)}}
             self.assertEqual(
                 drive_table.system_verdict('media_hdd', apps_there),
-                'it has too little room: 60 GB free, and the media and backups drive needs at least 70 GB there together with what '
+                'it has too little room: 60 GB free, and the media drive needs at least 70 GB there together with what '
                 'is already kept there. Free 10 GB more on it to use it',
             )
             self.assertEqual(drive_table.system_verdict('usb', {}), drive_table.SYSTEM_NOT_OFFLINE)
@@ -311,7 +311,7 @@ class SnapshotTests(unittest.TestCase):
         with mock.patch.object(storage, 'system_snapshots', return_value=['snapper']):
             said = drive_table.system_caution()
         self.assertTrue(
-            said.startswith(drive_table.SYSTEM_DISK + ' This PC also takes snapshots of that drive (snapper)')
+            said.startswith(drive_table.SYSTEM_DISK + ' This server also takes snapshots of that drive (snapper)')
         )
         self.assertIn('Files you delete later go on taking room until the snapshots holding them are deleted', said)
         self.assertIn('going back to a snapshot takes the apps and their files back to that day as well', said)
@@ -337,9 +337,36 @@ class SnapshotTests(unittest.TestCase):
             taken = len(lines)
             drive_table.say_taken(other, 'data_ssd', dict(MOUNTS), lines.append)
         self.assertIn('takes snapshots of that drive (snapper)', cards[0]['caution'])
+        # The caution says how the drive stands already: the window does not say it twice.
+        self.assertEqual([card['state_in_caution'] for card in cards], [True, False])
+        self.assertEqual([card['state_in_caution'] for card in usb[:1]], [False])
+        # Known by how the drive stands, not by the words that say it.
+        with (
+            mock.patch.object(storage, 'system_filesystem', return_value=('root-0001', 'btrfs')),
+            mock.patch.object(storage, 'system_free_gb', return_value=300),
+            mock.patch.object(storage, 'system_snapshots', return_value=['snapper']),
+            mock.patch.object(drive_table, 'verdict', side_effect=lambda row, key, config: ''),
+            mock.patch.object(drive_table, 'state', return_value=drive_table.Standing('Systemlaufwerk', 'system')),
+        ):
+            reworded = drive_table.for_window([system], 'data_ssd', dict(MOUNTS))
+        self.assertEqual((reworded[0]['state'], reworded[0]['state_in_caution']), ('Systemlaufwerk', True))
+        # Its details without their heading, the terminal's line with it.
+        self.assertEqual(cards[1]['details'], 'Details: ' + cards[1]['about'])
+        self.assertTrue(cards[1]['about'].startswith('sdb1 on sdb, ext4'))
         self.assertEqual((cards[1]['caution'], usb[0]['caution']), ('', ''))
         self.assertEqual(sum('takes snapshots of that drive (snapper)' in line for line in lines[:taken]), 1)
         self.assertFalse(any('snapshots' in line for line in lines[taken:]))
+
+    def test_a_drive_that_cannot_have_the_role_says_the_short_reason_for_a_list(self):
+        row = {'system': False, 'number': 2, 'name': 'sdb1', 'uuid': 'x', 'device': None, 'backup': None}
+        row.update(size='1T', size_note='', type='HDD', model='M', label='', fstype='ext4', mountpoint=None)
+        row.update(disks=['sdb'], full=None, files=None, problem='', export='', twin='', on_disks={})
+        why = drive_table.Verdict('it has no filesystem', 'Format it first.')
+        with mock.patch.object(drive_table, 'verdict', return_value=why):
+            [card] = drive_table.for_window([row], 'data_ssd', dict(MOUNTS))
+        self.assertEqual(
+            (card['why'], card['why_short']), ('it has no filesystem. Format it first.', 'it has no filesystem')
+        )
 
 
 if __name__ == '__main__':

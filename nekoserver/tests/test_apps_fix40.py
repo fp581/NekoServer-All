@@ -27,8 +27,8 @@ class DecodeOnlyChipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             report = Path(d) / 'r.json'
             done = {
-                'jellyfin': 'on (vaapi), decoding only: the chip has no working video encoder',
-                'immich': hv.NO_ENCODER,
+                'jellyfin': hv.State(hv.Code.DECODING_ONLY, 'vaapi'),
+                'immich': hv.State(hv.Code.NO_ENCODER),
             }
             self.assertIsNone(hv.outcome(mock.Mock(), report, [('amd', '/dev/dri/renderD128', 'vaapi', 'vaapi')], done))
             self.assertEqual(json.loads(report.read_text())['status'], 'hardware')
@@ -113,13 +113,13 @@ class NextcloudTwoFactorTests(unittest.TestCase):
     def test_two_factor_on_is_a_checked_account(self):
         import account_setup
 
-        self.assertEqual(self.check(occ(True)), account_setup.NEXTCLOUD_TWO_FACTOR)
+        self.assertEqual(self.check(occ(True)), account_setup.NOT_TRIED_TWO_FACTOR)
         self.assertIn('app password', account_setup.NEXTCLOUD_TWO_FACTOR)
 
     def test_two_factor_required_for_everyone_counts_too(self):
         import account_setup
 
-        self.assertEqual(self.check(occ(False, enforced=True)), account_setup.NEXTCLOUD_TWO_FACTOR)
+        self.assertEqual(self.check(occ(False, enforced=True)), account_setup.NOT_TRIED_TWO_FACTOR)
 
     def test_two_factor_required_only_of_others_does_not_excuse_a_wrong_password(self):
         """Required for some groups only, or for everyone but the administrator's group:
@@ -140,7 +140,7 @@ class NextcloudTwoFactorTests(unittest.TestCase):
 
         for docker in (occ(False, named=['family', 'admin']), occ(False, excluded=['kids'])):
             with self.subTest(docker=docker):
-                self.assertEqual(self.check(docker), account_setup.NEXTCLOUD_TWO_FACTOR)
+                self.assertEqual(self.check(docker), account_setup.NOT_TRIED_TWO_FACTOR)
 
     def test_the_rule_is_nextclouds_own(self):
         import account_setup
@@ -199,7 +199,7 @@ class NextcloudTwoFactorTests(unittest.TestCase):
                 self.CONFIG, ['nextcloud'], output=logged.append, client_factory=lambda app: FakeNextcloud()
             )
         self.assertEqual(pending, [])
-        self.assertIn('two-factor sign-in is on', logged[-1])
+        self.assertIn('Two-factor sign-in is on', logged[-1])
 
 
 def make_tree(base, names):
@@ -254,14 +254,16 @@ class OddFileNameTests(unittest.TestCase):
         import source_import as si
 
         one = si.with_skipped({}, ['Album/bad.flac'])['reason']
-        self.assertTrue(one.startswith('1 file was not copied because its name could not be used (rename it,'), one)
+        self.assertTrue(
+            one.startswith('1 file was not copied, because its name cannot be used in the library. Rename it,'), one
+        )
         many = si.with_conflicts({}, [f'Show/e{n}.mkv' for n in range(12)])['reason']
         self.assertTrue(many.startswith('12 files were left out'), many)
         self.assertTrue(many.endswith('Show/e9.mkv and 2 more'), many)
         busy = si.with_downloading({}, ['Film.mkv'])['reason']
         self.assertTrue(
             busy.startswith(
-                '1 file was still being downloaded (or written) and was not copied: Film.mkv. '
+                '1 file was not copied, because it was still being downloaded or written: Film.mkv. '
                 'When it has finished, copy it with'
             ),
             busy,
@@ -305,7 +307,7 @@ class NetworkShareTypeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(si, 'findmnt', return_value='autofs'):
             row = si.import_one(self.source(d), Path(d), True, (None, None), None, {}, again=True)
             self.assertEqual(row['status'], 'needs_setup')
-            self.assertIn('not mounted yet', row['reason'])
+            self.assertIn('The shared folder did not connect', row['reason'])
             finished = {si.source_key(self.source(d)): 'movies'}
             row = si.import_one(self.source(d), Path(d), True, (None, None), None, finished, again=True)
             self.assertEqual(row['status'], 'imported_earlier')

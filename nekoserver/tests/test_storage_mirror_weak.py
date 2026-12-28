@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import storage_jobs  # noqa: E402
 from tests import test_storage_jobs as base  # noqa: E402
-from tests.test_storage_jobs import last_result  # noqa: E402
+from tests.test_storage_jobs import last_result, promises_nothing_changed  # noqa: E402
 from tests.test_storage_refusals import TB4, disk, part, world  # noqa: E402
 
 
@@ -51,7 +51,9 @@ class ReplacementDiskTests(base.Jobs):
             said = last_result(self.root)['message']
             self.assertIn('Add the replacement drive', said)
             self.assertIn('Nothing was changed', said)
+            self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
             erased.assert_not_called()
+            self.page_showed(self.disk)
             self.run_job('use', **erase, extra_ok=True)
             erased.assert_called_once()
         # Taken over as it is, it keeps its files: never pointed at the mirror's erase.
@@ -64,6 +66,7 @@ class ReplacementDiskTests(base.Jobs):
         self.arrays.append(pool(self.root / 'media', rebuilding=True))
         self.arrays.append(dict(pool(self.root / 'media'), id='btrfs-big', min_bytes=10**15))
         erase = dict(how='erase', disk=self.asked(), confirm=storage_jobs.confirm_words(self.row()))
+        self.page_showed(self.disk)
         with mock.patch.object(storage_jobs, 'erase', side_effect=storage_jobs.Refused('x', 'Erased here.')):
             self.run_job('use', **erase)
         self.assertIn('Erased here.', last_result(self.root)['message'])
@@ -75,12 +78,12 @@ class MoveTests(base.Jobs):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one'})
         self.assertEqual(self.run_job('move', kind='photos', to='media'), 0)
         said = last_result(self.root)['message']
-        self.assertIn('Media and backups drive is a mirror that is being rebuilt', said)
-        self.assertIn('made its rebuild slower', said)
+        self.assertIn('Media drive is a mirror that is being rebuilt', said)
+        self.assertIn('made the rebuild slower', said)
 
     def test_the_look_names_the_mirror_before_a_move_onto_or_off_it(self):
         weak = storage_jobs.weak_mirrors(self.config, [pool(self.root / 'media')])
-        self.assertEqual(weak, {'media': 'has lost a drive'})
+        self.assertEqual(weak, {'media': 'lost'})
         self.config['locations'] = {'music': 'media'}
         targets = {t['to']: t for t in storage_jobs.targets(self.config, 'music', 0, weak)}
         self.assertIn('is a mirror that has lost a drive', targets['d3']['mirror_words'])  # off it

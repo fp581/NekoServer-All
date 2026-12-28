@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import status_checks as health
+from translatable import filled, technical
 from modules import server_os
 from neko_common import safe_path
 
@@ -10,16 +11,19 @@ from neko_common import safe_path
 def check(config):
     rows = []
 
-    def row(key, name, good, detail):
-        rows.append({'id': key, 'name': name, 'status': 'pass' if good else 'needs_setup', 'detail': detail})
+    def row(key, name, good, said, other):
+        rows.append(
+            {'id': key, 'name': name, 'status': 'pass' if good else 'needs_setup', 'detail': said if good else other}
+        )
 
     for name in server_os.TARGETS:
         code, value = health.run(['systemctl', 'show', name, '--property=LoadState'])
         row(
             'os:' + name,
-            'Blocked ' + name,
+            filled('No sleep: {unit}', unit=technical(name)),
             code == 0 and value.strip() == 'LoadState=masked',
-            'The running systemd manager must report this sleep target masked.',
+            'This kind of sleep is switched off.',
+            'This kind of sleep is not switched off, so the server could go to sleep. Run setup again: it switches it off.',
         )
     for name, expected in server_os.files(config).items():
         good = False
@@ -29,9 +33,10 @@ def check(config):
             pass
         row(
             'os:' + Path(name).parent.name,
-            'Managed ' + Path(name).parent.name,
+            filled('Server settings: {name}', name=technical(Path(name).parent.name)),
             good,
-            'Managed no-sleep and journal drop-ins must match selected bounds; inspect conflicting administrator drop-ins separately.',
+            'These settings are as setup wrote them.',
+            'These settings are missing or differ from your choices. Run setup again: it writes them.',
         )
     if server_os.settings(config)[0] in ('keep_spinning', 'idle'):
         code, output = health.run(
@@ -52,8 +57,10 @@ def check(config):
         )
         row(
             'os:hdd_policy',
-            'HDD standby command',
+            "The media drive's power setting",
             good,
-            'Guarded boot service must succeed; actual spindle behavior, firmware/controller overrides and drive health still require hardware observation.',
+            "The media drive's power setting was applied at the last start. Whether the drive follows it, only you can hear.",
+            "The media drive's power setting was not applied at the last start, or is not set for every start. Run setup again: "
+            'it sets it.',
         )
     return rows

@@ -9,6 +9,7 @@ import sys
 
 import host
 import native_runtime
+from translatable import counted, filled, technical
 from neko_common import (
     SYSTEMD_UNITS,
     VERSION,
@@ -21,7 +22,7 @@ from neko_common import (
     write_units,
     job_times,
 )
-from neko_common import MAINTENANCE_JOURNAL, RECOVERY, SHARED, maintenance_running, whole_number
+from neko_common import MAINTENANCE_JOURNAL, NEEDS_ROOT, RECOVERY, SHARED, maintenance_running, whole_number
 
 # No photo_backup: the monthly snapshot stays on the HDD, so a missing
 # or unconfigured USB drive must not block monthly updates.
@@ -49,17 +50,30 @@ UPGRADE_JOURNAL = str(RECOVERY['upgrade'][0])
 DAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
 
 
+# A maintenance switch that is not true or false.
+MUST_BE_BOOLEAN = '"{key}" under "maintenance" in my-config.json must be true or false. Setup stops until it is fixed.'
+
+
 def options(config):
     opts = config.get('maintenance', {})
     if not isinstance(opts, dict):
-        raise RuntimeError('maintenance must be an object')
+        raise RuntimeError(
+            '"maintenance" in my-config.json must be a section in braces ({ ... }). Setup stops until it is fixed.'
+        )
     # The monthly time setup asked for (backup_times), carried in "time" for the runtime,
     # which reads it from this step's settings file (maintenance.rs again_next_night).
     opts = {**opts, 'time': job_times(config)['monthly']}
     time = opts['time']
     zone = host_timezone(config)
     if not (Path('/usr/share/zoneinfo') / zone).is_file():
-        raise RuntimeError('Use an installed IANA maintenance timezone')
+        raise RuntimeError(
+            filled(
+                'The time zone for the monthly check, {zone}, is not one this server knows (it must be a name from '
+                '/usr/share/zoneinfo, such as Europe/London). Set "timezone" in my-config.json to such a name, or to '
+                '"auto" for this server\'s own time zone. Setup stops until it is fixed.',
+                zone=technical(str(zone)),
+            )
+        )
     for key, default, low, high in (
         ('minimum_free_gb', 20, 2, 100000),
         ('health_wait_seconds', 300, 30, 1800),
@@ -74,23 +88,38 @@ def options(config):
         value = opts.get(key, '')
         if not isinstance(value, str) or not re.fullmatch(pattern, value.strip()):
             raise RuntimeError(
-                'Invalid maintenance.' + key + ': leave it empty, or use the version the dashboard shows'
+                filled(
+                    '"{key}" under "maintenance" in my-config.json is not a version: leave it empty, or use the '
+                    'version the dashboard shows. Setup stops until it is fixed.',
+                    key=technical(key),
+                )
             )
     if opts.get('nekoserver_channel', 'stable') not in ('beta', 'stable'):
-        raise RuntimeError('Invalid maintenance.nekoserver_channel: use "beta" or "stable"')
+        raise RuntimeError(
+            '"nekoserver_channel" under "maintenance" in my-config.json must be "beta" or "stable". Setup stops until '
+            'it is fixed.'
+        )
     if not isinstance(opts.get('nekoserver_auto_upgrade', True), bool):
-        raise RuntimeError('Invalid maintenance.nekoserver_auto_upgrade: use true or false')
+        raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical('nekoserver_auto_upgrade')))
     # The system's own updates (runtime system_update.rs): security updates on the weekly
     # update night, the rest on the monthly night. On unless set to false.
     for key in ('security_updates', 'system_updates_monthly'):
         if not isinstance(opts.get(key, True), bool):
-            raise RuntimeError(f'Invalid maintenance.{key}: use true or false')
+            raise RuntimeError(filled(MUST_BE_BOOLEAN, key=technical(key)))
     if opts.get('update_day', 'Wed') not in DAYS:
-        raise RuntimeError('Invalid maintenance.update_day: use Mon, Tue, Wed, Thu, Fri, Sat or Sun')
+        raise RuntimeError(
+            '"update_day" under "maintenance" in my-config.json must be Mon, Tue, Wed, Thu, Fri, Sat or Sun. Setup '
+            'stops until it is fixed.'
+        )
     if int(time[:2]) >= opts.get('night_end_hour', 6):
         raise RuntimeError(
-            f'The monthly check must start at night, before {opts.get("night_end_hour", 6):02d}:00 '
-            f'(maintenance.night_end_hour), not at {time}: choose an earlier monthly backup time'
+            filled(
+                'The monthly check must start at night, before {end} ("night_end_hour" under "maintenance" in '
+                'my-config.json), and it is set to {time}. Choose an earlier monthly backup time, then run setup '
+                'again.',
+                end=f'{opts.get("night_end_hour", 6):02d}:00',
+                time=time,
+            )
         )
     return opts
 
@@ -232,7 +261,9 @@ def definitions(config, binary, guard):
         UPGRADE_RESUME: '[Unit]\nDescription=NekoServer finish an interrupted upgrade\n'
         + f'RequiresMountsFor={config["media_mount"]}\n'
         + installing
-        + f'ConditionPathExists={UPGRADE_JOURNAL}\n'
+        # The cut-off backups are finished first: they wait for the lock this job holds, and
+        # the older release's setup it runs waits for them.
+        + f'After=nekoserver-app-resume.service nekoserver-host-resume.service\nConditionPathExists={UPGRADE_JOURNAL}\n'
         + ONESHOT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/upgrade.py resume --config {bundle}/config.json\n'
         + '[Install]\nWantedBy=multi-user.target\n',
@@ -328,22 +359,24 @@ def refresh(config, log, target=None):
     try:
         options(config)
     except RuntimeError as exc:
-        log(f'Monthly update: settings not refreshed ({exc})')
+        log(f'App updates and the monthly check: not brought up to date, so they go on as before. {exc}')
         return False
-    return refresh_settings(target or GUARD, guard_settings(config), log, 'Monthly update')
+    return refresh_settings(target or GUARD, guard_settings(config), log, 'App updates and the monthly check')
 
 
 def run(ctx):
     options(ctx.config)
     if not ctx.apply:
         ctx.log(
-            'Monthly '
-            + options(ctx.config).get('time', '02:30')
-            + ' backup, isolated restore rehearsal, container updates and rollback; OS packages excluded'
+            filled(
+                'This run only looked: app updates and the monthly check were not changed. The monthly check is planned for '
+                '{time}.',
+                time=options(ctx.config).get('time', '02:30'),
+            )
         )
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Maintenance requires root')
+        raise RuntimeError(NEEDS_ROOT)
     config = ctx.config
     verify_storage(config)
     binary = native_runtime.deploy_on_ssd(config)
@@ -369,15 +402,42 @@ def run(ctx):
     streaming_watch(config)
     opts = options(ctx.config)
     ctx.log(
-        'App updates enabled: a daily check for new versions; on '
-        + opts.get('update_day', 'Wed')
-        + ' nights each app whose new version has waited '
-        + str(opts.get('settle_days', 7))
-        + ' days is updated on its own, after a snapshot of it. On the 1st, NekoServer checks every backup, takes a '
-        'snapshot of every app and tests bringing files back. It keeps the newest '
-        + str(opts.get('keep_snapshots', 3) or 'all')
-        + ' complete monthly snapshots.'
+        filled(
+            '{updates} {monthly}',
+            updates=counted(opts.get('settle_days', 7), APP_UPDATES_ON, day=opts.get('update_day', 'Wed')),
+            monthly=counted(opts.get('keep_snapshots', 3), MONTHLY_KEEPS)
+            if opts.get('keep_snapshots', 3)
+            else MONTHLY_KEEPS_ALL,
+        )
     )
+
+
+# What the step says once app updates are on, by the days a new version waits.
+APP_UPDATES_ON = {
+    'one': (
+        'App updates are on. NekoServer looks for new versions every day. On {day} nights it updates each app whose new '
+        'version has been out for {count} day, one app at a time, after a snapshot of it.'
+    ),
+    'other': (
+        'App updates are on. NekoServer looks for new versions every day. On {day} nights it updates each app whose new '
+        'version has been out for {count} days, one app at a time, after a snapshot of it.'
+    ),
+}
+# The monthly check, by the number of complete monthly snapshots kept (0: all of them).
+MONTHLY_KEEPS = {
+    'one': (
+        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+        'keeps the newest complete monthly snapshot.'
+    ),
+    'other': (
+        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+        'keeps the newest {count} complete monthly snapshots.'
+    ),
+}
+MONTHLY_KEEPS_ALL = (
+    'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
+    'keeps all complete monthly snapshots.'
+)
 
 
 def restart_check(log, family=None):
@@ -389,7 +449,17 @@ def restart_check(log, family=None):
         if family.name in ('fedora', 'rhel'):
             family.install(['needs-restarting'])
     except RuntimeError as exc:
-        log(f'System updates: the restart check (dnf needs-restarting) was not installed: {exc}')
+        log(
+            'Linux updates: setup could not install the program that tells whether an update needs a restart (dnf '
+            f'needs-restarting), so NekoServer looks only at the version of Linux itself for that. {exc}'
+        )
+
+
+NO_BACKUP_KEY = (
+    'There is no backup password yet, so the monthly snapshots store the password files of your apps without encryption. Only '
+    'the administrator (root) can read them there. To encrypt them, run  sudo python3 backup_secrets.py --setup  in the '
+    'NekoServer folder.'
+)
 
 
 def backup_key(ctx):
@@ -409,15 +479,9 @@ def backup_key(ctx):
         try:
             backup_secrets.setup(out=ctx.log, chosen=chosen)
         except (RuntimeError, EOFError) as exc:
-            ctx.log(
-                f'Backup key not set up ({exc or "stopped at the prompt"}): run  sudo python3 backup_secrets.py --setup  '
-                'later; until then monthly snapshots keep the app password files UNENCRYPTED inside data.tar (readable by root only)'
-            )
+            ctx.log(filled('{no_key} {why}', no_key=NO_BACKUP_KEY, why=str(exc)).strip())
     else:
-        ctx.log(
-            'Backup key not set up: until you run  sudo python3 backup_secrets.py --setup  in a terminal, monthly snapshots keep the app password files '
-            'UNENCRYPTED inside data.tar on the HDD (readable by root only), so a restore still has them'
-        )
+        ctx.log(NO_BACKUP_KEY)
 
 
 FINISHING = (RESUME_SERVICE, RETRY_SERVICE, RETRY_TIMER)
@@ -432,12 +496,12 @@ def finish_update(log=print, run=subprocess.run, guard=None, journal=None, deplo
     changed or updated. Returns True when the update was finished (or there was none)."""
     journal = Path(journal or MAINTENANCE_JOURNAL)
     if not journal.exists():
-        log('No monthly update is waiting to be finished. Run  sudo bash install.sh  as usual.')
+        log('No app update is waiting to be finished. Run  sudo bash install.sh  as usual.')
         return True
     if (running or maintenance_running)():
         raise RuntimeError(
-            'The monthly update (or the service that finishes it) is running right now. '
-            'Let it finish: sudo systemctl status nekoserver-maintenance-resume.service'
+            'The app update is running now, or is being finished, so there is nothing to do. Let it finish. To see how far it '
+            'is, run  sudo systemctl status nekoserver-maintenance-resume.service .'
         )
     guard = safe_path(Path(guard or GUARD))
     config = json.loads(guard.read_text())
@@ -452,15 +516,15 @@ def finish_update(log=print, run=subprocess.run, guard=None, journal=None, deplo
     for args in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', RETRY_TIMER]):
         run(args, check=True, capture_output=True, timeout=120)
     log(
-        f'Finishing the unfinished monthly update with NekoServer v{VERSION} (this can take a while: '
-        'a way back unpacks the snapshot)...'
+        f'NekoServer {VERSION} finishes the app update that stopped half way. If it has to undo the update, this can take a '
+        'while...'
     )
     # Run as its service, so a closed terminal or Ctrl+C never stops a way back half-way.
     done = run(['systemctl', 'start', RESUME_SERVICE], check=False).returncode == 0 and not journal.exists()
     if not done:
         raise RuntimeError(
-            'The monthly update could not be finished. What happened is in  '
-            'sudo journalctl -u nekoserver-maintenance-resume.service  (it is tried again every hour)'
+            'NekoServer could not finish the app update, so some apps may still be stopped. It tries again every hour. To see '
+            'what happened, run  sudo journalctl -u nekoserver-maintenance-resume.service .'
         )
-    log('The monthly update is finished. Now run  sudo bash install.sh  as usual.')
+    log('The app update is finished. Now run  sudo bash install.sh  as usual.')
     return True

@@ -1,8 +1,8 @@
 """Photos every day: what the guides say to do with Immich.
 
 What breaks each test (one line each):
-- RECOVERY.md's "The SSD or the HDD broke" row without the link to the Immich rebuild
-  fails test_a_new_ssd_leads_to_putting_immichs_database_back;
+- RECOVERY.md's "The apps drive or the media drive broke" without the link to the Immich
+  rebuild fails test_a_new_ssd_leads_to_putting_immichs_database_back;
 - the rebuild's step 3 sending the reader to Immich's guide alone (its gunzip and its
   psql --dbname=postgres), or its commands drifting from the dump, the Compose project
   or the search-path line the restore rehearsal changes, fails
@@ -30,12 +30,18 @@ def rebuild_section():
 
 class ImmichDatabaseBackTests(unittest.TestCase):
     def test_a_new_ssd_leads_to_putting_immichs_database_back(self):
-        """With the SSD broken, the row leads to the Immich rebuild, which puts the weekly
-        database copy from the HDD back. The recovery menu alone would end in uploading
-        every photo into one account, without albums, faces or the family's accounts."""
-        row = next(line for line in RECOVERY.splitlines() if line.startswith('| **The SSD or the HDD broke**'))
-        self.assertIn('(#rebuild-immich-from-the-usb-drive)', row)
-        self.assertIn('/mnt/nekoserver-media/backups/immich-database/', row)
+        """With the apps drive broken, the table leads to the steps, and they lead to the
+        Immich rebuild, which puts the weekly database copy from the media drive back. The
+        recovery menu alone would end in uploading every photo into one account, without
+        albums, faces or the family's accounts. The Immich version is set before setup runs."""
+        row = next(
+            line for line in RECOVERY.splitlines() if line.startswith('| **The apps drive or the media drive broke**')
+        )
+        self.assertIn('(#the-apps-drive-or-the-media-drive-broke)', row)
+        steps = RECOVERY.split('\n## The apps drive or the media drive broke\n')[1].split('\n## ')[0]
+        self.assertIn('(#rebuild-immich-from-the-usb-drive)', steps)
+        self.assertIn('/mnt/nekoserver-media/backups/immich-database/', steps)
+        self.assertLess(steps.index('before you run setup'), steps.index('sudo bash install.sh'))
         # The keep_dump folder on the HDD.
         self.assertIn('media.join("backups/immich-database")', BACKUP_RS)
         self.assertIn('or the apps drive alone', rebuild_section())

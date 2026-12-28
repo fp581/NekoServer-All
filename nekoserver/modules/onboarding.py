@@ -2,6 +2,8 @@
 
 import guided_setup
 import json
+from translatable import counted, filled, listed
+import known_fixes
 import os
 import account_store
 import setup_progress
@@ -9,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 from neko_common import (
+    app_named,
+    without_stop,
     APPS,
     SYSTEMD_UNITS,
     VERSION,
@@ -22,13 +26,11 @@ from neko_common import (
 )
 
 DEPENDENCIES = ['media', 'recovery']
-DESCRIPTION = 'Wait for media startup, collect sources and run guided configuration/readiness reporting'
+DESCRIPTION = 'Connect the apps for films, shows and music to each other'
 
 
-DOCKER_DOWN = (
-    'Docker is not running, so none of the apps can be reached and nothing could be connected. '
-    'Start it (sudo systemctl start docker), then retry this step'
-)
+DOCKER_DOWN_FIRST = 'Docker, which runs the apps, is not running, so setup could not connect the apps'
+DOCKER_DOWN = DOCKER_DOWN_FIRST + '. Start it with  sudo systemctl start docker , then retry this step.'
 
 
 def docker_running(run=subprocess.run):
@@ -45,7 +47,7 @@ def docker_running(run=subprocess.run):
     except (OSError, subprocess.SubprocessError):
         done = None
     if done is None or done.returncode != 0:
-        raise RuntimeError(DOCKER_DOWN)
+        raise known_fixes.KnownFailure(DOCKER_DOWN, 'docker_down', DOCKER_DOWN_FIRST)
 
 
 def logins_not_verified(ctx):
@@ -70,11 +72,20 @@ def logins_not_verified(ctx):
 
 def not_connected(apps):
     """The reason for the apps left out because their login is not verified yet."""
-    names = ' and '.join(APPS[app][0] for app in apps)
-    return (
-        f'{names} not connected: the App logins step has not checked the login yet (its row says why). '
-        'Retry App logins, then this step'
-    )
+    return counted(len(apps), NOT_CONNECTED, apps=listed([APPS[app][0] for app in apps]))
+
+
+# Apps left out because their login is not verified yet, by their number.
+NOT_CONNECTED = {
+    'one': (
+        '{apps} is not connected to the other apps yet, because the step App accounts has not checked its login. That step '
+        'says why. Retry App accounts, then this step.'
+    ),
+    'other': (
+        '{apps} are not connected to the other apps yet, because the step App accounts has not checked their logins. That '
+        'step says why. Retry App accounts, then this step.'
+    ),
+}
 
 
 def connecting(ctx, settings, cmd):
@@ -142,13 +153,13 @@ def connected_with_you(ctx, settings, cmd):
 def run(ctx):
     settings = ctx.config.get('onboarding', {})
     if not ctx.apply or not settings.get('enabled', True):
-        ctx.log('Guided media onboarding deferred')
+        ctx.log('Connecting the apps: not done in this run.')
         return
     if not apps_to_connect(ctx.config):
         # Jellyfin with its libraries, and the download apps, are what this step connects
         # (and asks about: the download sources, the indexers, the playback test).
         ctx.log(
-            'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect'
+            'Connecting the apps: films and shows and the downloads are switched off, so there is nothing to connect.'
         )
         follow_favourite_shows(ctx)
         return
@@ -190,17 +201,25 @@ def run(ctx):
         # running server. What is left is finished in the apps; the step's
         # Retry, or setup run again, checks it.
         why = first_problem(ctx.config) if result else sources_left
-        ctx.log('Media deployed; connecting the apps is not finished: ' + why)
+        ctx.log(
+            filled('The media apps are installed, but connecting them to each other is not finished: {why}', why=why)
+        )
         return {
             'status': 'needs_setup',
-            'reason': 'Connecting the media apps is not finished: '
-            + why
-            + '. Finish it in the app, then retry this step',
+            'reason': filled(
+                'Connecting the media apps to each other is not finished: {why}. Fix that in the app, then retry this step.',
+                why=without_stop(why),
+            ),
         }
     if waiting:
-        ctx.log('Media deployed; connecting the apps is not finished: ' + not_connected(waiting))
+        ctx.log(
+            filled(
+                'The media apps are installed, but connecting them to each other is not finished. {why}',
+                why=not_connected(waiting),
+            )
+        )
         return {'status': 'needs_setup', 'reason': not_connected(waiting)}
-    ctx.log('Onboarding configuration checks complete')
+    ctx.log('The media apps are connected to each other.')
     witness_playback(ctx)
 
 
@@ -209,10 +228,15 @@ def onboard_command(release, config, settings, waiting):
     and leaving out the apps whose logins are not verified yet (`waiting`)."""
     script = release / 'onboard.py'
     if not script.is_file():
-        raise RuntimeError('Persistent onboarding script missing')
+        raise RuntimeError(
+            f'A file setup needs to connect the apps is missing from its recovery copy on the apps drive ({script}). Run setup '
+            'again: it makes that copy anew.'
+        )
     wait = int(settings.get('wait_seconds', 180))
     if not 0 <= wait <= 600:
-        raise RuntimeError('Onboarding wait must be 0..600 seconds')
+        raise RuntimeError(
+            '"wait_seconds" under "onboarding" in my-config.json must be from 0 to 600. Setup stops until it is fixed.'
+        )
     cmd = [sys.executable, str(script), '--config', str(config), '--wait', str(wait)]
     cmd += [f'--leave-out={app}' for app in waiting]
     return cmd
@@ -258,7 +282,8 @@ def follow_favourite_shows(ctx, run=subprocess.run):
     services = media_services(ctx.config)
     wanted = 'jellyfin' in services and 'sonarr' in services
     if os.geteuid() != 0:
-        ctx.log('Favourite shows keep coming: ' + ('set up when setup runs as root' if wanted else 'not needed'))
+        if wanted:
+            ctx.log('Favourite shows: setup switches this on when it runs with sudo.')
         return
     units = [SYSTEMD_UNITS / name for name in (FAVOURITES_TIMER, FAVOURITES_SERVICE)]
     if not wanted:
@@ -273,7 +298,9 @@ def follow_favourite_shows(ctx, run=subprocess.run):
     write_units(definitions)
     for command in (['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', FAVOURITES_TIMER]):
         run(command, check=True, capture_output=True, text=True, timeout=60)
-    ctx.log('Favourite shows keep coming: every hour, a show favourited in Jellyfin gets its new episodes (Sonarr)')
+    ctx.log(
+        'Favourite shows: when you make a show a favourite in Jellyfin, Sonarr looks for its new episodes. Checked every hour.'
+    )
 
 
 def connected_before(ctx):
@@ -316,23 +343,22 @@ BY_HAND = {
     'prowlarr': (
         ('sonarr', 'radarr', 'lidarr'),
         (
-            'Prowlarr is no longer in media.services: the indexers it added to Sonarr, Radarr and Lidarr '
-            'still point at it and will show errors. Remove them in each app (Settings, Indexers), or add your indexers there'
+            'Prowlarr is no longer one of your apps, but the download sources (indexers) it added to Sonarr, Radarr and Lidarr '
+            'still point to it, so those apps will show errors. Remove them in each app, under Settings, Indexers.'
         ),
     ),
     'jellyfin': (
         ('seerr',),
         (
-            'Jellyfin is no longer in media.services: Seerr is still linked to it and cannot check its '
-            'server. Link Seerr to your media server again (Seerr, Settings), or take Seerr out of media.services too'
+            'Jellyfin is no longer one of your apps, but Seerr is still linked to it, so Seerr cannot see what your library has. '
+            'Link Seerr to another media server under Settings in Seerr, or switch Seerr off too.'
         ),
     ),
     'seerr': (
         ('jellyfin',),
         (
-            'Seerr is no longer in media.services: Jellyfin Enhanced and the Streamyfin plugin still send requests '
-            'to it. In Jellyfin (Dashboard, Plugins) switch off Seerr in Jellyfin Enhanced and clear the Seerr '
-            'address in the Streamyfin plugin'
+            'Seerr is no longer one of your apps, but two plugins in Jellyfin still send requests to it. In Jellyfin, open '
+            'Dashboard, Plugins: switch Seerr off in Jellyfin Enhanced, and clear the Seerr address in the Streamyfin plugin.'
         ),
     ),
 }
@@ -355,12 +381,17 @@ def remove_stale(ctx, release, config):
             ctx.log(what)
     if not removed:
         return
-    ctx.log('Taking away the connections setup made to apps no longer set up: ' + ', '.join(removed))
+    ctx.log(
+        filled(
+            'Removing the connections setup made to apps you no longer have: {apps}.',
+            apps=listed([app_named(app) for app in removed]),
+        )
+    )
     cmd = [sys.executable, str(release / 'media-connect.py'), '--config', str(config), '--remove-stale', '--apply']
     if subprocess.run(cmd, check=False).returncode:
         ctx.log(
-            'Some connections to the removed apps could not be checked (the messages above say which). '
-            'They only cause warnings in the other apps; remove them there, or run  sudo bash install.sh  again'
+            'Setup could not remove every connection to those apps. The messages above say which. They only cause warnings in the '
+            'other apps. Remove them there, or run  sudo bash install.sh  again.'
         )
 
 
@@ -386,8 +417,8 @@ def sources_without_a_terminal(ctx, settings, script, config, run=subprocess.run
     if done:
         return None
     ctx.log(
-        'The download sources could not all be set up (the lines above say which); '
-        'run  sudo bash install.sh  again to have setup try once more'
+        'Setup could not set up every download source. The lines above say which. Run  sudo bash install.sh  again to try once '
+        'more.'
     )
     return SOURCES_LEFT
 
@@ -457,10 +488,11 @@ def extras_said(ctx, rows):
     for row in rows:
         if row.get('status') != 'pass' and row.get('check') in EXTRAS:
             ctx.log(
-                EXTRAS[row['check']]
-                + ' is not on yet: '
-                + str(row.get('reason') or 'setup could not finish it')
-                + '. Run  sudo bash install.sh  again to have setup try once more.'
+                filled(
+                    '{extra} is not on yet: {why}. Run  sudo bash install.sh  again to try once more.',
+                    extra=EXTRAS[row['check']],
+                    why=without_stop(row.get('reason') or 'setup could not finish it'),
+                )
             )
 
 
@@ -505,8 +537,8 @@ def playback_record(config):
 
 # Said at the end of the step: the playback test is the person's, after setup.
 PLAYBACK_LATER = (
-    'Playback verification pending (optional): nobody has played anything yet. Once setup has finished, play a '
-    'film or show in Jellyfin; the list of things to try at the end of setup has it ("Play a video in Jellyfin")'
+    'Playing a film or show is not tested yet. When setup has finished, play one in Jellyfin. The list of things to test at '
+    'the end of setup has it.'
 )
 
 

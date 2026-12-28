@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 
 from setup_gui import peer_uid
+from translatable import filled
 
 # Firefox's Marionette port (its own default; it is not open outside this step).
 PORT = 2828
@@ -67,6 +68,13 @@ SIGNED_IN = {
     # The media managers' API wants its key even with the sign-in cookie; the page the
     # web app loads first answers a signed-in browser only (and sends others to sign in).
     **{app: fetch_ok('/initialize.json') for app in ('sonarr', 'radarr', 'lidarr', 'prowlarr')},
+    # Bazarr puts its API key into its own page only for a browser it let in (account_setup
+    # bazarr_page_key): the page is fetched again and the key looked for.
+    'bazarr': """
+        return fetch('/', {credentials: 'same-origin', redirect: 'manual'})
+            .then(r => r.ok ? r.text() : '', () => '')
+            .then(page => /"apiKey":\\s*"[0-9a-f]{32}"/.test(page));
+    """,
     'qbittorrent': fetch_ok('/api/v2/app/preferences'),
     'seerr': fetch_ok('/api/v1/auth/me'),
     'immich': fetch_ok('/api/users/me'),
@@ -108,8 +116,17 @@ KEEP_COOKIE = {'qbittorrent': ('SID', 'QBT_SID')}
 YEAR = 365 * 24 * 3600
 
 
+# Refused.code: Firefox is open on this PC (the setup window is in it), so nothing was tried.
+FIREFOX_OPEN = 'firefox_open'
+
+
 class Refused(RuntimeError):
-    """The browser, or the app's page, did not do what was asked. Never holds a password."""
+    """The browser, or the app's page, did not do what was asked. Never holds a password.
+    `code`: what the caller decides by (FIREFOX_OPEN), when it is one of those."""
+
+    def __init__(self, words, code=None):
+        super().__init__(words)
+        self.code = code
 
 
 class Marionette:
@@ -218,7 +235,7 @@ def type_once(browser, app, username, password):
     if app != 'seerr':
         return type_login(browser, username, password)
     if browser.script(SEERR, username, password) is not True:
-        raise Refused('the app did not take the saved login from the browser')
+        raise Refused("the app didn't accept the saved login from the browser")
     return True
 
 
@@ -241,8 +258,8 @@ def sign_in(browser, app, port, username, password, seconds=45, clock=time.monot
                 end = min(end, clock() + 25)
         sleep(0.5)
     if typed:
-        raise Refused('the app did not sign the browser in with the saved login')
-    raise Refused('the app showed no sign-in page in time')
+        raise Refused("the app didn't sign the browser in with the saved login")
+    raise Refused("the app didn't show a sign-in page in time")
 
 
 def find_firefox(which=shutil.which):
@@ -266,17 +283,17 @@ LOOK_EVERY = 2
 CLOSING_SECONDS = 4  # Firefox writes its settings as it closes
 ASKED_STAMP = 'reports/browser-signin-asked'
 ASK_EVERY = 24 * 3600  # the person is asked to close Firefox once a day at most
-# What is true afterwards: Firefox on this PC is signed in to these apps. Another browser,
-# a phone or a TV signs in by itself, and an app may ask again later (its sign-in ends).
+# What is true afterwards: Firefox on the server is signed in to these apps. Another browser,
+# a phone or a TV signs in separately, and an app may ask again later (its sign-in ends).
 WAITING_SAID = (
     'Close Firefox for a minute',
-    'Then NekoServer signs Firefox on this PC in to your apps. It notices when Firefox is closed, signs in, '
+    'Then NekoServer signs Firefox on the server in to your apps. It notices when Firefox is closed, signs in, '
     'and tells you when you can open it again.',
 )
 DONE_SAID = (
     'Firefox is signed in to your apps',
-    'NekoServer signed Firefox on this PC in to your apps. You can open Firefox again. An app may ask for its '
-    'login again later; phones and TVs sign in by themselves.',
+    'NekoServer signed Firefox on the server in to your apps and checked each one. You can open Firefox again. An '
+    'app may ask for its login again later. Phones, TVs and other browsers sign in separately.',
 )
 
 
@@ -384,8 +401,14 @@ def connect(port, owner, seconds=60, clock=time.monotonic, sleep=time.sleep):
             return Marionette(port, owner)
         except (OSError, Refused):
             if clock() >= end:
-                raise Refused('the browser did not start in time') from None
+                raise Refused("Firefox didn't start in time") from None
             sleep(0.5)
+
+
+# Each app's line (sign_in_all): what was checked in Firefox on the server.
+ALREADY_SIGNED_IN = '{app}: Firefox on the server was already signed in (checked just now)'
+NOW_SIGNED_IN = '{app}: Firefox on the server is now signed in (checked just now)'
+NOT_SIGNED_IN = '{app}: Firefox on the server is not signed in ({reason})'
 
 
 def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, port=PORT):
@@ -394,9 +417,9 @@ def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, po
     Refused when the browser itself could not be used (none here, open now)."""
     firefox = firefox or find_firefox()
     if not firefox:
-        raise Refused('no Firefox on this PC')
+        raise Refused('the server has no Firefox')
     if in_use(user):
-        raise Refused('Firefox is open')
+        raise Refused('Firefox is open', code=FIREFOX_OPEN)
     if not port_free(port):
         raise Refused('another program is using the port Firefox is driven through')
     process = subprocess.Popen(
@@ -414,14 +437,10 @@ def sign_in_all(logins, user, home, firefox=None, profile=None, output=print, po
         for app, title, app_port, username, password in logins:
             try:
                 results[app] = sign_in(browser, app, app_port, username, password)
-                output(
-                    f'{title}: '
-                    + ('already signed in' if results[app] == 'already' else 'signed in')
-                    + ' in the browser'
-                )
+                output(filled(ALREADY_SIGNED_IN if results[app] == 'already' else NOW_SIGNED_IN, app=title))
             except Refused as exc:
                 results[app] = str(exc)
-                output(f'{title}: not signed in in the browser ({exc})')
+                output(filled(NOT_SIGNED_IN, app=title, reason=str(exc)))
         try:
             # Firefox's own way out: it writes what it keeps (cookies, saved sign-ins) first.
             browser.send('Marionette:Quit', flags=['eAttemptQuit'])
@@ -455,14 +474,14 @@ def main(argv=None):
     parser.add_argument('--config', required=True)
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
-        print('Run it with sudo: the saved logins are the administrator\'s alone.')
+        print('Run it with sudo: only the administrator can read the saved logins.')
         return 2
     config = read_settings(args.config)
     ctx = SimpleNamespace(config=config, log=print)
     try:
         user, home = tv.desktop_user(config)
     except (KeyError, RuntimeError) as exc:
-        print(f'Browser sign-in: no desktop user on this server ({exc})')
+        print(filled('Browser sign-in: this server has no desktop user ({reason})', reason=str(exc)))
         desktop.finish_later(config, None, print, own_job=True)
         return 0
     if in_use(user):

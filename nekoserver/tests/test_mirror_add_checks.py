@@ -211,7 +211,7 @@ class BtrfsMemberTests(Folders):
             result,
             {
                 'state': 'failed',
-                'message': 'The pool did not take the new drive, so nothing was changed in it. The new drive was erased.',
+                'message': 'The pool did not take the new drive, so the pool itself was not changed. The new drive was erased.',
                 'advice': 'ERROR: target device smaller than source device',
             },
         )

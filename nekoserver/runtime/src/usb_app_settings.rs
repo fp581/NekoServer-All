@@ -21,6 +21,7 @@
 //! drive and decrypted, and must give the very bytes that were archived. Only then is it
 //! put in place, and only then is the copy before it removed.
 use crate::common::{self, Error, Result};
+use crate::words::{counted, filled, listed, Forms, How, Technical};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -83,10 +84,13 @@ fn stale(nightly: &Path, guard: &Path, report: &Path, now: f64) -> Result<Option
     let modified = |path| crate::collect::modified_at(path).unwrap_or(0.0);
     let tried = modified(report) > modified(guard);
     Ok((days > crate::backup::DUMP_STALE_DAYS && tried).then(|| {
-        format!(
-            "the newest nightly app backup is from {} ({} days ago), so the app settings on the USB drive are that old too. The nightly app backup has not worked since then",
-            day(&name),
-            days as u64
+        counted(
+            days as u64,
+            &Forms::new(
+                "The newest nightly app backup is from {day} ({count} day ago), so the app settings on the USB backup drive are that old too. The nightly app backup hasn't completed since then",
+                "The newest nightly app backup is from {day} ({count} days ago), so the app settings on the USB backup drive are that old too. The nightly app backup hasn't completed since then",
+            ),
+            &[("day", &day(&name))],
         )
     }))
 }
@@ -101,12 +105,18 @@ fn copy_newest_with(
 ) -> Result<Option<String>> {
     let nightly = media.join(NIGHTLY);
     let Some(name) = newest(&nightly)? else {
-        println!("USB: no nightly backup of the app settings on the HDD yet; a later weekly copy takes it");
+        println!("USB copy: there is no nightly backup of the app settings on the media drive yet, so none was copied. A later weekly copy takes it.");
         return Ok(None);
     };
     let folder = usb.join(FOLDER);
     if copied(&folder.join(&name), &name) {
-        println!("USB: app settings of {} (already on the drive)", day(&name));
+        println!(
+            "{}",
+            filled(
+                "USB copy: the app settings of {day} are already on the USB backup drive.",
+                &[("day", &day(&name))]
+            )
+        );
         return Ok(None);
     }
     if !crate::maintenance::secrets_key_ready(key_dir) {
@@ -132,15 +142,17 @@ fn copy_newest_with(
         .sum();
     let removed_first = free < size + SPARE && free + old >= size + SPARE;
     if removed_first {
-        println!("USB: the app settings copy before is removed first to make room for the new one");
+        println!("USB copy: the earlier copy of the app settings is deleted first, to make room for the new one.");
         remove(&before)?;
         free += old;
     }
     if free < size + SPARE {
-        return Ok(Some(format!(
-            "the app settings did not fit on the USB drive. They need {}, and {} is free. Your photos and other backups were copied first. Make room on the drive or use a bigger one, and the next weekly copy takes the app settings too",
-            size_said(size + SPARE),
-            size_said(free)
+        return Ok(Some(filled(
+            "The app settings did not fit on the USB backup drive. They need {needed}, and {free} is free. Your photos and other backups were copied first. Use a bigger USB drive, or make room on this one, and the next weekly copy takes the app settings too",
+            &[
+                ("needed", &size_said(size + SPARE)),
+                ("free", &size_said(free)),
+            ],
         )));
     }
     let partial = folder.join(format!(".{name}.partial"));
@@ -155,7 +167,10 @@ fn copy_newest_with(
     if let Err(e) = made {
         let _ = fs::remove_dir_all(&partial);
         if removed_first {
-            let said = format!("{e}. The earlier copy was deleted to make room, so the USB drive holds no app settings now");
+            let said = filled(
+                "{error}. The earlier copy was deleted to make room, so the USB backup drive holds no app settings now",
+                &[("error", &e)],
+            );
             return Err(Error::new(&said));
         }
         return Err(e);
@@ -163,10 +178,10 @@ fn copy_newest_with(
     fs::File::open(&folder)?.sync_all()?;
     // Only now that the new copy is in place and checked: the one before it goes.
     remove(&may_go(&folder, previous(&folder, &name, key_dir)?))?;
-    println!(
-        "USB: app settings of {} (encrypted; the recovery menu's \"App settings, from a nightly backup\" opens them with the backup password)",
-        day(&name)
-    );
+    println!("{}", filled(
+        "USB copy: the encrypted app settings of {day} are on the USB backup drive. To open them, choose \"App settings, from a nightly backup\" in the recovery menu and type the backup password.",
+        &[("day", &day(&name))],
+    ));
     Ok(None)
 }
 
@@ -189,7 +204,7 @@ fn set_aside(nightly: &Path, name: &str) -> Result<std::path::PathBuf> {
         return Err(common::failed(
             &args,
             code,
-            "your server could not set the newest nightly app backup aside to copy it. The nightly app backup may have deleted it in the meantime. The next weekly copy takes the newer one",
+            "NekoServer couldn't set the newest nightly app backup aside to copy it. The nightly app backup may have deleted it in the meantime. The next weekly copy takes the newer one",
         ));
     }
     Ok(aside)
@@ -207,7 +222,7 @@ pub(crate) fn clear_aside(nightly: &Path, lock: &Path) -> Result<()> {
         return Ok(());
     };
     fs::remove_dir_all(common::safe(&aside)?)?;
-    println!("Backup: removed the app backup a cut-off weekly USB copy had set aside");
+    println!("Deleted the app backup that a cut-off weekly USB copy had set aside.");
     Ok(())
 }
 
@@ -242,11 +257,13 @@ fn previous(folder: &Path, name: &str, key_dir: &Path) -> Result<Vec<std::path::
     }
     if !others.is_empty() {
         others.sort();
-        println!(
-            "USB: left in {} as they are not this server's own app settings copies: {}",
-            folder.display(),
-            others.join(", ")
-        );
+        println!("{}", filled(
+            "USB copy: these files in {folder} are not this server's app settings, so they were left as they are: {files}",
+            &[
+                ("folder", &Technical(folder.display())),
+                ("files", &Technical(listed(others.iter(), How::And))),
+            ],
+        ));
     }
     Ok(copies)
 }
@@ -283,15 +300,11 @@ fn remove(copies: &[std::path::PathBuf]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) const NO_KEY: &str = "the app settings were not copied to the USB drive, because there is no backup password yet to protect them. They hold the apps' keys. Run setup again to choose a password: sudo bash install.sh";
+pub(crate) const NO_KEY: &str = "The app settings were not copied to the USB backup drive, because there is no backup password yet to protect them. They hold the apps' keys. Run setup again to choose a password: sudo bash install.sh";
 
 /// A size in plain words.
 pub(crate) fn size_said(bytes: u128) -> String {
-    if bytes < 1_000_000_000 {
-        format!("{} MB", bytes.div_ceil(1_000_000))
-    } else {
-        format!("{:.1} GB", bytes as f64 / 1e9)
-    }
+    crate::nest::size_words(u64::try_from(bytes).unwrap_or(u64::MAX))
 }
 
 /// The newest complete nightly snapshot's name (never one still being written: those
@@ -381,7 +394,7 @@ fn seal(snapshot: &Path, name: &str, into: &Path, key_dir: &Path, scratch: &Path
         // Read back from the drive and decrypted: the bytes that were archived.
         if decrypted_digest(&into.join(ARCHIVE), &pass_file)? != archived {
             return Err(Error::new(
-                "the copy of the app settings on the USB drive did not read back the same as it was written, so it was deleted. The drive or its cable may be failing",
+                "The copy of the app settings on the USB backup drive didn't match when it was read back, so it was deleted. The drive or its cable may be failing",
             ));
         }
         let nightly = common::json(&snapshot.join("manifest.json"), 128_000_000);
@@ -414,11 +427,11 @@ fn sealed_for(password: &str, cert: &Path, output: &Path) -> Result<()> {
     child
         .stdin
         .take()
-        .ok_or_else(|| Error::new("openssl took no input"))?
+        .ok_or_else(|| Error::new("NekoServer couldn't use OpenSSL to encrypt the app settings"))?
         .write_all(password.as_bytes())?;
     if !child.wait()?.success() {
         return Err(Error::new(
-            "Your server could not encrypt the copy of the app settings with the backup password",
+            "NekoServer couldn't encrypt the copy of the app settings with the backup password",
         ));
     }
     Ok(())
@@ -450,11 +463,11 @@ fn encrypt(snapshot: &Path, output: &Path, pass_file: &Path) -> Result<String> {
     let mut from = tar
         .stdout
         .take()
-        .ok_or_else(|| Error::new("tar gave no output"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't pack the app settings"))?;
     let mut to = enc
         .stdin
         .take()
-        .ok_or_else(|| Error::new("openssl took no input"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't use OpenSSL to encrypt the app settings"))?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     let streamed = (|| -> Result<()> {
@@ -474,7 +487,7 @@ fn encrypt(snapshot: &Path, output: &Path, pass_file: &Path) -> Result<String> {
     streamed?;
     if !archived.success() || !encrypted.success() {
         return Err(Error::new(
-            "Your server could not write the copy of the app settings to the USB drive",
+            "NekoServer couldn't write the copy of the app settings to the USB backup drive",
         ));
     }
     fs::File::open(output)?.sync_all()?;
@@ -494,10 +507,9 @@ fn decrypted_digest(archive: &Path, pass_file: &Path) -> Result<String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| common::not_started(e, "openssl"))?;
-    let mut from = dec
-        .stdout
-        .take()
-        .ok_or_else(|| Error::new("openssl gave no output"))?;
+    let mut from = dec.stdout.take().ok_or_else(|| {
+        Error::new("NekoServer couldn't read back the copy of the app settings with OpenSSL")
+    })?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     loop {
@@ -866,10 +878,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(
-            said.starts_with("the app settings did not fit on the USB drive. They need "),
+            said.starts_with("The app settings did not fit on the USB backup drive. They need "),
             "{said}"
         );
-        assert!(said.contains("3 MB is free"), "{said}");
+        assert!(said.contains("3.0 MB is free"), "{said}");
         assert!(
             said.contains("Your photos and other backups were copied first"),
             "{said}"

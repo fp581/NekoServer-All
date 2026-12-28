@@ -1,10 +1,11 @@
 """What this computer can do, found by looking rather than by the distribution's name.
 
 Setup stops unless the computer has an x86-64 processor, systemd 247 or newer,
-Python 3.11 or newer, a supported Linux family and no restart left pending by an
-earlier update. Docker Engine is required too; setup installs it when missing. SELinux
-may be enforcing on Fedora, RHEL and openSUSE, where setup adds NekoServer's rules
-(selinux_policy.py); on any other family setup stops while it is enforcing.
+Python 3.11 or newer, a supported Linux family and no restart left pending by a
+system update (setup's own package step can be the one that asks for it). Docker
+Engine is required too; setup installs it when missing. SELinux may be enforcing on
+Fedora, RHEL and openSUSE, where setup adds NekoServer's rules (selinux_policy.py);
+on any other family setup stops while it is enforcing.
 Everything else (AppArmor, firewall, desktop) is reported so a beginner can see what
 was found.
 """
@@ -20,6 +21,8 @@ import time
 from pathlib import Path
 
 import host
+import translatable
+from translatable import filled, technical
 
 MIN_PYTHON = (3, 11)
 MIN_SYSTEMD = 247  # first release with every unit option NekoServer writes
@@ -30,8 +33,22 @@ FIREWALLS = ('firewalld', 'nftables')
 SELINUX_ENFORCING = (
     'SELinux is enforcing, and NekoServer adds its SELinux rules only on Fedora, RHEL (Rocky, AlmaLinux, '
     'CentOS Stream) and openSUSE. On this Linux, switch SELinux to permissive: sudo setenforce 0, and '
-    'SELINUX=permissive in /etc/selinux/config so it stays after a restart, then run setup again'
+    'SELINUX=permissive in /etc/selinux/config so it stays after a restart, then run setup again.'
 )
+
+# Said first when setup must stop before it changes anything (preflight, require), then
+# each thing it lacks as a sentence of its own.
+CANNOT_RUN = 'NekoServer setup cannot run on this server yet.'
+# Said when Linux asks for a restart (/run/reboot-required or the like): what happened, why,
+# and what to do. Setup's own package step can be what asked for it, so no earlier update is
+# blamed. install.sh says the same words (test_host checks they match).
+RESTART_FIRST = (
+    'A restart is needed first. A Linux update, which can be one setup itself has just installed, changed '
+    'parts of Linux that only take effect after a restart, and setup cannot continue safely before then. '
+    'Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.'
+)
+# A required thing this computer lacks, with what was found instead.
+REQUIRED = '{label} is required (found: {found}).'
 
 
 def selinux_found(state, family):
@@ -64,13 +81,16 @@ def firewall_hint(firewalls):
             'accept  (your network instead of 192.168.1.0/24; to keep it after a restart, put the same rule in '
             '/etc/nftables.conf too, in the input chain above its reject line)'
         )
-    return (
-        ', '.join(firewalls) + ' is on: allow your home network to reach shared folders (port 445) and the home '
-        'addresses (ports 8442-8447, or 8450-8499 when one of those is taken), for example  '
-        + example
-        + '. Tailscale needs no rule. Setup checks the home addresses from this PC itself, which a firewall '
-        'does not block: test them from a phone on your home Wi-Fi'
-    )
+    return filled(FIREWALL_HINT, firewalls=translatable.listed([technical(f) for f in firewalls]), example=example)
+
+
+# What to do about a firewall that is on (firewall_hint), with a rule for it as the example.
+FIREWALL_HINT = (
+    'A firewall is on ({firewalls}). Allow your home network to reach the shared folders (port 445) and the home '
+    'addresses (ports 8442-8447, or 8450-8499 when one of those is taken), for example  {example} . Tailscale '
+    "needs no rule. Setup checks the home addresses from this server itself, which a firewall doesn't block: test "
+    'them from a phone on your home Wi-Fi'
+)
 
 
 def memory_gib(root='/'):
@@ -164,7 +184,7 @@ def clock(run=subprocess.run, which=shutil.which):
 # A wrong clock makes downloads and the package managers fail with errors that do not
 # name it ("certificate not yet valid", "signature from the future").
 CLOCK_NOTE = (
-    'no: the network does not keep this PC\'s clock right. A wrong clock makes downloads and package '
+    'no: the network does not keep this server\'s clock right. A wrong clock makes downloads and package '
     'installs fail with confusing errors (a certificate or a signature "not yet valid" or "expired"). Check '
     'the date and time (timedatectl) and let the network set them: sudo timedatectl set-ntp true'
 )
@@ -211,19 +231,13 @@ def detect(run=subprocess.run, root='/', machine=None, python=None, which=shutil
         row('python', 'Python 3.11 or newer', '.'.join(map(str, python)), tuple(python) >= MIN_PYTHON, True),
         row(
             'systemd',
-            'systemd ' + str(MIN_SYSTEMD) + ' or newer',
+            filled('systemd {version} or newer', version=MIN_SYSTEMD),
             str(systemd) if systemd else 'not found',
             systemd >= MIN_SYSTEMD,
             True,
         ),
         row('family', 'Supported Linux family', family.label if family else 'not supported yet', family, True),
-        row(
-            'restart',
-            'No restart pending from an earlier update',
-            'restart needed (sudo reboot)' if restart else 'none',
-            not restart,
-            True,
-        ),
+        row('restart', 'No restart pending', 'restart needed' if restart else 'none', not restart, True, RESTART_FIRST),
         row(
             'cgroup',
             'Control groups v2',
@@ -250,12 +264,12 @@ def detect(run=subprocess.run, root='/', machine=None, python=None, which=shutil
         ),
         row(
             'date',
-            "This PC's date",
+            "This server's date",
             today,
             today >= EARLIEST_RIGHT_DATE,
             True,
             problem=(
-                f"this PC's clock says {today}, which is wrong (this release did not exist then), so every "
+                f"this server's clock says {today}, which is wrong (this release did not exist then), so every "
                 'download would fail. Let the network set it:  sudo timedatectl set-ntp true  (or set it by hand: '
                 "sudo timedatectl set-time 'YYYY-MM-DD HH:MM'), then run  sudo bash install.sh  again."
             ),
@@ -287,14 +301,14 @@ def value(rows, name):
 def missing(rows):
     """The required things this computer lacks, as plain sentences."""
     return [
-        row.get('problem') or row['label'] + ' is required (found: ' + row['found'] + ')'
+        row.get('problem') or filled(REQUIRED, label=row['label'], found=row['found'])
         for row in rows
         if row['required'] and not row['ok']
     ]
 
 
 def report(rows, log=print):
-    log('This computer:')
+    log('This server:')
     for row in rows:
         if row['ok']:
             mark = 'ok   '
@@ -308,7 +322,7 @@ def report(rows, log=print):
 def require(rows):
     problems = missing(rows)
     if problems:
-        raise RuntimeError('This computer cannot run NekoServer setup: ' + '; '.join(problems))
+        raise RuntimeError('\n'.join([CANNOT_RUN, *problems]))
 
 
 def upgrade_runs_setup_from(root, journal=None):
@@ -371,8 +385,10 @@ def preflight(rows=None, out=sys.stderr, root=None, units=None, journal=None):
     from neko_common import VERSION
 
     problems = missing(detect() if rows is None else rows)
+    if problems:
+        print(CANNOT_RUN, file=out)
     for problem in problems:
-        print('This computer cannot run NekoServer setup yet: ' + problem, file=out)
+        print(problem, file=out)
     newer = newer_installed(root, units=units, journal=journal)
     if newer:
         print(

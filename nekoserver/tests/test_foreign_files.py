@@ -77,7 +77,16 @@ class SentinelTests(unittest.TestCase):
         (self.place / 'films/new.mkv').write_text('x')
         after = foreign_files.tree_hash(self.place)
         foreign_files.assert_unchanged_when_said(self, 'Your films are on Extra drive d3 now.', before, after)
-        for said in ('The copy stopped. Nothing was changed.', 'the old drive, unchanged', 'Nothing was deleted.'):
+        # A Drives job's result is held to its promise's code, in whatever words it says it.
+        moved = {'message': 'Your films are on Extra drive d3 now.', 'promise': None}
+        foreign_files.assert_unchanged_when_said(self, moved, before, after)
+        promised = [
+            {'message': 'The copy stopped. Nothing was changed.', 'promise': 'nothing_changed'},
+            {'message': "La copie s'est arrêtée. Rien n'a été changé.", 'promise': 'nothing_changed'},
+            {'message': 'Undone. Everything is as it was before.', 'promise': 'as_before'},
+        ]
+        # A move's line in the terminal (no record) by migrate's promise words.
+        for said in (*promised, 'The copy stopped. Nothing was changed.', 'the old drive, unchanged'):
             with self.subTest(said=said), self.fails():
                 foreign_files.assert_unchanged_when_said(self, said, before, after)
 

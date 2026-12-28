@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut, tree_listing  # noqa: E402
-from tests.test_storage_jobs import ID, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 from tests.test_storage_real_rsync import ID2, ID3, ID4  # noqa: E402
 from tests.test_storage_review4 import UP  # noqa: E402
 from tests.test_storage_review5 import Review5  # noqa: E402
@@ -73,6 +73,7 @@ class Review6(Review5):
         result = last_result(self.root)
         self.assertEqual(code, 1, result)
         self.assertIn('deleted nothing', result['message'].replace('Nothing was deleted', 'deleted nothing'))
+        self.assertEqual(result['promise'], 'nothing_deleted', 'by its code too')
         self.assertEqual(self.drives_now(), before)
         self.assertIsNone(saved_journal(self.root))
 
@@ -111,7 +112,11 @@ class OutsideTheKindsFolders(Review6):
         before = self.drives_now()
         self.nothing_deleted(before, self.delete(row))
         message = last_result(self.root)['message']
-        self.assertIn('9 files in this old copy are not in your films and shows now, for example', message)
+        self.assertIn(
+            '9 files in this old copy are missing from Films and shows now, or differ from the versions there, for '
+            'example',
+            message,
+        )
         self.assertIn('only_here', json.dumps(storage_jobs.newer_why(self.state)))
 
     def test_each_outside_entry_alone_stops_the_delete(self):
@@ -192,7 +197,8 @@ class NotProvenIsNeverAllThere(Review6):
         before = self.drives_now()
         self.nothing_deleted(before, self.delete(self.row()))
         self.assertIn(
-            '1 file in this old copy is not in your films and shows now: library/movies/Up (2009)/Up.mkv.',
+            '1 file in this old copy is missing from Films and shows now, or differs from the version there: '
+            'library/movies/Up (2009)/Up.mkv.',
             last_result(self.root)['message'],
         )
 
@@ -246,6 +252,19 @@ class NotProvenIsNeverAllThere(Review6):
         with self.rsync_ending('exit 24'):
             before = self.drives_now()
             self.nothing_deleted(before, self.delete(self.row()))
+
+    def test_a_stopped_comparison_is_known_by_its_exit_code_never_by_its_words(self):
+        """The line that says the comparison did not finish is for people: in other words, the
+        comparison still counts as stopped, and what the copy would lose as not proven."""
+        self.files(self.old_copy(), **{'library/movies/Only (2001)/o.mkv': 'only here'})
+        real = migrate.differences
+
+        def reworded(*given, **named):
+            with mock.patch.object(migrate, 'COMPARISON_STOPPED', 'chopped short'):
+                return real(*given, **named)
+
+        with self.rsync_ending('exit 23'), mock.patch.object(migrate, 'differences', reworded):
+            self.assertIsNone(storage_jobs.only_here(self.config, 'movies', self.old_copy()))
 
     def test_a_current_place_on_a_drive_that_is_away(self):
         self.files(self.old_copy(), **{'library/movies/Only (2001)/o.mkv': 'only here'})
@@ -312,7 +331,8 @@ class KeptCopyThatFailedItsCheck(Review6):
         before = self.drives_now()
         self.nothing_deleted(before, self.job('delete_old', ID3, kind='movies', copy=row['id'], confirm=KEPT_WORDS))
         self.assertIn(
-            '1 file in this copy is not in your films and shows now: library/movies/Old (1990)/o.mkv.',
+            '1 file in this copy is missing from Films and shows now, or differs from the version there: '
+            'library/movies/Old (1990)/o.mkv.',
             last_result(self.root)['message'],
         )
         row = self.kept_row(row['path'])
@@ -648,6 +668,7 @@ class MoveBackIntoFolderInTheWay(Review6):
         result = last_result(self.root)
         self.assertEqual(code, 1)
         self.assertTrue(result['message'].endswith('The Drives page shows these files. Nothing was changed.'))
+        self.assertTrue(promises_nothing_changed(result), 'by its code too')
         self.assertNotIn('set aside', result['message'])
         self.assertEqual(self.argvs, [])  # not one copy
         self.assertEqual(self.drives_now(), before)
@@ -658,7 +679,7 @@ class MoveBackIntoFolderInTheWay(Review6):
         with mock.patch.object(migrate, 'differences', lambda *_a, **_k: ['>f+++++++++ differs']):
             self.assertEqual(self.job('back', ID2, kind='movies', copy=ID), 1)
         message = last_result(self.root)['message']
-        self.assertIn('The old copy on Media and backups drive was being brought up to date', message)
+        self.assertIn('The old copy on Media drive was being brought up to date', message)
         self.assertNotIn('set aside', message)
         self.assertNotIn('Set-aside', message)
 
@@ -673,7 +694,7 @@ class MoveBackIntoFolderInTheWay(Review6):
         job.journal('copy', False, to='media', left=['/x/a'], left_count=1, changed=['/x/b'], changed_count=1)
         words = storage_jobs.left_words(job)
         self.assertNotIn('new place', words)
-        self.assertIn('On Media and backups drive, NekoServer found things it had not put there', words)
+        self.assertIn('On Media drive, NekoServer found things it had not put there', words)
 
 
 class Words(Review6):
@@ -692,7 +713,7 @@ class Words(Review6):
         with mock.patch.object(storage_jobs, 'run', mock.Mock()):
             self.assertEqual(self.job('retry', ID3), 0, last_result(self.root))
         message = last_result(self.root)['message']
-        self.assertIn('NekoServer finished it when you pressed Try again.', message)
+        self.assertIn('NekoServer finished it when you pressed Retry.', message)
         self.assertNotIn('started again', message)
 
     def test_own_notes_on_the_system_drive(self):
@@ -719,9 +740,12 @@ class Words(Review6):
         )
 
     def test_counts(self):
-        self.assertEqual(storage_jobs.counted(1, 'file'), '1 file')
-        self.assertEqual(storage_jobs.counted(2, 'file'), '2 files')
-        self.assertEqual(storage_jobs.counted(1200, 'file'), '1,200 files')
+        def files(n):
+            return storage_jobs.counted(n, storage_jobs.FILES, count=storage_jobs.number(n))
+
+        self.assertEqual(files(1), '1 file')
+        self.assertEqual(files(2), '2 files')
+        self.assertEqual(files(1200), '1,200 files')
 
 
 class NoRecordNeedsTheTick(Review6):

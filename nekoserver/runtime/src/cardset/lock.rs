@@ -30,7 +30,7 @@ impl SetLock {
         if file.try_lock().is_err() {
             return Err(CardError::new(
                 Kind::Busy,
-                "another backup to this set is running",
+                "Another copy to the backup cards is running",
             ));
         }
         Ok(SetLock { _file: file })

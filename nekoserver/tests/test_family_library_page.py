@@ -7,7 +7,7 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import shutil
 import unittest
 
-from test_dashboard_page import page
+from test_dashboard_page import marks, page
 
 ON = {'state': 'on', 'name': 'nekotest-library', 'address': '100.101.1.2'}
 APPS = [{'app': 'jellyfin', 'port': 8096}, {'app': 'navidrome', 'port': 4533}, {'app': 'seerr', 'port': 5055}]
@@ -60,7 +60,8 @@ class LibraryMachineTests(unittest.TestCase):
 
     def test_signed_in_it_names_the_machine_tailscale_gave_it(self):
         [card] = page(('libraryMachine', LIB))
-        self.assertIn('Family members stream from nekotest-library (100.101.1.2)', card['words'])
+        self.assertIn('Family members stream from nekotest-library,', card['words'])
+        self.assertIn('Its Tailscale address is 100.101.1.2.', card['words'])
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -70,7 +71,7 @@ class MemberCardTests(unittest.TestCase):
         words = card['words']
         self.assertIn('find nekotest-library,', words)
         self.assertIn('send the share to amy@example.org', words)
-        self.assertIn('Amy accepts the share', words)
+        self.assertIn('They accept the share', words)
         self.assertIn('adds the server http://nekotest-library:8096 and signs in as amy', words)
         self.assertIn('http://nekotest-library:4533', words)
         self.assertIn('Seerr at http://nekotest-library:5055', words)
@@ -93,7 +94,7 @@ class MemberCardTests(unittest.TestCase):
             [
                 'No films or shows chosen yet · Music: Music',
                 '12 titles chosen · Music: Music',
-                'Films and Shows, except 3 · Music: Music',
+                'Films and Shows, except 3 hidden titles · Music: Music',
                 'Everything in Films and Shows · Music: Music',
             ],
         )
@@ -117,6 +118,11 @@ class MemberCardTests(unittest.TestCase):
         self.assertIn('Remove Amy', card['words'])
         self.assertNotIn('Change what Amy gets', card['words'])
         self.assertNotIn('Choose their films and shows', card['words'])
+        # The same by the button's key and the form's part, whatever their words.
+        switched_off = {'lib': {**LIB, 'apps': [], 'machine': {'state': 'off'}}, 'member': AMY}
+        self.assertIn('library-remove', marks('libraryMember', switched_off))
+        self.assertNotIn('library-change', marks('libraryMember', switched_off))
+        self.assertIn('library-change', marks('libraryMember', {'lib': LIB, 'member': AMY}))
 
     def test_an_app_that_did_not_answer_keeps_the_member_s_libraries_in_the_form(self):
         # Without its ticks, a Save would take the member's music away while Navidrome is slow.
@@ -127,7 +133,7 @@ class MemberCardTests(unittest.TestCase):
 
     def test_a_machine_not_signed_in_is_never_given_a_made_up_address(self):
         [card] = page(('libraryMember', {'lib': {**LIB, 'machine': {'state': 'sign_in'}}, 'member': AMY}))
-        self.assertIn('the library machine (sign it in above first)', card['words'])
+        self.assertIn('Sign the library in to Tailscale above first.', card['words'])
         self.assertNotIn('http://', card['words'])
 
 
@@ -182,6 +188,8 @@ class PickTests(unittest.TestCase):
         )
         self.assertIn('Ticked: shared with them.', done['words'])
         self.assertIn('Share all shown', done['words'])
+        picked = {'lib': LIB, 'member': AMY, 'found': self.FOUND, 'untick': 'Bluey · 2018 · series'}
+        self.assertIn('library-share-shown', marks('libraryPick', picked))
         self.assertEqual(done['sent'], [{'member': 'm-1', 'items': ['bb'], 'mark': True}])
 
     def test_with_everything_except_unticking_one_hides_it(self):

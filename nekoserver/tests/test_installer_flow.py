@@ -258,26 +258,44 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertEqual(installer.WAITING, 1)  # as before, so nothing that reads a waiting run changes
         self.assertNotIn(installer.STEP_FAILED, (0, 1, 2, 3, 4, 130))  # install.sh's own codes, and Ctrl+C
 
+    def test_the_log_markers_are_a_frozen_protocol_between_releases(self):
+        """The upgrade of one release reads the log the other release's installer writes:
+        the markers (pinned in test_installer_log_format.py), the exit codes and the refusal
+        sentences never change."""
+        import host
+        import upgrade
+
+        self.assertEqual((installer.WAITING, installer.STEP_FAILED, upgrade.NEEDS_TERMINAL), (1, 5, 4))
+        self.assertIn('\n      exit 4\n', (ROOT / 'install.sh').read_text())  # install.sh's NEEDS_TERMINAL
+        self.assertEqual(host.ARCH_NEW_PACKAGES, upgrade.OLD_ARCH_NEW_PACKAGES)
+        # A run as this installer logs it is read by the upgrade.
+        (self.root / 'modules' / 'breaker.py').write_text(
+            'DEPENDENCIES = []\ndef run(ctx):\n    raise RuntimeError("the image could not be pulled")\n'
+        )
+        with mock.patch('config_checks.validate'), mock.patch('builtins.print'):
+            installer._execute(self.args(module='breaker'), self.root)
+        said = (self.state / 'install.log').read_text()
+        self.assertEqual(upgrade.FAILED_LINE.findall(said), ['FAILED breaker: the image could not be pulled'])
+        self.assertTrue(upgrade.FINISHED_LINE.search(said) and upgrade.STARTED_LINE.search(said))
+
     def test_a_drive_under_home_is_refused_before_anything_is_installed(self):
         import neko_common
 
         # ProtectHome=yes in the services' units hides /home, /root and /run/user.
         for bad in ('/home/neko/app-ssd', '/run/user/1000/ssd'):
-            with self.assertRaisesRegex(RuntimeError, 'cannot see those folders'):
+            with self.assertRaisesRegex(RuntimeError, 'cannot see folders under /home'):
                 neko_common.mount_path(bad)
         self.assertEqual(str(neko_common.mount_path('/srv/nekoserver')), '/srv/nekoserver')
         self.assertEqual(str(neko_common.mount_path('/mnt/homeserver')), '/mnt/homeserver')  # only a similar name
         config = json.loads(self.config.read_text())
         config['data_mount'] = '/home/neko/app-ssd'
-        with self.assertRaisesRegex(RuntimeError, 'cannot see those folders'):
+        with self.assertRaisesRegex(RuntimeError, 'cannot see folders under /home'):
             installer.validate_config(config)
 
     def test_a_settings_file_without_its_drives_says_which_is_missing(self):
         config = json.loads(self.config.read_text())
         del config['media_mount']
-        with self.assertRaisesRegex(
-            installer.InstallerError, '"media_mount" .where the media and backups drive is mounted.'
-        ):
+        with self.assertRaisesRegex(installer.InstallerError, '"media_mount" .where the media drive is mounted.'):
             installer.validate_config(config)
 
     def test_a_media_app_mistyped_by_hand_is_named(self):
@@ -286,8 +304,8 @@ class InstallerFlowTests(unittest.TestCase):
         for services, said in (
             (['jellyfin', 'jelyfin'], 'names an app NekoServer does not have: jelyfin'),
             (['sonarr', 'sonarr'], 'names an app twice: sonarr'),
-            (None, '"services" under "media" in the settings file is missing'),
-            ([], 'must be a list of at least one app'),
+            (None, 'The settings file has no "services" line under "media"'),
+            ([], 'must list at least one app'),
         ):
             config['media']['services'] = services
             if services is None:
@@ -441,8 +459,8 @@ class InstallerFlowTests(unittest.TestCase):
             # Marked as the earlier setting, so the jobs keep to it; still to be asked about.
             self.assertIs(saved['app_backup']['keep_snapshots_earlier'], True)
             self.assertNotIn('backup_counts_reviewed', saved)
-        self.assertIn('the newest 14 nightly app backups stay kept', '\n'.join(logged))
-        self.assertIn('the newest 8 weekly Immich database copies stay kept', '\n'.join(logged))
+        self.assertIn('the newest 14 nightly app backups are still kept', '\n'.join(logged))
+        self.assertIn('the newest 8 weekly Immich database copies are still kept', '\n'.join(logged))
 
     def test_the_earlier_defaults_are_asked_about_once_and_the_answer_kept(self):
         config = {
@@ -733,7 +751,8 @@ class SettingsFollowTheAppsTests(unittest.TestCase):
         self.config['media']['services'] = ['jellyfin', 'sonarr']
         self.assertTrue(app_backup.refresh(self.config, logs.append, nightly))
         self.assertTrue(maintenance.refresh(self.config, logs.append, monthly))
-        self.assertEqual(json.loads(nightly.read_text())['media']['services'], ['jellyfin', 'sonarr'])
+        # Bazarr comes with Jellyfin and Sonarr (neko_common.media_services).
+        self.assertEqual(json.loads(nightly.read_text())['media']['services'], ['jellyfin', 'sonarr', 'bazarr'])
         self.assertEqual(json.loads(monthly.read_text())['media']['services'], ['jellyfin', 'sonarr'])
         # Nothing changed: nothing written again.
         self.assertFalse(app_backup.refresh(self.config, logs.append, nightly))
@@ -831,7 +850,9 @@ class ReasonsReachTheLogTests(unittest.TestCase):
     def test_a_failed_command_says_why(self):
         import neko_common
 
-        with self.assertRaisesRegex(RuntimeError, r'Immich \(docker compose up\) failed: port is already allocated'):
+        with self.assertRaisesRegex(
+            RuntimeError, r'Immich \(docker compose up\) did not work.*port is already allocated'
+        ):
             neko_common.checked_run(
                 ['sh', '-c', 'echo "port is already allocated" >&2; exit 1'], 10, 'Immich (docker compose up)'
             )

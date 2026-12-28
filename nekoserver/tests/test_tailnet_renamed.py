@@ -84,7 +84,7 @@ class RenamedServerTests(unittest.TestCase):
         self.ts.calls.clear()
         self.apply()
         self.assertEqual(self.ts.calls, [])
-        row = lambda name, state, why: state  # noqa: E731
+        row = lambda _check, _label, state, *_: state  # noqa: E731
         with (
             mock.patch.object(g, 'tailnode', side_effect=lambda: self.ts.host),
             mock.patch.object(g, 'serve_state', side_effect=self.ts.current),

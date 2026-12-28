@@ -121,7 +121,7 @@ def kept_words(keep, what, group=None):
     none ever goes: a kind that makes room on a full HDD (`group`) says so."""
     if keep != 0:
         return f'the newest {keep} {what}'
-    room = '; only a full HDD removes the oldest, to make room' if group in MAKES_ROOM else ''
+    room = '; only a full media drive removes the oldest, to make room' if group in MAKES_ROOM else ''
     return f'every one of the {what} (none is removed to keep to a number{room})'
 
 
@@ -251,7 +251,12 @@ def table(config, held=None):
 
     if media_services(config):
         counted('app_backup', 'The settings and databases of the film, show and music apps', 'app')
-    counted('host_backup', "This PC's own settings: shared folders (Samba), Steam saves, system settings", 'host')
+    counted(
+        'host_backup',
+        "The settings of this server and NekoServer, Samba's settings and accounts, Steam's settings and saves, and "
+        'the extra folders you listed',
+        'host',
+    )
     if media_group(config, 'photos'):
         often = (
             weekly(times)
@@ -314,7 +319,7 @@ def offline_row(config, times, row):
 
 
 def music_row(config, times, drive, row):
-    """The nightly music copy's row (with the person's own folder on a share when asked)."""
+    """The music backup's row (with the person's own folder on a share when asked)."""
     import existing_media
 
     # Each folder of the person's the copy takes too: on a NAS, or made on an Extra drive.
@@ -348,7 +353,7 @@ DOWNLOADABLE = (
     'and Sonarr found can be downloaded again; keep your own copy of anything else.'
 )
 MUSIC_NOT_COPIED = (
-    'Not backed up: the nightly music copy is switched off on this server. What Lidarr found can be '
+    'Not backed up: the music backup is switched off on this server. What Lidarr found can be '
     'downloaded again; keep your own copy of anything else.'
 )
 
@@ -372,7 +377,7 @@ def not_copied(config):
 
 
 OFFLINE_MISSING = (
-    'Not set up. Every backup is then inside this PC (or on its NAS): a fire, a theft or a power surge '
+    'Not set up. Every backup is then inside this server (or on its NAS): a fire, a theft or a power surge '
     'can take the backups with it.'
 )
 CLOUD_UNPROTECTED = ' Nextcloud files are backed up only to this drive, so without it they have no backup at all.'

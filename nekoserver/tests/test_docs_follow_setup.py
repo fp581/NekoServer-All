@@ -37,8 +37,14 @@ def joined(text):
 
 
 def asked_titles():
-    """Every question of questions.py as a pattern: its {names} stand for any words."""
-    return [re.compile(re.sub(r'\\\{\w+\\\}', '.+', re.escape(entry['title']))) for entry in questions.Q.values()]
+    """Every question of questions.py as a pattern: its {names} stand for any words. A
+    question written whole for several cases counts once for each."""
+    titles = [
+        {**entry, **case}['title']
+        for entry in questions.Q.values()
+        for case in (entry.get('variants') or {'': {}}).values()
+    ]
+    return [re.compile(re.sub(r'\\\{\w+\\\}', '.+', re.escape(title))) for title in titles]
 
 
 class QuotedQuestionTests(unittest.TestCase):
@@ -80,7 +86,7 @@ class DriveListTests(unittest.TestCase):
 
     def test_the_example_is_what_setup_prints(self):
         text = doc('GUIDED-SETUP.md')
-        example = text.split('```text\nEverything connected to this PC:\n')[1].split('```')[0]
+        example = text.split('```text\nEverything connected to this server:\n')[1].split('```')[0]
         printed = (ROOT / 'tests/golden/drive-questions.txt').read_text().splitlines()
         self.assertGreater(len(example.splitlines()), 5)
         for line in example.splitlines():
@@ -177,8 +183,9 @@ class RootOnlyFolderTests(unittest.TestCase):
 
 
 def new_hdd_text(recovery):
-    """RECOVERY.md's words for a new HDD, in the row "The SSD or the HDD broke"."""
-    return recovery.split('After a new media drive, Nextcloud starts again')[1].split(chr(10))[0]
+    """RECOVERY.md's words for a new media drive, in "The apps drive or the media drive broke"."""
+    broke = recovery.split('\n## The apps drive or the media drive broke\n')[1].split('\n## ')[0]
+    return broke.split('**After a new media drive, Nextcloud**')[1]
 
 
 class AfterALostDriveTests(unittest.TestCase):
@@ -334,7 +341,7 @@ class MessageReferenceTests(unittest.TestCase):
                     continue  # a file name in an example, not one of the guides
                 named += 1
                 # A name wrapped over two lines of a comment or of a list of strings.
-                section = re.sub(r"'?,?\s*\n\s*(//[/!]?|#|')?\s*", ' ', section)
+                section = re.sub(r"'?,?\s*\n\s*(//[/!]?|#|\*(?= )|')?\s*", ' ', section)
                 with self.subTest(source=path.name, guide=name, section=section):
                     self.assertTrue(any(section.lower().rstrip('.') in s for s in sections(doc(name))))
         self.assertGreater(named, 12)
@@ -343,7 +350,7 @@ class MessageReferenceTests(unittest.TestCase):
         """ "Follow STORAGE.md for a verified migration" points at a migration STORAGE.md
         really describes."""
         said = joined((ROOT / 'modules/photos.py').read_text())
-        self.assertIn('STORAGE.md, "Where each app keeps your files"', said)
+        self.assertIn('"Where each app keeps your files" in STORAGE.md', said)
         self.assertNotIn('described in the prior release', doc('STORAGE.md'))
 
     def test_the_password_list_is_named_as_the_recovery_menu_shows_it(self):
@@ -378,7 +385,7 @@ class NeedsTests(unittest.TestCase):
         needing = [row for row in explanations.EXTRAS if row.get('needs') and not row.get('under')]
         self.assertEqual(sorted(row['id'] for row in needing), sorted(self.OFFERED_IN))
         for row in needing:
-            # "Movies and shows - Jellyfin" is named in the guides as **Movies and shows**.
+            # "Films and shows - Jellyfin" is named in the guides as **Films and shows**.
             needed = [titles[need].split(' - ')[0] for need in row['needs']]
             for guide in self.OFFERED_IN[row['id']]:
                 with self.subTest(extra=row['id'], guide=guide):
@@ -401,7 +408,7 @@ class StorageGuideTests(unittest.TestCase):
         for a PC with one drive (only the USB backup drive must be a drive of its own)."""
         printed = (ROOT / 'tests/golden/drive-questions.txt').read_text()
         self.assertIn(
-            'the system drive (the drive Linux runs from)\n       Can be the apps drive or the media and backups drive.',
+            'the system drive (the drive Linux runs from)\n       Can be the apps drive or the media drive.',
             printed,
         )
         text = doc('STORAGE.md')
@@ -448,7 +455,7 @@ class CardGuideTests(unittest.TestCase):
 
 class BeginnerFirstTests(unittest.TestCase):
     """The pages README.md sends a home user to (phone alerts, the outage warning, Nextcloud,
-    this PC's own backups, sleep and logs) start with what it is, what you do and what to do
+    the system backups, sleep and logs) start with what it is, what you do and what to do
     when it stops. The administrator's reference ("an OS-local Rust oneshot worker and
     timer") comes after, under "For administrators"."""
 
@@ -457,7 +464,7 @@ class BeginnerFirstTests(unittest.TestCase):
         'HEARTBEAT.md': ('## Set it up', '**Warn me if the server stops checking in**'),
         'NEXTCLOUD.md': ('**Open it.**', '**Personal files - Nextcloud**'),
         'HOST-BACKUPS.md': ('**Getting something back:**', '**Steam and Samba settings, from a nightly backup**'),
-        'SERVER-OS.md': ('**The PC no longer goes to sleep.**', '`"server_os"`'),
+        'SERVER-OS.md': ('**The server no longer goes to sleep.**', '`"server_os"`'),
     }
     JARGON = (
         'oneshot',
@@ -550,12 +557,12 @@ class DashboardGuideTests(unittest.TestCase):
             self.assertIn(f'| **{page}** |', table)
 
     def test_the_system_tab_is_described_as_it_is(self):
-        """The System tab is described as it is: it shows the waiting Linux updates and whether
+        """The Linux updates tab is described as it is: it shows the waiting Linux updates and whether
         a restart is needed (the runtime's system-check); only installing them from the page is for later."""
         text = doc('DASHBOARD.md')
         self.assertNotIn('what it will cover', text)
         self.assertIn("'No package updates waiting.'", self.APP.read_text())
-        self.assertIn('whether the computer needs a restart', text)
+        self.assertIn('whether the server needs a restart', text)
 
     def test_help_names_the_sensors_package_of_every_linux(self):
         """The sensors package is named for each Linux: "lm_sensors" does not exist on Debian
@@ -671,7 +678,7 @@ class RestoredSettingsTests(unittest.TestCase):
     def test_the_containers_and_folders_of_the_steps_are_the_ones_setup_makes(self):
         """The app's container is its Compose project and service (neko-<app>, <app>), and
         its settings are appdata/<app> on the SSD, as the snapshot keeps them."""
-        self.assertIn("project neko-{name}", (ROOT / 'modules/media.py').read_text())
+        self.assertIn("f'neko-{name}'", (ROOT / 'modules/media.py').read_text())
         self.assertIn('"${NEKO_DATA}/appdata/jellyfin:/config"', (ROOT / 'compose/jellyfin.yaml').read_text())
         self.assertNotIn('container_name', (ROOT / 'compose/jellyfin.yaml').read_text())
         self.assertIn('("appdata", devices.settings(service))', (ROOT / 'runtime/src/app_snapshot.rs').read_text())

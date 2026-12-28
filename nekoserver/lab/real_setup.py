@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Setup itself, run for real on a PC (a GitHub runner): a fresh install, and upgrades from
 earlier releases, each ending with the apps connected, Byparr running, the download
-sites Cloudflare guards in Prowlarr, streaming in Jellyfin set up and Jellyfin able to
-delete films and shows (.github/workflows/real-apps.yml, job real-setup).
+sites Cloudflare guards in Prowlarr, streaming in Jellyfin set up, Jellyfin able to
+delete films and shows, and Bazarr set up and linked to Sonarr and Radarr, with its login
+and its guard, whether the server had it before or not (.github/workflows/real-apps.yml,
+job real-setup).
 
 Run in a NekoServer folder (the release being installed); my-config.json is the one there:
 
@@ -14,6 +16,11 @@ Run in a NekoServer folder (the release being installed); my-config.json is the 
                                        the monthly check, started as its timer starts it
                                        (real_home.py's server too): it must pass, with
                                        every app set up in its snapshot and restored
+  sudo python3 lab/real_setup.py cut_off
+                                       a server settings backup cut off by a power cut
+  sudo python3 lab/real_setup.py way_back
+                                       what must be true after a failed upgrade, in the
+                                       older release's own folder on the apps drive
 
 The unit tests and lab/real_sources.py run setup's steps one by one against the apps; this
 runs install.sh as a person does, so what happens between the steps (the Compose files
@@ -64,10 +71,11 @@ def write_config():
     # With the dashboard, as on every server set up with the guided setup: an upgrade
     # (the dashboard's own button) is checked by the dashboard answering with the new
     # release, so a server without it could never pass one.
+    # The settings backup too, whose cut-off run an upgrade must finish (cut_off below).
     # The monthly check too (lab/real_setup.py monthly), without Nextcloud, which it would
     # set up with it, and without the system updates it starts after a pass. The reserve of
     # free space is the smallest allowed: the runner's disk is small.
-    config['profiles']['media'] = [*config['profiles']['media'], 'dashboard', 'maintenance']
+    config['profiles']['media'] = [*config['profiles']['media'], 'dashboard', 'host_backup', 'maintenance']
     config['nextcloud']['enabled'] = False
     config['maintenance'].update(minimum_free_gb=2, system_updates_monthly=False)
     SETTINGS.write_text(json.dumps(config, indent=2) + '\n')
@@ -85,6 +93,12 @@ def check(condition, text, saw=None):
         print(f'FAIL: {text}' + (f'\n   saw: {saw}' if saw is not None else ''), flush=True)
 
 
+def finished():
+    """The last line of a run, and its exit code: 1 when a check failed."""
+    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
+    return 1 if FAILED else 0
+
+
 def prowlarr(key, path):
     request = urllib.request.Request(PROWLARR + '/api/v1' + path, headers={'X-Api-Key': key})
     with urllib.request.urlopen(request, timeout=60) as answer:
@@ -98,15 +112,21 @@ def running_containers():
     return set(names.split())
 
 
-def steps_finished(data):
+# The step a 1.2 release leaves for later on this server: it cannot add the sites Cloudflare
+# guards (it has no Byparr).
+LEFT_BY_OLDER = {'onboarding': 'needs_setup'}
+
+
+def steps_finished(data, allowed=None):
     """Setup's own record of its steps: each done (one that waits for the person, such as
-    Tailscale's sign-in, is not in the media profile)."""
+    Tailscale's sign-in, is not in the media profile), but for those `allowed` to wait."""
     try:
         saved = json.loads((data / 'installer' / 'state' / 'state.json').read_text())
     except (OSError, ValueError):
         saved = {}
     states = {name: row.get('status') for name, row in saved.items() if isinstance(row, dict)}
-    failed = {step: status for step, status in states.items() if status not in ('success', 'skipped')}
+    fine = {'success', 'skipped'}
+    failed = {s: status for s, status in states.items() if status not in fine and (allowed or {}).get(s) != status}
     check(states and not failed, 'every step of setup finished', failed or states)
 
 
@@ -169,24 +189,28 @@ def sources_added(key):
 TORRENTIO = 'https://torrentio.strem.fun/stream/movie/tt0063350.json'
 
 
-def torrentio_silent():
-    """Why Torrentio does not answer from this machine at all (down, or limiting the
-    address GitHub's machines share), asked directly and again after a wait; None when it
-    answers. A check that needs Torrentio itself is then not judged: it says nothing about
-    NekoServer. Every other check still counts."""
+def silent(name, address):
+    """Why an outside service (`name`) does not answer from this machine at all (down, or
+    limiting the address GitHub's machines share), asked directly and again after a wait;
+    None when it answers. A check that needs the service itself is then not judged: it says
+    nothing about NekoServer. Every other check still counts."""
     for wait in (60, 120, 0):
         try:
             with urllib.request.urlopen(
-                urllib.request.Request(TORRENTIO, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60
+                urllib.request.Request(address, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60
             ):
                 return None
         except OSError as exc:  # HTTPError included
             why = str(exc)
         if wait:
-            print(f'   Torrentio does not answer from here ({why}); asking again in {wait} seconds')
+            print(f'   {name} does not answer from here ({why}); asking again in {wait} seconds')
             time.sleep(wait)
-    print(f'NOT JUDGED: Torrentio does not answer from this machine ({why})', flush=True)
+    print(f'NOT JUDGED: {name} does not answer from this machine ({why})', flush=True)
     return why
+
+
+def torrentio_silent():
+    return silent('Torrentio', TORRENTIO)
 
 
 def torrentio_finds(key, torrentio):
@@ -209,6 +233,33 @@ def torrentio_finds(key, torrentio):
     check(isinstance(found, int) and found > 0, 'Torrentio finds a film through Prowlarr', found)
 
 
+def bazarr_set_up(config, data):
+    """Bazarr, which comes with Sonarr and Radarr whatever the saved list of apps says
+    (an upgrade from a release without it too): running, its guard started, linked to
+    both, its login asked for, and NekoServer's profile in the server's languages."""
+    import bazarr_setup
+    import subtitles
+
+    check('neko-bazarr-bazarr-1' in running_containers(), 'Bazarr runs, set up by the upgrade or the install')
+    guard = subprocess.run(['systemctl', 'is-active', bazarr_setup.GUARD], capture_output=True, text=True, check=False)
+    check(guard.stdout.strip() == 'active', 'its guard for a way back is started', guard.stdout.strip())
+    bazarr = bazarr_setup.client_for(bazarr_setup.bazarr_key(data))
+    settings = bazarr.call(bazarr_setup.SETTINGS_API)
+    linked = {app: settings['general'].get(f'use_{app}') for app in ('sonarr', 'radarr')}
+    check(linked == {'sonarr': True, 'radarr': True}, 'Bazarr is linked to Sonarr and Radarr', linked)
+    check(
+        settings['auth'].get('type') == 'form',
+        "Bazarr asks for setup's login on its sign-in page",
+        settings['auth'].get('type'),
+    )
+    profiles = bazarr.call(bazarr_setup.PROFILES_API)
+    record = bazarr_setup.read_record(data) or {}
+    ours = next((p for p in profiles if p.get('profileId') == record.get('profile')), {})
+    wanted = subtitles.subtitle_languages(config)
+    found = [item.get('language') for item in ours.get('items', [])]
+    check(found == wanted, f"NekoServer's subtitle profile holds {', '.join(wanted)}", profiles)
+
+
 def check_server():
     sys.path.insert(0, str(HERE))
     import neko_common
@@ -218,13 +269,13 @@ def check_server():
     print(f'This folder holds NekoServer {neko_common.VERSION}')
     setup_finished(data)
     jellyfin_can_delete()
+    bazarr_set_up(config, data)
     text = (data / 'appdata' / 'prowlarr' / 'config.xml').read_text()
     key = re.search(r'<ApiKey>([^<]+)</ApiKey>', text).group(1)
     indexers = sources_added(key)
     if 'Torrentio' in indexers and not torrentio_silent():
         torrentio_finds(key, indexers['Torrentio'])
-    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
-    return 1 if FAILED else 0
+    return finished()
 
 
 # The monthly check's unit, and a drop-in that sets its clock to the night for this run:
@@ -313,12 +364,84 @@ def monthly_check():
     ).stdout.split()
     down = [app for app in apps if f'neko-{app}' not in projects]
     check(not down, 'every app runs again afterwards', down)
-    print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
-    return 1 if FAILED else 0
+    if 'bazarr' in apps:
+        # The media check the monthly check ran (media-health --checking) wrote its report:
+        # Bazarr's row is its link to Sonarr and Radarr, read from its status.
+        try:
+            row = json_under(data, 'reports/media/latest.json')['integrations']['bazarr']
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            row = {'error': str(exc)}
+        check(row.get('result') == 'pass', "the app check finds Bazarr reaching Sonarr and Radarr", row)
+    return finished()
+
+
+# What a settings backup cut off by a power cut leaves (runtime host_snapshot.rs): its record
+# of what to start again. Samba is not on this server, so nothing is.
+SETTINGS_BACKUP_CUT_OFF = {'format': 'neko-host-resume-v1', 'smb_was_active': False}
+RECORDS = Path('/etc/nekoserver-backups')
+
+
+def cut_off_backup():
+    """A settings backup cut off and not finished yet, as an upgrade may find it."""
+    record = RECORDS / 'host-resume.json'
+    record.write_text(json.dumps(SETTINGS_BACKUP_CUT_OFF))
+    record.chmod(0o600)
+    return 0
+
+
+def report_is_true(data, version):
+    """The upgrade's report (its message is what the dashboard shows): put back, on the
+    release it names, and why."""
+    report = json_under(data, 'reports/jobs/upgrade.json')
+    said = ' '.join(report.get('missing') or [str(report.get('reason'))])
+    print('   the upgrade said:', said)
+    check(report.get('status') == 'partial', 'the upgrade is reported as put back', report.get('status'))
+    true = all(part in said for part in (f'runs {version} again', 'passed its check', 'FAILED maintenance'))
+    check(true, 'its message says which release runs and which step failed', said)
+    check(not (RECORDS / 'upgrade.json').exists(), 'no unfinished upgrade is left')
+
+
+def logins_work(config):
+    """Every app answers and takes its saved login, asked by the older release's own code.
+    What it says names no password."""
+    import account_setup
+    import account_store
+
+    apps = account_store.selected(config, ('media',))
+    waiting = account_setup.provision(config, apps, output=lambda line: print('  ', line))
+    check(apps and not waiting, f'every app takes its saved login ({", ".join(apps)})', waiting)
+
+
+def bazarr_gone():
+    """Bazarr came with the newer release: stopped, and its guard's unit removed."""
+    running = running_containers()
+    check('neko-bazarr-bazarr-1' not in running, 'Bazarr is stopped', sorted(running))
+    guard = Path('/etc/systemd/system/nekoserver-subtitles-guard.service')
+    check(not guard.exists(), "Bazarr's guard is removed")
+
+
+def way_back():
+    sys.path.insert(0, str(HERE))
+    import neko_common
+
+    config = json.loads(SETTINGS.read_text())
+    data = Path(config['data_mount'])
+    print(f'The release put back is NekoServer {neko_common.VERSION}')
+    report_is_true(data, neko_common.VERSION)
+    steps_finished(data, allowed=LEFT_BY_OLDER)
+    logins_work(config)
+    bazarr_gone()
+    return finished()
 
 
 if __name__ == '__main__':
-    commands = {'config': write_config, 'check': check_server, 'monthly': monthly_check}
+    commands = {
+        'config': write_config,
+        'check': check_server,
+        'monthly': monthly_check,
+        'cut_off': cut_off_backup,
+        'way_back': way_back,
+    }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         print(__doc__)
         sys.exit(2)

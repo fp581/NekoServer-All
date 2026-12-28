@@ -118,11 +118,8 @@ def runtime_commands():
 def option_table():
     """The runtime's own {command: allowed options}, read from main.rs."""
     source = (RUNTIME / 'src/main.rs').read_text()
-    block = source[
-        source.index('let allowed = match mode.as_str() {') : source.index(
-            '_ => return Err(Error::new("Unknown command"))'
-        )
-    ]
+    start = source.index('let allowed = match mode.as_str() {')
+    block = source[start : source.index('_ => {', start)]
     table = {}
     for names, options in re.findall(r'((?:"[a-z-]+"\s*\|?\s*)+)=>\s*\{?\s*vec!\[([^\]]*)\]', block):
         for name in re.findall(r'"([a-z-]+)"', names):
@@ -369,7 +366,7 @@ class InstallScriptTests(unittest.TestCase):
         (self.root / 'maintenance-resume.json').unlink()
         result, log = self.run_script(self.root, args=('--finish-update',), replace=(finish,))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('No monthly update is waiting', result.stdout)
+        self.assertIn('No app update is waiting', result.stdout)
         self.assertNotIn('START', log)
 
     def test_real_df_measures_and_the_setup_starts(self):
@@ -447,7 +444,7 @@ class InstallScriptTests(unittest.TestCase):
         # It does not end on apt's own lines alone: it says what to do (a network that
         # refuses the archive, say).
         self.assertIn('still did not answer after 3 tries, so setup stopped here', result.stderr)
-        self.assertIn('Check that this PC is online', result.stderr)
+        self.assertIn('Check that this server is online', result.stderr)
 
     def test_any_other_apt_failure_stops_at_once(self):
         self.use_debian()
@@ -502,7 +499,7 @@ class InstallScriptTests(unittest.TestCase):
         self.addCleanup(os.environ.pop, 'NEEDS_BUILD', None)
         result, log = self.run_script(self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Building NekoServer's background program for this PC", result.stdout)
+        self.assertIn("Building NekoServer's background program for this server", result.stdout)
         self.assertLess(log.index('BOOTSTRAP'), log.index('TOOLCHAIN'))  # Rust after the apps' packages
         self.assertLess(log.index('TOOLCHAIN'), log.index('BUILD'))
         self.assertLess(log.index('BUILD'), log.index('START --wizard'))
@@ -609,7 +606,9 @@ class InstallScriptTests(unittest.TestCase):
         (self.root / 'reboot-required').write_text('')
         result, log = self.run_script(self.root)
         self.assertEqual(result.returncode, 3)
-        self.assertIn('needs a restart first', result.stderr)
+        self.assertIn('A restart is needed first.', result.stderr)
+        self.assertIn('sudo reboot', result.stderr)
+        self.assertIn('carries on where it stopped', result.stderr)
         self.assertEqual(log, '')
 
     def test_other_distributions_are_refused(self):
@@ -669,7 +668,7 @@ class InstallScriptTests(unittest.TestCase):
         result, log = self.run_script(self.root, replace=no_sudo)
         apt.unlink()
         self.assertEqual(result.returncode, 1)
-        self.assertIn('this PC has no sudo yet', result.stderr)
+        self.assertIn('this server has no sudo yet', result.stderr)
         self.assertIn('apt install sudo', result.stderr)
         self.assertIn('SUDO_USER=', result.stderr)
         self.assertNotIn('START', log)
@@ -715,7 +714,7 @@ class InstallScriptTests(unittest.TestCase):
         )
         result, log = self.run_script(self.root, replace=no_sudo_no_apt)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('this PC has no sudo yet', result.stderr)
+        self.assertIn('this server has no sudo yet', result.stderr)
         self.assertNotIn('apt install', result.stderr)
         self.assertIn("install sudo with your Linux's package manager", result.stderr)
         self.assertIn('SUDO_USER=', result.stderr)
@@ -1133,7 +1132,7 @@ class QbitMusicCategoryTests(unittest.TestCase):
         import qbit_setup
 
         fake = self.Fake('/data/downloads', [{'name': 'album'}])
-        with self.assertRaisesRegex(RuntimeError, 'not /data/downloads/music'):
+        with self.assertRaisesRegex(RuntimeError, 'not to /data/downloads/music'):
             qbit_setup.configure('u', 'p', apply=True, client=fake, output=lambda *_: None)
         self.assertEqual(fake.edits, [])
 
@@ -1160,7 +1159,7 @@ class QbitMusicCategoryTests(unittest.TestCase):
             return real(endpoint, form, json_result)
 
         fake.call = forgetful
-        with self.assertRaisesRegex(RuntimeError, 'did not retain'):
+        with self.assertRaisesRegex(RuntimeError, 'did not keep the download folders'):
             qbit_setup.configure('u', 'p', apply=True, client=fake, output=lambda *_: None)
 
     def test_shared_folder_is_fine_for_tv_and_movies(self):
@@ -1204,7 +1203,7 @@ class NextcloudOffTests(unittest.TestCase):
             self.assertEqual(calls[0][-1], 'stop')
             self.assertIn('neko-nextcloud', calls[0])
             self.assertNotIn('down', calls[0])  # containers stopped, never removed with their data
-            self.assertTrue(any('Kept: your files' in m for m in ctx.logs))
+            self.assertTrue(any('Nextcloud is switched off and stopped. Your files' in m for m in ctx.logs))
 
     def test_it_is_stopped_only_under_the_maintenance_lock(self):
         from contextlib import contextmanager
@@ -1242,7 +1241,7 @@ class NextcloudOffTests(unittest.TestCase):
                 journal.write_text('{}')
                 events.clear()
                 context = Ctx(data)
-                with self.assertRaisesRegex(RuntimeError, 'monthly update stopped half way'):
+                with self.assertRaisesRegex(RuntimeError, 'app update stopped half way'):
                     nextcloud.stop_installed(context, lambda args: events.append(args[-1]), hold, journal)
                 self.assertEqual(events, ['locked', 'released'])
 
@@ -1410,7 +1409,7 @@ class InterruptedSetupTests(unittest.TestCase):
             # With a database already there the missing password matters: stop and keep files.
             (folder / '.env').unlink()
             (data / 'ssd/appdata/immich/postgres/PG_VERSION').write_text('16')
-            with self.assertRaisesRegex(RuntimeError, 'database, but its settings file .\.env. is missing'):
+            with self.assertRaisesRegex(RuntimeError, 'has a database .* its settings file .\.env., .* is missing'):
                 self.immich(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 
@@ -1497,7 +1496,7 @@ class InterruptedSetupTests(unittest.TestCase):
             # Once the database holds data, an incomplete setup is kept for a person to inspect.
             (folder / 'managed.json').unlink()
             (data / 'ssd/appdata/nextcloud/postgres/PG_VERSION').write_text('16')
-            with self.assertRaisesRegex(RuntimeError, 'it already has data'):
+            with self.assertRaisesRegex(RuntimeError, 'already holds data'):
                 self.nextcloud(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 
@@ -1545,7 +1544,7 @@ class ConfigArgumentTests(unittest.TestCase):
             path = Path(folder) / 'settings.json'
             path.write_text(json.dumps({'media_mount': '/mnt/custom-hdd'}))
             self.assertEqual(recovery_wizard.settings(str(path))['media_mount'], '/mnt/custom-hdd')
-            with self.assertRaisesRegex(RuntimeError, 'not found'):
+            with self.assertRaisesRegex(RuntimeError, 'No settings file was found'):
                 recovery_wizard.settings(str(Path(folder) / 'missing.json'))
 
 
@@ -1616,7 +1615,7 @@ class AccountCorrectionTests(unittest.TestCase):
         self.assertEqual(
             (entry['state'], entry['allow_create'], entry['source']), ('planned', False, 'custom-existing')
         )
-        self.assertTrue(any('not changed or reset' in line for line in out))
+        self.assertTrue(any('does not change or reset the account' in line for line in out))
 
     def test_enter_keeps_retrying_the_saved_login(self):
         from unittest import mock

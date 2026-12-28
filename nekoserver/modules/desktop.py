@@ -5,6 +5,7 @@ Nothing starts by itself when you log in. A shortcut NekoServer made earlier is 
 up to date; one you made or changed yourself is left alone.
 """
 
+from translatable import filled, listed, technical
 import json
 import os
 import shutil
@@ -131,8 +132,8 @@ SIGNIN_SERVICE = SIGNIN + '.service'
 # is down, a login changed in the app) before it stops trying; setup's next run starts it again.
 SIGNIN_TRIES = 12
 LATER = (
-    'It is done by itself as soon as Firefox is closed for a minute (a message on the desktop asks for that, and '
-    'says when it is done), and when this PC next starts; until then an app asks for its login once.'
+    'NekoServer does it by itself once Firefox has been closed for a minute, or when this server next starts. A message on '
+    'the desktop asks you to close Firefox and says when it is done. Until then, an app asks for its login once.'
 )
 
 
@@ -156,8 +157,9 @@ def finish_later(config, report, log, run=subprocess.run, own_job=False):
     pending = bool(report) and 'not_signed_in' in report.get('apps', {}).values()
     if pending and report.get('tries', 0) >= SIGNIN_TRIES:
         log(
-            'Browser sign-in: still not signed in to every app after several tries (the report says why: '
-            f'{SIGNIN_REPORT} on the app SSD); setup tries again when it next runs'
+            'Browser sign-in: Firefox on this server is still not signed in to every app after several tries, so those apps '
+            'ask for their login. Setup tries again the next time it runs. The report that says why, on the apps drive: '
+            f'{SIGNIN_REPORT}'
         )
         pending = False
     if not pending:
@@ -263,23 +265,32 @@ def browser_logins(config):
     return logins
 
 
+NOT_SIGNED_IN = (
+    'Browser sign-in: Firefox on this server is not signed in to your apps, so each app asks for its login the first time '
+    'you open it. {why}'
+)
+
+
 def sign_in_or_say_why(ctx, logins, user, home, sign_in_all):
-    """{app: what signing in found}: sign_in_all's answer, or for every app why nothing
-    was tried (said in the log too)."""
+    """({app: what signing in found}, {app: its code}): sign_in_all's answer, or for every
+    app why nothing was tried (said in the log too), with the refusal's code
+    (browser_signin.FIREFOX_OPEN) when it has one."""
     try:
-        return sign_in_all(logins, user, home, output=ctx.log)
+        return sign_in_all(logins, user, home, output=ctx.log), {}
     except browser_signin.Refused as exc:
-        if str(exc) == 'Firefox is open':
+        apps = [app for app, *_ in logins]
+        codes = dict.fromkeys(apps, exc.code) if exc.code else {}
+        if exc.code == browser_signin.FIREFOX_OPEN:
             ctx.log(
-                'Browser sign-in: Firefox is open on this PC (the setup window is in it), so the apps could '
-                'not be signed in to in it yet. ' + LATER
+                'Browser sign-in: Firefox is open on this server, perhaps for the setup window, so NekoServer could not sign '
+                'it in to your apps yet. ' + LATER
             )
         else:
-            ctx.log(f'Browser sign-in: not done ({exc}); an app asks for its login the first time it is opened')
-        return dict.fromkeys((app for app, *_ in logins), str(exc))
-    except (OSError, ValueError) as exc:
-        ctx.log(f'Browser sign-in: not done ({type(exc).__name__}); an app asks for its login the first time')
-        return dict.fromkeys((app for app, *_ in logins), 'the browser could not be started')
+            ctx.log(filled(NOT_SIGNED_IN, why=str(exc)))
+        return dict.fromkeys(apps, str(exc)), codes
+    except (OSError, ValueError):
+        ctx.log(filled(NOT_SIGNED_IN, why='Firefox could not be started.'))
+        return dict.fromkeys((app for app, *_ in logins), 'the browser could not be started'), {}
 
 
 def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
@@ -293,13 +304,14 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
     try:
         logins = browser_logins(ctx.config)
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
-        ctx.log(f'Browser sign-in skipped: the saved logins could not be read ({exc})')
+        ctx.log(filled(NOT_SIGNED_IN, why=str(exc)))
         return None
     if not logins:
-        ctx.log('Browser sign-in: no app has a verified saved login yet; it is done by the run that verifies them')
+        ctx.log('Browser sign-in: waiting until setup has checked the saved login of an app.')
         return None
-    results = sign_in_or_say_why(ctx, logins, user, home, sign_in_all)
-    waited = set(results.values()) == {'Firefox is open'}  # nothing was tried: not a try
+    results, codes = sign_in_or_say_why(ctx, logins, user, home, sign_in_all)
+    # Firefox open for every app: nothing was tried, so it is not a try.
+    waited = bool(results) and set(codes.values()) == {browser_signin.FIREFOX_OPEN} and set(codes) == set(results)
     # The apps the browser was seen signed in to now. One carried over from an earlier run
     # below is not among them: the finishing page says "signed in earlier, not checked now".
     checked = sorted(app for app, result in results.items() if result in ('signed_in', 'already'))
@@ -315,13 +327,16 @@ def sign_browser_in(ctx, user, home, sign_in_all=None, from_setup=True):
         'browser': 'firefox',
         'apps': {app: ('signed_in' if app in done else 'not_signed_in') for app in results},
         'reasons': {app: result for app, result in results.items() if app not in done},
+        'reason_codes': {app: code for app, code in codes.items() if app not in done},
         'tries': (0 if from_setup else tries_before(ctx.config)) + (0 if waited else 1),
         'checked': checked,
         'at': time.time(),
     }
     atomic_json(safe_path(Path(ctx.config['data_mount']) / SIGNIN_REPORT), report)
     if done and not waited:
-        ctx.log('Browser sign-in: signed in on this PC to ' + ', '.join(APPS[app][0] for app in done))
+        ctx.log(
+            filled('Browser sign-in: signed in on this server to {apps}.', apps=listed([APPS[app][0] for app in done]))
+        )
     return report
 
 
@@ -369,34 +384,43 @@ def place(path, text, user, home, log):
         )
 
 
+NOT_FINISHED_LATER = (
+    'Browser sign-in: setup could not switch on the task that signs Firefox in later, so your apps may ask for their login. '
+    'Run setup again to try once more. The error: {why}'
+)
+
+
 def run(ctx):
     if not ctx.apply:
-        ctx.log('Desktop shortcuts for the dashboard, browser, Steam and apps are added with --apply')
+        ctx.log('This run only looked: no desktop shortcut was made or changed.')
         return
     if not tv.has_desktop():
         ctx.log(
-            'Desktop shortcuts: this PC has no desktop (a server install); every app opens in a browser on your other devices'
+            'Desktop shortcuts: none, because this server has no desktop. You open every app in a browser on your other '
+            'devices.'
         )
         return {'status': 'unavailable', 'reason': tv.NO_DESKTOP}
     try:
         user, home = tv.desktop_user(ctx.config)
     except (KeyError, RuntimeError) as exc:
-        ctx.log(f'Desktop shortcuts skipped ({exc}); every app also opens in any browser')
-        return {'status': 'unavailable', 'reason': 'No desktop user on this server'}
+        ctx.log(filled('Desktop shortcuts: none were made. Every app also opens in a browser. {why}', why=str(exc)))
+        return {
+            'status': 'unavailable',
+            'reason': 'This server has no desktop account to make shortcuts for. Every app opens in a browser.',
+        }
     # Steam starts in Big Picture at login only when the TV step was asked for it
     # (tv.big_picture); otherwise NekoServer's own autostart entry is taken away.
     autostart = safe_path(home / tv.AUTOSTART)
     if not tv.big_picture_on(ctx.config) and autostart.is_file() and ours(autostart):
         autostart.unlink()
-        ctx.log('Desktop: Steam Big Picture no longer opens by itself at login')
+        ctx.log('Desktop: Steam Big Picture no longer opens by itself when you sign in.')
     files = shortcuts(ctx.config)
     folders = [home / '.local/share/applications']
     if ctx.config.get('tv', {}).get('desktop_shortcuts', True):
         desktop = tv.desktop_folder(user, home)
         if desktop is None:
             ctx.log(
-                'Desktop shortcuts: this desktop has no Desktop folder (it is set to your home folder), '
-                'so the apps are in the menu only'
+                'Desktop shortcuts: your apps are in the app menu only, because this desktop has no Desktop folder.'
             )
         else:
             folders.append(desktop)
@@ -407,12 +431,11 @@ def run(ctx):
             place(folder / name, text, user, home, ctx.log)
     # Said once per app, though its shortcut is in the menu and on the Desktop.
     for app in taken:
-        ctx.log(f'Desktop: took away the {APPS[app][0]} shortcut (it is switched off in setup)')
+        ctx.log(f'Desktop: the {APPS[app][0]} shortcut is gone, because the app is switched off.')
     report = sign_browser_in(ctx, user, home)
     try:
         finish_later(ctx.config, report, ctx.log)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        ctx.log(f'Browser sign-in: the job that finishes it later could not be set up ({type(exc).__name__})')
-    ctx.log(
-        'Desktop shortcuts: ' + ', '.join(sorted(t.split('\nName=', 1)[1].split('\n', 1)[0] for t in files.values()))
-    )
+        ctx.log(filled(NOT_FINISHED_LATER, why=technical(str(exc) or type(exc).__name__)))
+    names = sorted(t.split('\nName=', 1)[1].split('\n', 1)[0] for t in files.values())
+    ctx.log(filled('Desktop shortcuts: {names}', names=listed(names, 'plain')))

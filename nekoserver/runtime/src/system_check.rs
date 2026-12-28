@@ -1,7 +1,7 @@
 //! What the Updates page's System tab shows: the Linux package updates waiting, whether
 //! the computer needs a restart, and the system's release. It never installs or removes
 //! a package (installing them is the update nights' job, system_update.rs; see
-//! MONTHLY-MAINTENANCE.md, "System updates"); it only refreshes the package lists first
+//! MONTHLY-MAINTENANCE.md, "Linux updates"); it only refreshes the package lists first
 //! where the query reads the lists kept (Debian, Ubuntu and openSUSE).
 //!
 //! `system-check --config /etc/nekoserver-backups/maintenance.json` is what
@@ -11,7 +11,9 @@
 use crate::{
     backup,
     common::{self, Result},
-    system_update, Args,
+    system_update,
+    words::{counted, filled, sentences, Forms, Technical},
+    Args,
 };
 use regex::Regex;
 use serde_json::{json, Value};
@@ -260,18 +262,24 @@ fn not_refreshed(family: &str, call: Call) -> Option<String> {
     // apt names the list it could not download on its "Err:" line, also when it then ends
     // with an error (a repository that has no Release file any more, say).
     let list = system_update::fetch_failure(&said);
-    let ended = format!(
-        "{} {} ended with exit code {code}",
-        argv[0],
-        argv[argv.len() - 1]
+    let ended = filled(
+        "{command} ended with exit code {code}",
+        &[
+            (
+                "command",
+                &Technical(format!("{} {}", argv[0], argv[argv.len() - 1])),
+            ),
+            ("code", &code),
+        ],
     );
     let failed = match (code, list) {
         (0, list) => list?,
         (_, Some(list)) => format!("{ended}: {list}"),
         (_, None) => ended,
     };
-    Some(format!(
-        "NekoServer could not refresh the package lists ({failed})"
+    Some(filled(
+        "NekoServer couldn't refresh the package lists ({failed})",
+        &[("failed", &failed)],
     ))
 }
 
@@ -358,14 +366,20 @@ fn asked<T>(query: &Query<T>, call: Call, words: usize) -> std::result::Result<T
     let (code, text) = call(query.argv, QUERY_TIMEOUT);
     if code == MISSING {
         return Err(query.missing.map_or_else(
-            || format!("{} is not installed", query.argv[0]),
+            || {
+                filled(
+                    "{program} is not installed",
+                    &[("program", &Technical(query.argv[0]))],
+                )
+            },
             str::to_string,
         ));
     }
     if !query.good.contains(&code) {
-        return Err(format!(
-            "{} did not answer (exit code {code})",
-            query.argv[..words.min(query.argv.len())].join(" ")
+        let command = query.argv[..words.min(query.argv.len())].join(" ");
+        return Err(filled(
+            "{command} did not answer (exit code {code})",
+            &[("command", &Technical(command)), ("code", &code)],
         ));
     }
     Ok((query.read)(text.as_str()))
@@ -405,9 +419,12 @@ fn mark_security(family: &str, found: &mut [Value], call: Call) -> Option<String
             Err(_) => Value::Null,
         };
     }
-    fixes
-        .err()
-        .map(|why| format!("NekoServer cannot tell which updates fix a security issue: {why}"))
+    fixes.err().map(|why| {
+        filled(
+            "NekoServer can't tell which updates fix a security issue: {why}",
+            &[("why", &why)],
+        )
+    })
 }
 
 /// A system's own restart check: the command, its exit codes for "a restart is needed"
@@ -473,19 +490,27 @@ fn asked_restart(check: &RestartCheck, call: Call) -> std::result::Result<bool, 
     } else if code == check.no {
         Ok(false)
     } else if code == MISSING {
-        Err(format!(
-            "{} is not installed, so NekoServer could not ask the system's own check",
-            check.argv[0]
+        Err(filled(
+            "{program} is not installed, so NekoServer couldn't ask the system's own check",
+            &[("program", &Technical(check.argv[0]))],
         ))
     } else {
-        let from = check
+        let package = check
             .package
             .filter(|(without, _)| *without == code)
-            .map(|(_, package)| format!(": it comes with {package}"))
-            .unwrap_or_default();
-        Err(format!(
-            "{} did not answer (exit code {code}){from}",
-            check.named()
+            .map(|(_, package)| package);
+        let sentence = if package.is_some() {
+            "{command} did not answer (exit code {code}): it comes with the package {package}"
+        } else {
+            "{command} did not answer (exit code {code})"
+        };
+        Err(filled(
+            sentence,
+            &[
+                ("command", &Technical(check.named())),
+                ("code", &code),
+                ("package", &Technical(package.unwrap_or_default())),
+            ],
         ))
     }
 }
@@ -524,9 +549,9 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
     let running = kernels.running;
     let mut kernels_answer = false;
     if !kernels.modules.is_dir() {
-        unknown.push(format!(
-            "{} is not there, so the installed kernels cannot be compared with the running one",
-            kernels.modules.display()
+        unknown.push(filled(
+            "the folder {folder} is missing, so NekoServer can't compare the installed Linux kernels with the running one",
+            &[("folder", &Technical(kernels.modules.display()))],
         ));
     } else if !kernels.modules.join(running).is_dir() {
         needed.push(format!(
@@ -557,11 +582,14 @@ fn restart_needed(family: &str, call: Call, kernels: &Kernels) -> (&'static str,
         }
     }
     if family == "debian" && kernels.flag.exists() {
-        needed.push("the system says so (/run/reboot-required)".to_string());
+        needed.push("Linux says so (/run/reboot-required)".to_string());
     }
     if let (Some(check), Some(own)) = (check, own) {
         match own {
-            Ok(true) => needed.push(format!("the system says so ({})", check.named())),
+            Ok(true) => needed.push(filled(
+                "Linux says so ({command})",
+                &[("command", &Technical(check.named()))],
+            )),
             Ok(false) => {}
             Err(why) if kernels_answer => {
                 partly.push(
@@ -648,7 +676,10 @@ pub(crate) fn unsupported(os_release: &str, now: f64) -> Option<String> {
         chrono::NaiveDate::parse_from_str(&release_field(os_release, "SUPPORT_END"), "%Y-%m-%d")
             .ok()?;
     let today = chrono::DateTime::from_timestamp(now as i64, 0)?.date_naive();
-    (end < today).then(|| format!("This Linux version lost its support on {end}, so it gets no more security fixes. Upgrade it to a newer version"))
+    (end < today).then(|| filled(
+        "This version of Linux has had no support since {end}, so it gets no more security fixes. Upgrade it to a newer version",
+        &[("end", &end)],
+    ))
 }
 
 /// Everything the System tab shows.
@@ -664,7 +695,7 @@ fn status(os_release: &str, call: Call, kernels: &Kernels, now: f64) -> Value {
     let mut result = json!({"format": FORMAT, "checked_at": now, "system": system, "family": family,
         "unsupported": unsupported(os_release, now)});
     let Some(query) = family.and_then(update_query) else {
-        result["note"] = json!("NekoServer cannot list the updates of this kind of Linux");
+        result["note"] = json!("NekoServer can't list the updates of this kind of Linux");
         return result;
     };
     let family = family.unwrap_or_default();
@@ -714,18 +745,25 @@ fn call(argv: &[&str], timeout: u64) -> (i32, String) {
 /// The line the timer's log gets.
 fn said(result: &Value) -> String {
     let count = match result["count"].as_u64() {
-        Some(count) => format!("{count} package updates waiting"),
-        None => format!(
-            "updates not known ({})",
-            result["note"].as_str().unwrap_or("None")
+        Some(count) => counted(
+            count,
+            &Forms::new(
+                "Linux updates: {count} package update is waiting",
+                "Linux updates: {count} package updates are waiting",
+            ),
+            &[],
+        ),
+        None => filled(
+            "Linux updates: NekoServer can't tell which are waiting ({why})",
+            &[("why", &result["note"].as_str().unwrap_or("no reason given"))],
         ),
     };
     let restart = match result["restart"].as_str() {
-        Some(REQUIRED) => "; a restart is needed",
-        Some(UNKNOWN) => "; whether a restart is needed is not known",
-        _ => "",
+        Some(REQUIRED) => "Your server needs a restart.",
+        Some(UNKNOWN) => "NekoServer can't tell whether your server needs a restart.",
+        _ => "No restart is needed.",
     };
-    format!("System: {count}{restart}")
+    sentences([count.as_str(), restart])
 }
 
 /// This computer's kernels, with `running` the one it runs now (uname -r).
@@ -769,7 +807,7 @@ pub(crate) fn restart_package(said: &str) -> Option<&str> {
 pub fn run(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
-    let cfg = common::settings_json(&cfgpath, "The monthly maintenance's", 2_000_000)?;
+    let cfg = common::settings_json(&cfgpath, "the monthly check", 2_000_000)?;
     let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
     // The SSD must be the one the settings name, mounted: with it missing, its folder is
     // a plain one on the system disk, and the answer would be written there.
@@ -837,7 +875,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         let may_14 = 1_778_716_800.0;
         assert!(unsupported(fedora, may_14)
             .unwrap()
-            .contains("on 2026-05-13"));
+            .contains("since 2026-05-13"));
         assert_eq!(unsupported(fedora, may_14 - 2.0 * 86400.0), None);
         assert_eq!(unsupported(&os("debian"), may_14), None);
         let found = status(
@@ -1048,7 +1086,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         assert!(found["note"]
             .as_str()
             .unwrap()
-            .contains("could not refresh the package lists"));
+            .contains("couldn't refresh the package lists"));
         // openSUSE: a refresh that failed.
         let zypper = |argv: &[&str], _: u64| match argv {
             ["zypper", "--non-interactive", "refresh"] => (4, String::new()),
@@ -1146,7 +1184,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         let suse = |_: &[&str], _: u64| (102, String::new());
         let (state, why) = restart_needed("suse", &suse, &at("6.8.0-49-generic"));
         assert_eq!(state, REQUIRED);
-        assert_eq!(why, ["the system says so (zypper needs-rebooting)"]);
+        assert_eq!(why, ["Linux says so (zypper needs-rebooting)"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1313,7 +1351,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
             restart_needed("fedora", &needed, &at("6.17.8-300.fc45.x86_64")),
             (
                 REQUIRED,
-                vec!["the system says so (dnf needs-restarting)".to_string()]
+                vec!["Linux says so (dnf needs-restarting)".to_string()]
             )
         );
         // The system update asks the same: DNF keeps the running kernel installed beside
@@ -1344,7 +1382,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
                 vec![
                     "no newer Linux kernel waits for the next restart (only the kernels were compared)"
                         .to_string(),
-                    "dnf needs-restarting did not answer (exit code 2): it comes with dnf5-plugins"
+                    "dnf needs-restarting did not answer (exit code 2): it comes with the package dnf5-plugins"
                         .to_string()
                 ]
             ),
@@ -1354,7 +1392,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         let (state, why) = restart_needed("rhel", &answer(1, ""), &at("6.17.8-300.fc45.x86_64"));
         assert_eq!(state, NOT_REQUIRED);
         assert!(
-            why[1].ends_with("it comes with dnf-plugins-core"),
+            why[1].ends_with("it comes with the package dnf-plugins-core"),
             "{why:?}"
         );
         // dnf5 that cannot answer yet (no network after a start) has its plugin: no hint.
@@ -1516,7 +1554,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         );
         assert_eq!(
             said(&result),
-            "System: 400 package updates waiting; whether a restart is needed is not known"
+            "Linux updates: 400 package updates are waiting. NekoServer can't tell whether your server needs a restart."
         );
         // A system NekoServer has no package support for: said, nothing listed.
         let other = status(
@@ -1528,7 +1566,7 @@ Conf libc6 (2.39-0ubuntu8.9 Ubuntu:24.04/noble-updates [amd64])
         assert!(other["note"]
             .as_str()
             .unwrap()
-            .contains("cannot list the updates of this kind of Linux"));
+            .contains("can't list the updates of this kind of Linux"));
         assert!(other.get("updates").is_none() && other["family"].is_null());
     }
 

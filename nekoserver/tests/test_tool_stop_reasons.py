@@ -47,8 +47,8 @@ class StopReasonTests(unittest.TestCase):
         ):
             code, said = said_on_stderr(lambda: acceptance.main(['--config', str(self.settings), '--save']))
         self.assertEqual(code, 2)
-        self.assertIn('Acceptance check could not finish: ' + REFUSED, said)
-        self.assertIn('No application state was changed.', said)
+        self.assertIn(REFUSED, said)
+        self.assertIn('No app was changed.', said)
 
     def test_source_import_says_why_it_is_unavailable(self):
         with (
@@ -59,7 +59,7 @@ class StopReasonTests(unittest.TestCase):
                 lambda: source_import.main(['--config', str(self.settings), '--sources', str(self.settings), '--apply'])
             )
         self.assertEqual(code, 2)
-        self.assertIn('Source import stopped: ' + REFUSED, said)
+        self.assertIn('Copying your media did not start. Nothing was copied. ' + REFUSED, said)
 
     def test_a_missing_setting_is_named_as_one(self):
         """str() of a KeyError is the key alone ("'data_mount'"): it is said as a setting."""
@@ -67,22 +67,22 @@ class StopReasonTests(unittest.TestCase):
         with mock.patch.object(source_import, 'checked_settings', lambda value: value):
             code, said = said_on_stderr(lambda: source_import.main(['--config', str(self.settings)]))
         self.assertEqual(code, 2)
-        self.assertIn("the setting 'data_mount' is missing", said)
+        self.assertIn("The setting 'data_mount' is missing", said)
 
 
 class RoomTests(unittest.TestCase):
     def test_a_small_restore_refused_for_the_reserve_says_so(self):
-        """A small restore onto a nearly full drive is refused for the 5 GB the drive must keep
-        free, and says so, not "the restore needs 0.0 GB and 0.1 GB is free"."""
-        gib, mib = neko_common.GIB, 1024**2
-        with mock.patch('shutil.disk_usage', return_value=mock.Mock(total=100 * gib, free=100 * mib)):
+        """A small restore onto a nearly full drive is refused for the room the drive must
+        keep free, and says so, not "the restore needs 0.0 GB and 0.1 GB is free"."""
+        mb = 1000**2
+        with mock.patch('shutil.disk_usage', return_value=mock.Mock(total=200_000 * mb, free=100 * mb)):
             with self.assertRaises(RuntimeError) as caught:
-                neko_common.ensure_room('/x', 3 * mib)
+                neko_common.ensure_room('/x', 3 * mb)
         said = str(caught.exception)
-        self.assertNotIn('0.0 GB', said)
-        self.assertIn('needs 3 MB', said)
-        self.assertIn('must keep 5.0 GB free', said)
-        self.assertIn('100 MB is free', said)
+        self.assertNotIn(' 0.0 GB', said)
+        self.assertIn('needs 3.0 MB', said)
+        self.assertIn('must keep 10.0 GB free', said)
+        self.assertIn('it has only 100 MB free', said)
 
 
 class TimeZoneTests(unittest.TestCase):
@@ -95,7 +95,7 @@ class TimeZoneTests(unittest.TestCase):
                 neko_common.host_timezone({'timezone': typed})
             said = str(caught.exception)
             self.assertNotIn('not installed', said)
-            self.assertIn(f'did you mean {meant}?', said)
+            self.assertIn(f'Did you mean {meant}?', said)
             self.assertIn('timedatectl list-timezones', said)
 
 

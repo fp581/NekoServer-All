@@ -127,15 +127,13 @@ class MenuTests(Server, unittest.TestCase):
             'What would you like to restore?',
             'Check or repair a drive',
             'Pressing Enter alone never approves anything.',
-            'Nothing is written before that.',
+            'Nothing is written before you approve.',
             'A check only looks. A repair changes the drive',
         ):
             self.assertIn(words, said)
-        self.assertLess(
-            said.index('Choosing something here changes nothing yet'), said.index('What do you need to do?')
-        )
+        self.assertLess(said.index('Choosing an item changes nothing yet'), said.index('What do you need to do?'))
         # A restore is not sold as more than it is.
-        self.assertIn('It does not reinstall Linux or the apps.', said)
+        self.assertIn('It does not reinstall Linux or your apps.', said)
 
     def test_every_entry_of_the_old_menu_is_still_reachable(self):
         """Each entry of the old one list of eight, and where it is now: (part, number)."""
@@ -179,7 +177,7 @@ class MenuTests(Server, unittest.TestCase):
                 with mock.patch.dict(recovery_wizard.RESTORES, {'photos': failing}):
                     self.menu('1', '1', '0')
                 said = self.said()
-                self.assertIn(f'That did not go through: {words} (/mnt/usb/restore)', said)
+                self.assertIn(f"That didn't finish: {words} (/mnt/usb/restore)", said)
                 self.assertIn(advice, said)
                 self.assertNotIn('[Errno', said)
 
@@ -190,15 +188,15 @@ class MenuTests(Server, unittest.TestCase):
             raise KeyboardInterrupt
 
         def approved_then_stopped(config, prompt, output):
-            recovery_wizard.ask('Check it now?', prompt, output)
+            recovery_wizard.asked('check_drive', prompt, output)
             raise KeyboardInterrupt
 
         with mock.patch.dict(recovery_wizard.DRIVE_ACTIONS, {'check': approved_then_stopped}):
             self.assertEqual(self.menu('2', '1', 'yes'), 1)
-        self.assertIn('the apps may still be stopped. Run  sudo bash install.sh', self.out[-1])
+        self.assertIn('the apps may still be stopped: run  sudo bash install.sh', self.out[-1])
         self.out.clear()
         self.assertEqual(recovery_wizard.menu_loop(self.config, stopped, self.out.append), 1)
-        self.assertEqual(self.out[-1], '\nStopped. Nothing was changed.')
+        self.assertEqual(self.out[-1], '\n' + recovery_wizard.STOPPED_BEFORE_APPROVAL)
 
     def test_stopping_after_only_looking_around_says_nothing_was_changed(self):
         """Ctrl+D after opening a section and going back never says "what was already restored or
@@ -217,13 +215,13 @@ class MenuTests(Server, unittest.TestCase):
 
         menu = recovery_wizard.menu_loop
         self.assertEqual(menu(self.config, typed_then_ctrl_d('1', '0', '2', '0'), self.out.append), 1)
-        self.assertEqual(self.out[-1], '\nStopped. Nothing was changed.')
+        self.assertEqual(self.out[-1], '\n' + recovery_wizard.STOPPED_BEFORE_APPROVAL)
         # A question answered no changes nothing either.
         self.out.clear()
-        asks = {'check': lambda c, p, o: recovery_wizard.ask('Check it now?', p, o)}
+        asks = {'check': lambda c, p, o: recovery_wizard.asked('check_drive', p, o)}
         with mock.patch.dict(recovery_wizard.DRIVE_ACTIONS, asks):
             self.assertEqual(menu(self.config, typed_then_ctrl_d('2', '1', 'no'), self.out.append), 1)
-        self.assertEqual(self.out[-1], '\nStopped. Nothing was changed.')
+        self.assertEqual(self.out[-1], '\n' + recovery_wizard.STOPPED_BEFORE_APPROVAL)
 
 
 class HddAwayTests(Server, unittest.TestCase):
@@ -262,6 +260,31 @@ class HddAwayTests(Server, unittest.TestCase):
         self.assertNotIn('Your server cannot open the media drive', self.said())
 
 
+class EmptyBackupTests(Server, unittest.TestCase):
+    """A new media drive has the archive's folder and no photo in it: said, never offered."""
+
+    def test_an_empty_photo_archive_is_not_a_place_to_restore_from(self):
+        self.usb(self.root / 'usb')
+        (self.root / 'hdd/photos/archive/upload/u1').mkdir(parents=True)
+        self.write('usb/upload/u1/a.jpg', b'photo')
+        recovery_wizard.restore_photos(self.config, self.watching('0'), self.out.append)
+        said = self.said()
+        self.assertIn('The media drive holds no photo backup: there are no photos in ', said)
+        self.assertNotIn('The media drive: the photo copy', said)
+        self.assertIn('The USB backup drive: the weekly USB copy', said)
+
+    def test_the_look_stops_at_the_first_file(self):
+        folder = self.root / 'tree'
+        (folder / 'a/b').mkdir(parents=True)
+        self.assertFalse(recovery_wizard.holds_a_file([folder, self.root / 'not there']))
+        self.write('tree/a/b/photo.jpg', b'photo')
+        self.assertTrue(recovery_wizard.holds_a_file([folder]))
+        with mock.patch.object(recovery_wizard.os, 'scandir', side_effect=OSError(5, 'Input/output error')):
+            self.assertTrue(recovery_wizard.holds_a_file([folder]))
+        with mock.patch.object(recovery_wizard, 'LOOKED_IN', 1):  # more folders than are looked in
+            self.assertTrue(recovery_wizard.holds_a_file([folder]))
+
+
 class RestoreChoiceTests(Server, unittest.TestCase):
     """Everything is chosen before anything is written, with the careful choice first."""
 
@@ -291,13 +314,13 @@ class RestoreChoiceTests(Server, unittest.TestCase):
         places = [said.index(words) for words in order]
         self.assertEqual(places, sorted(places))
         # The backup is named by where it is, not only by "the HDD".
-        self.assertIn(f'  1. The media drive: the weekly copy in {self.media}/photos/archive', said)
+        self.assertIn(f'  1. The media drive: the photo copy in {self.media}/photos/archive', said)
 
     def test_only_the_newest_version_and_a_new_folder_are_what_is_offered_first(self):
         said = self.photos('1', '1', '1', 'yes')
         self.assertIn('  1. Only the newest version of each file (recommended)', said)
         self.assertIn('  2. Every version of each file, the older ones too', said)
-        self.assertIn('They go into a NEW folder, so nothing you have now is overwritten:', said)
+        self.assertIn('They go into a new folder, so none of your current files is overwritten:', said)
         self.assertIn('  1. Yes, use this folder\n  2. No, I will type another folder', said.replace('\n\n', '\n'))
         restored = next((self.media / 'restored').iterdir())
         self.assertEqual([p.name for p in (restored / 'upload/u1').iterdir()], ['a.jpg'])
@@ -334,7 +357,7 @@ class RestoreChoiceTests(Server, unittest.TestCase):
             with self.subTest(typed=typed):
                 self.out.clear()
                 self.photos(*typed)
-                self.assertEqual(self.out[-1], 'Nothing was restored and nothing was changed.')
+                self.assertEqual(self.out[-1], recovery_wizard.NOTHING_RESTORED)
                 self.assertFalse((self.media / 'restored').exists())
                 self.assertFalse(any(self.changed_at))
 
@@ -376,13 +399,13 @@ class ReviewTests(Server, unittest.TestCase):
         restored = next((self.media / 'restored').iterdir())
         for line in (
             '  Restore:      Photos and videos (Immich)',
-            f'  From:         The media drive: the weekly copy in {self.media}/photos/archive',
+            f'  From:         The media drive: the photo copy in {self.media}/photos/archive',
             '  Which files:  everything this backup ever saved, also files you deleted or renamed, in the newest '
             'version of each (1 file)',
-            '  Size:         less than 1 MB (free space where it goes: ',
+            '  Size:         5 bytes (free space where it goes: ',
             f'  Into:         {restored} (a new folder)',
             f'  Overwritten:  nothing. Your Immich library ({self.root}/ssd/photos/immich-library) stays as it is.',
-            '  Apps:         none is stopped. They keep running while this is restored.',
+            '  Apps:         none is stopped. They keep running during the restore.',
         ):
             self.assertIn(line, review)
         self.assertEqual((self.root / 'ssd/photos/immich-library/upload/live.jpg').read_bytes(), b'live')
@@ -461,7 +484,7 @@ class ReviewTests(Server, unittest.TestCase):
                     self.assertIn('  Overwritten:  nothing.', said)
                     self.assertIn('  Apps:         none is stopped.', said)
                     if approval == 'no':
-                        self.assertEqual(self.out[-1], 'Nothing was restored and nothing was changed.')
+                        self.assertEqual(self.out[-1], recovery_wizard.NOTHING_RESTORED)
         # Each review names its exact backup.
         self.assertIn(f'  From:         {month} (made ', said)
 
@@ -474,7 +497,7 @@ class ReviewTests(Server, unittest.TestCase):
             recovery_wizard.restore_monthly(self.config, answers('1', '1', 'yes'), self.out.append)
         said = self.said()
         self.assertIn('  Apps in it:   immich, jellyfin', said)
-        self.assertIn('  Not in it:    Linux itself, your photos, your Nextcloud files, movies, shows and music.', said)
+        self.assertIn('  Not in it:    Linux itself, your photos, your Nextcloud files, films, shows and music.', said)
 
 
 class AppVersionTests(Server, unittest.TestCase):
@@ -533,7 +556,7 @@ class AppVersionTests(Server, unittest.TestCase):
         self.assertNotIn('--load-images', ran)
         self.looked.assert_called_once_with(sorted(self.ids))
         said = self.said()
-        self.assertIn('all 3 app versions this snapshot was made with are on this PC already', said)
+        self.assertIn('all 3 app versions this snapshot was made with are on this server already', said)
         self.assertNotIn('Put the app versions saved in this snapshot back', said)
 
     def test_versions_missing_here_are_a_real_choice_shown_in_the_review(self):
@@ -541,8 +564,8 @@ class AppVersionTests(Server, unittest.TestCase):
         ran = self.restore('1', '1', 'yes', 'yes', missing=lambda ids: ids[:2])
         self.assertIn('--load-images', ran)
         said = self.said()
-        self.assertIn('Put the app versions saved in this snapshot back on this PC too?', said)
-        self.assertIn('2 of the 3 app versions this snapshot was made with are not on this PC.', said)
+        self.assertIn('Put the app versions saved in this snapshot back on this server too?', said)
+        self.assertIn('2 of the 3 app versions this snapshot was made with are not on this server.', said)
         self.assertIn('  App versions: put back too (', said)
         self.assertLess(said.index('Put the app versions'), said.index('Review this restore'))
         self.out.clear()
@@ -554,7 +577,7 @@ class AppVersionTests(Server, unittest.TestCase):
         self.saved()
         ran = self.restore('1', '1', 'yes', missing=lambda ids: None)
         self.assertNotIn('--load-images', ran)
-        self.assertIn('(Docker) is not installed or not running on this PC', self.said())
+        self.assertIn('(Docker) is not installed or not running on this server', self.said())
 
     def test_a_snapshot_without_saved_versions_asks_nothing(self):
         ran = self.restore('1', '1', 'yes', missing=mock.Mock(side_effect=AssertionError))
@@ -593,18 +616,28 @@ class MissingDriveCheckTests(unittest.TestCase):
     def test_a_drive_that_is_not_mounted_is_named_not_called_fine(self):
         said = self.check_with_mounted({'/srv/nekoserver'})
         self.assertNotIn('Both drives', said)
-        self.assertIn('The media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it', said)
-        self.assertIn('The apps drive takes new files', said)
+        self.assertIn(
+            'Not checked: the media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it',
+            said,
+        )
+        self.assertIn('Linux counted no errors on the apps drive, and it takes new files', said)
 
     def test_neither_drive_mounted(self):
         said = self.check_with_mounted(set())
         self.assertNotIn('takes new files', said)
-        self.assertIn('The apps drive (/srv/nekoserver) is not plugged in, or your server cannot open it', said)
-        self.assertIn('The media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it', said)
+        self.assertIn(
+            'Not checked: the apps drive (/srv/nekoserver) is not plugged in, or your server cannot open it', said
+        )
+        self.assertIn(
+            'Not checked: the media drive (/mnt/nekoserver-media) is not plugged in, or your server cannot open it',
+            said,
+        )
 
     def test_both_mounted_and_well_is_said_as_before(self):
         said = self.check_with_mounted({'/srv/nekoserver', '/mnt/nekoserver-media'})
-        self.assertIn('Both drives take new files and Linux counted no errors on them: nothing to check.', said)
+        self.assertIn(
+            'Both drives take new files, and Linux counted no errors on them: there is nothing to check.', said
+        )
 
     def test_a_share_that_stopped_answering_is_never_looked_at_to_see_it_is_mounted(self):
         """Whether a drive is mounted is read from the kernel's mount table: os.path.ismount looks
@@ -698,7 +731,7 @@ class CheckOfAConnectedDriveTests(unittest.TestCase):
 
         self.check(run, said)
         self.assertEqual([argv[0] for argv in ran], ['findmnt', 'findmnt'])
-        self.assertIn('at /mnt/nekoserver-drives/one, /srv/nekoserver', said[-1])
+        self.assertIn('at /mnt/nekoserver-drives/one and /srv/nekoserver', said[-1])
         self.assertIn('the apps keep running', said[-1])
 
     def test_a_drive_mounted_inside_it_is_refused_before_anything_stops(self):

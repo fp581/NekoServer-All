@@ -69,7 +69,7 @@ class SettingsCheckTests(unittest.TestCase):
                     installer.validate_config({**config, key: '//srv/nekoserver-' + key})
                 self.assertEqual(
                     str(caught.exception),
-                    f'Write the drive folder with one "/" at the start, as /srv/nekoserver-{key}: //srv/nekoserver-{key}',
+                    f'The drive folder //srv/nekoserver-{key} must have only one "/" at its start: write /srv/nekoserver-{key}.',
                 )
 
     def test_one_slash_or_three_are_taken_as_before(self):
@@ -107,7 +107,7 @@ class NulByteTests(unittest.TestCase):
             connect.mounted_ssd(parser, args, {'data_mount': NUL})
         self.assertEqual(caught.exception.code, 2)
         said = ''.join(call.args[0] for call in stderr.write.call_args_list)
-        self.assertIn('Data SSD must be mounted at --data-root', said)
+        self.assertIn('The apps drive must be open at --data-root', said)
 
     def test_no_release_folders_and_no_library_folder(self):
         self.assertEqual(native_runtime.release_folders(Path(NUL)), [])
@@ -118,7 +118,7 @@ class NulByteTests(unittest.TestCase):
                 {
                     'check': 'jellyfin:movies',
                     'status': 'needs_setup',
-                    'reason': 'Expected HDD library folder is missing',
+                    'reason': 'The library folder on the media drive is missing. Check that the media drive is connected, then run setup again.',
                 },
                 None,
                 False,

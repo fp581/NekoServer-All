@@ -28,6 +28,7 @@
 //!   maintenance keys. Never in a log, a status file or the dashboard's readings;
 //! - `<media drive>/nekoserver-nest/<slot>.img`: a host's slot images.
 use crate::common::{self, Error, Result};
+use crate::words::{counted, filled, listed, Forms, How, Technical};
 use crate::Args;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -209,11 +210,11 @@ pub fn run(args: &Args) -> Result<()> {
     let settings = common::json(&args.path("config")?, 64_000);
     if settings.as_object().is_none_or(|o| o.is_empty()) {
         return Err(Error::new(
-            "Family Nest's settings are missing. Run setup again",
+            "Family Nest's settings are missing. Run setup again: sudo bash install.sh",
         ));
     }
-    let (job, nest) =
-        job_and_nest(args.get("job")?).ok_or_else(|| Error::new("Unknown Family Nest job"))?;
+    let (job, nest) = job_and_nest(args.get("job")?)
+        .ok_or_else(|| Error::new("NekoServer doesn't know this Family Nest task"))?;
     let place = Place::from_settings(&settings)?.for_nest(&nest);
     place.prepare()?;
     match job {
@@ -235,7 +236,7 @@ pub fn run(args: &Args) -> Result<()> {
         }
         "pair" => page::pair_requested(&place),
         "kit" => page::kit_requested(&place),
-        _ => Err(Error::new("Unknown Family Nest job")),
+        _ => Err(Error::new("NekoServer doesn't know this Family Nest task")),
     }
 }
 
@@ -264,9 +265,9 @@ fn tick(place: &Place) -> Result<()> {
     }
     match failed.is_empty() {
         true => Ok(()),
-        false => Err(Error::new(&format!(
-            "Could not start {}",
-            failed.join(" and ")
+        false => Err(Error::new(&filled(
+            "NekoServer couldn't start {units}",
+            &[("units", &listed(failed.iter().map(Technical), How::And))],
         ))),
     }
 }
@@ -308,7 +309,9 @@ pub fn now() -> u64 {
     common::now() as u64
 }
 
-/// A number of bytes in words: "1.4 GB".
+/// A number of bytes as a drive's box says it: "1.4 GB", "500 GB". The dashboard (`bytes`
+/// in app.js) and setup (`size_words` in translatable.py) round the same way: one drive has
+/// one size (tests/fixtures/sizes.json).
 pub fn size_words(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
@@ -318,7 +321,8 @@ pub fn size_words(bytes: u64) -> String {
         unit += 1;
     }
     match unit {
-        0 => format!("{bytes} bytes"),
+        0 => counted(bytes, &Forms::new("{count} byte", "{count} bytes"), &[]),
+        _ if value >= 100.0 => format!("{value:.0} {}", UNITS[unit]),
         _ => format!("{value:.1} {}", UNITS[unit]),
     }
 }
@@ -387,8 +391,11 @@ mod tests {
 
     #[test]
     fn sizes_in_words() {
-        assert_eq!(size_words(512), "512 bytes");
-        assert_eq!(size_words(1_400_000_000), "1.4 GB");
-        assert_eq!(size_words(500_000_000_000), "500.0 GB");
+        // The table setup (tests/test_one_size.py) and the dashboard are checked with too.
+        let sizes: Vec<(u64, String)> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/sizes.json")).unwrap();
+        for (bytes, words) in sizes {
+            assert_eq!(size_words(bytes), words, "{bytes}");
+        }
     }
 }

@@ -18,7 +18,8 @@
 //! run again; one that does not is said.
 use crate::{
     backup,
-    common::{self, Error, Result},
+    common::{self, Error, ErrorKind, Result},
+    words::{filled, listed, sentences, How, Technical},
     Args,
 };
 use serde_json::{json, Value};
@@ -148,11 +149,11 @@ fn zypper(rest: &[&str]) -> Vec<String> {
 pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapshot: bool) -> Plan {
     if rolling && kind == Kind::Security {
         return Plan::Skip(
-            "This Linux updates as a whole, so security updates are not installed on their own. The monthly night installs all updates together".into(),
+            "This Linux installs all its updates together, so security updates are not installed separately. The monthly night installs them all".into(),
         );
     }
     if rolling && !snapshot {
-        return Plan::Skip("Not installed: this Linux updates as a whole, and there is no snapshot of the system drive to go back to if an update goes wrong. The Updates page lists the updates. Install them yourself when you are at the server. NekoServer installs them itself once one of these makes snapshots: snapper with grub-btrfs and its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own".into());
+        return Plan::Skip("The Linux updates were not installed. This Linux installs all its updates together, and there is no snapshot of the system drive to go back to if an update goes wrong. The Updates page lists the updates. Install them yourself when you are at the server. NekoServer installs them automatically when one of these makes snapshots: snapper with grub-btrfs and its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own".into());
     }
     let run = match (family, kind) {
         ("debian", Kind::Security) if security.is_empty() => {
@@ -175,13 +176,13 @@ pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapsh
         ("fedora" | "rhel", Kind::Security) => {
             vec![words(&["dnf", "-y", "upgrade", "--security"])]
         }
-        ("centos", Kind::Security) => return Plan::Skip("CentOS Stream publishes no security notices, so its security updates cannot be told apart from the others. The monthly night installs all updates".into()),
+        ("centos", Kind::Security) => return Plan::Skip("CentOS Stream publishes no security notices, so NekoServer can't tell its security updates apart from the others. The monthly night installs all updates".into()),
         ("fedora" | "rhel" | "centos", Kind::All) => vec![words(&["dnf", "-y", "upgrade"])],
         ("suse", Kind::Security) => vec![zypper(&["patch", "--category", "security"])],
         ("suse", Kind::All) if rolling => vec![zypper(&["dist-upgrade"])],
         ("suse", Kind::All) => vec![zypper(&["update"])],
         ("arch", Kind::All) => vec![words(&["pacman", "-Syu", "--noconfirm"])],
-        _ => return Plan::Skip("NekoServer cannot install system updates on this Linux".into()),
+        _ => return Plan::Skip("NekoServer can't install Linux updates on this kind of Linux".into()),
     };
     Plan::Run(run)
 }
@@ -199,12 +200,13 @@ fn security_simulation() -> Vec<String> {
 fn security_listed(answer: Result<(i32, String)>, err: &str) -> Result<Vec<String>> {
     match answer {
         Ok((0, said)) => Ok(security_packages(&said)),
-        Ok((code, said)) => Err(Error::new(&format!(
-            "The security updates waiting could not be listed (apt-get exit code {code}): {}",
-            reason(&said, err)
+        Ok((code, said)) => Err(Error::new(&filled(
+            "NekoServer couldn't list the waiting security updates (apt-get ended with exit code {code}): {error}",
+            &[("code", &code), ("error", &reason(&said, err))],
         ))),
-        Err(e) => Err(Error::new(&format!(
-            "The security updates waiting could not be listed: {e}"
+        Err(e) => Err(Error::new(&filled(
+            "NekoServer couldn't list the waiting security updates: {error}",
+            &[("error", &e)],
         ))),
     }
 }
@@ -261,7 +263,9 @@ pub(crate) fn startable_snapshots() -> bool {
     snapper && (menu_service || boot_menu.iter().any(|p| Path::new(p).exists()))
 }
 
-/// The description of NekoServer's own snapshots of the system disk.
+/// The description of NekoServer's own snapshots of the system disk. A format, never
+/// reworded or translated: snapper keeps it for good, and NekoServer knows its own older
+/// snapshots by it (`own_snapshots`), to remove them before they fill the system disk.
 const SNAPSHOT_NAME: &str = "NekoServer: before the monthly system update";
 
 /// The snapshot taken before the update, by its number. Of NekoServer's own snapshots,
@@ -286,9 +290,9 @@ fn take_snapshot() -> Result<String> {
         600,
     )?;
     if code != 0 {
-        return Err(Error::new(&format!(
-            "The snapshot of the system drive failed: {}",
-            said.trim()
+        return Err(Error::new(&filled(
+            "NekoServer couldn't take a snapshot of the system drive: {error}",
+            &[("error", &said.trim())],
         )));
     }
     let (_, listed) = common::probe(
@@ -307,7 +311,7 @@ fn take_snapshot() -> Result<String> {
         let mut delete = vec!["snapper", "-c", "root", "delete"];
         delete.extend(own[..own.len() - 2].iter().map(String::as_str));
         if common::probe(&delete, 600).0 != 0 {
-            println!("System updates: NekoServer's older snapshots of the system drive could not be removed (sudo snapper list shows them)");
+            println!("Linux updates: NekoServer couldn't delete its older snapshots of the system drive. To see them: sudo snapper list");
         }
     }
     Ok(said.trim().to_string())
@@ -346,9 +350,12 @@ fn containers(answer: Result<(i32, String)>) -> std::result::Result<Vec<String>,
     let said = match answer {
         Ok((0, said)) => said,
         Ok((code, said)) => {
-            return Err(format!("docker ps exit code {code}: {}", last_line(&said)))
+            return Err(filled(
+                "docker ps ended with exit code {code}: {error}",
+                &[("code", &code), ("error", &last_line(&said))],
+            ))
         }
-        Err(e) => return Err(format!("docker ps: {e}")),
+        Err(e) => return Err(filled("docker ps: {error}", &[("error", &e)])),
     };
     let mut names: Vec<String> = said
         .lines()
@@ -363,7 +370,10 @@ fn containers(answer: Result<(i32, String)>) -> std::result::Result<Vec<String>,
 /// Why the update is not started when the apps running before it are not known: without
 /// them nothing could tell an app that did not come back.
 fn no_baseline(why: &str, next: &str) -> Error {
-    Error::new(&format!("The system updates were not installed. Docker did not say which apps are running ({why}), so nothing could check afterwards that every app runs again. They wait for {next}"))
+    Error::new(&filled(
+        "The Linux updates were not installed. Docker did not say which apps are running ({why}), so NekoServer couldn't check afterwards that every app runs again. They wait for {next}",
+        &[("why", &why), ("next", &next)],
+    ))
 }
 
 /// Those of `before` not running in `after`.
@@ -440,8 +450,10 @@ pub fn run(a: &Args) -> Result<()> {
         // Recorded, so the Backups page never keeps showing the last result for a night
         // whose updates were not installed.
         held => {
-            let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));
-            return backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
+            let e = held
+                .err()
+                .unwrap_or_else(|| Error::of(ErrorKind::Postponed, common::POSTPONED));
+            return recorded(&data, kind, &cfgpath, || {
                 let given_up = lock_given_up(e, next)?;
                 Ok(backup::Outcome {
                     partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),
@@ -452,21 +464,22 @@ pub fn run(a: &Args) -> Result<()> {
     let mut lock = Some(lock);
     common::stage("");
     let restarting = std::cell::Cell::new(false);
-    let result = backup::execute_with(Some(&data), kind.job(), &cfgpath, || {
+    let result = recorded(&data, kind, &cfgpath, || {
         // An upgrade at work, or its record left open for you, is no failure of these
         // updates: they are not installed, and the reason says where to look.
         if let Err(e) = crate::maintenance::no_upgrade() {
             return Ok(backup::Outcome {
                 partial: restart_still(
-                    Some(json!([format!("Not installed: {e}")])),
+                    Some(json!([filled(
+                        "The Linux updates were not installed. {error}",
+                        &[("error", &e)]
+                    )])),
                     family(&os).map(|f| f.0),
                 ),
             });
         }
         let Some((family, rolling)) = family(&os) else {
-            println!(
-                "System updates: this Linux has no NekoServer package support; nothing installed"
-            );
+            println!("NekoServer can't install Linux updates on this kind of Linux, so nothing was installed.");
             return Ok(backup::Outcome { partial: None });
         };
         // Only Debian's plan depends on the lists: a night that installs nothing whatever
@@ -483,8 +496,9 @@ pub fn run(a: &Args) -> Result<()> {
         if late && !skips {
             return Ok(backup::Outcome {
                 partial: restart_still(
-                    Some(json!([format!(
-                        "Not installed: too little of the night was left, so they wait for {next}"
+                    Some(json!([filled(
+                        "The Linux updates were not installed, because too little of the night was left. They wait for {next}",
+                        &[("next", &next)],
                     )])),
                     Some(family),
                 ),
@@ -496,7 +510,7 @@ pub fn run(a: &Args) -> Result<()> {
         let commands = match plan(family, rolling, kind, &security, snapshot_ok) {
             Plan::Skip(why) => {
                 let why = known_skip(why, not_fetched)?;
-                println!("System updates: {why}");
+                println!("{}", filled("Linux updates: {why}.", &[("why", &why)]));
                 // A rolling Linux's monthly night with no snapshot to start from installs
                 // nothing, month after month: said, never a plain pass.
                 let left = (rolling && kind == Kind::All && !snapshot_ok).then(|| json!([why]));
@@ -516,8 +530,11 @@ pub fn run(a: &Args) -> Result<()> {
         let installed: Vec<&str> = crate::system_check::upgraded(&printed).collect();
         if !installed.is_empty() {
             println!(
-                "System updates: set up or upgraded {}",
-                installed.join(", ")
+                "{}",
+                filled(
+                    "Linux updates: these packages were installed or updated: {packages}",
+                    &[("packages", &Technical(listed(installed.iter(), How::And)))]
+                )
             );
         }
         // As the System tab checks it: Fedora, RHEL and openSUSE keep the old kernels and
@@ -544,7 +561,10 @@ pub fn run(a: &Args) -> Result<()> {
         let failed_step = step_failed(&printed);
         if let Some(line) = failed_step.as_ref().filter(|_| restart) {
             look_again();
-            return Err(Error::new(&format!("The updates were installed, but a step after them failed ({line}). Your server was not restarted, because the boot files of a new kernel may be missing and it might not start again. Look at what the package tool said and fix it, then restart. A full /boot is the usual cause")));
+            return Err(Error::new(&filled(
+                "The Linux updates were installed, but a step after them failed ({error}). Your server was not restarted, because it might not start again: the boot files of a new kernel may be missing. Read what the package tool said and fix it, then restart. A full /boot is the usual cause",
+                &[("error", &line)],
+            )));
         }
         common::stage("checking every app runs again");
         let missing = apps_back(&before);
@@ -576,7 +596,7 @@ pub fn run(a: &Args) -> Result<()> {
                         "shutdown",
                         "-r",
                         "+1",
-                        "NekoServer: restarting for the system updates",
+                        "NekoServer restarts your server to finish the Linux updates",
                     ],
                     30,
                 );
@@ -586,11 +606,17 @@ pub fn run(a: &Args) -> Result<()> {
                 scheduled
             }
             After::Later => {
-                println!("System updates: installed; {RESTART_LATER}");
+                println!(
+                    "{}",
+                    filled(
+                        "Linux updates: installed. {restart}.",
+                        &[("restart", &RESTART_LATER)]
+                    )
+                );
                 Ok(())
             }
             After::Nothing => {
-                println!("System updates: installed");
+                println!("Linux updates: installed.");
                 Ok(())
             }
         };
@@ -602,9 +628,15 @@ pub fn run(a: &Args) -> Result<()> {
         left.extend(crate::system_check::unsupported(&os, common::now()));
         // Without a restart now it is still said: the next restart (a power cut) needs the
         // boot files too.
-        left.extend(failed_step.map(|line| format!("A step after the install failed ({line}). If that step writes the boot files, your server might not start again after a restart. Look at what the package tool said and fix it. A full /boot is the usual cause")));
+        left.extend(failed_step.map(|line| filled(
+            "A step after the Linux updates failed ({error}). If that step writes the boot files, your server might not start again after a restart. Read what the package tool said and fix it. A full /boot is the usual cause",
+            &[("error", &line)],
+        )));
         // apt-get update still ends with 0 then, and the updates from there wait.
-        left.extend(not_fetched.map(|line| format!("Some package lists could not be downloaded ({line}), so the newest updates from there were not installed. They wait for {next}")));
+        left.extend(not_fetched.map(|line| filled(
+            "Some package lists couldn't be downloaded ({error}), so the newest updates from there were not installed. They wait for {next}",
+            &[("error", &line), ("next", &next)],
+        )));
         left.extend(left_by_package_tools(&printed));
         Ok(backup::Outcome {
             partial: (!left.is_empty()).then(|| json!(left)),
@@ -637,8 +669,13 @@ fn apps_back(before: &[String]) -> std::result::Result<Vec<String>, String> {
 /// What the job's log says once the restart was asked for (`scheduled`) or could not be.
 fn say_restart(scheduled: &std::result::Result<(), String>) {
     match scheduled {
-        Ok(()) => println!("System updates: installed; the computer restarts in a minute to finish them (a new kernel or system library)"),
-        Err(why) => println!("System updates: installed; {why}"),
+        Ok(()) => {
+            println!("Linux updates: installed. Your server restarts in a minute to finish them.")
+        }
+        Err(why) => println!(
+            "{}",
+            filled("Linux updates: installed. {why}.", &[("why", &why)])
+        ),
     }
 }
 
@@ -664,7 +701,10 @@ fn left_by_package_tools(printed: &str) -> Vec<String> {
     let mut noted: Vec<String> = kept.into_iter().filter(|n| !choose.contains(n)).collect();
     noted.extend(listed_after(printed, "will NOT be installed:"));
     if !noted.is_empty() {
-        println!("System updates: kept back as set (phased, held, locked or another vendor's), nothing to do: {}", noted.join(", "));
+        println!("{}", filled(
+            "Linux updates: these packages were left as they are, because of a setting or their maker. You don't need to do anything: {packages}",
+            &[("packages", &Technical(listed(noted.iter(), How::And)))],
+        ));
     }
     let removed = apt_listed(
         printed,
@@ -672,14 +712,20 @@ fn left_by_package_tools(printed: &str) -> Vec<String> {
         "REMOVING:",
     );
     if !removed.is_empty() {
-        println!(
-            "System updates: removed, as no package needs them any more: {}",
-            removed.join(", ")
-        );
+        println!("{}", filled(
+            "Linux updates: these packages were removed, because nothing needs them any more: {packages}",
+            &[("packages", &Technical(listed(removed.iter(), How::And)))],
+        ));
     }
     let mut left = vec![];
-    left.extend((!choose.is_empty()).then(|| format!("Not installed, because installing them would remove another package: {}. Install them yourself when you are at the server. The command sudo apt full-upgrade shows what it would remove first", choose.join(", "))));
-    left.extend((!skipped.is_empty()).then(|| format!("Not installed: {}. A version lock keeps them back, they conflict with another package, or a package they need is missing. If you did not lock them, install them yourself when you are at the server. The command sudo dnf upgrade --allowerasing shows what it would remove first", skipped.join(", "))));
+    left.extend((!choose.is_empty()).then(|| filled(
+        "These updates were not installed, because installing them would remove another package: {packages}. Install them yourself when you are at the server. This command first shows what it would remove: sudo apt full-upgrade",
+        &[("packages", &Technical(listed(choose.iter(), How::And)))],
+    )));
+    left.extend((!skipped.is_empty()).then(|| filled(
+        "These updates were not installed: {packages}. A version lock keeps them back, they conflict with another package, or a package they need is missing. If you did not lock them, install them yourself when you are at the server. This command first shows what it would remove: sudo dnf upgrade --allowerasing",
+        &[("packages", &Technical(listed(skipped.iter(), How::And)))],
+    )));
     left
 }
 
@@ -697,9 +743,9 @@ fn refreshed_lists(family: &str, skips: bool) -> Result<Option<String>> {
         common::stage("refreshing the package lists");
         let (code, said) = common::command(refresh, REFRESH_LIMIT)?;
         if code != 0 {
-            return Err(Error::new(&format!(
-                "The package lists could not be refreshed: {}",
-                reason(&said, &common::last_stderr())
+            return Err(Error::new(&filled(
+                "NekoServer couldn't refresh the package lists: {error}",
+                &[("error", &reason(&said, &common::last_stderr()))],
             )));
         }
         return Ok(fetch_failure(&format!("{said}\n{}", common::last_stderr())));
@@ -718,12 +764,12 @@ fn finish_cut_off_install(family: &str) -> Result<()> {
     if family == "debian"
         && dpkg_interrupted(Path::new("/var/lib/dpkg/updates"), Path::new(DPKG_LOCK))
     {
-        common::stage("finishing an install that was cut off");
+        common::stage("finishing an installation that was cut off");
         let (code, said) = common::command(&DPKG_REPAIR, INSTALL_LIMIT)?;
         if code != 0 {
-            return Err(Error::new(&format!(
-                "dpkg could not finish an install that was cut off: {}",
-                reason(&said, &common::last_stderr())
+            return Err(Error::new(&filled(
+                "dpkg couldn't finish an installation that had been cut off: {error}",
+                &[("error", &reason(&said, &common::last_stderr()))],
             )));
         }
     }
@@ -747,10 +793,10 @@ fn security_updates(family: &str, kind: Kind) -> Result<Vec<String>> {
 fn before_install(family: &str, snapshot_ok: bool) -> Result<()> {
     if snapshot_ok {
         common::stage("taking a snapshot of the system drive");
-        println!(
-            "System updates: snapshot {} of the system drive taken first (it is in the boot menu)",
-            take_snapshot()?
-        );
+        println!("{}", filled(
+            "Linux updates: a snapshot of the system drive was taken first (number {number}). You can choose it in the boot menu.",
+            &[("number", &take_snapshot()?)],
+        ));
     }
     if family == "arch" {
         clear_stale_lock(Path::new("/var/lib/pacman/db.lck"));
@@ -779,15 +825,18 @@ fn install_command(argv: &[&str], printed: &mut String) -> Result<bool> {
                 // apt's last line ("Sub-process /usr/bin/dpkg returned an error code")
                 // names no package; dpkg lists the ones it could not set up before it.
                 let failed = listed_after(&told, "Errors were encountered while processing:");
-                let failed = if failed.is_empty() {
-                    String::new()
+                let sentence = if failed.is_empty() {
+                    "{program} stopped before every update was installed: {error}"
                 } else {
-                    format!(" (could not be set up: {})", failed.join(", "))
+                    "{program} stopped before every update was installed: {error}. These packages couldn't be set up: {packages}"
                 };
-                return Err(Error::new(&format!(
-                    "{} stopped: {}{failed}",
-                    argv[0],
-                    reason(&said, &common::last_stderr())
+                return Err(Error::new(&filled(
+                    sentence,
+                    &[
+                        ("program", &Technical(argv[0])),
+                        ("error", &reason(&said, &common::last_stderr())),
+                        ("packages", &Technical(listed(&failed, How::And))),
+                    ],
                 )));
             }
         }
@@ -802,7 +851,7 @@ fn install_all(commands: &[Vec<String>]) -> (bool, String, Option<Error>) {
     let mut printed = String::new();
     let mut stopped = None;
     for command in commands {
-        common::stage("installing the system updates");
+        common::stage("installing the Linux updates");
         let argv: Vec<&str> = command.iter().map(String::as_str).collect();
         match install_command(&argv, &mut printed) {
             Ok(asks) => tool_asks_restart |= asks,
@@ -827,10 +876,12 @@ fn stopped_part_way(
     };
     let mut said = vec![e.to_string()];
     if restart {
-        said.push("the updates installed before it need a restart once that is fixed".into());
+        said.push(
+            "The updates that were installed before it need a restart when that is fixed".into(),
+        );
     }
     said.extend(left_over(&After::Nothing, &Ok(()), missing));
-    Err(Error::new(&said.join("; ")))
+    Err(Error::new(&sentences(said)))
 }
 
 /// Waits up to NEST_WAIT for a Family Nest backup or restore, or a weekly USB copy, at
@@ -872,8 +923,9 @@ pub(crate) fn fetch_failure(said: &str) -> Option<String> {
 /// waiting" read from package lists that could not be downloaded (`not_fetched`) is not.
 fn known_skip(why: String, not_fetched: Option<String>) -> Result<String> {
     match not_fetched {
-        Some(failed) => Err(Error::new(&format!(
-            "The package lists could not be refreshed, so it is not known which updates are waiting: {failed}"
+        Some(failed) => Err(Error::new(&filled(
+            "NekoServer couldn't refresh the package lists, so it can't tell which updates are waiting: {error}",
+            &[("error", &failed)],
         ))),
         None => Ok(why),
     }
@@ -962,7 +1014,10 @@ fn clear_stale_lock(lock: &Path) {
                 .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == lock))
         });
     if !open && std::fs::remove_file(lock).is_ok() {
-        println!("System updates: pacman's lock ({}) was left by a pacman that was cut off (no program had it open): removed", lock.display());
+        println!("{}", filled(
+            "Linux updates: a cut-off pacman had left its lock ({file}), and no program was using it. NekoServer deleted it.",
+            &[("file", &Technical(lock.display()))],
+        ));
     }
 }
 
@@ -993,11 +1048,47 @@ fn restart_scheduled(code: i32, said: &str) -> std::result::Result<(), String> {
         return Ok(());
     }
     let why = if said.trim().is_empty() {
-        format!("shutdown exit code {code}")
+        filled("shutdown ended with exit code {code}", &[("code", &code)])
     } else {
         last_line(said)
     };
-    Err(format!("The restart could not be scheduled: {why}. Restart your server yourself to finish the updates"))
+    Err(format!(
+        "{RESTART_REFUSED} {why}. Restart your server yourself to finish the updates"
+    ))
+}
+/// How restart_scheduled begins what it says when the restart could not be scheduled.
+const RESTART_REFUSED: &str = "The restart could not be scheduled:";
+
+/// `backup::execute_with` for the Linux updates of `kind`: its report also names the
+/// lines of it that ask for the restart ("restart_lines"), so the dashboard takes them
+/// away once the computer has started again, whatever their words (collect.rs
+/// restart_done).
+fn recorded(
+    data: &Path,
+    kind: Kind,
+    cfgpath: &Path,
+    run: impl FnOnce() -> Result<backup::Outcome>,
+) -> Result<()> {
+    let asked = std::cell::RefCell::new(vec![]);
+    let result = backup::execute_with(Some(data), kind.job(), cfgpath, || {
+        let outcome = run()?;
+        let lines = outcome.partial.as_ref().and_then(Value::as_array);
+        asked.replace(
+            lines
+                .into_iter()
+                .flatten()
+                .filter(|line| asks_restart(line.as_str().unwrap_or("")))
+                .cloned()
+                .collect(),
+        );
+        Ok(outcome)
+    });
+    let asked = asked.take();
+    if !asked.is_empty() {
+        let noted = ("restart_lines", json!(asked));
+        let _ = backup::note_report(cfgpath, data, kind.job(), &["partial"], noted);
+    }
+    result
 }
 
 /// What the job's report says is left (its partial lines, shown on Backups and in Needs
@@ -1020,13 +1111,14 @@ fn left_over(
         return left;
     }
     match missing {
-        Ok(down) if !down.is_empty() => left.push(format!(
-            "These apps did not start again after the system updates: {}",
-            down.join(", ")
+        Ok(down) if !down.is_empty() => left.push(filled(
+            "These apps did not start again after the Linux updates: {apps}",
+            &[("apps", &listed(down.iter(), How::And))],
         )),
         Ok(_) => {}
-        Err(why) => left.push(format!(
-            "It is not known whether every app started again after the system updates: {why}"
+        Err(why) => left.push(filled(
+            "NekoServer couldn't tell whether every app started again after the Linux updates: {why}",
+            &[("why", &why)],
         )),
     }
     left
@@ -1049,42 +1141,56 @@ fn after_updates(restart: bool, in_night: bool) -> After {
         (false, _) => After::Nothing,
     }
 }
+/// Said first of a night (of app updates or Linux updates) that installed none of them,
+/// before why.
+const NOT_INSTALLED: &str = "The updates were not installed";
 /// The result of a night whose wait for the jobs' lock gave up. A wait that gave way to
 /// setup or a page's job is a partial result: as an error it would leave the last report
 /// shown (`backup::gave_way`).
 pub(crate) fn lock_given_up(e: Error, next: &str) -> Result<backup::Outcome> {
-    let why = format!("{e}. The updates wait for {next}");
+    let why = filled(
+        "{error}. The updates wait for {next}",
+        &[("error", &e), ("next", &next)],
+    );
     if !common::postponed(&e) {
-        return Err(Error::new(&why));
+        return Err(e.reworded(&why));
     }
     Ok(backup::Outcome {
-        partial: Some(json!([format!("Not installed: {why}")])),
+        partial: Some(json!([sentences([NOT_INSTALLED, &why])])),
     })
 }
 
 /// Said when the restart an update needs is left for a person.
-const RESTART_LATER: &str = "Your server needs a restart to finish these updates, but it was not restarted. The night was over when they were installed, or setup, a Family Nest backup or restore, or the weekly USB copy was still running. Restart your server when nobody is using it. The System tab on the Updates page shows that a restart is needed";
+const RESTART_LATER: &str = "Your server needs a restart to finish these Linux updates, but it was not restarted. The night was over when they were installed, or setup, a Family Nest backup or restore, or the weekly USB copy was still running. Restart your server when nobody is using it. The Linux updates section of the Updates page shows that a restart is needed";
 
 /// Said when nothing is installed but the restart an earlier run left for later is still
 /// needed.
-const RESTART_STILL: &str = "Your server still needs a restart to finish earlier updates. Restart it when nobody is using it. The System tab on the Updates page shows that a restart is needed";
+const RESTART_STILL: &str = "Your server still needs a restart to finish earlier Linux updates. Restart it when nobody is using it. The Linux updates section of the Updates page shows that a restart is needed";
 
-/// Whether a line of a system updates report asks for the restart (RESTART_LATER,
-/// RESTART_STILL, or one restart_scheduled could not schedule): a start of the computer
-/// since has done it.
-pub(crate) fn asks_restart(line: &str) -> bool {
-    [
-        "Your server needs a restart",
-        "Your server still needs a restart",
-        "The restart could not be scheduled:",
-        // The words of reports written before rc.13, still on the drive after an upgrade.
-        "the computer needs a restart",
-        "the computer still needs a restart",
-        "the restart could not be scheduled:",
-    ]
-    .iter()
-    .any(|start| line.starts_with(start))
+/// Whether a line this release put in a system updates report asks for the restart
+/// (RESTART_LATER, RESTART_STILL, or one restart_scheduled could not schedule).
+fn asks_restart(line: &str) -> bool {
+    line == RESTART_LATER || line == RESTART_STILL || line.starts_with(RESTART_REFUSED)
 }
+
+/// Whether a line of a system updates report written by 2.0.0-rc.13 or earlier, which
+/// names no "restart_lines", asks for the restart: by its first words, as those releases
+/// wrote them (OLD_RESTART_LINES).
+pub(crate) fn old_asks_restart(line: &str) -> bool {
+    OLD_RESTART_LINES
+        .iter()
+        .any(|start| line.starts_with(start))
+}
+/// How the lines that ask for the restart began in the reports of 2.0.0-rc.13,
+/// and of the releases before rc.13. Never shown, never reworded.
+const OLD_RESTART_LINES: [&str; 6] = [
+    "Your server needs a restart",
+    "Your server still needs a restart",
+    "The restart could not be scheduled:",
+    "the computer needs a restart",
+    "the computer still needs a restart",
+    "the restart could not be scheduled:",
+];
 
 /// The `partial` lines of a night that installs nothing, with RESTART_STILL while the
 /// restart an earlier run left for later is still needed: said until it happens.
@@ -1165,7 +1271,7 @@ fn reason(said: &str, err: &str) -> String {
     last_line(&lines.join("\n"))
 }
 
-/// Whether the night should start the system updates of `kind` (maintenance.json
+/// Whether the night should start the Linux updates of `kind` (maintenance.json
 /// "maintenance": "security_updates" and "system_updates_monthly", on unless false).
 pub fn wanted(cfg: &Value, kind: Kind) -> bool {
     let key = match kind {
@@ -1175,19 +1281,17 @@ pub fn wanted(cfg: &Value, kind: Kind) -> bool {
     cfg["maintenance"][key] != false
 }
 
-/// Records the system updates of `kind` as not installed tonight (`said` says why), so the
+/// Records the Linux updates of `kind` as not installed tonight (`said` says why), so the
 /// Backups page never keeps showing the last result for a night that installed nothing.
 pub fn not_started(kind: Kind, cfgpath: &Path, data: &Path, said: &str) {
-    println!("System updates: {said}");
+    println!("{said}.");
     let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let partial = restart_still(Some(json!([said])), family(&os).map(|f| f.0));
     // Its service's failure from an earlier night belongs to that night's report: cleared,
     // so the Backups page shows this report, not "Its service could not run".
     common::probe(&["systemctl", "reset-failed", &kind.unit()], 15);
-    if let Err(e) = backup::execute_with(Some(data), kind.job(), cfgpath, || {
-        Ok(backup::Outcome { partial })
-    }) {
-        println!("System updates: that could not be recorded ({e})");
+    if let Err(e) = recorded(data, kind, cfgpath, || Ok(backup::Outcome { partial })) {
+        println!("NekoServer couldn't save the report of the Linux updates: {e}");
     }
 }
 
@@ -1198,25 +1302,28 @@ pub fn start(kind: Kind, cfgpath: &Path, data: &Path, in_night: bool) {
     // maintenance journal, and its way back runs now or at the hourly retry: these
     // updates would take the jobs' lock first and keep those apps down for hours.
     let journal = Path::new(*crate::maintenance::JOURNAL);
-    let why = if !in_night {
-        "the night was over before they could start"
+    let held_back = if !in_night {
+        Some("The Linux updates were not installed, because the night was over before they could start. They wait for {next}")
     } else if !journal.exists() {
-        ""
+        None
     } else if common::json(journal, 2_000_000)["kind"] == "audit" {
-        "the apps the monthly check closed are being started again first"
+        Some("The Linux updates were not installed, because the apps that the monthly check stopped are being started again first. They wait for {next}")
     } else {
-        "an app is being put back to its old version first"
+        Some("The Linux updates were not installed, because an app is being put back to its previous version first. They wait for {next}")
     };
-    if !why.is_empty() {
-        let said = format!("Not installed: {why}, so they wait for {}", kind.next());
+    if let Some(sentence) = held_back {
+        let said = filled(sentence, &[("next", &kind.next())]);
         return not_started(kind, cfgpath, data, &said);
     }
     let unit = kind.unit();
     match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => println!("System updates: started ({unit})"),
+        (0, _) => println!("The Linux updates were started ({unit})."),
         _ => println!(
-            "System updates: could not be started; they wait for {}",
-            kind.next()
+            "{}",
+            filled(
+                "NekoServer couldn't start the Linux updates. They wait for {next}.",
+                &[("next", &kind.next())],
+            )
         ),
     }
 }
@@ -1322,10 +1429,7 @@ mod tests {
             "E: Could not get lock /var/lib/dpkg/lock\n",
         );
         let said = failed.unwrap_err().to_string();
-        assert!(
-            said.contains("could not be listed (apt-get exit code 100)"),
-            "{said}"
-        );
+        assert!(said.contains("apt-get ended with exit code 100"), "{said}");
         assert!(said.contains("Could not get lock"), "{said}");
         let cut = security_listed(
             Err(Error::new(
@@ -1333,7 +1437,7 @@ mod tests {
             )),
             "",
         );
-        assert!(cut.unwrap_err().to_string().contains("could not be listed"));
+        assert!(cut.unwrap_err().to_string().contains("couldn't list"));
         assert_eq!(
             security_listed(Ok((0, String::new())), "").unwrap(),
             Vec::<String>::new()
@@ -1422,7 +1526,7 @@ mod tests {
         assert!(body.contains(r#"common::json(journal, 2_000_000)["kind"] == "audit""#));
         let record = &source[source.find("pub fn not_started(").unwrap()..];
         let record = &record[..record.find("\n}\n").unwrap()];
-        assert!(record.contains("backup::execute_with(Some(data), kind.job(), cfgpath"));
+        assert!(record.contains("recorded(data, kind, cfgpath"));
         assert!(record.contains(r#"["systemctl", "reset-failed", &kind.unit()]"#));
         // An upgrade record left open (its way back failed) is not a failure every week.
         assert!(source.contains("if let Err(e) = crate::maintenance::no_upgrade() {"));
@@ -1469,7 +1573,7 @@ mod tests {
         let lock = body.find("job_lock_within(&data, LOCK_WAIT)").unwrap();
         // A wait that gave up is recorded in the job's report.
         assert!(body[lock..]
-            .contains("held => {\n            let e = held.err().unwrap_or_else(|| Error::new(common::POSTPONED));"));
+            .contains("held => {\n            let e = held\n                .err()\n                .unwrap_or_else(|| Error::of(ErrorKind::Postponed, common::POSTPONED));"));
         assert!(body.contains("lock_given_up(e, next)"));
         // A run that did not start says it waits for the next run of its kind, a week or
         // a month away.
@@ -1518,7 +1622,7 @@ mod tests {
         let body = &source[source.find("pub fn run(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
         let lock = body.find("let lock = ").unwrap();
-        let report = body.find("let result = backup::execute_with(").unwrap();
+        let report = body.find("let result = recorded(").unwrap();
         let scheduled = body.find("restarting.set(scheduled.is_ok());").unwrap();
         let reported = body.find("\n    });\n").unwrap();
         let wait = body
@@ -1603,7 +1707,7 @@ mod tests {
         let said = known_skip(why.clone(), Some(failed))
             .unwrap_err()
             .to_string();
-        assert!(said.contains("could not be refreshed"), "{said}");
+        assert!(said.contains("couldn't refresh"), "{said}");
         // Every list downloaded: nothing waiting is said.
         assert_eq!(
             fetch_failure(
@@ -1814,13 +1918,18 @@ mod tests {
         assert!(
             install.contains("listed_after(&told, \"Errors were encountered while processing:\")")
         );
-        assert!(install.contains("\"{} stopped: {}{failed}\","));
+        assert!(install.contains("These packages couldn't be set up: {packages}"));
     }
 
     #[test]
     fn only_the_newest_two_own_snapshots_are_kept() {
         let listed = " # | Description\n---+--------------------------------------------\n 0 | current\n 4 | NekoServer: before the monthly system update\n 5 | pre\n 9 │ NekoServer: before the monthly system update\n12 │ NekoServer: before the monthly system update\n";
         assert_eq!(own_snapshots(listed), ["4", "9", "12"]);
+        // The description snapper keeps for good is a format: pinned.
+        assert_eq!(
+            SNAPSHOT_NAME.as_bytes(),
+            b"NekoServer: before the monthly system update"
+        );
         let source = include_str!("system_update.rs");
         let take = &source[source.find("fn take_snapshot(").unwrap()..];
         let take = &take[..take.find("\n}\n").unwrap()];
@@ -1896,11 +2005,11 @@ mod tests {
         );
         assert_eq!(
             left[1],
-            "These apps did not start again after the system updates: jellyfin"
+            "These apps did not start again after the Linux updates: jellyfin"
         );
         assert!(restart_scheduled(-1, "")
             .unwrap_err()
-            .contains("shutdown exit code -1"));
+            .contains("shutdown ended with exit code -1"));
         // No restart needed, or left for later: the apps down are named as before.
         assert_eq!(left_over(&After::Nothing, &Ok(()), &down).len(), 1);
         assert_eq!(left_over(&After::Later, &Ok(()), &down).len(), 2);
@@ -1923,7 +2032,7 @@ mod tests {
         // Before the update: nothing is installed without the list.
         let why = no_baseline(&refused.unwrap_err(), Kind::All.next()).to_string();
         assert!(
-            why.starts_with("The system updates were not installed")
+            why.starts_with("The Linux updates were not installed")
                 && why.ends_with("They wait for next month's check"),
             "{why}"
         );
@@ -1934,7 +2043,7 @@ mod tests {
         let left = left_over(&After::Nothing, &Ok(()), &Err("docker ps: timeout".into()));
         assert_eq!(
             left,
-            ["It is not known whether every app started again after the system updates: docker ps: timeout"]
+            ["NekoServer couldn't tell whether every app started again after the Linux updates: docker ps: timeout"]
         );
         // The list is taken before anything is installed: in run's own body, before the
         // snapshot (before_install) and the install.
@@ -1952,14 +2061,27 @@ mod tests {
         let unscheduled = restart_scheduled(1, "Access denied").unwrap_err();
         for line in [RESTART_LATER, RESTART_STILL, &unscheduled] {
             assert!(asks_restart(line), "{line}");
+            // ... as a report of rc.13 says it too.
+            assert!(old_asks_restart(line), "{line}");
         }
         assert!(!asks_restart(
-            "These apps did not start again after the system updates: jellyfin"
+            "These apps did not start again after the Linux updates: jellyfin"
         ));
         // A report written before rc.13 still asks for it.
-        assert!(asks_restart(
+        assert!(old_asks_restart(
             "the computer needs a restart to finish them, but it was not restarted"
         ));
+        // The job's report names those lines, whatever their words: the dashboard reads
+        // that (restart_lines).
+        let source = include_str!("system_update.rs");
+        assert!(source.contains("let noted = (\"restart_lines\", json!(asked));"));
+        assert_eq!(
+            source
+                .matches(&["backup::execute_with", "("].concat())
+                .count(),
+            1,
+            "recorded() only"
+        );
     }
     #[test]
     fn a_restart_still_needed_is_said_when_nothing_is_installed() {
@@ -1977,11 +2099,9 @@ mod tests {
         ));
         // Nor when the wait for the lock gave way, or too little night was left.
         assert!(run.contains("partial: restart_still(given_up.partial, family(&os).map(|f| f.0)),"));
-        assert!(
-            run.contains(
-                "partial: restart_still(\n                    Some(json!([format!(\n                        \"Not installed: too little of the night was left"
-            )
-        );
+        assert!(run.contains(
+            "\"The Linux updates were not installed, because too little of the night was left"
+        ));
         // Without a family nothing is asked, and nothing is added.
         assert_eq!(restart_still(None, None), None);
         assert_eq!(restart_still(Some(json!(["x"])), None), Some(json!(["x"])));
@@ -2001,11 +2121,21 @@ mod tests {
     #[test]
     fn a_wait_that_gave_way_is_recorded_as_not_installed() {
         let gave = lock_given_up(
-            Error::new(common::POSTPONED_FOR_WORK),
+            Error::of(ErrorKind::Postponed, common::POSTPONED_FOR_WORK),
             "the next update night",
         );
+        // Told by its kind, not its words.
+        let reworded = lock_given_up(
+            Error::of(ErrorKind::Postponed, "Reworded"),
+            "the next update night",
+        );
+        assert!(reworded.is_ok());
+        assert!(lock_given_up(Error::new(common::POSTPONED), "next month's check").is_err());
         let line = gave.unwrap().partial.unwrap()[0].to_string();
-        assert!(line.contains("Not installed: ") && line.contains("the next update night"));
+        assert!(
+            line.contains("The updates were not installed.")
+                && line.contains("the next update night")
+        );
         let timed_out = lock_given_up(Error::new("Timed out"), "next month's check");
         assert!(timed_out
             .unwrap_err()
@@ -2037,7 +2167,7 @@ mod tests {
         assert_eq!(backup_elsewhere(&settings), usb);
         let mark = json!({"state": "running", "started_at": 1});
         std::fs::write(place.client_file("restore.json"), mark.to_string()).unwrap();
-        let held = common::lock(&place.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&place.client_file("restore.lock"));
         assert!(backup_elsewhere(&settings));
         drop(held);
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
@@ -2047,7 +2177,7 @@ mod tests {
         std::fs::write(second.pairing_file(), "{}").unwrap();
         std::fs::create_dir_all(second.client()).unwrap();
         std::fs::write(second.client_file("restore.json"), mark.to_string()).unwrap();
-        let held = common::lock(&second.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&second.client_file("restore.lock"));
         assert!(backup_elsewhere(&settings));
         drop(held);
         std::fs::remove_dir_all(&root).unwrap();

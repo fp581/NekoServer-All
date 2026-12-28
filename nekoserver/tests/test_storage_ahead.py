@@ -40,7 +40,7 @@ class ChangesTests(unittest.TestCase):
             "['pick', 'retry', 'logins', 'drives', 'part', 'storage', 'backup_times', 'accounts'].includes(page?.form)",
             page,
         )
-        self.assertIn("page?.form === 'storage' ? 'YOUR DRIVES' : 'A QUESTION'", page)
+        self.assertIn("page?.form === 'storage' ? 'Your drives' : 'Question'", page)
         self.assertIn('rows.push(...unusableDrives(page), ', page)
         self.assertIn("text: 'Cannot be used yet:'", page)
 
@@ -183,9 +183,9 @@ class AskedAheadTests(unittest.TestCase):
             chosen['lines'],
             [
                 'Apps drive: the drive chosen before',
-                'Media and backups drive: the drive chosen before',
-                "Immich's photos and videos: on the media and backups drive. " + storage.SAME_DRIVE_AS_BACKUP,
-                'Offline backup: none for now',
+                'Media drive: the drive chosen before',
+                "Immich's photos and videos: on the media drive. " + storage.SAME_DRIVE_AS_BACKUP,
+                'USB backup drive: none for now',
             ],
         )
 
@@ -219,8 +219,11 @@ class AskedAheadTests(unittest.TestCase):
             mock.patch.object(storage, 'choose_usb'),
             mock.patch.object(existing_page, 'ask', return_value=False),
             mock.patch.object(drive_table, 'forget_shown') as forgotten,
+            mock.patch.object(drive_table, 'say_look_again', wraps=drive_table.say_look_again) as tip,
         ):
             chosen = storage.choose_ahead(config, said.append)
+        # The tip is said as a terminal line (the window has its own button for it).
+        tip.assert_called_once_with(said.append)
         # Asked twice: the second time from the new look, and from the settings as they
         # were (nothing the first page had chosen is left in them).
         self.assertEqual(seen, [(looks[0], {}), (looks[1], {})])
@@ -319,8 +322,8 @@ class AskedAheadTests(unittest.TestCase):
         config = settings(photos={'deploy_immich': True}, nextcloud={'enabled': False})
         lines = storage.ahead_lines(config, {'blockdevices': []}, {})
         self.assertIn(
-            'Offline backup: none yet, as no drive connected now can be one. Connect a drive you can unplug and '
-            'run  sudo bash install.sh  again to choose it',
+            'USB backup drive: not set up, because no drive connected now can be one. To add one, connect a drive you '
+            'can unplug and run  sudo bash install.sh  again',
             lines,
         )
         # Without Immich and Nextcloud too: the password list and the app settings still go.
@@ -338,7 +341,7 @@ class AskedAheadTests(unittest.TestCase):
             [
                 'Your films in /mnt/tank/films: used where they are, and new ones are saved there',
                 'New shows are saved in /mnt/big/shows',
-                'Your music in /mnt/tank/music: copied into the NekoServer library; your folder is kept as it is',
+                'Your music in /mnt/tank/music: copied into the NekoServer library. Your folder stays as it is',
             ],
         )
 
@@ -384,9 +387,7 @@ class StepTests(unittest.TestCase):
         """A drive from an earlier server: the choice made before it was open gives way."""
         drive_table.PLACES_AHEAD.update(photos='ssd')
         self.assertEqual(self.places(settings(), kept=['media'], before=True), {'photos': 'media'})
-        self.assertIn(
-            "Immich's photos and videos: kept where they already are, on the media and backups drive", self.said
-        )
+        self.assertIn("Immich's photos and videos: kept on the media drive, where the files already are", self.said)
 
     def test_the_step_opens_no_page_for_what_was_chosen_ahead(self):
         config = settings(
@@ -417,7 +418,7 @@ class WindowStageTests(unittest.TestCase):
         self.assertFalse(window.press('back'))  # the first page has no Back
         self.assertTrue(window.press('continue'))
         self.assertEqual((window.pressed(), window.pressed()), ('continue', None))
-        window.show('review', ['Offline backup: none for now'])
+        window.show('review', ['USB backup drive: none for now'])
         self.assertFalse(window.press('continue'))
         self.assertTrue(window.press('back'))
         window.show('apps')

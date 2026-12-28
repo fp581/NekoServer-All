@@ -86,7 +86,7 @@ class AheadTests(unittest.TestCase):
         account_store.ask_ahead(config, lambda q='': next(answers), lambda q='': next(secrets_typed), self.said.append)
         self.assertEqual(account_store.AHEAD['apps']['navidrome']['username'], 'mary')
         self.assertEqual(account_store.AHEAD['apps']['navidrome_listener']['username'], 'listener')
-        self.assertIn('The music listener must have a different username from the administrator', self.said)
+        self.assertIn('The music listener needs a different username from the Navidrome administrator.', self.said)
 
     def test_typed_ones_are_checked_and_a_pin_may_be_left_out(self):
         config = settings(self.folder)
@@ -97,7 +97,7 @@ class AheadTests(unittest.TestCase):
         self.assertEqual(account_store.AHEAD['others'], {'dashboard_pin': '', 'shared_folders': 's' * 14})
         with self.assertRaisesRegex(ValueError, '6 to 8 digits'):
             account_store.validate_other('dashboard_pin', '12ab')
-        with self.assertRaisesRegex(ValueError, '12-128'):
+        with self.assertRaisesRegex(ValueError, '12 to 128'):
             account_store.validate_other('shared_folders', 'short')
 
     def test_a_pin_anyone_tries_first_is_refused_when_chosen(self):
@@ -116,12 +116,12 @@ class AheadTests(unittest.TestCase):
         typed = iter(['1234', '1234'] * 3)
         got = account_store.asked_other('dashboard_pin', 'custom', lambda q='': next(typed), self.said.append)
         self.assertEqual(got, '')
-        self.assertIn('  Dashboard PIN: left without a PIN for now. Run setup again to choose one.', self.said)
+        self.assertIn('  Dashboard PIN: not set for now. Run setup again to choose one.', self.said)
 
     def test_a_login_the_app_has_already_is_told_its_own_limits(self):
-        with self.assertRaisesRegex(ValueError, 'Password must contain 1-128 characters'):
+        with self.assertRaisesRegex(ValueError, 'A password has 1 to 128 characters'):
             account_store.validate_login('jellyfin', 'mary', '', existing=True)
-        with self.assertRaisesRegex(ValueError, 'Password must contain 12-128 characters'):
+        with self.assertRaisesRegex(ValueError, 'A password has 12 to 128 characters'):
             account_store.validate_login('jellyfin', 'mary', 'short', existing=False)
 
     def test_a_samba_tool_that_hangs_still_lets_the_page_ask(self):

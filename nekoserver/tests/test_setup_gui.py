@@ -259,12 +259,12 @@ class ProgressTests(unittest.TestCase):
                 },
             )
             first = setup_progress.page_field('password', ask, 'Backup password: ')
-            again = setup_progress.page_field('again', ask, 'Same backup password again: ')
+            again = setup_progress.page_field('again', ask, 'Confirm backup password: ')
             self.assertEqual((first, again), ('first-try', 'other'))
             self.assertEqual(asked, ['Backup password: '])  # the second entry came with the first
             # The second try: both asked for anew.
             self.assertEqual(setup_progress.page_field('password', ask, 'Backup password: '), 'b')
-            self.assertEqual(setup_progress.page_field('again', ask, 'Same backup password again: '), 'b')
+            self.assertEqual(setup_progress.page_field('again', ask, 'Confirm backup password: '), 'b')
             self.assertEqual(len(asked), 2)
         # Neither entry is in any event.
         recorded = json.dumps([{k: v for k, v in e.items() if k != 'at'} for e in setup_progress.events()])
@@ -617,7 +617,7 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(self.window.started.is_set())
         # A switch that comes with Start is saved, and shown in the next review first.
         said = self.refused('api/start', {'choices': {'tv': False}, 'reviewed': shown + 1})
-        self.assertIn('Check the review again', said['reason'])
+        self.assertIn('Check the review, then start setup again', said['reason'])
         self.assertFalse(self.window.started.is_set())
         self.assertFalse(json.loads(self.settings.read_text())['tv']['wanted'])
         # The review as it is now: setup starts.
@@ -636,7 +636,7 @@ class WindowTests(unittest.TestCase):
         self.window.show('apps')
         self.window.show('storage')
         said = self.refused('api/start', {'choices': {}, 'reviewed': shown})
-        self.assertIn('Check the review again', said['reason'])
+        self.assertIn('Check the review, then start setup again', said['reason'])
         self.assertFalse(self.window.started.is_set())
         self.assertFalse(self.window.frozen)
         # The new review names another drive: the old one's button still does not start it.
@@ -1380,7 +1380,7 @@ class ReadyToStartTests(unittest.TestCase):
         window = self.window()
         with self.pipe('2 7\nno\n') as stdin, mock.patch('sys.stdout'):
             self.assertFalse(wizard.wait_to_start(self.path, builtins.input, lambda line: None, window, stdin))
-        # Line 2 (Movies and shows) was on, line 7 (a TV) off on a new server.
+        # Line 2 (Films and shows) was on, line 7 (a TV) off on a new server.
         window.choose.assert_called_once_with({'media_movies': False, 'tv': True}, start=False)
 
     def test_without_a_window_or_in_tests_the_plain_question_is_asked(self):
@@ -1414,6 +1414,15 @@ def tearDownModule():
     _DOCKER.stop()
 
 
+class StopLinesTests(unittest.TestCase):
+    def test_the_command_that_runs_setup_is_a_frozen_command_not_words(self):
+        """A reason that names the command already says what to do: the window adds it once."""
+        self.assertEqual(setup_gui.SETUP_COMMAND, 'install.sh')
+        self.assertEqual(setup_gui.AGAIN, 'Once that is fixed, run  sudo bash install.sh  again.')
+        self.assertEqual(setup_gui.stop_lines('Then: sudo bash install.sh')[-1], setup_gui.NOTHING_TOUCHED)
+        self.assertTrue(setup_gui.stop_lines('Disk full.')[-1].endswith(setup_gui.AGAIN))
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -1436,17 +1445,22 @@ class WindowAddressTests(unittest.TestCase):
 
 
 class NoTerminalWordsTests(unittest.TestCase):
-    """setup.js in Node (skipped without Node): the window says the terminal's questions and
-    lines in its own words, without the keys to press or the lines it shows as buttons."""
+    """setup.js in Node (skipped without Node): a question setup says nothing about (setup
+    2.0.0-rc.13 or earlier, or a program that does not say its form) is read from the
+    terminal's words, as that release's window read them: its questions and lines without
+    the keys to press or the lines it shows as buttons."""
 
     SCRIPT = """
     const src = require('fs').readFileSync(process.argv[1], 'utf8');
-    const words = src.slice(src.indexOf('  const ECHO'), src.indexOf('  function showSaid'));
-    const plain = new Function(words + '; return { plainPrompt, plainLines };')();
+    const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to));
+    const words =
+      part('  const TERMINAL_KINDS', '  /* The choices of a question') +
+      part('  const OLD_ECHO', '  /* What Enter alone keeps');
+    const plain = new Function(words + '; return { oldPlainPrompt, plainLines, linesOf };')();
     const asked = JSON.parse(process.argv[2]);
     console.log(JSON.stringify({
-      prompts: asked.prompts.map(text => plain.plainPrompt(text)),
-      lines: plain.plainLines(asked.lines, true),
+      prompts: asked.prompts.map(text => plain.oldPlainPrompt(text)),
+      lines: plain.plainLines(plain.linesOf({ context: asked.lines }), true),
     }));
     """
 
@@ -1497,7 +1511,7 @@ class NoTerminalWordsTests(unittest.TestCase):
                 'The backups run every night at 04:15.',
                 'Type the folder, then press Enter. Enter alone when you have none.',
                 '  1) sda 932 GB',
-                '       Details: sda; ext4',
+                '       Details: sda, ext4',
                 'Sun  (from the setup window)',
                 'D:/Movies is not a folder on this PC.',
             ],

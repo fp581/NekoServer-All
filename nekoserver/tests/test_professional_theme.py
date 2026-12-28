@@ -145,7 +145,7 @@ class FirstLookTests(unittest.TestCase):
         self.assertIn("readStore('look', FIRST_LOOK)", app)
         self.assertNotIn("readStore('look', 'neko')", app)
         # The page names it itself: its colours are drawn before app.js has run.
-        self.assertIn('<html lang="en" data-neko-theme="dark" data-neko-look="professional">', html)
+        self.assertIn('<html lang="en-GB" dir="ltr" data-neko-theme="dark" data-neko-look="professional">', html)
         # The browser's own bar and the installed app's splash are its dark background.
         dark = re.search(
             r"data-neko-look='professional'\][^{]*\{[^}]*--bg: light-dark\(#[0-9a-f]{6}, (#[0-9a-f]{6})\)",

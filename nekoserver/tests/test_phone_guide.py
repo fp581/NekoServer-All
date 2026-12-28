@@ -113,9 +113,22 @@ class PhoneGuideTests(unittest.TestCase):
             with self.subTest(app=app):
                 steps = phone_guide.instructions({}, app, LINKS[app])
                 login = next(n for n, s in enumerate(steps) if 'account-setup.py show' in s)
-                sign_in = next(n for n, s in enumerate(steps) if 'sign in' in s.lower())
-                self.assertEqual(login + 1, sign_in)
+                signs_in = phone_guide.steps_of({}, app)[phone_guide.APPS[app]['sign_in']]
+                self.assertEqual(steps[login + 1], signs_in)
                 self.assertFalse(any('sudo cat' in s for s in steps))
+
+    def test_the_login_and_the_address_go_where_the_steps_say_whatever_their_words(self):
+        """Reworded steps keep the login before the step marked as signing in, and the address
+        where a step names it."""
+        reworded = {
+            **phone_guide.APPS['immich'],
+            'steps': ['Get the app.', 'Type {address} in.', 'Log on now.', 'Done.'],
+            'sign_in': 2,
+        }
+        with mock.patch.dict(phone_guide.APPS, {'immich': reworded}):
+            steps = phone_guide.instructions({}, 'immich', LINKS['immich'])
+        self.assertIn('Type this server address: ' + LINKS['immich'] + ' in.', steps)
+        self.assertIn('account-setup.py show', steps[steps.index('Log on now.') - 1])
 
     def test_the_show_command_is_the_copy_kept_on_the_ssd(self):
         """It must still work after the downloaded folder is deleted, and a folder name

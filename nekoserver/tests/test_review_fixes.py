@@ -221,7 +221,9 @@ class MediaManifestRewriteTests(unittest.TestCase):
                 media.remember(self.dest, old)
                 values = self.values(uid=1500)
                 new = media.render(template, *values)
-                with self.assertRaisesRegex(RuntimeError, 'from 1000:1000 to 1500:1000.*Put media.uid'):
+                with self.assertRaisesRegex(
+                    RuntimeError, 'as account 1500:1000, .* belong to 1000:1000.*Put .uid. and .gid. under .media.'
+                ):
                     media.replacement(self.dest, new)
 
     def test_a_manifest_from_before_the_record_is_recognised_after_a_timezone_change(self):
@@ -236,7 +238,7 @@ class MediaManifestRewriteTests(unittest.TestCase):
         self.dest.write_text(old.replace('restart: unless-stopped', 'restart: always'))
         values = self.values(tz='Asia/Jerusalem')
         new = media.render(self.template, *values)
-        with self.assertRaisesRegex(RuntimeError, 'changed by hand.*rename it'):
+        with self.assertRaisesRegex(RuntimeError, 'changed by hand.*rename that file'):
             media.replacement(self.dest, new)
 
 
@@ -343,7 +345,7 @@ class SourceWizardTests(unittest.TestCase):
                     self.assertRaises(SystemExit) as stopped,
                 ):
                     wizard.main()
-                self.assertIn('list of your media sources', str(stopped.exception.code))
+                self.assertIn('list of your media folders', str(stopped.exception.code))
                 self.assertEqual(target.read_text(), damaged)
                 import source_import
 
@@ -351,7 +353,7 @@ class SourceWizardTests(unittest.TestCase):
                 with mock.patch('sys.stderr', error):
                     code = source_import.main(['--config', str(settings), '--sources', str(target), '--selected-only'])
                 self.assertEqual(code, 2)
-                self.assertIn('list of your media sources', error.getvalue())
+                self.assertIn('list of your media folders', error.getvalue())
 
     def test_nothing_is_written_while_the_data_ssd_is_not_mounted(self):
         """With the SSD away its folder is a plain one on the system disk: the wizard stops
@@ -367,7 +369,7 @@ class SourceWizardTests(unittest.TestCase):
                 self.assertRaises(SystemExit) as stopped,
             ):
                 wizard.main()
-            self.assertIn('data SSD is not mounted', str(stopped.exception.code))
+            self.assertIn('the apps drive is not open at', str(stopped.exception.code))
             self.assertFalse((Path(d) / 'config').exists())
 
 
@@ -483,7 +485,7 @@ class JellyfinLibraryLoginTests(unittest.TestCase):
                 if endpoint == '/System/Info/Public':
                     return {'Id': 'server', 'StartupWizardCompleted': True}
                 if endpoint == '/Users/AuthenticateByName':
-                    raise RuntimeError('jellyfin: HTTP 401')
+                    raise media_libraries.AppHTTPError('jellyfin', 401)
                 raise AssertionError(endpoint)
 
             def close(self):
@@ -568,7 +570,7 @@ class ExistingDockerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'keeps its data in /home/docker-data.*STORAGE.md'):
                 docker.prepare_daemon_config(daemon, target)
             self.assertEqual(json.loads(daemon.read_text()), {'data-root': '/home/docker-data'})  # untouched
-        self.assertIn('## If Docker is already used on this PC', (ROOT / 'STORAGE.md').read_text())
+        self.assertIn('## If Docker is already used on the server', (ROOT / 'STORAGE.md').read_text())
 
     def test_an_earlier_installs_store_after_a_reinstall_points_to_reattach(self):
         from modules import docker
@@ -580,7 +582,10 @@ class ExistingDockerTests(unittest.TestCase):
             with mock.patch.object(
                 docker, 'Path', side_effect=lambda p: default if p == '/var/lib/docker' else Path(p)
             ):
-                with self.assertRaisesRegex(RuntimeError, 'is not empty. Setup does not take over'):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    'already holds Docker data that this setup did not make. Setup never takes over or deletes',
+                ):
                     docker.check_existing_docker(ssd / 'docker-engine')
                 (ssd / 'installer').mkdir()
                 (ssd / 'installer/host-checkpoint.json').write_text('{}')
@@ -671,7 +676,7 @@ class ExistingDockerTests(unittest.TestCase):
             mock.patch.object(recovery_tools, 'json_command', return_value=info('unknown')),
         ):
             with self.assertRaisesRegex(
-                RuntimeError, r'overlay2 Docker at the application SSD only \(found: driver overlay2.*version unknown\)'
+                RuntimeError, r'overlay2 Docker on the apps drive only \(found: driver overlay2.*version unknown\)'
             ):
                 recovery_tools.checkpoint(config)
 
@@ -705,7 +710,9 @@ class GatewayCommandReasonTests(unittest.TestCase):
         failed = mock.Mock(returncode=1, stdout='', stderr='warning: x\nserve config denied: HTTPS not enabled\n')
         with (
             mock.patch.object(gateway_tools.subprocess, 'run', return_value=failed),
-            self.assertRaisesRegex(RuntimeError, r'\(tailscale serve --bg\): serve config denied: HTTPS not enabled'),
+            self.assertRaisesRegex(
+                RuntimeError, r'tailscale serve\..* tailscale said: serve config denied: HTTPS not enabled'
+            ),
         ):
             gateway_tools.command(['tailscale', 'serve', '--bg', '--https=8443', 'off'])
 
@@ -805,7 +812,7 @@ class OldReleaseCleanupTests(unittest.TestCase):
                 sorted(p.name for p in (data / 'installer/releases').iterdir()),
                 sorted(['notes', 'v0.28.9', 'v' + neko_common.VERSION]),
             )
-            self.assertIn('earlier releases', logged[0])
+            self.assertIn('earlier NekoServer releases', logged[0])
             # Nothing more to do the second time.
             self.assertEqual(native_runtime.retire_old(data, logged.append, lib=lib, units=units), [])
 
@@ -883,15 +890,15 @@ class SetupDownloadTests(unittest.TestCase):
         offline = self.failing(urllib.error.URLError('Temporary failure in name resolution'))
         with self.assertRaisesRegex(
             RuntimeError,
-            'Finding the current Immich release: could not download .*Temporary failure.*connected to the internet',
+            'Finding the current Immich release did not work: .*connected to the internet.*Temporary failure',
         ):
             neko_common.fetch(api, 'Finding the current Immich release', 1000, opener=offline)
         limited = self.failing(urllib.error.HTTPError(api, 403, 'rate limit exceeded', {}, io.BytesIO()))
-        with self.assertRaisesRegex(RuntimeError, 'GitHub is limiting requests.*wait an hour'):
+        with self.assertRaisesRegex(RuntimeError, 'GitHub limits how often.*Wait an hour'):
             neko_common.fetch(api, 'Finding the current Immich release', 1000, opener=limited)
         gone = 'https://github.com/immich-app/immich/releases/download/v9.9.9/docker-compose.yml'
         missing = self.failing(urllib.error.HTTPError(gone, 404, 'Not Found', {}, io.BytesIO()))
-        with self.assertRaisesRegex(RuntimeError, 'answered HTTP 404'):
+        with self.assertRaisesRegex(RuntimeError, r'answered with an error \(HTTP 404\)'):
             neko_common.fetch(gone, 'Downloading Immich v9.9.9\'s compose file', 1000, opener=missing)
 
     def test_a_limited_api_finds_the_latest_release_on_the_web_page(self):
@@ -952,8 +959,10 @@ class AccountSetupReasonTests(unittest.TestCase):
             )
         self.assertEqual(pending, ['jellyfin'])
         # Said as what it is (the app is not ready), with the answer's number kept.
-        self.assertIn('Jellyfin administrator: not verified (it stopped answering part-way through', logged[-1])
-        self.assertIn('(HTTP 503)', logged[-1])
+        self.assertIn(
+            'Jellyfin administrator: login details not verified: it stopped answering half way through', logged[-1]
+        )
+        self.assertIn('(HTTP 503: it may be starting again', logged[-1])
         self.assertNotIn('hunter2', ' '.join(logged))
 
     def test_an_app_that_restarts_part_way_through_is_waited_for_and_tried_again(self):
@@ -970,7 +979,7 @@ class AccountSetupReasonTests(unittest.TestCase):
 
         entry = {'username': 'admin', 'password': 'hunter2hunter2', 'state': 'verified', 'allow_create': False}
         # No answer, or the app's own error while it is busy: each is said as what it is.
-        for code, said in ((0, 'it stopped answering part-way through'), (500, 'it answered with a server error')):
+        for code, said in ((0, 'it stopped answering half way through'), (500, 'it answered with a server error')):
             answers = iter([account_setup.HTTPFailure(code), 'verified again'])
 
             def step(*args, **kwargs):
@@ -992,8 +1001,8 @@ class AccountSetupReasonTests(unittest.TestCase):
                 )
             self.assertEqual(pending, [])
             self.assertEqual(waited, ['jellyfin', 'jellyfin'])  # waited for before each try
-            self.assertIn(f'Jellyfin administrator: {said}; waiting for it and trying again', logged)
-            self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
+            self.assertIn(f'Jellyfin administrator: {said}. Waiting for it, then trying again.', logged)
+            self.assertEqual(logged[-1], 'Jellyfin administrator: login details verified')
 
     def test_an_app_docker_says_is_not_running_while_it_restarts_is_waited_for(self):
         """Jellyfin answered 503 part-way through, then for a moment Docker listed no running
@@ -1036,7 +1045,7 @@ class AccountSetupReasonTests(unittest.TestCase):
             )
         self.assertEqual(pending, [])
         self.assertEqual(looked, [account_setup.RESTART_LOOK])  # looked for again once
-        self.assertEqual(logged[-1], 'Jellyfin administrator: verified')
+        self.assertEqual(logged[-1], 'Jellyfin administrator: login details verified')
 
     def test_an_app_not_running_on_the_first_try_is_said_not_waited_for(self):
         import account_setup
@@ -1125,7 +1134,7 @@ class AccountSetupReasonTests(unittest.TestCase):
             )
         self.assertEqual(pending, ['navidrome'])
         self.assertEqual(updates[-1], {'state': 'needs_setup'})
-        self.assertIn('not verified (the app answered in a form setup does not know)', logged[-1])
+        self.assertIn('login details not verified: the app answered in a form setup does not know', logged[-1])
         self.assertNotIn('hunter2', ' '.join(logged))
 
 
@@ -1409,7 +1418,7 @@ class ImageDownloadTests(unittest.TestCase):
         self.assertEqual(self.compose(pinned), [(['up', '-d'], 1200, 'Immich (docker compose up)')])
         mixed = {'services': {'server': {'image': 'sha256:' + 'a' * 64}, 'redis': {'image': 'valkey:8'}}}
         self.assertEqual(self.compose(mixed, missing={'valkey:8'})[0][0], ['pull', '--quiet', 'redis'])
-        with self.assertRaisesRegex(RuntimeError, 'pinned for redis .* is not on this PC'):
+        with self.assertRaisesRegex(RuntimeError, 'an app update chose for redis .* is no longer on this server'):
             self.compose(pinned, missing={'sha256:' + 'b' * 64})
 
     def test_an_app_already_on_this_pc_is_not_updated_by_setup(self):
@@ -1444,7 +1453,7 @@ class ImageDownloadTests(unittest.TestCase):
         self.assertEqual(result, 'ok')
         self.assertEqual(slept, [30, 60])
         self.assertEqual(len(logged), 2)
-        self.assertIn('trying again in 30 seconds (1 of 5)', logged[0])
+        self.assertIn('tries again in 30 seconds (attempt 1 of 5)', logged[0])
         self.assertIn('toomanyrequests', logged[0])  # the registry's own reason is shown
 
     def test_a_registry_that_drops_the_connection_is_tried_again(self):
@@ -1567,7 +1576,7 @@ class GatewayPortTests(unittest.TestCase):
         self.assertEqual(ports, {'portal': 8451, 'jellyfin': 8443, 'nextcloud': 8452})
         self.assertEqual(config['gateway']['lan_ports'], ports)
         self.assertEqual(len(saved), 1)
-        self.assertIn('port 8447 is used by another program on this PC, so Nextcloud uses port 8452', logged[1])
+        self.assertIn('another program on this server uses port 8447, so Nextcloud uses port 8452', logged[1])
         # The next run keeps the choice even though 8447 is free again.
         ports2, saved2, _ = self.choose(config, busy=set())
         self.assertEqual((ports2, saved2), (ports, []))
@@ -1588,7 +1597,7 @@ class GatewayPortTests(unittest.TestCase):
 
         config = self.config()
         config['gateway']['lan_ports'] = {'portal': 8443}  # same as Jellyfin's
-        with self.assertRaisesRegex(RuntimeError, 'two apps have the same port'):
+        with self.assertRaisesRegex(RuntimeError, 'Two apps have the same port'):
             gateway_tools.lan_ports(config)
         config['gateway']['lan_ports'] = {'portal': '8450'}
         with self.assertRaisesRegex(RuntimeError, 'must be a port number'):
@@ -1633,8 +1642,8 @@ class GatewayConfirmationTests(unittest.TestCase):
         for interactive in (False, True):
             self.assertEqual(self.configure(verified=False, interactive=interactive), (False, None))
             self.assertIn(
-                'No app address is added (the addresses made before stay as they were): the login of Jellyfin, '
-                'Immich could not be verified',
+                'No app address was added. The addresses made before stay as they were. Setup could not sign in to '
+                'Jellyfin and Immich',
                 self.said[-1],
             )
             self.assertNotIn('stay off', self.said[-1])
@@ -1646,7 +1655,7 @@ class GatewayConfirmationTests(unittest.TestCase):
         # A server that does not keep the logins says so, and how to vouch in the settings.
         off = {'accounts': {'enabled': False}}
         self.assertIn('"confirmed_services" under "gateway"', gateway_tools.unverified_said(off, ['jellyfin']))
-        self.assertIn('the addresses made before stay as they were', gateway_tools.unverified_said(off, ['jellyfin']))
+        self.assertIn('The addresses made before stay as they were', gateway_tools.unverified_said(off, ['jellyfin']))
 
 
 class StackedMountTests(unittest.TestCase):
@@ -1722,7 +1731,9 @@ class NextcloudImageTests(unittest.TestCase):
             ):
                 nextcloud.resolve_image('auto')
             self.assertEqual(
-                str(said.exception), 'GitHub did not answer with a stable Nextcloud release. Run setup again later'
+                str(said.exception),
+                'Setup could not find out which Nextcloud release is current, because GitHub gave no usable answer. Run '
+                'setup again later.',
             )
 
 
@@ -1817,7 +1828,7 @@ class OnboardingCompletionTests(unittest.TestCase):
             self.assertNotIn('--media-root', connector)  # it finds each drive itself
 
     def test_apps_whose_group_is_off_are_not_checked_or_connected(self):
-        """A music-only server (Movies and shows off) keeps the full media.services list, with
+        """A music-only server (Films and shows off) keeps the full media.services list, with
         Jellyfin, Seerr, Sonarr and Radarr stopped. Onboarding checks only the apps in use and
         asks the connector for no Sonarr or Radarr folders, or the step never finishes."""
         import importlib.util
@@ -1876,22 +1887,22 @@ class OnboardingCompletionTests(unittest.TestCase):
             ):
                 onboarding.witness_playback(ctx)
             self.assertFalse(onboarding.playback_record(ctx.config).exists())
-            self.assertIn('Playback verification pending', logs[-1])
-            self.assertIn('Play a video in Jellyfin', logs[-1])
+            self.assertIn('Playing a film or show is not tested yet', logs[-1])
+            self.assertIn('play one in Jellyfin', logs[-1])
             self.assertEqual(neko_common.optional_answers(d), {'playback': 'skipped'})  # as a skip was
             out = []
             states = {'onboarding': {'status': 'success'}}
             config = {'data_mount': d, 'profiles': {'full': ['onboarding']}, 'media': {'services': ['jellyfin']}}
             wizard.finishing_screen(config, states, output=out.append)
             text = '\n'.join(out)
-            self.assertIn('NekoServer is ready!', text)
-            self.assertIn('Playback verification pending', text)
-            self.assertIn('Play a film or show in Jellyfin once to be sure', text)
+            self.assertIn('  Setup complete\n', text)
+            self.assertIn('Playback not tested yet', text)
+            self.assertIn('Play a film or show in Jellyfin once.', text)
             # "It worked" on the finishing page ends it, as a yes given during an earlier run does.
             finish_states.record_test(config, 'play_video', finish_states.SEEN)
             out = []
             wizard.finishing_screen(config, states, output=out.append)
-            self.assertNotIn('Playback verification pending', '\n'.join(out))
+            self.assertNotIn('Playback not tested yet', '\n'.join(out))
 
 
 class DashboardFingerprintTests(unittest.TestCase):
@@ -2042,7 +2053,7 @@ class JellyfinOnlyReadinessTests(unittest.TestCase):
             media_libraries.ensure_readiness_key(Admin([]), d, logs.append)
             self.assertEqual(path.read_text().strip(), 'fresh-key')
             self.assertEqual(len(posts), 1)
-            self.assertIn('revoked or replaced', logs[0])
+            self.assertIn('deleted or replaced', logs[0])
 
     def test_a_rejected_key_is_reported_not_changed_by_checks(self):
         import media_libraries
@@ -2055,7 +2066,7 @@ class JellyfinOnlyReadinessTests(unittest.TestCase):
             def call(self, endpoint, method='GET', payload=None):
                 if endpoint == '/System/Info/Public':
                     return {'Id': 'srv', 'StartupWizardCompleted': True}
-                raise RuntimeError('jellyfin: HTTP 401')
+                raise media_libraries.AppHTTPError('jellyfin', 401)
 
             def close(self):
                 pass
@@ -2069,7 +2080,7 @@ class JellyfinOnlyReadinessTests(unittest.TestCase):
             )
             first = next(r for r in rows if r['check'] == 'jellyfin:current_libraries')
             self.assertEqual(first['status'], 'needs_setup')
-            self.assertIn('run  sudo bash install.sh  again to renew it', first['reason'])
+            self.assertIn('Run  sudo bash install.sh  again to renew it', first['reason'])
             self.assertEqual(path.read_text(), 'revoked-key\n')  # untouched
 
 
@@ -2338,7 +2349,7 @@ class LibraryScanTests(unittest.TestCase):
                 if path == '/Library/VirtualFolders' and method == 'POST':
                     made.append({**asked, 'listed_at': clock['now'] + (20 if asked['name'] == 'TV Shows' else 0)})
                     if asked['name'] == 'TV Shows':
-                        raise RuntimeError('jellyfin: unavailable or incompatible API response')  # timed out
+                        raise media_libraries.AppUnavailable('jellyfin')  # timed out
                     return {}
                 if path == '/Library/VirtualFolders':
                     # Listed at once (as the real Jellyfin 12.4 did), its ID only once added.
@@ -2564,7 +2575,7 @@ class ImportLayoutTests(unittest.TestCase):
         tiny = mock.Mock(free=4, total=0)
         with mock.patch.object(source_import.shutil, 'disk_usage', return_value=tiny):
             full = reason(self.entry)
-        self.assertIn('the library drive has 0 bytes free besides the 5 GB or 5% it keeps free', full)
+        self.assertIn('the library drive has 0 bytes for them', full)
         # Sizes that round alike still say how much is missing.
         alike = mock.Mock(free=1_499_000_000 + 5 * 1024**3, total=0)
         with mock.patch.object(source_import.shutil, 'disk_usage', return_value=alike):
@@ -2572,15 +2583,15 @@ class ImportLayoutTests(unittest.TestCase):
                 source_import, 'planned_copies', return_value=[(None, None, mock.Mock(st_size=1_503_000_000))]
             ):
                 said = reason(self.entry)
-        self.assertIn('it needs 1.5 GB and the library drive has 1.5 GB free besides', said)
+        self.assertIn('the files need 1.5 GB, and the library drive has 1.5 GB for them', said)
         self.assertIn('(4.0 MB too little)', said)
         # The drive filling up part-way (downloads write there too) is said as that, not as
         # a problem with the person's folder.
         full_now = OSError(28, 'No space left on device')
         with mock.patch.object(source_import, 'copy_source', side_effect=full_now):
-            self.assertIn('The library drive is full, so copying stopped part-way', reason(self.entry))
+            self.assertIn('Copying stopped half way, because the library drive is full', reason(self.entry))
         noted = reason({'type': 'remote', 'uri': 'nfs://nas/films', 'category': 'movies'})
-        self.assertIn('has no folder on this PC yet', noted)
+        self.assertIn('this server has no folder where it opens', noted)
         for said in (full, noted):
             self.assertNotIn(str(self.source), said)
 
@@ -2682,7 +2693,7 @@ class SonarRefactorTests(unittest.TestCase):
         ):
             failed = first_checkup.run_jobs({}, lines.append, None)
         self.assertEqual(failed, ['b', 'c'])
-        self.assertIn('    done in part: one folder skipped', lines)
+        self.assertIn('    finished, but left something out: one folder skipped', lines)
         self.assertTrue(any('journalctl -u c.service' in line for line in lines))
 
 
@@ -3108,6 +3119,24 @@ class HddPolicyTests(unittest.TestCase):
 
         self.assertEqual(server_os.hdd_service_said('runtime failed', run=broken), '')
 
+    def test_what_the_service_did_is_read_from_its_line_for_programs(self):
+        from modules import server_os
+
+        def result(journal):
+            return server_os.hdd_result(run=lambda argv, **_: mock.Mock(stdout=journal))
+
+        journal = (
+            'Drive power settings: reworded\n'
+            'NekoServer HDD policy result: {"applied": false, "said": "left to the drive itself, as it is connected by USB"}\n'
+        )
+        self.assertEqual(
+            result(journal), {'applied': False, 'said': 'left to the drive itself, as it is connected by USB'}
+        )
+        # A runtime of 2.0.0-rc.13 or earlier writes no such line: none is made up.
+        self.assertIsNone(result('Drive power settings: left to the drive itself, as it is connected by USB\n'))
+        self.assertIsNone(result('NekoServer HDD policy result: not json\n'))
+        self.assertEqual(server_os.HDD_RESULT, 'NekoServer HDD policy result: ')
+
 
 class GatewayStateOwnerTests(unittest.TestCase):
     """After Linux is reinstalled, its caddy account gets another number: the gateway's
@@ -3137,7 +3166,7 @@ class GatewayStateOwnerTests(unittest.TestCase):
             ),
         ):
             said = gateway_tools.adopt_state(self.state, self.caddy, self.ledger)
-        self.assertIn('caddy account of an earlier install', said)
+        self.assertIn('the certificate from before Linux was reinstalled is used again', said)
         self.assertEqual({name for name, _, _ in changed}, {'caddy-state', 'caddy', 'pki', 'root.crt'})
         self.assertEqual({(u, g) for _, u, g in changed}, {(995, 989)})
 
@@ -3167,12 +3196,12 @@ class GatewayStateOwnerTests(unittest.TestCase):
             self.ledger.write_text(json.dumps({'uid': self.me.st_uid + 1, 'gid': self.me.st_gid}))
             with (
                 mock.patch.object(gateway_tools.pwd, 'getpwuid', return_value=mock.Mock(pw_name='alice')),
-                self.assertRaisesRegex(RuntimeError, 'the account "alice".*chown -R caddy:caddy'),
+                self.assertRaisesRegex(RuntimeError, 'another account .alice..*chown -R caddy:caddy'),
             ):
                 gateway_tools.adopt_state(self.state, self.caddy, self.ledger)
             with (
                 mock.patch.object(gateway_tools.pwd, 'getpwuid', side_effect=KeyError),
-                self.assertRaisesRegex(RuntimeError, 'NekoServer did not leave them that way'),
+                self.assertRaisesRegex(RuntimeError, 'belong to another account'),
             ):
                 gateway_tools.adopt_state(self.state, self.caddy, self.ledger)
             # One file inside was given to someone else since.
@@ -3188,7 +3217,7 @@ class GatewayStateOwnerTests(unittest.TestCase):
             with (
                 mock.patch.object(gateway_tools.os, 'lstat', side_effect=given_away),
                 mock.patch.object(gateway_tools.pwd, 'getpwuid', side_effect=KeyError),
-                self.assertRaisesRegex(RuntimeError, 'NekoServer did not leave them that way'),
+                self.assertRaisesRegex(RuntimeError, 'belong to another account'),
             ):
                 gateway_tools.adopt_state(self.state, self.caddy, self.ledger)
         chown.assert_not_called()
@@ -3251,7 +3280,7 @@ class GatewayRecordOnTheSystemDiskTests(unittest.TestCase):
         self.assertEqual((kept / 'nekoserver-gateway-lan.service.before-20261101T001000').read_text(), '[Unit]\nold\n')
         self.assertEqual([p.name for p in unit.parent.iterdir()], ['nekoserver-gateway-lan.service'])
         self.assertEqual(len(notes), 2)
-        self.assertIn('a copy is kept at ' + str(own) + '.before-20261101T001000', notes[0])
+        self.assertIn('a copy of the one before is at ' + str(own) + '.before-20261101T001000', notes[0])
         # A file of someone else's (outside NekoServer's name) still stops setup, by name.
         with self.assertRaisesRegex(RuntimeError, f'no record of writing them: {re.escape(str(self.file))}\\. '):
             gateway_tools.preflight({own: 'newer', self.file: 'new settings'}, self.ssd / 'none', self.copy)
@@ -3301,7 +3330,7 @@ class NextcloudFirstInstallTests(unittest.TestCase):
         self.assertIn('maintenance:install', argv[-1])
         self.assertIn('"$NEXTCLOUD_ADMIN_PASSWORD"', argv[-1])  # from the container, never on our command line
         self.assertIn('trusted_domains', argv[-1])
-        self.assertIn('finishing it now', logged[0])
+        self.assertIn('Setup finishes it now', logged[0])
 
     def test_a_password_starting_with_a_dash_reaches_occ_as_the_options_own_value(self):
         # A password starting with "-" after a separate --admin-pass is read by occ as an
@@ -3403,7 +3432,7 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
         self.assertTrue(nextcloud.adopt_admin(opts, owned, chosen, lambda: saved.append(1), said.append))
         self.assertEqual(opts['admin_user'], 'neko_12ab')
         self.assertEqual(saved, [1])
-        self.assertIn('taken from the installed Nextcloud', said[0])
+        self.assertIn('Setup put that name in it', said[0])
         # A name the person chose themselves, or an installed name the store does not know, is left to the check.
         for opts, chosen in (
             ({'admin_user': 'alice'}, {'username': 'neko_12ab'}),
@@ -3486,11 +3515,11 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
                 self.assertTrue((files / 'Mary Smith/files').is_dir() and (files / "o'brien/files").is_dir())
                 # Each account scanned on its own, its name one argument after "--".
                 self.assertIn(['files:scan', '--', 'Mary Smith'], scans)
-                self.assertIn('4 account(s)', said[0])
-                self.assertIn('uploads work again', said[0])
+                self.assertIn('4 accounts', said[0])
+                self.assertIn('so uploads work', said[0])
                 # A scan that counts errors (exit code 0): not done, and said which.
                 errors["o'brien"] = 2
-                with self.assertRaisesRegex(RuntimeError, "o'brien \\(its file scan found 2 error\\(s\\)\\)"):
+                with self.assertRaisesRegex(RuntimeError, "o'brien \\(its file scan found 2 errors\\)"):
                     nextcloud.account_folders_given_back(['compose'], files, said.append, run=run)
         # A name Nextcloud would not accept is named, not left out.
         listed = json.dumps({'alice': 'Alice', '../evil': 'x'})
@@ -3548,7 +3577,7 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
                 self.assertEqual([m[0] for m in made], [files / 'neko_530a354d3d6b/files', files / 'bob/files'])
                 self.assertTrue(all(m[1:] == (0o755, nextcloud.WWW_DATA, nextcloud.WWW_DATA) for m in made))
                 self.assertEqual((files / 'alice/files/note.txt').read_text(), 'mine')
-                self.assertIn('2 account(s)', said[0])
+                self.assertIn('2 accounts', said[0])
                 # Every folder there: nothing made, nothing scanned, nothing said.
                 scans.clear(), said.clear()
                 self.assertEqual(nextcloud.account_folders_missing(['compose'], files, said.append, run=run), 0)
@@ -3603,7 +3632,7 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
             # the accounts' folders are still to be made, on this same HDD.
             self.assertFalse(nextcloud.files_folder_given_back(config, said.append, note))
             self.assertTrue(nextcloud.recovery_pending(config, note, said.append))
-            self.assertIn("stopped before making its accounts' folders", said[-1])
+            self.assertIn("stopped before it had made the accounts' folders", said[-1])
 
     def test_a_note_about_another_hdd_is_dropped(self):
         from modules import nextcloud
@@ -4114,24 +4143,51 @@ class MediaManagerLoginTests(unittest.TestCase):
             {
                 ('GET', '/api/v3/config/host'): lambda _: state['host'],
                 ('PUT', '/api/v3/config/host'): put,
-                ('POST', '/api/v3/system/restart'): {},
                 '/api/v3/system/status': b'{}',
                 '/login': b'<html>',
                 '/initialize.json': b'{"apiRoot": "/api/v3", "apiKey": "key123"}',
             },
             cookie_on_login='SonarrAuth',
         )
-        with mock.patch.object(self.account_setup.time, 'sleep'):
+        with mock.patch.object(
+            self.account_setup, 'restart_container', lambda app: client.calls.append(('restart', app))
+        ):
             self.account_setup.arr(client, self.entry, self.config, 'sonarr')
         methods = [c for c in client.calls]
         put_at = methods.index(('PUT', '/api/v3/config/host'))
-        restart_at = methods.index(('POST', '/api/v3/system/restart'))
+        restart_at = methods.index(('restart', 'sonarr'))
         login_at = methods.index(('POST', '/login'))
         self.assertLess(put_at, restart_at)
         self.assertLess(restart_at, login_at)
         self.assertEqual(methods[-1], ('GET', '/initialize.json'))
         self.assertEqual(state['host']['username'], 'neko_a')
         self.assertNotIn('X-Api-Key', client.headers)
+
+    def test_the_container_is_restarted_never_the_app_through_its_own_api(self):
+        # Sonarr, asked through its API, left a second copy of itself holding the port, and
+        # the copy its container starts stopped and started without end.
+        ran = []
+
+        def docker(args, timeout=60):
+            ran.append(args)
+            return 'abc123\n' if args[0] == 'ps' else ''
+
+        with mock.patch.object(self.account_setup, 'docker', docker):
+            self.account_setup.restart_container('sonarr')
+        self.assertIn('label=com.docker.compose.project=neko-sonarr', ran[0])
+        self.assertEqual(ran[1:], [['restart', '-t', '30', 'abc123']])
+
+    def test_an_app_with_no_running_container_is_not_restarted(self):
+        with (
+            mock.patch.object(self.account_setup, 'docker', return_value='') as docker,
+            self.assertRaises(self.account_setup.NotRunning) as refused,
+        ):
+            self.account_setup.restart_container('sonarr')
+        docker.assert_called_once()
+        # What happened, what it means and what to look at.
+        said = str(refused.exception)
+        for part in ('Sonarr stopped running', 'works with the saved login only after a restart', 'sudo docker ps -a'):
+            self.assertIn(part, said)
 
     def test_an_app_that_sends_the_session_to_its_sign_in_page_is_not_verified(self):
         host = {
@@ -4146,7 +4202,7 @@ class MediaManagerLoginTests(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             self.account_setup.arr(client, self.entry, self.config, 'sonarr')
-        self.assertNotIn(('POST', '/api/v3/system/restart'), client.calls)
+        self.assertNotIn(('PUT', '/api/v3/config/host'), client.calls)
 
     def test_basic_sign_in_chosen_in_the_app_is_proved_with_the_password(self):
         # "Basic (Browser Popup)" picked in the app's own first-run box: the page the app
@@ -4164,7 +4220,7 @@ class MediaManagerLoginTests(unittest.TestCase):
         client = FakeClient({'/api/v3/config/host': {**host, 'username': 'neko_a'}})
         client.answers['/initialize.json'] = b'{"apiKey": "key123"}'
         self.assertEqual(
-            self.account_setup.arr(client, self.entry, self.config, 'sonarr'), self.account_setup.ARR_LET_IN
+            self.account_setup.arr(client, self.entry, self.config, 'sonarr'), self.account_setup.NOT_TRIED_LET_IN
         )
 
     def test_a_page_with_another_apps_key_is_not_verified(self):
@@ -4383,7 +4439,9 @@ class PlainRefusalTests(unittest.TestCase):
                 mock.patch('sys.stderr', said),
             ):
                 self.assertEqual(module.main(), 2)
-        self.assertEqual(said.getvalue(), f'Nothing was set up: Settings file must be a .json file: {settings}\n')
+        self.assertEqual(
+            said.getvalue(), f'Nothing was set up: The settings file must be a .json file, and {settings} is not one.\n'
+        )
 
     def apply_said(self, **patches):
         """What `account-setup.py --apply` says on its error output, and its exit code."""
@@ -4439,7 +4497,9 @@ class PlainRefusalTests(unittest.TestCase):
             args = mock.Mock(data_root=str(Path(d) / 'link' / 'ssd'))
             with self.assertRaises(SystemExit):
                 module.mounted_ssd(parser, args, {})
-        parser.error.assert_called_once_with('Data SSD must be mounted at --data-root (its real path: no links, no //)')
+        parser.error.assert_called_once_with(
+            'The apps drive must be open at --data-root (its real path: no links, no //)'
+        )
 
 
 class AccountHintTests(unittest.TestCase):

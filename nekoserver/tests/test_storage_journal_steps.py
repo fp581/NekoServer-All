@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import migrate
 import storage_jobs
-from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, saved_journal
+from tests.test_storage_jobs import ID, Jobs, copy_deleting, last_result, promises_nothing_changed, saved_journal
 from tests.test_storage_refusals import disk, part, world
 
 UNIT = 'nekoserver-immich.service'
@@ -41,9 +41,9 @@ class Marked(Jobs):
             self.marks.append(('progress', step, counts.get('bytes_total')))
             return progress(job, step, **counts)
 
-        def resulted(job, state, message, advice=None, power_cut=False):
+        def resulted(job, state, message, *more, **how):
             self.marks.append(('result', state))
-            return result(job, state, message, advice, power_cut)
+            return result(job, state, message, *more, **how)
 
         def copied(source, target, final=False, out=print, again=False, skip=(), only=None, keep_in=None, newest=False):
             self.copies.append((str(Path(source).relative_to(self.root)), final, again))
@@ -194,6 +194,7 @@ class InTheWayTests(Marked):
         message = last_result(self.root)['message']
         self.assertIn('already holds files (mine.jpg)', message)
         self.assertTrue(message.endswith('Nothing was changed.'))
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertEqual((self.copies, self.journals()), ([], []))
 
 
@@ -277,27 +278,40 @@ class StoppedTests(Marked):
         self.assertEqual(last_result(self.root)['state'], 'problem')
         self.assertEqual(
             last_result(self.root)['message'],
-            'Your photos were moved, but the check of your server afterwards found a problem: Immich does not answer',
+            'The move of Photos is done, but the check of your server afterwards found a problem: Immich does not answer',
         )
         self.assertIsNone(saved_journal(self.root))
 
-    def test_a_disk_refused_at_the_erase_is_said_and_nothing_changes(self):
+    def refused_at_the_erase(self, refused):
+        """A "use" whose erase raises `refused`: its result."""
         self.disk = disk('sdc', serial='S-AAAA')
-        refused = storage_jobs.Refused('busy', 'Linux is using the disk right now. Nothing was erased.')
         with (
             mock.patch.object(storage_jobs, 'world_now', self.world_now),
             mock.patch.object(storage_jobs, 'erase', side_effect=refused),
         ):
             shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
             asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.page_showed(self.disk)
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
-        self.assertEqual(
-            last_result(self.root)['message'],
-            'Linux is using the disk right now. Nothing was erased. Nothing was changed.',
-        )
         self.assertIsNone(saved_journal(self.root))
         self.assertFalse(self.settings[0].exists())
+        return last_result(self.root)
+
+    def test_a_disk_refused_at_the_erase_is_said_and_nothing_changes(self):
+        refused = storage_jobs.Refused('busy', 'Linux is using the disk right now.' + storage_jobs.AND_NOTHING_ERASED)
+        result = self.refused_at_the_erase(refused)
+        # Nothing written to the disk and no setting changed: the whole promise, said once.
+        self.assertEqual(result['message'], 'Linux is using the disk right now. Nothing was changed.')
+        self.assertTrue(promises_nothing_changed(result))
+
+    def test_a_disk_refused_after_its_erase_began_promises_nothing(self):
+        begun = storage_jobs.Refused(
+            'busy', 'Linux is using the disk right now.' + storage_jobs.ERASE_BEGUN, begun=True
+        )
+        result = self.refused_at_the_erase(begun)
+        self.assertIsNone(result['promise'])
+        self.assertIn('already begun to erase it', result['message'])
 
     def test_an_erase_that_stops_part_way_says_the_disk_is_wiped(self):
         self.disk = disk('sdc', serial='S-AAAA')
@@ -312,10 +326,11 @@ class StoppedTests(Marked):
         ):
             shown = storage_jobs.describe(dict(world(self.disk), named={}))[0]
             asked = {k: shown[k] for k in ('by_id', 'serial', 'size_bytes')}
+            self.page_showed(self.disk)
             self.assertEqual(self.run_job('use', how='erase', disk=asked, confirm='4 TB AAAA'), 1)
         said = last_result(self.root)['message']
         self.assertIn('The disk was already erased', said)
-        self.assertNotIn('Nothing was changed', said)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
 
 class CutMoveTests(Marked):
@@ -627,7 +642,7 @@ class FinishedAtTheStartTests(Marked):
             self.assertEqual(self.finish(), 1)
         self.assertEqual(last_result(self.root)['state'], 'failed')
         self.assertEqual(last_result(self.root)['message'], 'Finishing the change at the start stopped. Setup failed.')
-        self.assertIn('Try again', last_result(self.root)['advice'])
+        self.assertIn('press Retry', last_result(self.root)['advice'])
         self.assertIn('Cancel this change', last_result(self.root)['advice'], 'a change that needs no drive')
         self.assertIsNotNone(saved_journal(self.root))
 
@@ -714,6 +729,7 @@ class UseAndReleaseTests(Marked):
             journal({'phase': 'format', 'partuuid': 'p-1', 'uuid': 'u-erased', 'partition': '/dev/sdc1'})
             return '/dev/sdc1'
 
+        self.page_showed(self.disk)
         with mock.patch.object(storage_jobs, 'erase', erase):
             self.assertEqual(self.run_job('use', how='erase', disk=self.asked(), confirm='4 TB AAAA'), 0)
         self.assertEqual(asked, [(self.asked()['by_id'], 'S-AAAA', self.asked()['size_bytes'], 'neko-d4')])

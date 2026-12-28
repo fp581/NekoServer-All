@@ -220,7 +220,7 @@ class DrivePickingTests(unittest.TestCase):
                 out_fn=lambda s: None,
             )
         message = str(caught.exception)
-        self.assertIn('No drive here can be the media and backups drive', message)
+        self.assertIn('No drive here can be the media drive', message)
         # Every drive by the number and words the list gave it, with its reason.
         self.assertIn('drive 3 (drive, ID ending win-0001): it is formatted NTFS (Windows)', message)
         self.assertIn('drive 4 (drive, ID ending old-0001): it is in use at /mnt/films', message)
@@ -228,7 +228,7 @@ class DrivePickingTests(unittest.TestCase):
         # The apps' drive could hold the backups too, but not at 40 GB.
         self.assertIn('it is too small for both', message)
         self.assertIn(
-            'drive 1 (NVMe SSD): it has too little room: 0 GB free, and the media and backups drive needs at least 50 GB there',
+            'drive 1 (NVMe SSD): it has too little room: 0 GB free, and the media drive needs at least 50 GB there',
             message,
         )
         self.assertNotIn('nvme0n1p1', message)  # the system disk's boot partition
@@ -273,7 +273,7 @@ class DrivePickingTests(unittest.TestCase):
             )
         message = str(caught.exception)
         self.assertIn(
-            'drive 2 (WDC WD20EZAZ, 2.0 TB drive): it has no filesystem yet. To use it, format it as ext4',
+            'drive 2 (WDC WD20EZAZ, 2.2 TB drive): it has no filesystem yet. To use it, format it as ext4',
             message,
         )
         # A server often has no desktop: the terminal's command is given too.
@@ -282,7 +282,7 @@ class DrivePickingTests(unittest.TestCase):
         for name in ('zram0', 'mmcblk0boot0', 'nbd0'):
             self.assertNotIn(name, message)
         # A disk with a partition that has no filesystem is listed, but never one to format.
-        self.assertIn('drive 3 (1.0 TB drive): nothing on it is a filesystem', message)
+        self.assertIn('drive 3 (1.1 TB drive): nothing on it is a filesystem', message)
         self.assertNotIn('/dev/sdc', message)
 
 
@@ -373,7 +373,7 @@ class BusyLockTests(unittest.TestCase):
 
         with tempfile.NamedTemporaryFile() as f, open(f.name, 'a') as holder, open(f.name, 'a') as mine:
             fcntl.flock(holder, fcntl.LOCK_EX)
-            with self.assertRaisesRegex(RuntimeError, 'backup or monthly update is running'):
+            with self.assertRaisesRegex(RuntimeError, 'backup, update or monthly check is running'):
                 recovery_tools.wait_for(mine, False)
             # Also said to account-setup.py and the recovery menu, which are not
             # started with install.sh.
@@ -530,7 +530,7 @@ class HardwareVideoTests(unittest.TestCase):
 
         def jellyfin(entry, method, node, client, video, ours=False, several=False, was_on=False, replace=False):
             set_to['jellyfin'] = (method, node)
-            return 'on (' + method + ')'
+            return hv.State(hv.Code.ON, method)
 
         client = mock.Mock()
         with (
@@ -544,12 +544,12 @@ class HardwareVideoTests(unittest.TestCase):
             )
         self.assertEqual(probed, [('jellyfin', intel[1]), ('jellyfin', amd[1])])
         self.assertEqual(set_to['jellyfin'], ('vaapi', amd[1]))
-        self.assertEqual(done, {'jellyfin': 'on (vaapi)'})
+        self.assertEqual(done, {'jellyfin': hv.State(hv.Code.ON, 'vaapi')})
         # No chip passes: software, without trying to log in.
         done = hv.apps_on(
             {}, [intel], lambda line: None, client_factory=None, apps=['jellyfin'], check=lambda app, node: None
         )
-        self.assertEqual(done, {'jellyfin': hv.SOFTWARE})
+        self.assertEqual(done, {'jellyfin': hv.State(hv.Code.SOFTWARE)})
 
     def test_render_nodes_read_the_chip_vendor(self):
         import tempfile
@@ -595,7 +595,7 @@ class HardwareVideoTests(unittest.TestCase):
             hv.configure_jellyfin(
                 entry, 'qsv', '/dev/dri/renderD129', fake, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
-            'on (qsv)',
+            hv.State(hv.Code.ON, 'qsv'),
         )
         # Quick Sync's own device setting, not VA-API's.
         self.assertEqual(fake.saved['jellyfin']['QsvDevice'], '/dev/dri/renderD129')
@@ -608,7 +608,7 @@ class HardwareVideoTests(unittest.TestCase):
             hv.configure_immich(
                 entry, 'vaapi', '/dev/dri/renderD129', fake, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
-            'on (vaapi)',
+            hv.State(hv.Code.ON, 'vaapi'),
         )
         self.assertEqual(
             fake.saved['immich']['ffmpeg'],
@@ -624,32 +624,35 @@ class HardwareVideoTests(unittest.TestCase):
         )
         self.assertEqual(second.saved['immich']['ffmpeg']['preferredHwDevice'], '/dev/dri/renderD129')
         mine = Fake({'HardwareAccelerationType': 'vaapi'}, {'accel': 'vaapi'})
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_jellyfin(
                 entry, 'qsv', '/dev/dri/renderD128', mine, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
+            hv.State(hv.Code.KEPT, 'vaapi'),
         )
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_immich(
                 entry, 'qsv', '/dev/dri/renderD128', mine, {'codecs': ['h264', 'hevc'], 'encode': True}
             ),
+            hv.State(hv.Code.KEPT, 'vaapi'),
         )
         self.assertEqual(mine.saved, {})
         # Switched off in the app after NekoServer turned it on: a rerun leaves it off,
         # and that is not a step left to do.
         video = {'codecs': ['h264'], 'encode': True}
         chip = ('intel', '/dev/dri/renderD128', 'qsv', 'qsv')
-        for before in ('on (qsv)', 'kept your setting (vaapi)', hv.SWITCHED_OFF):
+        switched_off = hv.State(hv.Code.SWITCHED_OFF)
+        for before in (hv.State(hv.Code.ON, 'qsv'), hv.State(hv.Code.KEPT, 'vaapi'), switched_off):
             off = Fake({'HardwareAccelerationType': 'none'}, {'accel': 'disabled'})
-            self.assertEqual(hv.configure_app('jellyfin', chip, entry, off, video, before=before), hv.SWITCHED_OFF)
-            self.assertEqual(hv.configure_app('immich', chip, entry, off, video, before=before), hv.SWITCHED_OFF)
+            self.assertEqual(hv.configure_app('jellyfin', chip, entry, off, video, before=before), switched_off)
+            self.assertEqual(hv.configure_app('immich', chip, entry, off, video, before=before), switched_off)
             self.assertEqual(off.saved, {})
         # Never on before (first run, or the chip failed last time): turned on.
-        for before in (None, hv.SOFTWARE, 'needs your login: turn it on in the app (see HARDWARE-VIDEO.md)'):
+        for before in (None, hv.State(hv.Code.SOFTWARE), hv.State(hv.Code.NEEDS_LOGIN)):
             fresh = Fake({'HardwareAccelerationType': 'none'}, {'accel': 'disabled'})
-            self.assertEqual(hv.configure_app('jellyfin', chip, entry, fresh, video, before=before), 'on (qsv)')
+            self.assertEqual(
+                hv.configure_app('jellyfin', chip, entry, fresh, video, before=before), hv.State(hv.Code.ON, 'qsv')
+            )
 
     def test_an_app_you_switched_off_is_not_waited_for(self):
         from modules import hardware_video as hv
@@ -660,7 +663,7 @@ class HardwareVideoTests(unittest.TestCase):
                 ctx,
                 Path(d) / 'r.json',
                 [('intel', '/dev/dri/renderD128', 'qsv', 'qsv')],
-                {'jellyfin': hv.SWITCHED_OFF, 'immich': 'on (qsv)'},
+                {'jellyfin': hv.State(hv.Code.SWITCHED_OFF), 'immich': hv.State(hv.Code.ON, 'qsv')},
             )
             self.assertIsNone(result)
 
@@ -691,10 +694,10 @@ class HardwareVideoTests(unittest.TestCase):
                 entry,
                 fake,
                 {'codecs': ['h264', 'hevc'], 'encode': True},
-                before='on (qsv)',
+                before=hv.State(hv.Code.ON, 'qsv'),
                 several=True,
             ),
-            'on (qsv)',
+            hv.State(hv.Code.ON, 'qsv'),
         )
         self.assertEqual(saved['immich']['ffmpeg']['preferredHwDevice'], '/dev/dri/renderD129')
         saved.clear()
@@ -702,15 +705,15 @@ class HardwareVideoTests(unittest.TestCase):
         result = hv.configure_app(
             'immich', chip, entry, fake, {'codecs': ['h264', 'hevc'], 'encode': True}, before=None, several=True
         )
-        self.assertIn('choose /dev/dri/renderD129', result)
-        self.assertFalse(result.startswith(('on', 'kept')))
+        self.assertEqual(result, hv.State(hv.Code.ASK_DEVICE, 'qsv', '/dev/dri/renderD129'))
+        self.assertIn('Choose /dev/dri/renderD129', hv.words('immich', result))
         self.assertEqual(saved, {})
         # One chip only: their setting can't pick a wrong one.
-        self.assertIn(
-            'kept your setting',
+        self.assertEqual(
             hv.configure_app(
                 'immich', chip, entry, fake, {'codecs': ['h264', 'hevc'], 'encode': True}, before=None, several=False
             ),
+            hv.State(hv.Code.KEPT, 'qsv'),
         )
 
     def test_decode_check_runs_inside_jellyfin(self):
@@ -755,10 +758,10 @@ class HardwareVideoTests(unittest.TestCase):
         self.assertIs(video['qsv'], False)
         seen = []
         with mock.patch.object(
-            hv, 'configure_jellyfin', lambda entry, method, *a: seen.append(method) or 'on (' + method + ')'
+            hv, 'configure_jellyfin', lambda entry, method, *a: seen.append(method) or hv.State(hv.Code.ON, method)
         ):
             result = hv.configure_app('jellyfin', ('intel', '/dev/dri/renderD128', 'qsv', 'qsv'), {}, None, video)
-        self.assertEqual((seen, result), (['vaapi'], 'on (vaapi)'))
+        self.assertEqual((seen, result), (['vaapi'], hv.State(hv.Code.ON, 'vaapi')))
 
     def test_quick_sync_an_earlier_release_set_on_such_a_chip_is_replaced(self):
         from modules import hardware_video as hv
@@ -780,11 +783,16 @@ class HardwareVideoTests(unittest.TestCase):
         entry = {'username': 'admin', 'password': 'pw'}
         video = {'codecs': ['h264'], 'encode': True, 'qsv': False}
         chip = ('intel', '/dev/dri/renderD128', 'qsv', 'qsv')
-        self.assertEqual(hv.configure_app('jellyfin', chip, entry, fake, video, before='on (qsv)'), 'on (vaapi)')
+        before = hv.State(hv.Code.ON, 'qsv')
+        self.assertEqual(
+            hv.configure_app('jellyfin', chip, entry, fake, video, before=before), hv.State(hv.Code.ON, 'vaapi')
+        )
         self.assertEqual(saved['HardwareAccelerationType'], 'vaapi')
         saved.clear()
         # Set to Quick Sync by someone else: theirs, left alone.
-        self.assertIn('kept your setting', hv.configure_app('jellyfin', chip, entry, fake, video, before=None))
+        self.assertEqual(
+            hv.configure_app('jellyfin', chip, entry, fake, video, before=None), hv.State(hv.Code.KEPT, 'qsv')
+        )
         self.assertEqual(saved, {})
 
     def test_a_chip_that_only_decodes_gets_decoding_only(self):
@@ -823,7 +831,8 @@ class HardwareVideoTests(unittest.TestCase):
 
         entry = {'username': 'admin', 'password': 'pw'}
         said = hv.configure_jellyfin(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video)
-        self.assertIn('decoding only', said)
+        self.assertEqual(said, hv.State(hv.Code.DECODING_ONLY, 'vaapi'))
+        self.assertIn('decoding only', hv.words('jellyfin', said))
         self.assertFalse(saved['EnableHardwareEncoding'])
         self.assertEqual(saved['HardwareDecodingCodecs'], ['h264', 'hevc', 'vp9', 'av1'])
         # 10-bit HEVC/VP9 is not left on (Jellyfin's default) on chips that list only 8-bit,
@@ -834,7 +843,9 @@ class HardwareVideoTests(unittest.TestCase):
             decode_only + 'VAProfileHEVCMain10 : VAEntrypointVLD\nVAProfileVP9Profile2 : VAEntrypointVLD\n'
         )
         self.assertTrue(ten['hevc_10bit'] and ten['vp9_10bit'])
-        self.assertEqual(hv.configure_immich(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video), hv.NO_ENCODER)
+        self.assertEqual(
+            hv.configure_immich(entry, 'vaapi', '/dev/dri/renderD128', Fake(), video), hv.State(hv.Code.NO_ENCODER)
+        )
 
         # An encoder listed that fails its test encode counts as none.
         def failing(argv, **kw):
@@ -876,7 +887,7 @@ class HardwareVideoAppsTests(unittest.TestCase):
                 done = {}
                 for app in apps:
                     checked.append(app)
-                    done[app] = 'on (qsv)' if chip_works.get(app) else hv.SOFTWARE
+                    done[app] = hv.State(hv.Code.ON, 'qsv') if chip_works.get(app) else hv.State(hv.Code.SOFTWARE)
                     if chip_works.get(app):
                         configured.append(app)
                 return done
@@ -1026,7 +1037,7 @@ class ManualSnapshotTests(unittest.TestCase):
         import recovery_tools as rt
 
         for system in ('/', '/etc', '/root/.ssh', '/proc/1', '/usr/share', '/run/user/1000'):
-            with self.assertRaisesRegex(RuntimeError, "system's own folders"):
+            with self.assertRaisesRegex(RuntimeError, "folders of Linux itself"):
                 neko_common.plain_folder(system)
             with self.assertRaises(RuntimeError):
                 rt.regular_files(Path(system))
@@ -1043,7 +1054,7 @@ class ManualSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'real').mkdir()
             (Path(d) / 'link').symlink_to(Path(d) / 'real')
-            with self.assertRaisesRegex(RuntimeError, 'symlink'):
+            with self.assertRaisesRegex(RuntimeError, 'is a link to another place'):
                 neko_common.plain_folder(Path(d) / 'link')
 
     def test_an_unreadable_album_stops_the_snapshot(self):
@@ -1250,7 +1261,7 @@ class SnapshotRestartTests(unittest.TestCase):
             ],
         )
         self.assertIn('$$HOME 100%%', line)
-        with self.assertRaisesRegex(RuntimeError, 'cannot be used'):
+        with self.assertRaisesRegex(RuntimeError, 'has a line break in it'):
             self.rt.systemd_arg('a\nb')  # shared from neko_common
 
     def test_the_hook_prefers_the_installer_bundle_kept_on_the_ssd(self):
@@ -1348,17 +1359,17 @@ class DashboardPortTests(unittest.TestCase):
         from modules import dashboard, media
 
         for port in (8088, 8096, 2283, 8448):  # Nextcloud, Jellyfin, Immich, Tailscale dashboard
-            with self.subTest(port), self.assertRaisesRegex(RuntimeError, 'taken or not allowed'):
+            with self.subTest(port), self.assertRaisesRegex(RuntimeError, 'an app uses or which is not allowed'):
                 dashboard.options({'dashboard': {'port': port}})
         self.assertEqual(dashboard.options({'dashboard': {'port': 8787}})[0], 8787)
         self.assertEqual(dashboard.options({})[0], 8787)
         # A custom dashboard port and qBittorrent's peer port cannot be the same.
         clash = {'dashboard': {'port': 9999}, 'media': {'torrent_port': 9999}}
-        with self.assertRaisesRegex(RuntimeError, 'taken or not allowed'):
+        with self.assertRaisesRegex(RuntimeError, 'an app uses or which is not allowed'):
             dashboard.options(clash)
         import config_checks
 
-        with self.assertRaisesRegex(RuntimeError, 'is the dashboard port'):
+        with self.assertRaisesRegex(RuntimeError, "which is the dashboard's port"):
             config_checks.validate(clash, ['media'])
         self.assertEqual(dashboard.options({'dashboard': {'port': 9999}, 'media': {'torrent_port': 50000}})[0], 9999)
         # One list for both checks: everything the apps use is also kept away from imports.
@@ -1400,7 +1411,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
                 ),
                 mock.patch.object(installer, '_execute') as run_modules,
             ):
-                with self.assertRaisesRegex(installer.InstallerError, 'did not finish'):
+                with self.assertRaisesRegex(installer.InstallerError, 'stopped half way'):
                     installer.execute(args)
             run_modules.assert_not_called()
 
@@ -1430,7 +1441,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
             journal.write_text(json.dumps({'version': neko_common.VERSION}))
             message = neko_common.pending_maintenance(journal, running=lambda: True)
             self.assertIn('is running right now', message)
-            self.assertNotIn('did not finish', message)
+            self.assertNotIn('stopped half way', message)
             self.assertNotIn('maintenance-resume.service', message)  # nothing to start: it is working
 
     def test_running_means_activating_for_either_monthly_service(self):
@@ -1496,7 +1507,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
                     journal.write_text(json.dumps({'version': neko_common.VERSION}))  # it fails, journal kept
                 waiting.join(5)
                 self.assertEqual(ran, [])
-                self.assertIn('did not finish', errors[0])
+                self.assertIn('stopped half way', errors[0])
                 self.assertIn('Setup stopped before changing anything else.', errors[0])
                 # Docker re-attachment and backup repair can still run.
                 with recovery_tools.lock(config, changes_apps=False):
@@ -1638,25 +1649,23 @@ class UsbPickerTests(unittest.TestCase):
 
         shown = []
         config = copy.deepcopy(self.CONFIG)
-        answers = iter(['3', '4', 'sdc1'])  # 3: the second partition of the media and backups drive, refused
+        answers = iter(['3', '4', 'sdc1'])  # 3: the second partition of the media drive, refused
         photo_backup.select_external(config, self.INVENTORY, input_fn=lambda q='': next(answers), out_fn=shown.append)
         self.assertEqual(config['photos']['external_backup_uuid'], 'usb-uuid-0001')
         offered = '\n'.join(shown)
         # In the list with why not (everything connected is shown), and refused when chosen.
         self.assertIn('  3) drive, ID ending second-0001  - not this one: it must be a drive of its own', offered)
         self.assertIn(
-            'Drive 3 (drive, ID ending second-0001) cannot be the offline backup drive: it must be a drive of its own',
+            'Drive 3 (drive, ID ending second-0001) cannot be the USB backup drive: it must be a drive of its own',
             offered,
         )
-        self.assertIn(
-            '  2) drive, ID ending uuid-0001  - not this one: it is already the media and backups drive', offered
-        )
+        self.assertIn('  2) drive, ID ending uuid-0001  - not this one: it is already the media drive', offered)
         self.assertNotIn('nvme0n1p3', offered)  # spare partition of the system disk: the disk is one row
         # Worded as the SSD and HDD lists are, not as UUIDs and mount points.
-        self.assertIn('  4) 1.0 TB drive', shown)
+        self.assertIn('  4) 1.1 TB drive', shown)
         # No "enabled" under Nextcloud: it is set up, so its files are what the copy takes.
         self.assertIn(
-            'Now choose the drive for the weekly copy of your Nextcloud files (the offline backup drive).', shown
+            'Now choose the drive for the weekly USB copy of your Nextcloud files (the USB backup drive).', shown
         )
         self.assertNotIn('UUID=', offered)
 
@@ -1694,7 +1703,7 @@ class UsbPickerTests(unittest.TestCase):
             mock.patch.object(photo_backup, 'atomic_write') as written,
         ):
             context = Ctx()
-            with self.assertRaisesRegex(RuntimeError, 'separate drive'):
+            with self.assertRaisesRegex(RuntimeError, 'which also holds the system, the apps or the media'):
                 photo_backup.run(context)
         written.assert_not_called()  # no weekly timer for that partition
 
@@ -1801,7 +1810,7 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         # installed half-way, and does not fail on the photos step's account).
         result, written = self.install()
         self.assertEqual(result['status'], 'needs_setup')
-        self.assertIn('Waiting for the photos (Immich) step', result['reason'])
+        self.assertIn('Waiting for the Immich step', result['reason'])
         self.assertNotIn('nekoserver-photo-backup.service', written)
         archive = Path(self.config['media_mount']) / 'photos/archive'
         archive.mkdir(parents=True)
@@ -1847,7 +1856,7 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         (units / 'nekoserver-immich-db-backup.timer').write_text('[Unit]\nDescription=mine\n')
         ctx = mock.Mock(apply=True, config=self.config, log=lambda message: None)
         run = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, 'Unmanaged schedule preserved'):
+        with self.assertRaisesRegex(RuntimeError, 'was not written by NekoServer'):
             photo_preservation.switch_off(ctx, units, run)
         self.assertTrue((units / 'nekoserver-immich-db-backup.timer').exists())
 
@@ -1855,7 +1864,7 @@ class UsbCopyWithoutImmichTests(unittest.TestCase):
         source = (ROOT / 'runtime/src/backup.rs').read_text()
         # --source (the photos) is optional: an empty one is "no photos" (UsbRun::from_args).
         self.assertIn(
-            'let source = inside_media(\n            "source",\n            "The photo archive folder is not on the media drive",\n        )?;',
+            'let source = inside_media(\n            "source",\n            "The photo backup folder is not on the media drive",\n        )?;',
             source,
         )
         self.assertIn('"" => Ok(None),', source)
@@ -1889,7 +1898,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         self.assertNotIn('-v', calls[0])  # volumes (the model cache) kept
         self.assertNotIn('--volumes', calls[0])
         self.assertTrue((self.folder / '.env').exists())
-        self.assertIn('stay on the apps drive', self.logs[-1])
+        self.assertIn('stay where they are', self.logs[-1])
 
     def test_photos_switched_off_says_what_every_other_app_says(self):
         """With Photos switched off, Immich says what every other app says (run setup again
@@ -1906,14 +1915,13 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'x')
         self.assertEqual(
             self.logs[-1],
-            'Immich: stopped and its containers removed, as Photos is switched off; its photos, database and '
-            'settings stay on the SSD. To start it again, run  sudo bash install.sh , answer yes to asking the '
-            'questions again and yes to Photos',
+            'Immich is stopped, because Photos is switched off. Its photos, database and settings stay where they are. '
+            "To start it again, run  sudo bash install.sh  and switch Photos on again on setup's first page.",
         )
         # deploy_immich also set to false by hand: yes to Photos alone would not bring it back.
         self.ctx.config['photos'] = {'deploy_immich': False}
         photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'x')
-        self.assertIn('set "deploy_immich": true under "photos"', self.logs[-1])
+        self.assertIn('set "deploy_immich" to true under "photos"', self.logs[-1])
 
     def test_one_still_running_is_reported(self):
         from modules import photos
@@ -1935,7 +1943,7 @@ class ImmichSwitchedOffTests(unittest.TestCase):
         (self.folder / 'compose.yaml').write_text('services: {}\n')
         (self.folder / 'journal.json').write_text('{}')
         run = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, 'monthly update stopped half way'):
+        with self.assertRaisesRegex(RuntimeError, 'app update stopped half way'):
             photos.switch_off(self.ctx, self.folder, run, journal=self.folder / 'journal.json')
         run.assert_not_called()
 
@@ -2054,6 +2062,7 @@ class KeptCopyTests(unittest.TestCase):
             'runtime/src/shared.json',
             'recommended-indexers.json',
             'linux-support.json',
+            'subtitle-languages.json',
         ):
             (self.project / name).write_text(name + ' v1\n')
         self.data.mkdir()
@@ -2080,7 +2089,7 @@ class KeptCopyTests(unittest.TestCase):
         self.assertEqual(
             (aside[0] / 'runtime/bin/nekoserver-runtime').read_text(), 'runtime/bin/nekoserver-runtime v1\n'
         )
-        self.assertTrue(any('set aside at ' + str(aside[0]) in line for line in self.logged), self.logged)
+        self.assertTrue(any('the earlier one is at ' + str(aside[0]) in line for line in self.logged), self.logged)
         self.assertTrue(self.recovery.own_untouched(dest))
 
     def test_a_task_never_finds_the_kept_copy_half_filled_while_another_build_replaces_it(self):
@@ -2107,7 +2116,7 @@ class KeptCopyTests(unittest.TestCase):
         dest = self.preserve()
         (dest / 'install.sh').write_text('edited by hand\n')
         (self.project / 'install.sh').write_text('install.sh v2\n')
-        with self.assertRaisesRegex(RuntimeError, 'not as NekoServer wrote it'):
+        with self.assertRaisesRegex(RuntimeError, 'was changed after NekoServer saved it'):
             self.preserve()
         self.assertEqual((dest / 'install.sh').read_text(), 'edited by hand\n')
         self.assertEqual([p.name for p in dest.parent.iterdir()], [dest.name])

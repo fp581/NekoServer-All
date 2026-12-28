@@ -178,6 +178,7 @@ impl Rebuild<'_> {
             last_recheck_result: v.last_recheck_result.clone(),
             capacity_bytes: v.capacity_bytes,
             observed: false,
+            last_recheck_damaged: v.last_recheck_damaged,
         })
     }
 
@@ -231,7 +232,7 @@ pub fn rebuild(store: &mut Store, cards: &[&Volume]) -> Res<RebuildReport> {
         if !ids.insert(vol.identity.volume_id.clone()) {
             return Err(CardError::new(
                 Kind::WrongVolume,
-                "two of the cards plugged in have the same ID, so nothing is read from them",
+                "Two of the connected cards have the same ID, so nothing is read from them",
             ));
         }
     }

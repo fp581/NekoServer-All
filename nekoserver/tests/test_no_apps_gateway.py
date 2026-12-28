@@ -37,7 +37,7 @@ class NoAppsTests(unittest.TestCase):
                 self.assertIsNone(step.run(ctx))
             if name.endswith('gateway_lan'):
                 gone.assert_called_once()  # no home addresses: nothing follows a change of them
-            self.assertIn('no app is set up', said[0])
+            self.assertIn('No app that you open from other devices is set up', said[0])
 
     def test_one_app_or_a_list_of_ones_own_is_not_skipped(self):
         self.assertFalse(gateway_tools.no_apps({**NONE, 'nextcloud': {'enabled': True}}))

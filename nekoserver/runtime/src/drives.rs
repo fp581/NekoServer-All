@@ -425,14 +425,8 @@ mod tests {
     fn each_drive_has_its_words() {
         assert_eq!(drive_words("ssd").as_deref(), Some("Apps drive"));
         assert_eq!(drive_words("data_ssd").as_deref(), Some("Apps drive"));
-        assert_eq!(
-            drive_words("media").as_deref(),
-            Some("Media and backups drive")
-        );
-        assert_eq!(
-            drive_words("media_hdd").as_deref(),
-            Some("Media and backups drive")
-        );
+        assert_eq!(drive_words("media").as_deref(), Some("Media drive"));
+        assert_eq!(drive_words("media_hdd").as_deref(), Some("Media drive"));
         assert_eq!(drive_words("d42").as_deref(), Some("Extra drive d42"));
         for key in ["d2", "d03", "d100", "photos", ""] {
             assert_eq!(drive_words(key), None, "{key}");

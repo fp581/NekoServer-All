@@ -3,6 +3,7 @@ a restart, a move to another home) and NekoServer moves to it by itself, without
 running setup in a terminal."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import json
 import sys
 import tempfile
 import unittest
@@ -50,6 +51,48 @@ class MoveTests(unittest.TestCase):
         self.assertIn('setup did not finish (setup ended with a failed step)', self.said[-1])
         self.assertIn(home_address.LOG_NAME, self.said[-1])
 
+    def steps(self, **statuses):
+        state = Path(self.config['data_mount']) / 'installer/state/state.json'
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps({name: {'status': status} for name, status in statuses.items()}))
+
+    def test_addresses_that_did_not_follow_are_tried_again_though_the_step_had_failed_before(self):
+        # Setup's own verdict leaves out a step that had failed before it ran.
+        self.steps(gateway_lan='failed', samba='success')
+        self.assertEqual(self.move(), 1)
+        self.assertIn('the home addresses or the shared folders are not set up yet', self.said[-1])
+        self.assertIn('tried again later', self.said[-1])
+
+    def test_a_gateway_still_at_the_old_address_is_not_done(self):
+        """Whatever setup said (a step waiting for a login, say): the gateway's own settings tell."""
+        import gateway_tools
+
+        folder = Path(self.config['data_mount'])
+        listen = {'apps': {'http': {'servers': {'portal': {'listen': ['192.168.1.35:8442']}}}}}
+        (folder / 'lan.json').write_text(json.dumps(listen))
+        (folder / 'on').symlink_to('/nowhere')
+        self.steps(gateway_lan='needs_setup', samba='success')
+        with (
+            mock.patch.object(gateway_tools, 'LAN_CONFIG', folder / 'lan.json'),
+            mock.patch.object(home_address, 'GATEWAY_ON', folder / 'on'),
+        ):
+            self.assertEqual(home_address.served(), '192.168.1.35')
+            self.assertEqual(self.move(), 1)
+            (folder / 'lan.json').write_text(json.dumps(listen).replace('192.168.1.35', '192.168.31.11'))
+            self.assertEqual(self.move(), 0)
+            (folder / 'on').unlink()
+            self.assertIsNone(home_address.served())
+        rust = (ROOT / 'runtime/src/home_address.rs').read_text()
+        self.assertIn(f'"{home_address.GATEWAY_ON}"', rust)
+        self.assertIn(f'"{gateway_tools.LAN_CONFIG}"', rust)
+
+    def test_nothing_runs_when_a_setup_since_then_finished_the_move(self):
+        self.config['gateway'] = {'lan_ip': '192.168.31.11', 'lan_cidr': '192.168.31.0/24'}
+        self.steps(gateway_lan='success', samba='success')
+        self.assertEqual((self.move(), self.setups), (0, []))
+        self.steps(gateway_lan='failed', samba='success')
+        self.assertEqual((self.move(), len(self.setups)), (1, 1))
+
     def test_an_upgrade_or_a_drive_move_at_work_is_waited_out(self):
         self.assertEqual(self.move(lock=lambda out, work: home_address.BUSY), home_address.BUSY)
         self.assertIn('looked at again afterwards', self.said[-1])
@@ -71,10 +114,10 @@ class SetupTests(unittest.TestCase):
         import storage_jobs
         import upgrade
 
-        seen = {}
+        seen, said = {}, []
 
-        def setup(run, bundle, settings, account, log, failing):
-            seen['umask'] = os.umask(0o077)
+        def setup(run, bundle, settings, account, log, failing, subject):
+            seen['umask'], seen['subject'] = os.umask(0o077), subject
             os.umask(seen['umask'])
             # upgrade.run_setup's launch tells setup to wait for the backups' lock.
             seen['setup'] = run
@@ -88,11 +131,12 @@ class SetupTests(unittest.TestCase):
                 mock.patch.object(upgrade, 'setup_problem', setup),
                 mock.patch.object(storage_jobs, 'system_umask', return_value=0o022),
             ):
-                home_address.setup_again({'data_mount': '/srv/x'}, 'kept.json', 'log', out=lambda line: None)
+                home_address.setup_again({'data_mount': '/srv/x'}, 'kept.json', 'log', out=said.append)
                 self.assertEqual(os.umask(0o077), 0o077)  # the job's own again afterwards
         finally:
             os.umask(before)
-        self.assertEqual(seen, {'umask': 0o022, 'setup': upgrade.run_setup})
+        self.assertEqual(seen, {'umask': 0o022, 'setup': upgrade.run_setup, 'subject': 'setup'})
+        self.assertIn('Some apps may restart briefly', said[0])
 
     def test_a_step_failing_before_the_run_does_not_fail_it(self):
         """A step that already failed (an image that cannot be downloaded) failing again is
@@ -116,8 +160,9 @@ class SetupTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
         ):
             migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', out=lambda line: None)
-            # A Drives page job counts it: its refused_place reads the failed steps.
-            with self.assertRaisesRegex(RuntimeError, 'FAILED shows'):
+            # A Drives page job counts it: its refused_place reads the failed steps. The words name
+            # it "setup", where an upgrade's name the release's ("its setup").
+            with self.assertRaisesRegex(RuntimeError, '^setup ended with a failed step \\(FAILED shows'):
                 migrate.setup_again({'data_mount': tmp}, 'kept.json', Path(tmp) / 'log', lambda line: None, strict=True)
             states['shows'] = {'status': 'success'}
             with self.assertRaisesRegex(RuntimeError, 'FAILED shows'):

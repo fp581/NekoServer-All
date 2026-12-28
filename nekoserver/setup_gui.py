@@ -29,7 +29,8 @@ import linux_support
 import setup_progress
 import setup_stages
 import neko_common
-from neko_common import VERSION, atomic_json, find_program, settings_path
+from neko_common import JOB_NAMES, VERSION, atomic_json, find_program, settings_path
+from translatable import technical
 
 ROOT = Path(__file__).resolve().parent
 FILES = ROOT / 'setup-gui'
@@ -70,12 +71,12 @@ def refusal(title, text):
 SPENT = refusal(
     'This setup window is open somewhere else',
     'It was opened again in another browser window, which is the one that works now. Use that one, '
-    'or load this address again from the same account on this PC to use it here instead.',
+    'or load this address again from the same account on this server to use it here instead.',
 )
 # Another account (or one that can't be told) asks for the page before the window does.
 OTHER_ACCOUNT = refusal(
     'Only the account that runs setup can open this window',
-    'Open it from that account\'s desktop on this PC (or as root).',
+    'Open it from that account\'s desktop on this server (or as root).',
 )
 
 
@@ -127,7 +128,9 @@ STORAGE_AHEAD = 'Where should NekoServer store your apps and files?'
 
 
 def question_shown(question):
-    """The question setup is waiting on, as the window is told it; None when there is none."""
+    """The question setup is waiting on, as the window is told it; None when there is none.
+    `window` is its form and `lines` the lines before it with their kinds (setup_progress);
+    `kind` and `context` say the same for a window of 2.0.0-rc.13 or earlier."""
     if question is None:
         return None
     return {
@@ -136,6 +139,8 @@ def question_shown(question):
         'secret': question['secret'],
         'kind': question.get('form', 'text'),
         'context': question.get('context', []),
+        'window': question.get('window'),
+        'lines': question.get('lines', []),
         'page': question.get('page'),
     }
 
@@ -167,9 +172,14 @@ def log_file():
     return (setup_progress.last('log') or {}).get('path', '')
 
 
+# The titles of steps that are not in wizard.STEPS (a step another one needs, run with it).
+UNLISTED_TITLES = {'music_backup': JOB_NAMES['music']}
+
+
 def step_title(name):
-    """A step's name in words when it has no title of its own (music_backup: Music backup)."""
-    return name.replace('_', ' ').capitalize()
+    """A step's title when wizard.STEPS has none: its own here, else its id as it is (a
+    step of a newer release that this one has no title for)."""
+    return UNLISTED_TITLES.get(name) or technical(name)
 
 
 def family_packages():
@@ -257,12 +267,11 @@ UNREADABLE = object()
 # choose() with start: the choices are not the ones the review on the screen was made from.
 CHANGED = object()
 CHANGED_SAID = (
-    'Your choices changed after this review appeared, so setup did not start. Check the review again, '
-    'then press the button.'
+    "Your choices changed after this review appeared, so setup didn't start. Check the review, then start setup again."
 )
 UNREADABLE_SAID = (
     'Setup can\'t read your settings file right now. There may be a mistake in it, such as a comma. Your switch '
-    'was not saved, and the file is unchanged. Fix the file (my-config.json), then press the switch again.'
+    'was not saved, and the file is unchanged. Fix the file (my-config.json), then change the switch again.'
 )
 
 
@@ -309,6 +318,11 @@ class Window:
         # address again later, in a new browser window, and that one gets a new session;
         # the old window's cookie stops working then (it says so).
         self.claimant = None
+        # Set by the wizard when setup finishes (wizard.finish_once): makes the finishing
+        # page again with the tests' answers as they are now. The page it made last, with
+        # the "finished" event it belongs to: (its seq, the page).
+        self.answered_page = None
+        self.page_now = (None, None)
         self.owners = expected_owners(config) if owners is None else set(owners)
         self.tables = tables
         self.packages = None  # this Linux's package names (family_packages), once asked
@@ -372,11 +386,10 @@ class Window:
 
     # ----- what the page shows
 
-    def _steps(self):
-        """Every step of the plan with its latest state, packages and notes. Once the
-        installer has said which steps it runs (its plan, with the steps the others need,
-        such as the music backup), those are the list: the same steps the terminal and
-        the log count. A step that did not finish has its card (failure_card.py)."""
+    @staticmethod
+    def _told():
+        """What setup said of its steps so far, each by step: (its latest state, the packages
+        it wanted, its notes, how often it was tried again at the end)."""
         latest, packages, notes, tried_out = {}, {}, {}, {}
         for record in setup_progress.events():
             if record['kind'] == 'step':
@@ -389,13 +402,21 @@ class Window:
                 notes.setdefault(record['step'], []).append(record['text'])
             elif record['kind'] == 'tried_out':
                 tried_out[record['name']] = record.get('times', 0)
+        return latest, packages, notes, tried_out
+
+    def _steps(self):
+        """Every step of the plan with its latest state, packages and notes. Once the
+        installer has said which steps it runs (its plan, with the steps the others need,
+        such as the music backup), those are the list: the same steps the terminal and
+        the log count. A step that did not finish has its card (failure_card.py)."""
+        latest, packages, notes, tried_out = self._told()
         ran = setup_progress.last('plan')
         plan = list(dict.fromkeys([*(ran['steps'] if ran else ()), *self.plan]))
         states = {name: latest.get(name, {'status': 'pending'}) for name in plan}
         steps = [
             {
                 'id': name,
-                'title': self.title(name),
+                'title': self.step_name(name),
                 'explanation': explanations.STEP_EXPLANATIONS.get(name, ''),
                 'status': states[name].get('status', 'pending'),
                 'reason': states[name].get('reason', ''),
@@ -408,9 +429,17 @@ class Window:
         for step in steps:
             if step['status'] in ('failed', 'needs_setup'):
                 step['card'] = self._card(step, states, ran, plan, tried_out.get(step['id'], 0))
+            if step['status'] == 'blocked':
+                step['waiting_for'] = self._waiting_for(states[step['id']])
         return steps
 
-    def title(self, name):
+    def _waiting_for(self, record):
+        """The titles of the steps a waiting step waits for (its "Waiting for ..." in the window)."""
+        from wizard import title, waited_for
+
+        return [title(name) for name in waited_for(record)]
+
+    def step_name(self, name):
         return self.titles.get(name) or step_title(name)
 
     def _card(self, step, states, ran, plan, tried_out):
@@ -422,7 +451,7 @@ class Window:
             step['id'],
             states[step['id']],
             states,
-            self.title,
+            self.step_name,
             needs=(ran or {}).get('needs') or {},
             plan=plan,
             log_path=log_file(),
@@ -555,7 +584,7 @@ class Window:
             'question': question,
             # A menu of its own: its name and the terminal's last lines.
             'session': {'title': session, 'lines': setup_progress.recent_lines(30)} if session else None,
-            **finished_fields(finished),
+            **finished_fields(finished, self._finish_page(finished)),
         }
 
     def show(self, stage, storage_lines=()):
@@ -643,6 +672,7 @@ class Window:
     def get(self, route):
         """(status, body, content type) for a GET inside the token's path."""
         if route in ('', INDEX):
+            self._make_page_again()  # opened again, or reloaded: answers given since show
             return 200, (FILES / INDEX).read_bytes(), HTML
         if route.startswith('static/') and route[7:] in STATIC:
             name, kind = STATIC[route[7:]]
@@ -750,7 +780,28 @@ class Window:
             finish_states.record_test(self._saved() or self.config, test, word)
         except (ValueError, RuntimeError, OSError) as problem:
             return 409, json.dumps({'ok': False, 'reason': str(problem)}).encode(), JSON
+        self._make_page_again()
         return 200, b'{"ok": true}', JSON
+
+    def _make_page_again(self):
+        """The finishing page made again with the answers given since (answered_page), for
+        the "finished" event it belongs to; kept as it was when it cannot be made."""
+        if not callable(self.answered_page):
+            return
+        finished = last_finished()
+        page = self.answered_page() if finished else None
+        if page:
+            with self.lock:
+                self.page_now = (finished['seq'], page)
+
+    def _finish_page(self, finished):
+        """The finishing page to show: the one made again since, while it belongs to this
+        "finished" event, else the one setup made when it finished."""
+        with self.lock:
+            seq, page = self.page_now
+        if not finished:
+            return None
+        return page if seq == finished['seq'] else finished.get('page')
 
     @staticmethod
     def _fixed_or_ok(taken):
@@ -895,13 +946,16 @@ def last_finished():
     return finished
 
 
-def finished_fields(finished):
-    """The window's state fields about the finished run (empty ones while it runs)."""
+def finished_fields(finished, page=None):
+    """The window's state fields about the finished run (empty ones while it runs).
+    `page`: the finishing page to show (Window._finish_page)."""
     finished = finished or {}
     return {
         'finish': finished.get('lines', []),
+        # The kind of each of those lines (setup_progress.lines_as), where setup said them.
+        'finish_kinds': finished.get('kinds'),
         # The finishing page (finish_page.py); without one the window shows the lines.
-        'finish_page': finished.get('page'),
+        'finish_page': page,
         'title': finished.get('title') or '',
         'stopped': finished.get('stopped') is True,
         'complete': finished.get('complete') is True,
@@ -993,14 +1047,16 @@ def session(title, config, output=print, opener=None):
 
 STOPPED_TITLE = 'Setup stopped before it began'
 STOP_WAIT = 30  # seconds the window may take to open and show it
-NOTHING_TOUCHED = 'Nothing on your drives was touched.'
-AGAIN = 'Once that is fixed, run  sudo bash install.sh  again.'
+NOTHING_TOUCHED = 'Nothing on your drives was changed.'
+# The command that runs setup, as the reasons quote it: a command, never reworded or translated.
+SETUP_COMMAND = 'install.sh'
+AGAIN = f'Once that is fixed, run  sudo bash {SETUP_COMMAND}  again.'
 
 
 def stop_lines(reason):
     """The stopped window's words: the reason once, and what to do once (the reason
-    usually says it already: "…then run  sudo bash install.sh  again")."""
-    return [reason, '', NOTHING_TOUCHED + ('' if 'install.sh' in reason else ' ' + AGAIN)]
+    usually says it already, naming the command: "…then run  sudo bash install.sh  again")."""
+    return [reason, '', NOTHING_TOUCHED + ('' if SETUP_COMMAND in reason else ' ' + AGAIN)]
 
 
 def _settings(path):

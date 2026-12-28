@@ -95,7 +95,7 @@ class IncompleteMarkTests(unittest.TestCase):
         recovery_wizard.menu_loop(self.config, answers('0'), out.append)
         self.home.rmdir()
         recovery_wizard.menu_loop(self.config, answers('0'), out.append)
-        self.assertNotIn('part-way', '\n'.join(out))
+        self.assertNotIn(recovery_wizard.PART_WAY.split('{')[0].strip(), '\n'.join(out))
 
     def test_a_mark_whose_folder_was_deleted_as_told_is_not_named_and_goes_too(self):
         self.target.mkdir()
@@ -103,7 +103,7 @@ class IncompleteMarkTests(unittest.TestCase):
         self.target.rmdir()  # sudo rm -r "<folder>", as the words say
         out = []
         recovery_wizard.menu_loop(self.config, answers('0'), out.append)
-        self.assertNotIn('part-way', '\n'.join(out))
+        self.assertNotIn(recovery_wizard.PART_WAY.split('{')[0].strip(), '\n'.join(out))
         self.assertEqual(self.marks(), [])  # it marked nothing any more
 
 

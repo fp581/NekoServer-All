@@ -14,6 +14,7 @@ import shutil
 import sys
 
 from neko_common import Destination, safe_path, ensure_room, sha256_file
+from translatable import filled, technical
 
 
 # What the restore did, written into the new folder next to the files.
@@ -139,7 +140,7 @@ def check_row(kind, snapshot, row, inventory):
         or metadata.st_size != row['size']
         or sha256_file(path) != row.get('sha256')
     ):
-        raise RuntimeError('a file of the snapshot does not match its fingerprint (checksum) or size, so it is damaged')
+        raise RuntimeError('a file of the snapshot does not match its checksum or size, so it is damaged')
     if row['kind'] == 'symlink' and (
         not isinstance(row.get('link_target'), str) or path.read_text() != row['link_target']
     ):
@@ -268,7 +269,7 @@ def copy_row(kind, snapshot, target, row):
             found.update(block)
     if found.hexdigest() != row['sha256']:
         raise RuntimeError(
-            'a restored file does not match its fingerprint (checksum), so the restore stopped. What was restored so far stays in the folder'
+            'a restored file does not match its checksum, so the restore stopped. What was restored so far stays in the folder'
         )
 
 
@@ -320,7 +321,7 @@ def main(kind, description, argv=None):
     parser.add_argument(
         'command',
         choices=('verify', 'restore'),
-        help='verify: check every file of the snapshot against its fingerprint (changes nothing). '
+        help='verify: check every file of the snapshot against its checksum (changes nothing). '
         'restore: check it, then copy it into a new folder',
     )
     parser.add_argument(
@@ -349,9 +350,11 @@ def main(kind, description, argv=None):
         print(kind.failed_message + ' Reason: ' + failure_reason(exc), file=sys.stderr)
         if args.command == 'restore' and not existed and Path(args.destination).exists():
             print(
-                'What was restored before it stopped is kept in '
-                + args.destination
-                + ' (incomplete). Look at it or delete it, then restore again into a new folder.',
+                filled(
+                    'What was restored before it stopped is kept in {folder} (incomplete). Look at it or delete it, '
+                    'then restore again into a new folder.',
+                    folder=technical(args.destination),
+                ),
                 file=sys.stderr,
             )
         return 1

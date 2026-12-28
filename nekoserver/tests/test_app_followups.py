@@ -169,7 +169,7 @@ class SymlinkSafeImportTests(unittest.TestCase):
         with mock.patch.object(source_import, 'stable_inodes', return_value=True):
             preview = source_import.copy_source(self.entry, self.media, apply=False)
             self.assertEqual((preview['new_files'], preview['bytes'], preview['hard_links']), (2, 5, 1))
-            self.assertIn('takes no room of its own', preview['reason'])
+            self.assertIn('takes up space only once', preview['reason'])
             result = source_import.copy_source(self.entry, self.media, apply=True)
         self.assertEqual((result['copied'], result['bytes'], result['hard_links']), (2, 5, 1))
         first, second = (self.media / 'library/music' / name for name in ('Album/track.flac', 'Seeding/track.flac'))
@@ -212,7 +212,7 @@ class SymlinkSafeImportTests(unittest.TestCase):
     def test_a_second_name_the_drive_cannot_link_is_counted_for_room(self):
         """On a library drive without hard links each second name is copied as a file of its
         own, so the room is counted for both copies, and the report never says the second
-        name "takes no room of its own"."""
+        name "takes up space only once"."""
         (self.source / 'Seeding').mkdir()
         os.link(self.source / 'Album/track.flac', self.source / 'Seeding/track.flac')
         refused = OSError(errno.EPERM, 'Operation not permitted')
@@ -224,17 +224,17 @@ class SymlinkSafeImportTests(unittest.TestCase):
         ):
             preview = source_import.copy_source(self.entry, self.media, apply=False)
             self.assertEqual(preview['bytes'], 10)  # both copies of the 5-byte file
-            self.assertNotIn('takes no room of its own', preview['reason'])
-            self.assertIn('Copied again: 1 file', preview['reason'])
+            self.assertNotIn('takes up space only once', preview['reason'])
+            self.assertIn('so it was copied twice', preview['reason'])
             # Room for one copy only: nothing is copied, and the report says how much is missing.
             room = shutil._ntuple_diskusage(total=100, used=93, free=7)
             with mock.patch.object(source_import.shutil, 'disk_usage', return_value=room):
-                with self.assertRaisesRegex(source_import.Said, 'Nothing was copied'):
+                with self.assertRaisesRegex(source_import.NotCopied, 'Nothing was copied'):
                     source_import.copy_source(self.entry, self.media, apply=True)
             self.assertEqual(self.copied(), [])
             result = source_import.copy_source(self.entry, self.media, apply=True)
         self.assertEqual((result['copied'], result['bytes'], result['copied_twice']), (2, 10, 1))
-        self.assertIn('Copied again', result['reason'])
+        self.assertIn('copied twice', result['reason'])
 
     def test_a_download_programs_own_leftover_is_not_imported_as_media(self):
         # qBittorrent keeps the pieces of files you did not choose in a hidden
@@ -376,7 +376,7 @@ class RemovedAppConnectionTests(unittest.TestCase):
         self.assertIn(mock.call('/settings/sonarr/0', 'DELETE'), seerr.call.call_args_list)
         self.assertNotIn(mock.call('/settings/sonarr/1', 'DELETE'), seerr.call.call_args_list)
         self.assertEqual(rows[0]['status'], 'pass')
-        self.assertIn('1 other Sonarr provider', rows[0]['reason'])
+        self.assertIn('1 connection to Sonarr that NekoServer did not make', rows[0]['reason'])
         self.assertEqual(sp.remove_stale('/srv', ('seerr', 'sonarr', 'radarr'), True, factory=lambda app: seerr), [])
 
     def test_setup_takes_them_away_only_for_an_app_it_had_set_up(self):
@@ -403,7 +403,7 @@ class RemovedAppConnectionTests(unittest.TestCase):
             ctx = mock.Mock(config={'data_mount': d, 'media': {'services': ['jellyfin']}}, log=mock.Mock())
             onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
         said = ' '.join(str(call.args[0]) for call in ctx.log.call_args_list)
-        self.assertIn('Seerr is no longer in media.services', said)
+        self.assertIn('Seerr is no longer one of your apps', said)
         self.assertIn('Streamyfin plugin', said)
 
     def test_an_app_whose_group_was_switched_off_counts_as_taken_out(self):
@@ -421,7 +421,7 @@ class RemovedAppConnectionTests(unittest.TestCase):
             with mock.patch.object(onboarding.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
                 onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
             self.assertIn('--remove-stale', run.call_args.args[0])
-            ctx.log.assert_any_call('Taking away the connections setup made to apps no longer set up: lidarr')
+            ctx.log.assert_any_call('Removing the connections setup made to apps you no longer have: Lidarr.')
         # media-connect itself (what that command runs) leaves Lidarr out of the apps set up.
         with (
             tempfile.NamedTemporaryFile('w', suffix='.json') as settings,
@@ -564,6 +564,21 @@ class CopyModeTests(unittest.TestCase):
         for original, copied in ((0o644, 0o664), (0o640, 0o660), (0o600, 0o660), (0o777, 0o664), (0o606, 0o664)):
             with self.subTest(oct(original)):
                 self.assertEqual(source_import.copy_mode(SimpleNamespace(st_mode=0o100000 | original)), copied)
+
+
+class QuotedReasonTests(unittest.TestCase):
+    def test_a_reason_quoted_inside_a_sentence_gives_one_full_stop(self):
+        from neko_common import without_stop
+
+        for reason, quoted in (
+            ('Run setup again.', 'Run setup again'),
+            ('no answer', 'no answer'),
+            ('waiting...', 'waiting...'),
+            (RuntimeError('It failed.'), 'It failed'),
+            ('', ''),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(without_stop(reason), quoted)
 
 
 if __name__ == '__main__':

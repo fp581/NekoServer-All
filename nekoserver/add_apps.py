@@ -32,8 +32,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import explanations
+from translatable import filled, listed, technical
 from neko_common import (
     APP_GROUPS,
     FINDING,
@@ -41,6 +43,7 @@ from neko_common import (
     OPERATION_LOCK,
     SETUP_LOCK,
     SHARED,
+    SUBTITLE_APP,
     atomic_json,
     checked_settings,
     ensure_directory,
@@ -49,6 +52,7 @@ from neko_common import (
     immich_wanted,
     read_settings,
     safe_path,
+    without_stop,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -105,9 +109,11 @@ def switched_on(config, extra):
     if extra['id'] == 'media_photos':
         return immich_wanted(config)
     # Setup sets up only the media apps on the settings' own list, when they have one
-    # (media.services, as a 1.x server may have left an app off it).
+    # (media.services, as a 1.x server may have left an app off it). Bazarr is not looked
+    # for there: it comes with Sonarr and Radarr whatever the list says (SUBTITLE_APP).
     services = config.get('media', {}).get('services')
-    if extra.get('group') and isinstance(services, list) and not set(item_apps(extra)) <= set(services):
+    needed = set(item_apps(extra)) - {SUBTITLE_APP}
+    if extra.get('group') and isinstance(services, list) and not needed <= set(services):
         return False
     return explanations.extra_state(config, extra, server=True) is True
 
@@ -137,7 +143,7 @@ def needs_said(extra):
     """What has to be on before this part is offered, in the first page's words."""
     if extra.get('needs_said'):
         return extra['needs_said']
-    return ' or '.join(explanations.EXTRA_BY_ID[other]['title'] for other in extra.get('needs', ()))
+    return listed([explanations.EXTRA_BY_ID[other]['title'] for other in extra.get('needs', ())], 'or')
 
 
 def catalogue(config, not_here=None):
@@ -236,15 +242,21 @@ def tv_not_here(config):
     if flatpak and 'steam-devices' in unoffered:
         missing.remove('steam-devices')
         unoffered.remove('steam-devices')
-    enable = f'To get {", ".join(unoffered)}, {tv.steam_source(family)}. ' if unoffered else ''
     # The TV step installs whatever of its packages is missing, and an add can't on Arch.
-    if missing:
-        return (
-            f'Steam on your TV needs packages that are not installed yet: {", ".join(missing)}. '
-            f'{enable}{host.ARCH_NEW_PACKAGES} '
-            'On its first page, switch Steam on your TV on.'
-        )
-    return None
+    if not missing:
+        return None
+    sentences = [
+        filled('Steam on your TV needs packages that are not installed yet: {packages}.', packages=_names(missing))
+    ]
+    if unoffered:
+        sentences.append(filled('To get {packages}: {how}', packages=_names(unoffered), how=tv.steam_source(family)))
+    sentences += [host.ARCH_NEW_PACKAGES, 'On its first page, switch Steam on your TV on.']
+    return ' '.join(sentences)
+
+
+def _names(packages):
+    """Package names as a list in a sentence."""
+    return listed([technical(name) for name in packages])
 
 
 # ---- what an add does -----------------------------------------------------------------
@@ -255,9 +267,9 @@ def parse(instance):
     An item that is not one the page can add, or a choice it does not have, is refused."""
     item, _, choice = str(instance).partition(':')
     if item not in ITEMS:
-        raise ValueError(f'{item} is not something the Add apps page adds')
+        raise ValueError(filled('{item} is not something the Add apps page adds.', item=technical(item)))
     if choice and choice != CHOICES.get(item):
-        raise ValueError(f'{item} has no choice "{choice}"')
+        raise ValueError(filled('{item} has no choice "{choice}".', item=technical(item), choice=technical(choice)))
     return item, (choice == CHOICES[item]) if item in CHOICES else None
 
 
@@ -312,7 +324,7 @@ def save_switch(paths, item, choice, out=print):
         atomic_json(path, switch_on(config, item, choice))
         if os.geteuid() == 0:
             os.chown(path, *owner, follow_symlinks=False)
-        out(f'Switched on in {path}')
+        out(filled('Switched on in {file}', file=technical(str(path))))
 
 
 def profile_for(config, item, modules=None):
@@ -442,6 +454,102 @@ def own_steps(item, plan):
     return [step for step in plan if step in wanted]
 
 
+def same_apps_waiting(record, earlier):
+    """Whether the accounts step waited for the same apps in two runs (its records): by the
+    list it keeps (apps_waiting), or by the words for a record an older release wrote."""
+    mine, theirs = record.get('apps_waiting'), earlier.get('apps_waiting')
+    if isinstance(mine, list) and isinstance(theirs, list):
+        return sorted(mine) == sorted(theirs)
+    return old_same_reason(record, earlier)
+
+
+def old_same_reason(record, earlier):
+    """For a record of 2.0.0-rc.13 or earlier, which keeps only the words: the same words."""
+    return record.get('reason') == earlier.get('reason')
+
+
+# What to do next, said on the Add apps page by where the person is: the item's card has a
+# Retry while its add did not end well, and none once it is added.
+RETRY_HERE = (
+    'To try again, select Retry on its card on this page. It runs setup again for this part, so you don\'t need a '
+    'terminal.'
+)
+TAILSCALE_SIGN_IN = (
+    'Tailscale: this server is not signed in. On the server, run  sudo tailscale up  and open the link it prints.'
+)
+TAILSCALE_THEN_SETUP = TAILSCALE_SIGN_IN + ' Then run setup again in a terminal on the server (sudo bash install.sh).'
+NO_APP_FILES = '{name} was not set up, because {apps} got no settings file (compose.yaml).'
+
+
+class StepSaid(NamedTuple):
+    """What one step of the item that did not end well means for its add."""
+
+    line: str  # said on the page
+    failed: bool
+    waiting: bool  # for something only a person can do
+
+
+def step_said(item, step, record, earlier):
+    """What the step's `record` says for the add (StepSaid), or None when there is nothing to
+    say: it is done, it can't be had on this PC, or it waits as it did before the add
+    (`earlier`: its record from then)."""
+    from wizard import title
+
+    status = record.get('status')
+    # A step this PC can't have is no failure, except the item's own main step: Steam on
+    # your TV not available here was not added.
+    main = explanations.EXTRA_BY_ID[item]['step']
+    if status == 'success' or (step != main and status == 'unavailable'):
+        return None
+    joining = step in connecting(item)
+    same_logins = step == 'accounts' and same_apps_waiting(record, earlier)
+    if (joining or same_logins) and status == earlier.get('status'):
+        return None
+    reason = str(record.get('reason') or 'It did not finish.')[:600]
+    line = f'{title(step)}: {reason}'
+    # One left for later (Photos without a backup drive, the TV's tests) is said, and
+    # waits for nothing: no Retry does it.
+    if record.get('later') is True:
+        return StepSaid(line, failed=False, waiting=False)
+    # A blocked step was skipped because a step it needs did not finish: nothing of
+    # the item's own was set up. Only a connecting step may wait without failing.
+    blocked = status == 'blocked' and not joining
+    return StepSaid(
+        line,
+        failed=blocked or status in ('failed', 'running', 'unavailable', None),
+        waiting=status in ('needs_setup', 'blocked'),
+    )
+
+
+def steps_said(item, plan, states, before):
+    """What each of the item's steps says for its add (StepSaid), those with something to say."""
+    each = [step_said(item, step, states.get(step, {}), before.get(step, {})) for step in own_steps(item, plan)]
+    return [said for said in each if said]
+
+
+def tailscale_missing(item, plan, states):
+    """Whether the item is reached through Tailscale, which this server is not signed in to."""
+    if 'tailscale' not in plan or states.get('tailscale', {}).get('status') == 'success':
+        return False
+    return bool(item_apps(explanations.EXTRA_BY_ID[item])) or item == 'family_nest'
+
+
+def good_to_know(item, states, config):
+    """What the page says of the item however its add ended: where its login is, and the key
+    streaming still needs."""
+    lines = []
+    if item_apps(explanations.EXTRA_BY_ID[item]) and states.get('account_credentials', {}).get('status') == 'success':
+        import guided_setup
+
+        command = guided_setup.login_command(config, '').rstrip()
+        lines.append(f'Its login is saved with your other app logins. To see it, run this on the server:  {command}')
+    if item in ('media_movies', 'movies_downloads') and streaming_key_needed(config):
+        lines.append(
+            "To stream films you don't have, paste your TMDB key on the card on the Apps page that asks for it."
+        )
+    return lines
+
+
 def outcome(item, plan, states, config, ran, before=None):
     """What came of the add, for the page: (status, what to say, links). "pass": every one
     of the item's steps is done; "needs_you": one waits for something only a person can do
@@ -451,64 +559,28 @@ def outcome(item, plan, states, config, ran, before=None):
     setup, say) and logins left for the same other apps before it are not the add's doing
     and are left out; a step left for later (a USB drive for the photo copy, the TV's
     tests) is said, and waits for nothing."""
-    from wizard import title
-
     name = explanations.EXTRA_BY_ID[item]['title']
     if ran is not True:
-        return 'fail', [f'Setup did not get to the steps: {ran or "it stopped before them"}.'], []
-    before = before or {}
-    lines, links = [], []
-    failed = waiting = False
-    joining = connecting(item)
-    main = explanations.EXTRA_BY_ID[item]['step']
-    for step in own_steps(item, plan):
-        record = states.get(step, {})
-        status = record.get('status')
-        # A step this PC can't have is no failure, except the item's own main step: Steam on
-        # your TV not available here was not added.
-        if status == 'success' or (step != main and status == 'unavailable'):
-            continue
-        earlier = before.get(step, {})
-        same_logins = step == 'accounts' and record.get('reason') == earlier.get('reason')
-        if (step in joining or same_logins) and status == earlier.get('status'):
-            continue
-        reason = str(record.get('reason') or 'it did not finish')[:600]
-        lines.append(f'{title(step)}: {reason}')
-        # One left for later (Photos without a backup drive, the TV's tests) is said, and
-        # waits for nothing: no Try again does it.
-        if record.get('later') is True:
-            continue
-        # A blocked step was skipped because a step it needs did not finish: nothing of
-        # the item's own was set up. Only a connecting step may wait without failing.
-        blocked = status == 'blocked' and step not in joining
-        failed = failed or blocked or status in ('failed', 'running', 'unavailable', None)
-        waiting = waiting or status in ('needs_setup', 'blocked')
-    if 'tailscale' in plan and states.get('tailscale', {}).get('status') != 'success':
-        if item_apps(explanations.EXTRA_BY_ID[item]) or item == 'family_nest':
-            lines.append(
-                'Tailscale: this server is not signed in. Sign it in (on the server run  sudo tailscale up  and open '
-                'the link it prints), then run setup again in a terminal on the server (sudo bash install.sh).'
-            )
-            links.append({'label': 'Tailscale machines', 'url': TAILSCALE})
-    if item_apps(explanations.EXTRA_BY_ID[item]) and states.get('account_credentials', {}).get('status') == 'success':
-        import guided_setup
-
-        command = guided_setup.login_command(config, '').rstrip()
-        lines.append(f'Its login is saved with your other app logins. To see it, run this on the server:  {command}')
-    if item in ('media_movies', 'movies_downloads') and streaming_key_needed(config):
-        lines.append("To stream films you don't have, paste your TMDB key on the card on Your apps that asks for it.")
+        said = filled('Setup did not get to the steps. {why}', why=ran) if ran else STOPPED_BEFORE_STEPS
+        return 'fail', [said, RETRY_HERE], []
+    told = steps_said(item, plan, states, before or {})
+    lines, links = [said.line for said in told], []
+    failed, waiting = any(said.failed for said in told), any(said.waiting for said in told)
     missing = not_set_up(item, config)
     if missing and not failed:
         # Every step ended well, but the item's own apps are not there: it was not added.
-        lines.insert(
-            0,
-            f'{name} was not set up, because {", ".join(missing)} got no settings file (compose.yaml). Run setup again.',
-        )
+        lines.insert(0, filled(NO_APP_FILES, name=name, apps=listed([technical(app) for app in missing])))
         failed = True
-    if failed:
-        return 'fail', lines, links
-    if waiting:
-        return 'needs_you', lines, links
+    unfinished = failed or waiting
+    if tailscale_missing(item, plan, states):
+        lines.append(TAILSCALE_SIGN_IN if unfinished else TAILSCALE_THEN_SETUP)
+        links.append({'label': 'Tailscale machines', 'url': TAILSCALE})
+    if unfinished:
+        # The steps' own reasons are setup's, for a terminal: from this page, Retry is the way.
+        lines.append(RETRY_HERE)
+    lines += good_to_know(item, states, config)
+    if unfinished:
+        return ('fail' if failed else 'needs_you'), lines, links
     return 'pass', [f'{name} is added.', *lines], links
 
 
@@ -539,13 +611,18 @@ def streaming_key_needed(config):
 
 def setup_reached_steps(log_file, written):
     """True when setup got to its steps (its Finished line is in the log since `written`),
-    otherwise the last thing it said."""
+    otherwise a sentence with the last thing it said ('' when it said nothing)."""
     import upgrade
 
     said = upgrade.log_since(log_file, written)
     if upgrade.FINISHED_LINE.search(said):
         return True
-    return next((line.strip() for line in reversed(said.splitlines()) if line.strip()), '')
+    last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), '')
+    return filled('What setup said last: {said}', said=last) if last else ''
+
+
+# Setup ended before its steps and said nothing about why.
+STOPPED_BEFORE_STEPS = 'Setup stopped before it got to the steps.'
 
 
 def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.time):
@@ -573,7 +650,9 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         if held is not None:
             held.close()
         row.update(
-            status='refused', finished_at=now(), said=[why + '. Nothing was changed. Try again when it has finished.']
+            status='refused',
+            finished_at=now(),
+            said=[without_stop(why) + '. Nothing was changed. Try again when it has finished.'],
         )
         earlier = last_report(config)
         if held is None and earlier.get('status') == 'running':
@@ -581,7 +660,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
             out(f'{extra["title"]} was not added: {row["said"][0]}')
         else:
             # An add that did not end well (or was cut off) stays its card's state behind the
-            # refusal, with its Try again (collect.rs last_add).
+            # refusal, with its Retry (collect.rs last_add).
             unwell = earlier.get('status') in ('fail', 'needs_you', 'running')
             row['earlier'] = earlier if unwell else earlier.get('earlier')
             row['failed_by'] = failed_by(config, earlier)
@@ -592,7 +671,16 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
             added(item, choice, (settings, also), config, row, out, setup)
         except Exception as exc:
             # Said on the page rather than left "running": the report is the add's only word.
-            row.update(status='fail', finished_at=now(), said=[f'Adding it stopped because of a problem: {exc}'])
+            row.update(
+                status='fail',
+                finished_at=now(),
+                said=[
+                    filled(
+                        'Adding it stopped because of a problem. To try again, select Retry on its card on this page. The error: {problem}',
+                        problem=str(exc),
+                    )
+                ],
+            )
             write_report(config, row)
             raise
         row['finished_at'] = now()
@@ -611,14 +699,14 @@ def added(item, choice, files, config, row, out, setup):
     profile, plan = profile_for(config, item)
     row['plan'] = [[step, title(step)] for step in plan]
     row['steps'] = own_steps(item, plan)
-    # The item's steps as they were before its add, kept in the report: a Try again after
+    # The item's steps as they were before its add, kept in the report: a Retry after
     # this item's add did not end well compares with the first add's "before", because a
     # problem that add left is not one that was there before it. Once setup has run since
     # that add, the steps are as that run left them, and the snapshot is taken anew.
     earlier = last_report(config)
     row['failed_by'] = failed_by(config, earlier)
     # A step this item's own add left failing is never "as it was before": another app's
-    # add in between (which failed_by does not blame) must not make a Try again forgive it.
+    # add in between (which failed_by does not blame) must not make a Retry forgive it.
     own_failures = {s for s, who in row['failed_by'].items() if isinstance(who, list) and item in who}
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
     records = upgrade.step_records(config)
@@ -648,10 +736,10 @@ def added(item, choice, files, config, row, out, setup):
         # Stopped in the middle of its steps: their records say how far it got.
         ran = True
         stopped = [
-            'Setup ran for more than six hours, so NekoServer stopped it. Try again goes on from where it stopped.'
+            'Setup ran for more than six hours, so NekoServer stopped it. The next try continues where it stopped.'
         ]
     except (OSError, subprocess.SubprocessError) as exc:
-        ran = f'it could not start ({exc})'
+        ran = filled('Setup could not start. The error: {problem}', problem=str(exc))
     after = upgrade.step_records(config)
     status, said, links = outcome(item, plan, after, read_settings(settings), ran, row['before'])
     row.update(status=status, said=stopped + said, links=links)

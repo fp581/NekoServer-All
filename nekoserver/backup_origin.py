@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 
 from neko_common import SHARED, atomic_json
+from translatable import counted
+import setup_progress
 
 APPS_RECORD = 'installer/origin.json'  # the apps drive's own id (origin.rs APPS_RECORD)
 EARLIER = 'earlier'  # a backup that records no origin, made before the drive came into being
@@ -88,19 +90,26 @@ def released(config, kind):
     return path, {o for o in read(path).get('released') or () if isinstance(o, str)}
 
 
-def marked(config, kind, runs, made):
-    """`runs` ((folder, label) pairs, each with its manifest.json) with the ones from before
-    the drive change marked, and, when there are such, the others marked as made since.
-    `made(folder)` says when one was made (seconds)."""
+def from_before(config, kind, runs, made):
+    """The folders of `runs` ((folder, label) pairs, each with its manifest.json) made
+    before the drive change. `made(folder)` says when one was made (seconds)."""
     now = now_for(config, kind)
     if not now:
-        return runs
+        return set()
     _, let_go = released(config, kind)
     before = set()
     for folder, _ in runs:
         origin = origin_of(read(Path(folder) / MANIFEST, 128_000_000).get('origin'), made(folder), now)
         if origin is not None and origin != now[0] and origin not in let_go:
             before.add(folder)
+    return before
+
+
+def marked(config, kind, runs, made):
+    """`runs` ((folder, label) pairs, each with its manifest.json) with the ones from before
+    the drive change marked, and, when there are such, the others marked as made since.
+    `made(folder)` says when one was made (seconds)."""
+    before = from_before(config, kind, runs, made)
     if not before:
         return runs
     old = BEFORE.get(kind, BEFORE_DRIVE)
@@ -113,8 +122,7 @@ def nights_from_before(config, folder):
     are known before the first backup on this drive wrote its id."""
     root = Path(folder)
     runs = [(path, '') for path in root.glob('snapshot-*-*') if (path / MANIFEST).is_file()]
-    shown = marked(config, 'apps', runs, lambda path: int(path.name.split('-')[1]) / 1e6)
-    return sum(label.endswith(BEFORE_DRIVE) for _, label in shown)
+    return len(from_before(config, 'apps', runs, lambda path: int(path.name.split('-')[1]) / 1e6))
 
 
 def restored_from(config, kind, folder, made):
@@ -165,6 +173,22 @@ def let_go(config, found):
         atomic_json(path, {'format': 'neko-old-backups-v1', 'released': sorted(before | origins)})
 
 
+RELEASE_ASKED = 'Type yes to allow deleting them'  # the question of --release, as the window says it
+
+
+# How many backups from before a drive change are kept, and why.
+KEPT_SAID = {
+    'one': (
+        '{count} backup from before the drive change ({size} GB) is kept until you restore from it or allow '
+        'deleting it.'
+    ),
+    'other': (
+        '{count} backups from before the drive change ({size} GB) are kept until you restore from them or allow '
+        'deleting them.'
+    ),
+}
+
+
 def main(argv=None, ask=input, out=print):
     import argparse
 
@@ -182,15 +206,14 @@ def main(argv=None, ask=input, out=print):
     if not count:
         out('No backups from before a drive change are saved, so there is nothing to delete.')
         return 0
-    out(
-        f'{count} backup{"s" if count != 1 else ""} from before the drive change ({size / 1e9:.1f} GB) '
-        f'{"are" if count != 1 else "is"} saved until you restore from them or allow deleting them.'
-    )
+    out(counted(count, KEPT_SAID, size=f'{size / 1e9:.1f}'))
     if not args.release:
         out('To allow deleting them: sudo python3 backup_origin.py --config my-config.json --release')
         return 0
     out('Once you allow it, each new backup deletes the oldest of them. Restore what you need first.')
-    if ask('Type yes to allow deleting them: ').strip().lower() != 'yes':
+    with setup_progress.asked_as('text', RELEASE_ASKED):
+        allowed = ask('Type yes to allow deleting them: ').strip().lower() == 'yes'
+    if not allowed:
         out('Nothing was changed.')
         return 1
     let_go(config, found)

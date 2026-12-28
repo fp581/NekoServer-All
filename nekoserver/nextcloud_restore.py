@@ -34,6 +34,7 @@ import time
 import backup_origin
 import guided_setup
 from neko_common import checked_run, cloud_files, compose_up, json_object, safe_path
+from translatable import listed
 
 MONTHLY_DIR = 'backups/monthly'  # on the HDD (recovery_wizard.MONTHLY_DIR)
 # The nightly backup of Nextcloud (made by the nightly app backup, app_snapshot.rs):
@@ -70,16 +71,16 @@ STOP_ON_ERROR = 'ON_ERROR_STOP=1'  # psql -v: stop at the first error (and exit 
 
 NONE_YET = (
     'No backup of Nextcloud\'s settings exists yet, so this server\'s Nextcloud cannot be brought back: the '
-    'nightly backup saves them first in the first night after setup, and the HDD holds none. Your files stay '
+    'nightly backup saves them first in the first night after setup, and the media drive holds none. Your files stay '
     'as they are in {files}: start a new, empty Nextcloud as said above, make its accounts again and copy your '
     'files into Nextcloud'
 )
 FOREIGN = (
-    'The Nextcloud backup on the HDD ({date}) is not this server\'s: it does not name the folder '
-    'appdata_{ids} that Nextcloud keeps in {files}, so it was not brought back'
+    'The Nextcloud backup on the media drive ({date}) is not this server\'s: it does not name the folder '
+    '{folders} that Nextcloud keeps in {files}, so it was not brought back'
 )
 DAMAGED = (
-    'The Nextcloud backup on the HDD (of {dates}) is damaged: a file of it does not match its checksum, so it '
+    'The Nextcloud backup on the media drive (of {dates}) is damaged: a file of it does not match its checksum, so it '
     'was not brought back'
 )
 
@@ -344,7 +345,7 @@ def found_backup(config, ids, log):
     files = cloud_files(config)
     if not nightly and not monthly:
         return None, NONE_YET.format(files=files)
-    log('Nextcloud: looking at its backup on the HDD (this can take a few minutes)')
+    log('Nextcloud: looking at its backup on the media drive. This can take a few minutes.')
     damaged = []
     newest = own_backup(media, nightly, ids, log, damaged)
     if newest is None or could_be_newer(media, monthly, newest.made):
@@ -354,15 +355,17 @@ def found_backup(config, ids, log):
     if newest:
         return newest, None
     if len(damaged) == len(nightly) + len(monthly):
-        return None, DAMAGED.format(dates=', '.join(damaged))
+        return None, DAMAGED.format(dates=listed(damaged))
     latest = max(m['created_at'] for _, m in nightly + monthly)
-    return None, FOREIGN.format(date=shown(latest), ids=' or appdata_'.join(sorted(ids)), files=files)
+    return None, FOREIGN.format(
+        date=shown(latest), folders=listed(['appdata_' + i for i in sorted(ids)], 'or'), files=files
+    )
 
 
 def question(files, backup):
     lines = [
-        f'Nextcloud is not set up on this SSD yet, but {files} holds this server\'s Nextcloud files, and the HDD '
-        'holds this server\'s own Nextcloud backup:',
+        f'Nextcloud is not set up on this apps drive yet, but {files} holds this server\'s Nextcloud files, and the backup '
+        'drive holds this server\'s own Nextcloud backup:',
         f'  settings and program: the {"nightly backup" if backup.nightly else "monthly snapshot"} of '
         f'{shown(backup.manifest["created_at"])}',
     ]
@@ -400,19 +403,22 @@ def offered(ctx, app, ask=None, interactive=None, run=None):
         return False, said
     if not (guided_setup.interactive(ctx) if interactive is None else interactive):
         return False, (
-            f'This server\'s Nextcloud backup of {backup.date} is on the HDD; setup brings it back only when you '
-            'run it yourself (sudo bash install.sh), never unattended'
+            f'This server\'s Nextcloud backup of {backup.date} is on the media drive. Setup brings it back only when you '
+            'run it yourself in a terminal:  sudo bash install.sh'
         )
     lines, asked = question(files, backup)
     for line in lines:
         ctx.log(line)
     if not (ask or guided_setup.yes_no)(asked):
-        return False, f'This server\'s Nextcloud backup of {backup.date} is on the HDD; you chose not to bring it back'
+        return (
+            False,
+            f'This server\'s Nextcloud backup of {backup.date} is on the media drive. You chose not to bring it back.',
+        )
     try:
         restore(ctx, backup, ids, app, run or subprocess.run)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
         return False, (
-            f'Bringing Nextcloud back from the backup of {backup.date} did not work ({exc}); the SSD was put back '
+            f'Bringing Nextcloud back from the backup of {backup.date} did not work ({exc}). The apps drive was put back '
             'as it was'
         )
     return True, None
@@ -646,8 +652,8 @@ def pins_kept(data, base, run, log):
         return True
     pins.unlink()
     log(
-        'Nextcloud: the app versions its monthly update had pinned are not on this PC (Docker kept them on the old '
-        'SSD); the versions its settings name are downloaded instead, and the monthly update pins them again'
+        'Nextcloud: the app versions its last update had noted are not on this server (Docker kept them on the old '
+        'apps drive). The versions its settings name are downloaded instead, and the next app update notes them again'
     )
     return False
 
@@ -764,13 +770,13 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         base = app.compose_base(data / 'compose/nextcloud/compose.yaml', data / ENV)
         if not pins_kept(data, base, run, ctx.log):
             base = app.compose_base(data / 'compose/nextcloud/compose.yaml', data / ENV)  # without the pins
-        ctx.log('Nextcloud: its settings, program and database are back on the SSD; starting it')
+        ctx.log('Nextcloud: its settings, program and database are back on the apps drive. Starting it.')
         checked_run(base + ['up', '-d', '--wait', 'database'], 1800, 'Nextcloud\'s database (docker compose up)')
         if dump:
             database_loaded(base, user, dump, run)
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         ready(base, app.status)
-        ctx.log('Nextcloud: finding its files again (occ files:scan --all; this can take a while)')
+        ctx.log('Nextcloud: finding its files again. This can take a while.')
         scanned_all(base, run)
     except BaseException:
         put_back(data, stage, base, run, made)
@@ -781,7 +787,7 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
     # Brought back from it: the Nextcloud backups of its drive (if another) may go now.
     backup_origin.restored_from(ctx.config, 'nextcloud', backup.snapshot, backup.manifest.get('created_at') or 0)
     ctx.log(
-        f'Nextcloud: brought back from this server\'s backup of {backup.date}. Sign in with the Nextcloud login '
-        'you had before (the list of app passwords has it: sudo bash install.sh --recover, then "The list of app '
-        'passwords"); setup\'s accounts step then asks you to choose c at Nextcloud to take it.'
+        f'Nextcloud: brought back from this server\'s backup of {backup.date}, with the accounts it had then. Sign in '
+        'with the Nextcloud login you had before (the list of app passwords has it: sudo bash install.sh --recover, then '
+        '"The list of app passwords"). Setup asks for that login in a later step.'
     )

@@ -1,3 +1,4 @@
+use crate::words::{counted, filled, listed, Forms, How, Technical};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,16 +21,130 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+/// What went wrong, for the code that decides what to do about it: retry, wait, skip
+/// quietly or fail. The words of an error are for people only and may be reworded or
+/// translated, so no decision is ever taken by reading them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorKind {
+    /// Any other failure.
+    #[default]
+    Other,
+    /// The job gave way to setup or to a change on the Drives or Media folders page, an
+    /// upgrade or a drive move (POSTPONED, POSTPONED_FOR_WORK): no failure.
+    Postponed,
+    /// The job gave way to the monthly run (backup.rs MONTHLY_YIELD, MONTHLY_SKIP).
+    GaveWayToMonthly,
+    /// A backup copy failed its checksum check (backup.rs INTEGRITY): damage.
+    BackupDamaged,
+    /// The monthly run's night ended (maintenance.rs `night_was_over`), and whether before
+    /// the apps were stopped (NIGHT_BEFORE_STOP: nothing was changed).
+    NightEnded,
+    NightEndedBeforeStop,
+    /// Nextcloud could not write its test file (maintenance/nextcloud_probe.rs).
+    ProbeFailed,
+    /// No apps are selected for the monthly check (maintenance.rs NO_APPS).
+    NoApps,
+    /// The drive written to is full (ENOSPC, EDQUOT).
+    DriveFull,
+    /// The alert server was not reached at all (UNREACHED).
+    Unreached,
+    /// Another job holds the lock (LOCK_BUSY).
+    LockBusy,
+    /// A job waited its whole time for another job's lock (WAITED_OUT).
+    WaitedOut,
+    /// A program was stopped at NekoServer's time limit for it (TIME_LIMIT_FOR_IT).
+    TimedOut,
+    /// The configured home network is not active (startup.rs LAN_GONE).
+    LanGone,
+    /// An app's API did not answer yet: it may still be starting (media.rs STARTING).
+    NotReady,
+    /// An app's API answered 404 (media.rs NOT_THERE).
+    NotThere,
+    /// An app's API refused NekoServer's key (media.rs REJECTED).
+    Rejected,
+    /// A folder holds more files than NekoServer lists (host_snapshot.rs TOO_MANY).
+    TooMany,
+    /// A file changed or was disconnected while it was copied (backup.rs): in use, next run.
+    SourceChanged,
+    /// A program NekoServer ran ended with an error (`failed`): its own words are in
+    /// `Error::program_said`.
+    ProgramFailed,
+    /// The USB backup drive is not plugged in (backup.rs USB_MISSING).
+    UsbMissing,
+    /// A drive of the settings is not connected: nothing is mounted where it belongs
+    /// (backup.rs `drive_check`).
+    DriveMissing,
+    /// An update or check failed, and putting things back as they were failed too
+    /// (maintenance.rs): the report says so ("way_back_failed").
+    WayBackFailed,
+    /// An app did not stop cleanly for its backup, so nothing was copied (app_snapshot.rs).
+    AppNotStopped,
+}
 #[derive(Debug)]
-pub struct Error(String);
+pub struct Error {
+    kind: ErrorKind,
+    text: String,
+    /// What the program that failed said (its error output, `failed`), apart from
+    /// NekoServer's words around it: a decision on another program's own words reads
+    /// only these. Empty for NekoServer's own failures.
+    program_said: String,
+    /// The code that program ended with (`failed`), None for any other failure.
+    exit_code: Option<i32>,
+}
 impl Error {
     pub fn new(s: &str) -> Self {
-        Self(s.into())
+        Self::of(ErrorKind::Other, s)
+    }
+    /// An error of `kind`, said in `text`.
+    pub fn of(kind: ErrorKind, text: &str) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            program_said: String::new(),
+            exit_code: None,
+        }
+    }
+    /// A program's failure (ProgramFailed) said in `text`, the program's own words
+    /// being `said`.
+    pub fn by_program(text: &str, said: &str) -> Self {
+        Self {
+            program_said: said.into(),
+            ..Self::of(ErrorKind::ProgramFailed, text)
+        }
+    }
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+    pub fn is(&self, kind: ErrorKind) -> bool {
+        self.kind == kind
+    }
+    /// What the failed program said (see `program_said`), "" when no program said it.
+    pub fn program_said(&self) -> &str {
+        &self.program_said
+    }
+    /// The code the failed program ended with (see `exit_code`).
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit_code
+    }
+    /// The same failure said in other words (a wrapper adding what was being done): its
+    /// kind and the program's own words stay, so the decision about it does not change.
+    pub fn reworded(&self, text: &str) -> Self {
+        self.of_kind(self.kind, text)
+    }
+    /// The same failure as one of `kind`, said in `text`: what the program said and the
+    /// code it ended with stay.
+    pub fn of_kind(&self, kind: ErrorKind, text: &str) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            program_said: self.program_said.clone(),
+            exit_code: self.exit_code,
+        }
     }
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 impl std::error::Error for Error {}
@@ -40,64 +155,94 @@ impl From<std::io::Error> for Error {
         // A full drive is said in plain words with what to do (the job's stage says which
         // drive), instead of only "No space left on device (os error 28)".
         if matches!(e.raw_os_error(), Some(libc::ENOSPC) | Some(libc::EDQUOT)) {
-            return Self(format!(
-                "{DRIVE_FULL} ({e}). Free up space on it, or move to a bigger drive"
-            ));
+            return Self::of(
+                ErrorKind::DriveFull,
+                &filled(
+                    "{full} ({error}). Free up space on it, or move to a bigger drive",
+                    &[("full", &DRIVE_FULL), ("error", &e)],
+                ),
+            );
         }
-        Self(format!("Filesystem or process operation failed: {e}"))
+        Self::new(&filled(
+            "Your server couldn't read or save a file, or start a program: {error}",
+            &[("error", &e)],
+        ))
     }
 }
 /// How the error of a full drive begins (see From<std::io::Error>).
 const DRIVE_FULL: &str = "The drive NekoServer was saving to is full";
 /// Whether `e` says that the drive written to is full.
 pub fn drive_full(e: &Error) -> bool {
-    e.0.starts_with(DRIVE_FULL)
+    e.is(ErrorKind::DriveFull)
 }
 impl From<serde_json::Error> for Error {
     // The parser's own reason is kept ("expected value at line 1 column 1"); what is read
     // from a file goes through json_from or settings_json, which name the file too.
     fn from(e: serde_json::Error) -> Self {
-        Self(format!("Invalid JSON ({e})"))
+        Self::new(&filled(
+            "NekoServer couldn't read a saved file or a program's answer, because it is damaged ({error})",
+            &[("error", &e)],
+        ))
     }
 }
 /// An I/O error with the file or folder it was about, so a failure names the file instead
 /// of only "No such file or directory (os error 2)".
 pub fn at(e: std::io::Error, path: &Path) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
-        return Error(format!("{} is missing ({e})", path.display()));
+        return Error::new(&filled(
+            "{file} is missing ({error})",
+            &[("file", &Technical(path.display())), ("error", &e)],
+        ));
     }
-    Error(format!("{}, at {}", Error::from(e), path.display()))
+    let error = Error::from(e);
+    error.reworded(&filled(
+        "{error}, at {file}",
+        &[("error", &error), ("file", &Technical(path.display()))],
+    ))
 }
 /// The error of a program that could not be started, with its name: otherwise a program
 /// that is not installed gives the same "No such file or directory" as a missing file.
 pub fn not_started(e: std::io::Error, program: &str) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
-        return Error(format!(
-            "The program {program} is not installed, so it could not start ({e}). Run setup again: it installs what NekoServer needs. The command is: sudo bash install.sh"
+        return Error::new(&filled(
+            "The program {program} is not installed, so NekoServer couldn't start it ({error}). Run setup again to install what NekoServer needs: sudo bash install.sh",
+            &[("program", &Technical(&program)), ("error", &e)],
         ));
     }
-    Error(format!("The program {program} could not start: {e}"))
+    Error::new(&filled(
+        "NekoServer couldn't start the program {program}: {error}",
+        &[("program", &Technical(&program)), ("error", &e)],
+    ))
 }
 /// What to do about a settings file of NekoServer's own that is missing or damaged.
-const WRITE_ANEW: &str = "Run setup again to write a new one. The command is: sudo bash install.sh";
-/// A settings file setup wrote is there (`whose`: "The heartbeat's"): its details, or
+const WRITE_ANEW: &str = "Run setup again to write a new one: sudo bash install.sh";
+/// A settings file setup wrote is there (`what_for`: "the outage warnings"): its details, or
 /// that it is missing, by name, with what to do.
-pub fn settings_there(path: &Path, whose: &str) -> Result<fs::Metadata> {
+pub fn settings_there(path: &Path, what_for: &str) -> Result<fs::Metadata> {
     fs::metadata(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Error(format!(
-            "{whose} settings file {} is missing. {WRITE_ANEW}",
-            path.display()
+        std::io::ErrorKind::NotFound => Error::new(&filled(
+            "The settings file for {what} is missing: {file}. {advice}",
+            &[
+                ("what", &what_for),
+                ("file", &Technical(path.display())),
+                ("advice", &WRITE_ANEW),
+            ],
         )),
         _ => at(e, path),
     })
 }
 /// A settings file setup wrote, read whole; a missing or damaged one is named.
-pub fn settings_json(path: &Path, whose: &str, limit: usize) -> Result<Value> {
-    settings_there(path, whose)?;
+pub fn settings_json(path: &Path, what_for: &str, limit: usize) -> Result<Value> {
+    settings_there(path, what_for)?;
     serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
-        Error(format!(
-            "{whose} settings file {} cannot be read ({e}). Someone changed it by hand, or it is damaged. {WRITE_ANEW}",
-            path.display()
+        Error::new(&filled(
+            "NekoServer couldn't read the settings file for {what}, {file} ({error}). It was changed by hand, or it is damaged. {advice}",
+            &[
+                ("what", &what_for),
+                ("file", &Technical(path.display())),
+                ("error", &e),
+                ("advice", &WRITE_ANEW),
+            ],
         ))
     })
 }
@@ -135,20 +280,20 @@ mod unit_folder_tests {
 /// `LoadCredential=config:<path>`, in $CREDENTIALS_DIRECTORY, readable by the service's
 /// own user alone) when there is one, else `path` itself, read as root (an older unit
 /// runs as root): it must then be root's, private. `refused`: said otherwise.
-pub fn private_settings(path: &Path, whose: &str, refused: &str) -> Result<PathBuf> {
+pub fn private_settings(path: &Path, what_for: &str, refused: &str) -> Result<PathBuf> {
     let given = std::env::var_os("CREDENTIALS_DIRECTORY").map(|d| Path::new(&d).join("config"));
-    private_settings_from(given.filter(|g| g.exists()), path, whose, refused)
+    private_settings_from(given.filter(|g| g.exists()), path, what_for, refused)
 }
 fn private_settings_from(
     credential: Option<PathBuf>,
     path: &Path,
-    whose: &str,
+    what_for: &str,
     refused: &str,
 ) -> Result<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     if let Some(given) = credential {
         let given = safe(&given)?;
-        let m = settings_there(&given, whose)?;
+        let m = settings_there(&given, what_for)?;
         let euid = euid();
         // systemd hands it to the service's user (or keeps it root's), never to others.
         if !(m.uid() == euid || m.uid() == 0) || m.mode() & 0o007 != 0 {
@@ -158,7 +303,7 @@ fn private_settings_from(
     }
     require_root()?;
     let path = safe(path)?;
-    let m = settings_there(&path, whose)?;
+    let m = settings_there(&path, what_for)?;
     if m.uid() != 0 || m.mode() & 0o077 != 0 {
         return Err(Error::new(refused));
     }
@@ -194,7 +339,10 @@ mod private_settings_tests {
         if root() {
             assert!(read.unwrap_err().to_string().contains("is missing"));
         } else {
-            assert_eq!(read.unwrap_err().to_string(), "Root required");
+            assert!(read
+                .unwrap_err()
+                .to_string()
+                .contains("needs administrator rights"));
         }
     }
 }
@@ -203,33 +351,28 @@ mod private_settings_tests {
 /// The JSON a file holds, for a file that must hold it; one that does not is named,
 /// with the parser's reason (a bare "Invalid JSON" says neither).
 pub fn json_from(path: &Path, limit: usize) -> Result<Value> {
-    serde_json::from_slice(&bytes(path, limit)?)
-        .map_err(|e| Error(format!("{} is not valid JSON ({e})", path.display())))
+    serde_json::from_slice(&bytes(path, limit)?).map_err(|e| {
+        Error::new(&filled(
+            "NekoServer couldn't read {file}: it is damaged ({error})",
+            &[("file", &Technical(path.display())), ("error", &e)],
+        ))
+    })
 }
 pub type Result<T> = std::result::Result<T, Error>;
 /// The most of a job's report (reports/jobs) that is read back. It is written to fit
 /// (backup::report_that_fits): the next run would read a bigger one as empty and lose
 /// its last success.
 pub const REPORT_LIMIT: usize = 64_000;
-/// "1 file", "3 files" (or with its verb: "1 file differs", "3 files differ"): every
-/// count the runtime says goes through this, so none says "1 files".
-pub fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str, many: &str) -> String {
-    let words = if n == N::from(1) { one } else { many };
-    format!("{n} {words}")
-}
-/// The first `n` of `items` joined with ", ", and " and M more" for the rest.
-pub fn first_few(items: &[String], n: usize) -> String {
-    let mut shown = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
-    if items.len() > n {
-        shown += &format!(" and {} more", items.len() - n);
-    }
-    shown
-}
+/// An amount of time, for words::counted: "1 second", "30 minutes".
+pub const SECONDS: Forms = Forms::new("{count} second", "{count} seconds");
+pub const MINUTES: Forms = Forms::new("{count} minute", "{count} minutes");
+pub const HOURS: Forms = Forms::new("{count} hour", "{count} hours");
+pub const DAYS: Forms = Forms::new("{count} day", "{count} days");
 /// `result`, with a later failure (unmounting, writing the report) added after its own
 /// error instead of replacing it: the first error is the one that explains the run.
 pub fn first_error<T>(result: Result<T>, later: Result<()>) -> Result<T> {
     match (result, later) {
-        (Err(first), Err(also)) => Err(Error(format!("{first} (also: {also})"))),
+        (Err(first), Err(also)) => Err(first.reworded(&format!("{first} (also: {also})"))),
         (result, Ok(())) => result,
         (Ok(_), Err(also)) => Err(also),
     }
@@ -279,7 +422,7 @@ pub fn expect_drive(root: &Path) -> Result<DriveHold> {
 fn expect_device(root: &Path, dev: u64) -> Result<DriveHold> {
     DRIVES
         .lock()
-        .map_err(|_| Error::new("Drive check unavailable"))?
+        .map_err(|_| Error::new("NekoServer couldn't check the drives"))?
         .push((root.to_path_buf(), dev));
     Ok(DriveHold(root.to_path_buf(), dev))
 }
@@ -290,12 +433,12 @@ pub fn on_drive(path: &Path) -> Result<()> {
     let drives = DRIVES
         .lock()
         .map(|d| d.clone())
-        .map_err(|_| Error::new("Drive check unavailable"))?;
+        .map_err(|_| Error::new("NekoServer couldn't check the drives"))?;
     for (root, dev) in drives {
         if path.starts_with(&root) && !fs::metadata(&root).is_ok_and(|m| m.dev() == dev) {
-            return Err(Error(format!(
-                "The drive at {} went away during the backup: it was unplugged, or it failed. The backup stopped, and nothing was saved on the system drive instead. Connect the drive again, then run the backup again",
-                root.display()
+            return Err(Error::new(&filled(
+                "The drive at {folder} was disconnected or failed during the backup, so the backup stopped. Nothing was saved on the system drive instead. Connect the drive again, then run the backup again",
+                &[("folder", &Technical(root.display()))],
             )));
         }
     }
@@ -303,7 +446,7 @@ pub fn on_drive(path: &Path) -> Result<()> {
 }
 impl DriveHold {
     /// A job's result, said as the drive being gone when it failed after the held drive
-    /// went away. The check before each write catches most of this, but a drive unplugged
+    /// was disconnected. The check before each write catches most of this, but a drive unplugged
     /// between that check and the write (or while a file is being read) leaves only the raw
     /// error of that step (".neko-part is missing (No such file or directory)"), which
     /// does not say the drive was disconnected.
@@ -332,7 +475,9 @@ pub fn euid() -> u32 {
 }
 pub fn require_root() -> Result<()> {
     if !root() {
-        return Err(Error::new("Root required"));
+        return Err(Error::new(
+            "This needs administrator rights. Run it with sudo",
+        ));
     }
     Ok(())
 }
@@ -340,10 +485,12 @@ pub fn safe(path: &Path) -> Result<PathBuf> {
     for p in path.ancestors() {
         match fs::symlink_metadata(p) {
             Ok(m) if m.file_type().is_symlink() => {
-                return Err(Error::new(&format!(
-                    "Symlink path refused: {} is a link ({})",
-                    p.display(),
-                    path.display()
+                return Err(Error::new(&filled(
+                    "{link} is a link to another place, and NekoServer doesn't follow links here ({path})",
+                    &[
+                        ("link", &Technical(p.display())),
+                        ("path", &Technical(path.display())),
+                    ],
                 )))
             }
             Ok(_) => {}
@@ -352,7 +499,9 @@ pub fn safe(path: &Path) -> Result<PathBuf> {
         }
     }
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(Error::new("Parent traversal refused"));
+        return Err(Error::new(
+            "NekoServer doesn't use a path that goes up with \"..\"",
+        ));
     }
     Ok(path.to_path_buf())
 }
@@ -372,7 +521,9 @@ pub fn unlooked_mount_path(s: &str) -> Result<PathBuf> {
     }
     let p = path.to_path_buf();
     if p.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(Error::new("Parent traversal refused"));
+        return Err(Error::new(
+            "NekoServer doesn't use a path that goes up with \"..\"",
+        ));
     }
     if !p.is_absolute()
         || ["/", "/mnt", "/srv", "/home", "/var", "/tmp"].contains(&s)
@@ -380,7 +531,7 @@ pub fn unlooked_mount_path(s: &str) -> Result<PathBuf> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
     {
-        return Err(Error::new("Unsafe mount path"));
+        return Err(Error::new("NekoServer can't use this folder for a drive: it must be a full path of its own, made of plain letters, digits, dots, dashes and underscores"));
     }
     Ok(p)
 }
@@ -405,6 +556,11 @@ pub static APPS: std::sync::LazyLock<Vec<App>> = std::sync::LazyLock::new(|| {
         })
         .collect()
 });
+/// The one name of a backup, check or update, by its report's id (shared.json, which setup
+/// reads too); "" for an id that has none.
+pub fn job_name(id: &str) -> &'static str {
+    SHARED["job_names"][id].as_str().unwrap_or("")
+}
 /// The media apps (one Compose project, their own setup checks).
 pub static MEDIA_APPS: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
     SHARED["apps"]
@@ -451,15 +607,43 @@ pub fn app_wanted(cfg: &Value, app: &str) -> bool {
         .filter_map(Value::as_str)
         .all(|group| media_group(cfg, group))
 }
-/// The media apps set up: those in media.services whose groups are on.
+/// The media apps set up: those in media.services whose groups are on, and Bazarr with
+/// Sonarr or Radarr (subtitles_counted).
 pub fn media_services(cfg: &Value) -> Vec<&str> {
-    cfg["media"]["services"]
+    let listed = cfg["media"]["services"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter(|app| app_wanted(cfg, app))
-        .collect()
+        .collect();
+    subtitles_counted(cfg, listed)
+}
+/// The app that finds subtitles, the apps whose films and shows it finds them for, and
+/// the app they are watched in.
+const SUBTITLE_APP: &str = "bazarr";
+const SUBTITLE_SOURCES: [&str; 2] = ["sonarr", "radarr"];
+const SUBTITLE_PLAYER: &str = "jellyfin";
+/// Automatic subtitles come with Sonarr and Radarr, as neko_common.listed_media_apps
+/// says: Bazarr counted whenever Jellyfin and either of them are in `listed`, whatever
+/// media.services lists (a list saved before Bazarr has none), unless "wanted" is false
+/// under "subtitles". Never without Jellyfin: a server without it is not given it.
+fn subtitles_counted<'a>(cfg: &Value, listed: Vec<&'a str>) -> Vec<&'a str> {
+    let others: Vec<&str> = listed
+        .iter()
+        .copied()
+        .filter(|app| *app != SUBTITLE_APP)
+        .collect();
+    let wanted = cfg["subtitles"]["wanted"] != false
+        && others.contains(&SUBTITLE_PLAYER)
+        && others.iter().any(|app| SUBTITLE_SOURCES.contains(app));
+    if !wanted {
+        others
+    } else if listed.contains(&SUBTITLE_APP) {
+        listed
+    } else {
+        [others, vec![SUBTITLE_APP]].concat()
+    }
 }
 /// The app drive and the media drive are one filesystem by choice (setup's storage page:
 /// both kept on the disk Linux runs from, or both on one drive of their own, mounted at
@@ -564,8 +748,9 @@ pub fn files_root(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
     let (default, _) = location_of(what);
     let chosen = cfg["locations"][what].as_str().unwrap_or(default);
     drive_folder(cfg, chosen).ok_or_else(|| {
-        Error::new(&format!(
-            "locations.{what} must be \"ssd\", \"media\" or a drive under \"storage\""
+        Error::new(&filled(
+            "\"{what}\" under \"locations\" in my-config.json must be \"ssd\", \"media\" or a drive listed under \"storage\"",
+            &[("what", &what)],
         ))
     })
 }
@@ -608,8 +793,9 @@ pub fn installed_base(cfg: &serde_json::Value, app: &str) -> Result<Option<PathB
         .and_then(|drive| drive_folder(cfg, drive))
         .map(|folder| Some(folder.join("nekoserver")))
         .ok_or_else(|| {
-            Error::new(&format!(
-                "installed.{app} must name a drive under \"storage\""
+            Error::new(&filled(
+                "\"{app}\" under \"installed\" in my-config.json must name a drive listed under \"storage\"",
+                &[("app", &app)],
             ))
         })
 }
@@ -719,8 +905,9 @@ pub fn saved_path(cfg: &serde_json::Value, what: &str) -> Result<PathBuf> {
             .filter_map(|d| drive_folder(cfg, &d))
             .collect::<Vec<_>>();
         if !drives.iter().any(|d| path.starts_with(d) && path != *d) {
-            return Err(Error::new(&format!(
-                "paths.{what} is not on the SSD, the media drive or a drive the settings place it on"
+            return Err(Error::new(&filled(
+                "\"{what}\" under \"paths\" in my-config.json is not on the apps drive, the media drive or a drive your settings place it on",
+                &[("what", &what)],
             )));
         }
         return Ok(path);
@@ -751,7 +938,7 @@ pub fn relative(s: &str) -> Result<PathBuf> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
     {
-        return Err(Error::new("Unsafe relative path"));
+        return Err(Error::new("NekoServer can't use this path: it must be a folder inside the drive, made of plain letters, digits, dots, dashes and underscores"));
     }
     Ok(p)
 }
@@ -821,7 +1008,10 @@ pub fn prune_snapshots(
         .map(|(_, name)| name.as_str())
         .collect();
     if !ahead.is_empty() {
-        println!("Backup retention: {} dated in the future (the clock was wrong when made), counted as the oldest; check the server's clock (timedatectl)", ahead.join(", "));
+        println!("{}", filled(
+            "These backups are dated in the future, because your server's clock was wrong when they were made: {names}. They count as the oldest. To check the clock: timedatectl",
+            &[("names", &Technical(listed(&ahead, How::And)))],
+        ));
     }
     let kept_aside = usize::from(newest.is_some_and(|n| root.join(n).is_dir()));
     let excess = (found.len() + kept_aside).saturating_sub(keep as usize);
@@ -877,8 +1067,11 @@ pub fn clear_leftovers(root: &Path, partial: bool) -> Result<Vec<String>> {
     if !removed.is_empty() {
         File::open(root)?.sync_all()?;
         println!(
-            "Backup: removed what an earlier run that was cut off or failed left behind ({})",
-            removed.join(", ")
+            "{}",
+            filled(
+                "Deleted what an unfinished earlier run had left behind: {names}.",
+                &[("names", &Technical(listed(&removed, How::And)))]
+            )
         );
     }
     Ok(removed)
@@ -924,10 +1117,45 @@ pub(crate) fn shut_down(look: &std::io::Result<fs::Metadata>) -> bool {
     look.as_ref()
         .is_err_and(|e| e.raw_os_error() == Some(libc::EIO))
 }
+// The kernel fills all 256 bytes of its struct statx; libc's must not be smaller.
+const _: () = assert!(std::mem::size_of::<libc::statx>() == 256);
+/// When the file or folder at `path` (a link's target) was made, its birth time, as seconds
+/// since the epoch. None when nothing is there, or its filesystem keeps no birth time.
+///
+/// Linux is asked directly. `Metadata::created()` answers "not available" in the static musl
+/// build servers get, whatever the filesystem keeps, and musl has a statx function of its own
+/// only since 1.2.5, which the oldest Rust that builds this does not carry.
+pub(crate) fn born(path: &Path) -> Option<f64> {
+    let name = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut answer = std::mem::MaybeUninit::<libc::statx>::uninit();
+    // SAFETY: a NUL-terminated path that outlives the call, and a buffer of the size the kernel
+    // writes (asserted above), which it fills on success.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+    let refused = unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            libc::AT_STATX_SYNC_AS_STAT,
+            libc::STATX_BTIME,
+            answer.as_mut_ptr(),
+        )
+    } != 0;
+    if refused {
+        return None;
+    }
+    // SAFETY: statx returned 0, so it filled the buffer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
+    let answer = unsafe { answer.assume_init() };
+    let made = answer.stx_btime.tv_sec as f64 + f64::from(answer.stx_btime.tv_nsec) / 1e9;
+    // A time of 0 is a field nobody filled in, not a file made in 1970.
+    (answer.stx_mask & libc::STATX_BTIME != 0 && made > 0.0).then_some(made)
+}
 /// (total, free) bytes of the filesystem holding `path`; free is what this program
 /// may use.
 pub fn room(path: &Path) -> Result<(u64, u64)> {
-    let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
+    let c = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: a NUL-terminated path and a buffer statvfs fills on success.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
@@ -956,11 +1184,11 @@ pub fn file(path: &Path) -> Result<File> {
         .map_err(|e| at(e, path))?
         .is_file()
     {
-        return Err(Error::new("Regular file required"));
+        return Err(Error::new("This is not a normal file"));
     }
     let f = open_read_no_links(path)?;
     if !f.metadata()?.is_file() {
-        return Err(Error::new("Regular file required"));
+        return Err(Error::new("This is not a normal file"));
     }
     Ok(f)
 }
@@ -973,7 +1201,7 @@ fn open_read_no_links(path: &Path) -> Result<File> {
     use std::os::fd::FromRawFd;
     let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
     let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|_| Error::new("Invalid path"))?;
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     // SAFETY: open_how is plain data; zeroed is its documented starting value.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let mut how: libc::open_how = unsafe { std::mem::zeroed() };
@@ -1001,9 +1229,9 @@ fn open_read_no_links(path: &Path) -> Result<File> {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(path)?),
-        Some(libc::ELOOP) => Err(Error::new(&format!(
-            "Symlink path refused: a part of {} became a link",
-            path.display()
+        Some(libc::ELOOP) => Err(Error::new(&filled(
+            "A part of {path} became a link to another place, and NekoServer doesn't follow links here",
+            &[("path", &Technical(path.display()))],
         ))),
         _ => Err(at(err, path)),
     }
@@ -1011,12 +1239,12 @@ fn open_read_no_links(path: &Path) -> Result<File> {
 pub fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let f = file(path)?;
     if f.metadata()?.len() > limit as u64 {
-        return Err(Error::new("Oversized file"));
+        return Err(Error::new("This file is bigger than NekoServer expects"));
     }
     let mut b = Vec::new();
     f.take(limit as u64 + 1).read_to_end(&mut b)?;
     if b.len() > limit {
-        return Err(Error::new("Oversized file"));
+        return Err(Error::new("This file is bigger than NekoServer expects"));
     }
     Ok(b)
 }
@@ -1031,7 +1259,9 @@ static SERIAL: AtomicU64 = AtomicU64::new(0);
 pub fn atomic(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     safe(path)?;
     on_drive(path)?;
-    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?;
     fs::create_dir_all(parent)?;
     safe(parent)?;
     let temp = parent.join(format!(
@@ -1097,8 +1327,10 @@ pub fn sha(b: &[u8]) -> String {
 }
 /// Move `from` to `to` in one step, never replacing anything already at `to`.
 pub fn rename_noreplace(from: &Path, to: &Path) -> Result<()> {
-    let a = CString::new(from.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
-    let b = CString::new(to.as_os_str().as_bytes()).map_err(|_| Error::new("Invalid path"))?;
+    let a = CString::new(from.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
+    let b = CString::new(to.as_os_str().as_bytes())
+        .map_err(|_| Error::new("This path holds a character no path can have"))?;
     // SAFETY: both paths are NUL-terminated C strings that outlive the call.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let moved = unsafe {
@@ -1135,7 +1367,7 @@ pub fn publish(temp: &Path, target: &Path) -> Result<()> {
     File::open(
         target
             .parent()
-            .ok_or_else(|| Error::new("Missing parent"))?,
+            .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?,
     )?
     .sync_all()?;
     Ok(())
@@ -1177,7 +1409,10 @@ pub fn deliver(runtime: &Path, name: &str, config: &str, failure: &str) -> Resul
         // curl got no answer at all: no connection, a name that does not resolve, a
         // certificate refused (a wrong clock). Told apart from a refusal, so the advice
         // fits (an internet down for a day is no reason to set the alerts up again).
-        return Err(Error::new(&format!("{failure}: {UNREACHED}")));
+        return Err(Error::of(
+            ErrorKind::Unreached,
+            &format!("{failure}: {UNREACHED}"),
+        ));
     }
     if !status
         .trim()
@@ -1188,11 +1423,11 @@ pub fn deliver(runtime: &Path, name: &str, config: &str, failure: &str) -> Resul
     }
     Ok(())
 }
-/// The end of `deliver`'s error when the server could not be reached at all.
-pub const UNREACHED: &str = "the server could not be reached";
+/// The end of `deliver`'s error when the server couldn't be reached at all.
+pub const UNREACHED: &str = "the server couldn't be reached";
 /// Whether a `deliver` error is one where the server was not reached (`UNREACHED`).
 pub fn unreached(error: &Error) -> bool {
-    error.to_string().ends_with(UNREACHED)
+    error.is(ErrorKind::Unreached)
 }
 pub fn lock(path: &Path) -> Result<File> {
     safe(path)?;
@@ -1208,15 +1443,15 @@ pub fn lock(path: &Path) -> Result<File> {
         .open(path)?;
     if !f.metadata()?.is_file() {
         // Not another job, and never waited for: something else is where the lock goes.
-        return Err(Error::new(&format!(
-            "{} is not an ordinary file, so it cannot be used as a task's lock. Something else was put in its place",
-            path.display()
+        return Err(Error::new(&filled(
+            "{file} is not a normal file, so NekoServer can't use it to keep two tasks apart. Something else was put in its place",
+            &[("file", &Technical(path.display()))],
         )));
     }
     if f.try_lock().is_err() {
-        return Err(Error::new(&format!(
-            "{LOCK_BUSY}: {} is running, and only one of these tasks runs at a time. This one did not start. It runs at its next time, or you can start it again when the other is done",
-            holder(path)
+        return Err(Error::of(ErrorKind::LockBusy, &filled(
+            "{busy}: {who}. Only one of these tasks can run at a time, so this one did not start. It runs at its next time, or you can start it again when the other is done",
+            &[("busy", &LOCK_BUSY), ("who", &holder(path))],
         )));
     }
     Ok(f)
@@ -1226,7 +1461,7 @@ pub fn lock(path: &Path) -> Result<File> {
 /// help nothing.
 const LOCK_BUSY: &str = "Another task is running";
 fn busy(e: &Error) -> bool {
-    e.to_string().starts_with(LOCK_BUSY)
+    e.is(ErrorKind::LockBusy)
 }
 /// Who holds the lock at `path`, in words: the kernel names the process (/proc/locks)
 /// and its command line says which job it is. "another NekoServer job" when that cannot
@@ -1259,17 +1494,20 @@ fn job_in_words(command: &[&str]) -> Option<String> {
     if let Some(at) = command.iter().position(|w| name(w) == "nekoserver-runtime") {
         let job = command.get(at + 1).copied().unwrap_or("");
         return Some(match job {
-            "maintenance" | "maintenance-resume" => "the monthly update".to_string(),
+            "maintenance" | "maintenance-resume" => "the monthly check".to_string(),
             "update-apps" => "an app update".to_string(),
-            "update-check" => "the daily check for new app versions".to_string(),
-            "preservation" => "the nightly photo backup".to_string(),
+            "update-check" => "the daily check for app updates".to_string(),
+            "preservation" => "the photo copy to the media drive".to_string(),
             "weekly" => "the weekly USB copy".to_string(),
             "music-backup" => "the music backup".to_string(),
             "app-snapshot" | "app-resume" => "the app backup".to_string(),
-            "host-snapshot" | "host-resume" => "the system backup".to_string(),
+            "host-snapshot" | "host-resume" => "the server settings backup".to_string(),
             "drive-return" => "starting the apps after a drive came back".to_string(),
             "" => ANOTHER_JOB.to_string(),
-            other => format!("{ANOTHER_JOB} ({other})"),
+            other => filled(
+                "{task} ({command})",
+                &[("task", &ANOTHER_JOB), ("command", &Technical(&other))],
+            ),
         });
     }
     // Setup and the tools it starts: python3 /path/recover.py ...
@@ -1281,28 +1519,24 @@ fn job_in_words(command: &[&str]) -> Option<String> {
 }
 /// What a job says once when it starts to wait for the lock at `path`.
 fn waiting_line(who: &str, max: Duration) -> String {
-    format!(
-        "Waiting for {who} to finish. Only one of these tasks runs at a time. This one starts by itself as soon as the other is done. It waits up to {}",
-        plural(max.as_secs().div_ceil(60), "minute", "minutes")
+    filled(
+        "Waiting for {who} to finish. Only one of these tasks runs at a time. This one starts automatically as soon as the other is done. It waits up to {wait}",
+        &[("who", &who), ("wait", &counted(max.as_secs().div_ceil(60), &MINUTES, &[]))],
     )
 }
 /// Whether `e` says that a job waited its whole time for another job's lock.
 pub fn waited_out(e: &Error) -> bool {
-    e.to_string().contains(WAITED_OUT)
+    e.is(ErrorKind::WaitedOut)
 }
-const WAITED_OUT: &str = "was still running after";
 /// What a job fails with when the other job was still at work after `max`.
 fn still_held(path: &Path, max: Duration) -> Error {
-    let who = holder(path);
-    let mut who = who.chars();
-    let who = who
-        .next()
-        .map(|first| first.to_uppercase().chain(who).collect::<String>())
-        .unwrap_or_default();
-    Error::new(&format!(
-        "{who} {WAITED_OUT} {}, so this task did not start. The other one holds {}. This task runs at its next time. If the other one never ends, restart your server",
-        plural(max.as_secs() / 60, "minute", "minutes"),
-        path.display()
+    Error::of(ErrorKind::WaitedOut, &filled(
+        "This task waited {wait} for another task to finish, so it didn't start: {who} was still running. The other task holds {lock}. This task runs at its next scheduled time. If the other task never ends, restart your server",
+        &[
+            ("wait", &counted(max.as_secs() / 60, &MINUTES, &[])),
+            ("who", &holder(path)),
+            ("lock", &Technical(path.display())),
+        ],
     ))
 }
 /// Shared recovery lock for scheduled jobs: wait for a job that is already running
@@ -1347,10 +1581,9 @@ pub const POSTPONED: &str = "Postponed: setup is running";
 /// The same for a nightly job that gave way to a change on the Drives or Media folders
 /// page, an upgrade or a drive move: no failure, it runs at its next time.
 pub const POSTPONED_FOR_WORK: &str =
-    "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is at work";
+    "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is running";
 pub fn postponed(e: &Error) -> bool {
-    let said = e.to_string();
-    said.starts_with(POSTPONED) || said.starts_with(POSTPONED_FOR_WORK)
+    e.is(ErrorKind::Postponed)
 }
 /// `lock_wait` for the backups' shared lock (installer/recovery.lock), which setup holds
 /// too while it changes apps, also while it waits at a question for you. When setup is
@@ -1360,7 +1593,7 @@ pub fn shared_lock_wait(path: &Path, max: Duration, while_setup: Duration) -> Re
     shared_lock_wait_with(path, Path::new(*SETUP_LOCK), max, while_setup)
 }
 /// `shared_lock_wait` for the nightly jobs (the backups, the photo copy, the USB copy and
-/// the monthly update): they also give way to a change on the Drives or Media folders
+/// the monthly check): they also give way to a change on the Drives or Media folders
 /// page, an upgrade or a drive move, which hold the operation lock (a backup running
 /// during an erase from the Drives page would make the erase's steps fail). They wait as
 /// they do for setup, then are postponed (rc 0, never "failed") to their next time. A job
@@ -1422,11 +1655,13 @@ fn lock_wait_giving_way(
         };
         if start.elapsed() >= limit {
             return Err(match holder {
-                Holder::Setup => Error::new(&format!(
-                    "{POSTPONED}, perhaps waiting for an answer to a question. This run did not fail: it runs again at its next time. Setup is the command sudo bash install.sh"
+                Holder::Setup => Error::of(ErrorKind::Postponed, &filled(
+                    "{postponed}, perhaps waiting for an answer. This task did not fail: it runs at its next time",
+                    &[("postponed", &POSTPONED)],
                 )),
-                Holder::Work => Error::new(&format!(
-                    "{POSTPONED_FOR_WORK}. The Drives, Media folders or Updates page shows it. This run did not fail: it runs again at its next time"
+                Holder::Work => Error::of(ErrorKind::Postponed, &filled(
+                    "{postponed}. The Drives, Media folders or Updates page shows it. This task did not fail: it runs at its next time",
+                    &[("postponed", &POSTPONED_FOR_WORK)],
                 )),
                 Holder::Other => still_held(path, max),
             });
@@ -1672,25 +1907,32 @@ pub fn failed(args: &[&str], code: i32, what: &str) -> Error {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
     let detail = last_stderr();
-    Error::new(&format!(
-        "{what}: {program} exited with {code}{}",
-        if detail.is_empty() {
-            String::new()
-        } else {
-            format!(" ({detail})")
-        }
-    ))
+    let failure = Error::by_program(
+        &format!(
+            "{what}: {program} exited with {code}{}",
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(" ({detail})")
+            }
+        ),
+        &detail,
+    );
+    Error {
+        exit_code: Some(code),
+        ..failure
+    }
 }
 /// Said of a program `command` stopped at its time limit (`took_too_long` looks for it).
 const TIME_LIMIT_FOR_IT: &str = "NekoServer's time limit for it";
 /// Whether `e` is a program `command` stopped at its time limit.
 pub fn took_too_long(e: &Error) -> bool {
-    e.to_string().contains(TIME_LIMIT_FOR_IT)
+    e.is(ErrorKind::TimedOut)
 }
 fn too_much_output(args: &[&str]) -> String {
-    format!(
-        "{} printed more than NekoServer reads (2 MB), so it was stopped",
-        command_name(args)
+    filled(
+        "{command} printed more than NekoServer reads (2 MB), so it was stopped",
+        &[("command", &Technical(command_name(args)))],
     )
 }
 /// A program as people know it: its name and what it was asked to do (the plain words
@@ -1715,13 +1957,15 @@ pub fn command_name(args: &[&str]) -> String {
 pub fn duration_words(seconds: u64) -> String {
     let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
     match (seconds, hours, minutes) {
-        (0..120, _, _) => plural(seconds, "second", "seconds"),
-        (_, 0..2, _) => plural(seconds / 60, "minute", "minutes"),
-        (_, _, 0) => plural(hours, "hour", "hours"),
-        _ => format!(
-            "{} and {}",
-            plural(hours, "hour", "hours"),
-            plural(minutes, "minute", "minutes")
+        (0..120, _, _) => counted(seconds, &SECONDS, &[]),
+        (_, 0..2, _) => counted(seconds / 60, &MINUTES, &[]),
+        (_, _, 0) => counted(hours, &HOURS, &[]),
+        _ => filled(
+            "{hours} and {minutes}",
+            &[
+                ("hours", &counted(hours, &HOURS, &[])),
+                ("minutes", &counted(minutes, &MINUTES, &[])),
+            ],
         ),
     }
 }
@@ -1762,12 +2006,12 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| Error::new("No command output"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't read what a command printed"))?;
     // Drain stderr too (a full pipe would block the command); keep only its last 8 KB.
     let errors = child
         .stderr
         .take()
-        .ok_or_else(|| Error::new("No command error output"))?;
+        .ok_or_else(|| Error::new("NekoServer couldn't read what a command printed"))?;
     let errors = thread::spawn(move || {
         let mut tail: Vec<u8> = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -1802,9 +2046,12 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
         let late = start.elapsed() >= Duration::from_secs(timeout);
         if patient && late {
             stop_patiently(&mut child, pid);
-            return Err(Error::new(&format!(
-                "{program} was still running after {} minutes, NekoServer's time limit for it. It was asked to stop after finishing the step it was on",
-                timeout / 60
+            return Err(Error::of(ErrorKind::TimedOut, &filled(
+                "{program} was still running after {time}, NekoServer's time limit for it. It was asked to stop after the step it was on",
+                &[
+                    ("program", &Technical(&program)),
+                    ("time", &duration_words(timeout)),
+                ],
             )));
         }
         if !patient && (overflow.load(Ordering::Relaxed) || late) {
@@ -1822,14 +2069,20 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
                 let _ = child.wait();
             });
             // Which of the two, and which program: the reason reaches the dashboard.
-            return Err(Error::new(&match late {
-                true => format!(
-                    "{} took longer than {}, {TIME_LIMIT_FOR_IT}, so it was stopped",
-                    command_name(args),
-                    duration_words(timeout)
+            return Err(match late {
+                true => Error::of(
+                    ErrorKind::TimedOut,
+                    &filled(
+                        "{command} took longer than {time}, {limit}, so it was stopped",
+                        &[
+                            ("command", &Technical(command_name(args))),
+                            ("time", &duration_words(timeout)),
+                            ("limit", &TIME_LIMIT_FOR_IT),
+                        ],
+                    ),
                 ),
-                false => too_much_output(args),
-            }));
+                false => Error::new(&too_much_output(args)),
+            });
         }
         if let Some(s) = child.try_wait()? {
             break s;
@@ -1844,8 +2097,9 @@ pub fn command(args: &[&str], timeout: u64) -> Result<(i32, String)> {
     }
     // A helper it started that is stuck on a hung drive keeps the output open: waited
     // for briefly, never for good.
-    let output = joined(read, Duration::from_secs(5))
-        .ok_or_else(|| Error::new("Command output did not finish"))??;
+    let output = joined(read, Duration::from_secs(5)).ok_or_else(|| {
+        Error::new("A command ended, but NekoServer couldn't read everything it printed")
+    })??;
     let tail = joined(errors, Duration::from_secs(5)).unwrap_or_default();
     LAST_STDERR.with(|last| *last.borrow_mut() = String::from_utf8_lossy(&tail).into_owned());
     if output.len() > 2_000_000 && !patient {
@@ -1907,6 +2161,66 @@ pub fn joined<T>(handle: thread::JoinHandle<T>, max: Duration) -> Option<T> {
 }
 pub fn probe(args: &[&str], timeout: u64) -> (i32, String) {
     command(args, timeout).unwrap_or((-1, String::new()))
+}
+/// How long Docker gets to say how its containers are, in seconds: a slow or busy PC can
+/// need far more than the second or two it usually takes (status_checks.py DOCKER_ANSWERS).
+pub const DOCKER_ANSWERS: u64 = 60;
+/// Many questions to one program (systemd, Docker), each given `seconds`. Once one gets no
+/// answer in time, the others are not asked for a minute: a program that does not answer
+/// holds its caller up once, not once per question.
+pub struct Patience {
+    seconds: u64,
+    /// When a question last got no answer, in whole seconds since 1970 (0: never).
+    silent_at: std::sync::atomic::AtomicU64,
+}
+impl Patience {
+    const REST: u64 = 60;
+    pub const fn new(seconds: u64) -> Patience {
+        Patience {
+            seconds,
+            silent_at: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+    /// As `probe`: the exit code and the output, or (-1, "") without an answer.
+    pub fn probe(&self, args: &[&str]) -> (i32, String) {
+        self.asked(now() as u64, |seconds| command(args, seconds))
+    }
+    fn asked(&self, at: u64, ask: impl FnOnce(u64) -> Result<(i32, String)>) -> (i32, String) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let nothing = (-1, String::new());
+        if at.saturating_sub(self.silent_at.load(Relaxed)) < Patience::REST {
+            return nothing;
+        }
+        ask(self.seconds).unwrap_or_else(|_| {
+            self.silent_at.store(at, Relaxed);
+            nothing
+        })
+    }
+}
+#[cfg(test)]
+mod patience_tests {
+    use super::*;
+
+    /// One question without an answer is enough for a minute: the ones after it cost nothing.
+    #[test]
+    fn a_program_that_does_not_answer_holds_its_caller_up_once() {
+        let patience = Patience::new(20);
+        let asked = std::cell::Cell::new(0);
+        let silent = |seconds: u64| {
+            assert_eq!(seconds, 20);
+            asked.set(asked.get() + 1);
+            Err(Error::new("timed out"))
+        };
+        let nothing = (-1, String::new());
+        for at in [1000, 1001, 1059] {
+            assert_eq!(patience.asked(at, silent), nothing);
+        }
+        assert_eq!(asked.get(), 1);
+        // A minute later it is asked again, and an answer (an error too) is one.
+        let said = |_| Ok((3, "inactive".to_string()));
+        assert_eq!(patience.asked(1060, said).0, 3);
+        assert_eq!(patience.asked(1061, said).0, 3);
+    }
 }
 /// findmnt's columns for the mount in effect at `path` (with mounts stacked on one
 /// folder it lists them oldest first; the last is the one in use), by `--mountpoint`
@@ -2106,39 +2420,30 @@ pub fn directory(path: &Path, mode: u32) -> Result<()> {
     on_drive(path)?;
     if path.exists() {
         if !path.is_dir() {
-            return Err(Error::new("Directory required"));
+            return Err(Error::new(
+                "Something that is not a folder is in the place where a folder should be",
+            ));
         }
         return Ok(());
     }
-    let parent = path.parent().ok_or_else(|| Error::new("Missing parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::new("NekoServer couldn't tell which folder this file goes in"))?;
     directory(parent, mode)?;
     match fs::create_dir(path) {
         Ok(()) => fs::set_permissions(path, fs::Permissions::from_mode(mode))?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             safe(path)?;
             if !path.is_dir() {
-                return Err(Error::new("Directory required"));
+                return Err(Error::new(
+                    "Something that is not a folder is in the place where a folder should be",
+                ));
             }
         }
         Err(e) => return Err(e.into()),
     }
     Ok(())
 }
-#[cfg(test)]
-mod first_few_tests {
-    use super::first_few;
-
-    /// The "a, b and 3 more" wording of backups, the host snapshot and the card checks.
-    #[test]
-    fn first_few_names_some_and_counts_the_rest() {
-        let names = |n: usize| (1..=n).map(|i| format!("f{i}")).collect::<Vec<_>>();
-        assert_eq!(first_few(&[], 3), "");
-        assert_eq!(first_few(&names(1), 3), "f1");
-        assert_eq!(first_few(&names(3), 3), "f1, f2, f3");
-        assert_eq!(first_few(&names(5), 3), "f1, f2, f3 and 2 more");
-    }
-}
-
 #[cfg(test)]
 mod room_tests {
     use super::{free_bytes, room};
@@ -2385,6 +2690,7 @@ mod media_answer_tests {
         assert!(!immich_wanted(&music));
         // Movies and shows alone: everything but Navidrome and Lidarr.
         let movies = with(json!({"photos": false, "movies": true, "music": false}));
+        // (A list saved before Bazarr: it comes with Sonarr and Radarr all the same.)
         assert_eq!(
             media_services(&movies),
             [
@@ -2393,7 +2699,8 @@ mod media_answer_tests {
                 "radarr",
                 "prowlarr",
                 "seerr",
-                "qbittorrent"
+                "qbittorrent",
+                "bazarr"
             ]
         );
         // Finding and downloading is a small switch inside each of the two groups
@@ -2418,7 +2725,7 @@ mod media_answer_tests {
         let none = with(json!({"photos": false, "movies": false, "music": false}));
         assert!(!media_wanted(&none) && media_services(&none).is_empty() && !immich_wanted(&none));
         let every = with(json!({"photos": true, "movies": true, "music": true}));
-        assert_eq!(media_services(&every), all);
+        assert_eq!(media_services(&every), [&all[..], &["bazarr"]].concat());
         // A group with no answer is on; the single older yes/no ("wanted") switches off
         // the groups that have none of their own, and a group's own answer wins over it.
         assert!(
@@ -2434,18 +2741,64 @@ mod media_answer_tests {
         assert!(app_wanted(&none, "nextcloud") && app_wanted(&none, "unknown"));
         assert!(!app_wanted(&none, "immich"));
     }
+    /// Automatic subtitles "as a must" (neko_common.listed_media_apps, tests/test_subtitles.py):
+    /// Bazarr with Sonarr or Radarr on every server, an upgraded one's list without it
+    /// included; never without them; left out only by "wanted": false under "subtitles".
+    #[test]
+    fn bazarr_comes_with_sonarr_or_radarr_unless_switched_off() {
+        let apps = |services: Value, more: Value| {
+            let mut cfg = json!({"media": {"services": services}});
+            cfg["subtitles"] = more;
+            media_services(&cfg)
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let shipped = json!(["jellyfin", "sonarr", "radarr", "bazarr", "prowlarr"]);
+        assert_eq!(
+            apps(shipped.clone(), Value::Null),
+            ["jellyfin", "sonarr", "radarr", "bazarr", "prowlarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "radarr"]), Value::Null),
+            ["jellyfin", "radarr", "bazarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "bazarr"]), Value::Null),
+            ["jellyfin"]
+        );
+        let off = json!({"wanted": false});
+        assert_eq!(
+            apps(shipped, off.clone()),
+            ["jellyfin", "sonarr", "radarr", "prowlarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "sonarr"]), off),
+            ["jellyfin", "sonarr"]
+        );
+        assert_eq!(
+            apps(json!(["jellyfin", "sonarr"]), json!({"wanted": true})),
+            ["jellyfin", "sonarr", "bazarr"]
+        );
+        // Never without Jellyfin: Sonarr and Radarr alone (a list written by hand), or
+        // Jellyfin alone, get no Bazarr.
+        assert_eq!(
+            apps(json!(["sonarr", "radarr", "bazarr"]), Value::Null),
+            ["sonarr", "radarr"]
+        );
+        assert_eq!(apps(json!(["jellyfin"]), Value::Null), ["jellyfin"]);
+    }
 }
 #[cfg(test)]
 mod catalogue_tests {
     #[test]
-    fn plural_says_one_and_many() {
-        assert_eq!(super::plural(1usize, "file", "files"), "1 file");
-        assert_eq!(super::plural(0u64, "file", "files"), "0 files");
-        assert_eq!(
-            super::plural(2i64, "file differs", "files differ"),
-            "2 files differ"
-        );
-        assert_eq!(super::plural(1.0f64, "second", "seconds"), "1 second");
+    fn amounts_of_time_say_one_and_many() {
+        use crate::words::counted;
+        assert_eq!(counted(1usize, &super::SECONDS, &[]), "1 second");
+        assert_eq!(counted(0u64, &super::MINUTES, &[]), "0 minutes");
+        assert_eq!(super::duration_words(8160), "2 hours and 16 minutes");
+        assert_eq!(super::duration_words(3600), "60 minutes");
+        assert_eq!(super::duration_words(7200), "2 hours");
     }
     #[test]
     fn every_app_of_the_shared_catalogue_is_read_whole() {
@@ -2459,7 +2812,7 @@ mod catalogue_tests {
             assert!(port > 0, "{id}");
             assert_eq!(super::app_port(id), Some(port));
         }
-        assert_eq!(super::MEDIA_APPS.len(), 8);
+        assert_eq!(super::MEDIA_APPS.len(), 9);
         assert!(
             !super::MEDIA_APPS.contains(&"immich") && !super::MEDIA_APPS.contains(&"nextcloud")
         );
@@ -2590,7 +2943,17 @@ mod lock_tests {
         )
         .unwrap();
         assert_eq!(code, 3);
-        let error = failed(&["/usr/bin/sh"], code, "Copy failed").to_string();
+        let failure = failed(&["/usr/bin/sh"], code, "Copy failed");
+        // The program's own words are kept apart from NekoServer's around them.
+        assert_eq!(failure.program_said(), "disk full: No space left on device");
+        assert_eq!(
+            failure.reworded("Reworded").program_said(),
+            failure.program_said()
+        );
+        // So is the code it ended with, which NekoServer's own errors do not have.
+        assert_eq!(failure.reworded("Reworded").exit_code(), Some(3));
+        assert_eq!(Error::new("Ours").exit_code(), None);
+        let error = failure.to_string();
         assert!(
             error.contains("sh exited with 3") && error.contains("No space left on device"),
             "{error}"
@@ -2628,7 +2991,7 @@ mod lock_tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("dnf was still running after 0 minutes"),
+            error.starts_with("dnf was still running after 0 seconds"),
             "{error}"
         );
         let _ = (fs::remove_file(&note), fs::remove_file(&listening));
@@ -2813,7 +3176,7 @@ mod lock_tests {
             // folder on the system disk): nothing is made or published below it.
             let _held = expect_device(&mount, dev + 1).unwrap();
             let error = directory(&mount.join("backups/more"), 0o755).unwrap_err();
-            assert!(error.to_string().contains("went away"), "{error}");
+            assert!(error.to_string().contains("was disconnected"), "{error}");
             assert!(atomic(&mount.join("backups/note2.txt"), b"x", 0o600).is_err());
             fs::write(mount.join("backups/temp"), b"x").unwrap();
             assert!(publish(&mount.join("backups/temp"), &mount.join("backups/done")).is_err());
@@ -2857,7 +3220,7 @@ mod lock_tests {
             let held = expect_device(&root, dev + 1).unwrap();
             let said = held.unless_gone(raw()).unwrap_err().to_string();
             assert!(
-                said.contains("went away during the backup: it was unplugged, or it failed"),
+                said.contains("was disconnected or failed during the backup"),
                 "{said}"
             );
         }
@@ -2879,11 +3242,29 @@ mod lock_tests {
         );
         assert_eq!(first_error(Ok(1), Ok(())).unwrap(), 1);
     }
+    /// The birth time, on every build: not changed by writing to the file, and None (never a
+    /// time) where nothing is there or the filesystem keeps none, as /proc.
+    #[test]
+    fn a_file_says_when_it_was_made() {
+        // Linux stamps files with the time of its last clock tick, a little before now.
+        const CLOCK_STEP: f64 = 1.0;
+        let before = now() - CLOCK_STEP;
+        let file = crate::testkit::temp_dir().join(format!("neko-born-{}", std::process::id()));
+        fs::write(&file, b"made").unwrap();
+        let made = born(&file).expect("the test folder's filesystem keeps birth times");
+        assert!((before..=now()).contains(&made), "{made}");
+        crate::testkit::set_times(&file, 1_000_000_000);
+        assert_eq!(born(&file), Some(made));
+        fs::remove_file(&file).unwrap();
+        assert_eq!(born(&file), None);
+        assert_eq!(born(Path::new("/proc/self/status")), None);
+    }
     #[test]
     fn a_system_error_keeps_its_reason() {
         let error = Error::from(std::io::Error::from_raw_os_error(libc::EIO)).to_string();
-        assert!(error.contains("Input/output error"), "{error}");
-        assert!(error.starts_with("Filesystem or process operation failed"));
+        // The words are the C library's ("I/O error" in the static build): the number is not.
+        assert!(error.contains("error (os error 5)"), "{error}");
+        assert!(error.starts_with("Your server couldn't read or save a file, or start a program"));
     }
     /// A full drive (the real `copy` command against a drive with 3 MB free) is said in
     /// plain words with what to do, not only "No space left on device (os error 28)".
@@ -3053,14 +3434,17 @@ mod lock_tests {
                 said.contains(&shown) && said.contains("is missing"),
                 "{said}"
             );
-            assert!(!said.starts_with("Filesystem or process"), "{said}");
+            assert!(
+                !said.starts_with("Your server couldn't read or save a file"),
+                "{said}"
+            );
         }
-        let said = settings_json(&gone, "The heartbeat's", 100)
+        let said = settings_json(&gone, "the outage warnings", 100)
             .unwrap_err()
             .to_string();
         assert!(
             said.starts_with(&format!(
-                "The heartbeat's settings file {shown} is missing."
+                "The settings file for the outage warnings is missing: {shown}."
             )),
             "{said}"
         );
@@ -3068,20 +3452,21 @@ mod lock_tests {
         // Damaged: the file and the parser's reason, not a bare "Invalid JSON".
         fs::write(&gone, b"{\"endpoint\": ").unwrap();
         for said in [
-            settings_json(&gone, "The heartbeat's", 100)
+            settings_json(&gone, "the outage warnings", 100)
                 .unwrap_err()
                 .to_string(),
             json_from(&gone, 100).unwrap_err().to_string(),
         ] {
             assert!(
                 said.contains(&shown)
-                    && (said.contains("is not valid JSON (") || said.contains("cannot be read (")),
+                    && (said.contains("it is damaged (")
+                        || said.contains("couldn't read the settings file")),
                 "{said}"
             );
             assert!(said.contains("line 1"), "{said}");
         }
         fs::write(&gone, b"{}").unwrap();
-        assert!(settings_json(&gone, "The heartbeat's", 100).is_ok());
+        assert!(settings_json(&gone, "the outage warnings", 100).is_ok());
         // Any other error keeps its reason and gets the path.
         let other = at(std::io::Error::from_raw_os_error(libc::EACCES), &gone).to_string();
         assert!(
@@ -3100,7 +3485,8 @@ mod lock_tests {
         // JSON that came from no file keeps the parser's reason.
         let bare = Error::from(serde_json::from_str::<Value>("{").unwrap_err()).to_string();
         assert!(
-            bare.starts_with("Invalid JSON (") && bare.contains("line 1"),
+            bare.starts_with("NekoServer couldn't read a saved file or a program's answer")
+                && bare.contains("line 1"),
             "{bare}"
         );
         let _ = fs::remove_dir_all(root);
@@ -3112,24 +3498,31 @@ mod lock_tests {
         let root = scratch("lock-words");
         let path = root.join("recovery.lock");
         let held = lock(&path).unwrap();
-        let said = lock(&path).unwrap_err().to_string();
-        assert!(busy(&Error::new(&said)), "{said}");
+        let taken = lock(&path).unwrap_err();
+        let said = taken.to_string();
+        assert!(busy(&taken), "{said}");
+        // Busy by its kind: reworded it is still waited for, and the words alone are not.
+        assert!(busy(&taken.reworded("Reworded")));
+        assert!(!busy(&Error::new(&said)), "{said}");
         assert!(!said.contains("unsafe lock"), "{said}");
         assert!(
-            said.contains("only one of these tasks runs at a time"),
+            said.contains("Only one of these tasks can run at a time"),
             "{said}"
         );
         assert!(said.contains("did not start"), "{said}");
         // Waited out: who, how long, and what to do.
-        let late = lock_wait(&path, Duration::from_millis(20))
-            .unwrap_err()
-            .to_string();
-        assert!(late.contains("was still running after 0 minutes"), "{late}");
-        assert!(late.contains(&path.display().to_string()), "{late}");
-        assert!(late.contains("runs at its next time"), "{late}");
-        let line = waiting_line("the monthly update", Duration::from_secs(3 * 3600));
+        let late = lock_wait(&path, Duration::from_millis(20)).unwrap_err();
+        assert!(waited_out(&late) && waited_out(&late.reworded("Reworded")));
+        let late = late.to_string();
         assert!(
-            line.starts_with("Waiting for the monthly update to finish"),
+            late.contains("waited 0 minutes for another task to finish"),
+            "{late}"
+        );
+        assert!(late.contains(&path.display().to_string()), "{late}");
+        assert!(late.contains("runs at its next scheduled time"), "{late}");
+        let line = waiting_line("the monthly check", Duration::from_secs(3 * 3600));
+        assert!(
+            line.starts_with("Waiting for the monthly check to finish"),
             "{line}"
         );
         assert!(line.contains("up to 180 minutes"), "{line}");
@@ -3139,7 +3532,7 @@ mod lock_tests {
         let runtime = "/opt/nekoserver/runtime/bin/nekoserver-runtime";
         assert_eq!(
             job(&[runtime, "maintenance", "--config", "x"]).unwrap(),
-            "the monthly update"
+            "the monthly check"
         );
         assert_eq!(job(&[runtime, "music-backup"]).unwrap(), "the music backup");
         assert_eq!(job(&[runtime, "weekly"]).unwrap(), "the weekly USB copy");
@@ -3185,7 +3578,7 @@ sys.stdin.read()",
         child.wait().unwrap();
         assert_eq!(named, "the weekly USB copy");
         assert!(
-            waited.starts_with("The weekly USB copy was still running"),
+            waited.contains("didn't start: the weekly USB copy was still running"),
             "{waited}"
         );
         // Something else in the lock's place is said as that, and not waited for.
@@ -3258,10 +3651,7 @@ sys.stdin.read()",
         // Another job (no setup lock open) still holds it after the wait: a failure.
         fs::write(&setup, b"").unwrap();
         let other = shared_lock_wait_with(&shared, &setup, short, short).unwrap_err();
-        assert!(
-            !postponed(&other) && other.to_string().contains("was still running after"),
-            "{other}"
-        );
+        assert!(!postponed(&other) && waited_out(&other), "{other}");
         // Setup holds it (the holder has setup's own lock open, as install.sh's programs do).
         let setup_open = File::open(&setup).unwrap();
         let waited =
@@ -3293,6 +3683,11 @@ sys.stdin.read()",
         let gave = lock_wait_giving_way(&shared, &setup, &|| true, Duration::from_secs(60), short)
             .unwrap_err();
         assert!(postponed(&gave), "{gave}");
+        assert!(postponed(&gave.reworded("Reworded")), "told by its kind");
+        assert!(
+            !postponed(&Error::new(POSTPONED_FOR_WORK)),
+            "not by its words"
+        );
         assert!(gave.to_string().starts_with(POSTPONED_FOR_WORK), "{gave}");
         // The same when the work holds the backups' lock as well.
         let held = lock(&shared).unwrap();
@@ -3353,6 +3748,7 @@ sys.stdin.read()",
         // replaces the shell (exec), so killing that one process lets the lock go: a
         // sleep forked by the shell would keep the descriptor, and the lock, after it.
         drop(held);
+        crate::testkit::until_free(&setup);
         assert!(!setup_held(&setup));
         let shell = std::process::Command::new("sh")
             .arg("-c")
@@ -3442,8 +3838,9 @@ sys.stdin.read()",
             lock_wait(&path, long),
             shared_lock_wait_with(&path, &root.join("setup.lock"), long, long),
         ] {
-            let said = result.unwrap_err().to_string();
-            assert!(!busy(&Error::new(&said)), "{said}");
+            let error = result.unwrap_err();
+            let said = error.to_string();
+            assert!(!busy(&error), "{said}");
             assert!(!said.contains("was still running"), "{said}");
         }
         assert!(start.elapsed() < Duration::from_secs(5));

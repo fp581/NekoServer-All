@@ -4,28 +4,30 @@ the optional parts a person can switch on or off before setup starts.
 The step titles themselves live in wizard.STEPS (the terminal shows them too); this
 module adds the one-line explanation under each."""
 
+from translatable import filled, technical
+
 # What each step does, in one line a person who never ran a server can follow.
 STEP_EXPLANATIONS = {
-    'system': 'Checks this PC: processor, memory, Python, Docker, firewall and the Linux it runs. Where SELinux is on, adds NekoServer\'s rules to it.',
+    'system': 'Checks this server: processor, memory, Python, Docker, firewall and the Linux it runs. Where SELinux is on, adds NekoServer\'s rules to it.',
     'network_storage': 'Connects the drives on your NAS, over iSCSI or NFS, when you switched that on.',
     'storage': 'Asks which drives hold your apps, your media and the backups (one drive is enough), and opens them for use.',
     'capacity': 'Makes sure each drive has room for what will go on it.',
     'recovery': 'Saves a copy of NekoServer and your settings on the apps drive, so a reinstall can find them.',
     'account_credentials': 'Prepares a username and password for every app (random, or ones you choose).',
-    'server_os': 'Stops the PC from going to sleep and keeps its logs from growing without end.',
+    'server_os': 'Stops this server from going to sleep and keeps its logs from growing without end.',
     'docker': 'Installs Docker, which runs each app in its own container, with its data on the apps drive.',
     'recovery_checkpoint': 'Saves a note of how Docker is set up, so a reinstall can connect your apps again.',
-    'media': 'Installs Jellyfin (movies and shows), Navidrome (music), Seerr, Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent.',
+    'media': 'Installs Jellyfin (films and shows), Navidrome (music), Seerr, Sonarr, Radarr, Bazarr (subtitles), Lidarr, Prowlarr and qBittorrent.',
     'photos': 'Installs Immich, your own photo backup and gallery, with an archive copy of every original.',
-    'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media and backups drive.',
+    'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media drive.',
     'photo_backup': 'Copies the app settings and the password list, and photos and files when set up, '
-    'to the offline backup drive each week (no photo or file is deleted from it).',
+    'to the USB backup drive each week (no photo or file is deleted from it).',
     'nextcloud': 'Installs Nextcloud, your private cloud drive for files.',
     'accounts': 'Creates your account in each app and finishes their first-run setup for you.',
     'hardware_video': "Lets Jellyfin and Immich use the graphics chip, so video plays smoothly.",
     'onboarding': 'Connects the apps to each other: libraries, download paths, sources and requests.',
     'music': 'Checks music playback and puts Navidrome on the desktop.',
-    'assistant': 'Installs the AI assistant you chose for the dashboard\'s Ask Neko page, with its model running on this PC.',
+    'assistant': 'Installs the AI assistant you chose for the dashboard\'s Ask Neko page, with its model running on this server.',
     'gateway_lan': 'Gives your apps one address at home, with HTTPS, through the Caddy gateway.',
     'tailscale': 'Installs Tailscale: a private network between your own devices, so the apps work from anywhere.',
     'gateway_tailnet': 'Gives each app a private Tailscale address and walks you through setting up your phone.',
@@ -37,7 +39,8 @@ STEP_EXPLANATIONS = {
     'app_backup': 'Schedules a nightly backup of every app and its settings.',
     'notifications': 'Sends a message to your phone (through ntfy) when something fails.',
     'heartbeat': 'Lets an outside service notice when the server goes offline and tell you.',
-    'host_backup': 'Schedules a nightly backup of the system settings NekoServer wrote.',
+    'host_backup': 'Schedules a nightly backup of the settings of this server, NekoServer, Samba and Steam, and of the extra folders '
+    'you list.',
     'maintenance': 'Schedules weekly app updates, each with a snapshot first and undone if a check fails, and a '
     'monthly backup check that tests bringing files back.',
     'backup_cards': 'Schedules a nightly copy of your photos and documents onto your backup cards, when one is plugged in.',
@@ -47,7 +50,7 @@ STEP_EXPLANATIONS = {
 
 # What each system package is for (NekoServer's names; a family may call them differently).
 PACKAGES = {
-    'docker': 'Runs each app in its own container, apart from the rest of the PC',
+    'docker': 'Runs each app in its own container, apart from the rest of the server',
     'docker-compose': "Starts each app's containers together from one description",
     'tailscale': 'A private network between your own devices: your apps from anywhere, no open ports',
     'caddy': 'The home gateway: one address with HTTPS for all your apps',
@@ -70,11 +73,11 @@ PACKAGES = {
     'bluez': 'Bluetooth, for controllers and headphones',
     'bluez-utils': 'The Bluetooth command-line tools',
     'python3': 'The language setup is written in',
-    'open-iscsi': "Connects this PC to the disks on your NAS (iSCSI)",
+    'open-iscsi': "Connects this server to the disks on your NAS (iSCSI)",
     'nfs-utils': 'Opens the folders your NAS shares (NFS)',
     'restic': 'Makes the encrypted Family Nest backups, and restores them',
     'openssl': 'Encrypts the Family Nest Recovery Kit on a USB key',
-    'needs-restarting': 'Tells the Updates page when the computer needs a restart after an update',
+    'needs-restarting': 'Tells the Updates page when this server needs a restart after an update',
 }
 
 # Setup's first page, "What would you like this server to do?": every part a person can
@@ -111,13 +114,23 @@ FINDING_SWITCH = {
         'on_default': True,
         'step': 'media',
         'title': 'Also find and download new ones',
-        'explanation': 'Finds and downloads ' + what + ' you are entitled to, and adds them to your library. '
-        'You choose where it searches later.',
+        'explanation': explanation,
         'requires': 'Room for what is downloaded. You choose the download sources in Prowlarr.',
         'dashboard': 'add',
         'installs': (),
     }
-    for group, what in (('movies', 'films and shows'), ('music', 'music'))
+    for group, explanation in (
+        (
+            'movies',
+            'Finds and downloads films and shows you are entitled to, and adds them to your library. You choose '
+            'where it searches later.',
+        ),
+        (
+            'music',
+            'Finds and downloads music you are entitled to, and adds it to your library. You choose where it '
+            'searches later.',
+        ),
+    )
 }
 EXTRAS = (
     # The media apps (neko_common.MEDIA_GROUPS): each a switch of its own, saved under
@@ -145,10 +158,10 @@ EXTRAS = (
         'part': 'apps',
         'on_default': True,
         'step': 'media',
-        'title': 'Movies and shows - Jellyfin',
-        'explanation': 'Watch your movies and shows.',
-        'small': 'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Prowlarr and qBittorrent.',
-        'requires': 'Room on the media and backups drive for your films and shows.',
+        'title': 'Films and shows - Jellyfin',
+        'explanation': 'Watch your films and shows.',
+        'small': 'Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.',
+        'requires': 'Room on the media drive for your films and shows.',
         'dashboard': 'add',
         'installs': (),
     },
@@ -177,7 +190,7 @@ EXTRAS = (
         'step': 'nextcloud',
         'title': 'Personal files - Nextcloud',
         'explanation': 'Access your files from your devices.',
-        'requires': 'Room on the media and backups drive for your files.',
+        'requires': 'Room on the media drive for your files.',
         'dashboard': 'add',
         'guide': 'NEXTCLOUD.md',
         'installs': (),
@@ -194,9 +207,9 @@ EXTRAS = (
         'new_default': False,
         'step': 'tv',
         'title': 'Steam on your TV',
-        'explanation': 'For a TV plugged into this PC: Steam with controller and graphics support, Remote Play from your '
-        'gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this PC has no TV.',
-        'requires': 'A TV plugged into this PC, and a desktop (a graphical session) on it. A controller is optional.',
+        'explanation': 'For a TV plugged into this server: Steam with controller and graphics support, Remote Play from your '
+        'gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this server has no TV.',
+        'requires': 'A TV plugged into this server, and a desktop (a graphical session) on it. A controller is optional.',
         'dashboard': 'add',
         'guide': 'TV-SETUP.md',
         'installs': ('steam', 'steam-devices', 'vulkan-intel', 'lib32-vulkan-intel', 'firefox', 'bluez'),
@@ -231,7 +244,7 @@ EXTRAS = (
         'check-ins stop, after a power cut for example, that service warns you.',
         'requires': 'A free account at an outside check-in service (Healthchecks.io, say), and its check-in address.',
         'dashboard': 'terminal',
-        'dashboard_why': 'Setup asks for the check-in address of your outage service, so outage warnings are added '
+        'dashboard_why': 'Setup asks for the check-in address of the outside service, so outage warnings are added '
         'by running setup again in a terminal on the server.',
         'guide': 'HEARTBEAT.md',
         'installs': (),
@@ -245,7 +258,7 @@ EXTRAS = (
         'step': 'assistant',
         'title': 'Add a local AI assistant',
         'explanation': 'Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a '
-        'problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this PC. Setup '
+        'problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this server. Setup '
         'shows how much memory each model needs before you choose one.',
         'requires': 'Several GB of free memory for its model, and room for it on the apps drive.',
         'dashboard': 'terminal',
@@ -264,17 +277,16 @@ EXTRAS = (
         'on_default': False,
         'needs': ('movies_downloads', 'music_downloads'),
         # The two it needs have the same title: said once, with the cards they are in.
-        'needs_said': 'Also find and download new ones (in Movies and shows, or in Music)',
+        'needs_said': 'Also find and download new ones (in Films and shows, or in Music)',
         'step': 'media',
         'title': 'Downloads through a VPN',
         'explanation': "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your "
         'home address. When the VPN is down, qBittorrent downloads nothing. Your other apps do not change. Setup asks '
         "for your provider's WireGuard or OpenVPN file.",
-        'small': 'Needs a paid VPN plan that allows torrents. Free plans usually forbid them. Streaming in Jellyfin '
-        'still uses your home address.',
+        'small': 'Free VPN plans usually forbid torrents. Streaming in Jellyfin still uses your home address.',
         'requires': "A paid VPN plan that allows torrents, and your provider's WireGuard (.conf) or OpenVPN (.ovpn) file.",
         'dashboard': 'card',
-        'dashboard_why': 'Switch it on with your VPN file on the Downloads through a VPN card, on Your apps.',
+        'dashboard_why': 'Switch it on with your VPN file on the Downloads through a VPN card, on the Apps page.',
         'guide': 'DOWNLOAD-VPN.md',
         'installs': (),
     },
@@ -291,7 +303,7 @@ EXTRAS = (
         'explanation': 'Back up the folders you choose to a family member\'s NekoServer in another house, and keep '
         'room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them '
         'cleans up old ones. You set it up on the dashboard.',
-        'small': 'Both homes need NekoServer and Tailscale. No ports are opened on your router.',
+        'small': 'No ports are opened on your router.',
         'requires': 'This server signed in to Tailscale, and a family member who runs NekoServer too.',
         'dashboard': 'add',
         'guide': 'FAMILY-NEST.md',
@@ -306,7 +318,7 @@ EXTRAS = (
         'step': 'network_storage',
         'title': 'My media and backup drives are in a NAS (a storage device on my home network)',
         'explanation': 'For a NAS that offers iSCSI disks (a WD My Cloud EX, Synology, QNAP...) or shares folders '
-        'over NFS. The apps drive stays on this PC. Setup asks for the NAS\'s address, sees which of '
+        'over NFS. The apps drive stays on this server. Setup asks for the NAS\'s address, sees which of '
         'the two it offers, and asks which disks or folders to use. It never formats one, and it tests a shared '
         'folder before using it. '
         'This is new: it was tested in a lab, not yet on many real NAS boxes (SUPPORT.md).',
@@ -332,8 +344,7 @@ EXTRAS = (
         'explanation': 'Copy your photos and documents onto SD cards or USB sticks you keep somewhere else. '
         'Each night a card is plugged in, NekoServer adds what is new. When a card is full, it asks for the '
         'next one. You choose the cards on the dashboard. The copies are not encrypted, so keep the cards somewhere safe.',
-        'small': "Immich's original photos and videos, and Nextcloud's files. The cards must be formatted ext4 or exFAT. "
-        'NekoServer never formats one.',
+        'small': "What is copied: Immich's original photos and videos, and Nextcloud's files. NekoServer never formats a card.",
         'requires': 'SD cards or USB sticks, formatted ext4 or exFAT.',
         'dashboard': 'add',
         'guide': 'BACKUP-CARDS.md',
@@ -422,16 +433,23 @@ def offered(config, extra):
     return not extra.get('needs') or any(counts(now, other) for other in extra['needs'])
 
 
-# ---- the review before anything is installed ("Ready to install NekoServer")
-REVIEW_TITLE = 'Ready to install NekoServer'
+# ---- the review before anything is installed ("Review your installation")
+REVIEW_TITLE = 'Review your installation'
 REVIEW_TITLE_AGAIN = 'Review your changes'
-# Under the review's title, and beside Continue on the page before it. On a server that is
-# set up already its apps are there: what holds is that nothing changes before the button.
-REVIEW_INTRO = 'The programs setup needs are installed. Setup installs the apps you chose after you approve. Check your choices first.'
-REVIEW_INTRO_AGAIN = 'Check your choices. Setup makes these changes after you approve.'
-CHOOSE_NOTE = 'The programs setup needs are installed. Setup installs the apps you chose after you approve. Next, you choose where to store your apps and files.'
+# Under the review's title. A first install's says what is installed already and what is
+# not (said once on each page: here, and beside Continue on the page before). On a server
+# that is set up already its apps are there: what holds is that nothing changes before the button.
+REVIEW_INTRO = 'Your selected apps are installed when you press Install selected apps. Check your choices first.'
+REVIEW_INTRO_AGAIN = 'Check your choices. Setup makes these changes when you press Apply these changes.'
+# Said once, on the first page of a first install (and of setup started again from saved
+# answers): setup has installed its own tools by then, and none of the apps.
+SETUP_TOOLS_READY = "Setup tools installed. Your selected apps haven't been installed yet."
+CHOOSE_NOTE = (
+    SETUP_TOOLS_READY
+    + " Next, choose where to store your apps and files. You'll review your choices before installation."
+)
 CHOOSE_NOTE_AGAIN = (
-    'Setup makes your changes after you approve. Press Continue to check your drives and other settings.'
+    'Setup makes your changes after you approve them. Press Continue to check your drives and other settings.'
 )
 STORAGE_HEADING = 'Where your apps and files are stored'
 INSTALL = 'Install selected apps'
@@ -447,20 +465,22 @@ ALWAYS = (
 # gets there (this list shrinks as each gets a page of its own).
 # The drives are not among them any more: the storage page comes before the review.
 ASKED_DURING = {
-    'notifications': 'your ntfy notification address: the address your phone subscribes to for server alerts',
-    'heartbeat': 'the check-in address of your outage service',
-    'assistant': 'which AI model to use',
-    'download_vpn': "where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
-    'phone': 'signing in to Tailscale, and setting up your phone',
+    'notifications': 'The address of your alerts topic in ntfy, where your phone gets its alerts',
+    'heartbeat': 'The check-in address of the outside service that sends outage warnings',
+    'assistant': 'Which AI model to use',
+    'download_vpn': "Where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
+    'phone': 'Signing in to Tailscale, and setting up your phone',
     # Asked right after Tailscale and the drives: a new home answers "No, this is a new home".
-    'family_nest': 'whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
+    'family_nest': 'Whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
 }
+# The phone's line on a server already signed in to Tailscale: only the phone is asked.
+PHONE_ONLY = 'Setting up your phone'
 
 
-SOURCES_ASKED = 'which download sources to add (the recommended ones are ticked), once Prowlarr runs'
+SOURCES_ASKED = 'Which download sources to add (the recommended ones are selected), once Prowlarr runs'
 # The monthly-backup step asks for it on a first install (modules/maintenance.py), unless
 # it was chosen on the accounts page before the review (account_store.ask_ahead).
-BACKUP_PASSWORD_ASKED = 'choose a password to encrypt your saved app logins. Enter it twice'
+BACKUP_PASSWORD_ASKED = 'A password to encrypt your saved app logins, entered twice'
 
 
 def apps_to_install(config, now):
@@ -499,7 +519,7 @@ def review(config):
         if extra['part'] in ('extras', 'storage') and now[extra['id']] and offered(config, extra)
     ]
     left_out = left_out_titles(now)
-    asked = [words for key, words in ASKED_DURING.items() if key not in now or counts(now, key)]
+    asked = [asked_words(key) for key in ASKED_DURING if key not in now or counts(now, key)]
     if neko_common.media_group(config, 'downloads'):
         # Only with the download apps: asking for sources needs Prowlarr running.
         asked.append(SOURCES_ASKED)
@@ -509,12 +529,46 @@ def review(config):
     if extras:
         sections.append(('Extras', extras))
     if left_out:
-        sections.append(
-            ('Left out', [title + ' (if this server has it, it stops and its data stays saved)' for title in left_out])
-        )
-    sections += kept_or_made(again)
-    sections.append(('Setup stops to ask you', [words[0].upper() + words[1:] for words in asked]))
+        sections.append(('Left out', [filled(LEFT_OUT, app=title) for title in left_out]))
+    sections += kept_or_made(again, drives_changed(config))
+    sections.append(('Setup stops to ask you', asked))
     return sections
+
+
+LEFT_OUT = '{app} (if this server has it, it stops and its data stays saved)'
+
+
+def asked_words(key):
+    """What setup stops to ask for this part: the phone's line names Tailscale's sign-in only
+    while this server is not signed in to Tailscale."""
+    if key == 'phone' and tailscale_signed_in():
+        return PHONE_ONLY
+    return ASKED_DURING[key]
+
+
+# How long an answer of tailscale_signed_in is used again: the setup window asks for the
+# review every second while its first pages are open.
+SIGNED_IN_SECONDS = 30
+_signed_in = {'at': None, 'value': False}
+
+
+def tailscale_signed_in(now=None):
+    """This server is signed in to Tailscale now (tailscale status says Running). False when
+    Tailscale is not installed yet or cannot be asked."""
+    import shutil
+    import time
+
+    now = time.monotonic() if now is None else now
+    if _signed_in['at'] is not None and now - _signed_in['at'] < SIGNED_IN_SECONDS:
+        return _signed_in['value']
+    value = False
+    if shutil.which('tailscale'):
+        import phone_status
+
+        status = phone_status.read_status()
+        value = status is not None and status['BackendState'] == 'Running'
+    _signed_in.update(at=now, value=value)
+    return value
 
 
 def backup_chosen_ahead():
@@ -526,8 +580,36 @@ def backup_chosen_ahead():
 
 # What the review says is always set up and what happens next: a first install's words,
 # or those of a server set up already (an update).
-UPDATE_HAPPENS = 'This takes a few minutes, longer when new app versions need downloading. Your accounts, settings and files stay as they are.'
+UPDATE_HAPPENS = 'This takes a few minutes, longer when new app versions need downloading.'
+UPDATE_KEEPS = 'Your accounts, settings and files stay as they are.'
 FIRST_HAPPENS = 'Setup takes about an hour. It installs the apps, makes an account in each one and connects them.'
+
+
+RECOVER_COMMAND = 'sudo bash install.sh --recover'
+# Said instead of UPDATE_KEEPS when the storage page chose another drive for a role that had one:
+# setup never copies between drives, so what was on the old one is not on it.
+NEW_DRIVE_HAPPENS = {
+    'data_ssd': (
+        'The apps drive is a different one now, and setup copies nothing to it from the old one: the apps start with new '
+        'accounts and settings. To restore the old ones after setup, open the recovery menu:  {command}'
+    ),
+    'media_hdd': (
+        'The media drive is a different one now, and setup copies nothing to it from the old one. Files and backups that '
+        'were on the old drive are not on this one. To restore what was backed up, open the recovery menu after setup:  '
+        '{command}'
+    ),
+}
+OTHER_DRIVES_KEEP = 'What is on your other drives stays as it is.'
+
+
+def drives_changed(config):
+    """The roles (data_ssd, media_hdd) that had a drive in these settings and got another one on
+    the storage page of this run."""
+    import drive_table
+
+    saved = _section(config, 'storage')
+    had = {key: _section(saved, key).get('uuid') for key in NEW_DRIVE_HAPPENS}
+    return [key for key, uuid in had.items() if uuid and drive_table.ROLES_ASKED.get(key, uuid) != uuid]
 
 
 def left_out_titles(now):
@@ -539,15 +621,21 @@ def left_out_titles(now):
     ]
 
 
-def kept_or_made(again):
-    """The review's "Always set up" and "What happens next" sections."""
+def kept_or_made(again, changed=()):
+    """The review's "Always set up" and "What happens next" sections. `changed`: the roles that
+    got another drive (drives_changed)."""
     always = list(ALWAYS)
     if again:
         always[0] = 'The dashboard, with the PIN it has'
-    happens = UPDATE_HAPPENS if again else FIRST_HAPPENS
+    happens = [UPDATE_HAPPENS if again else FIRST_HAPPENS]
+    if changed:
+        happens += [filled(NEW_DRIVE_HAPPENS[key], command=technical(RECOVER_COMMAND)) for key in changed]
+        happens.append(OTHER_DRIVES_KEEP)
+    elif again:
+        happens.append(UPDATE_KEEPS)
     return [
         ('Always set up', always),
-        ('What happens next', [happens, 'It never formats a drive and never deletes your files.']),
+        ('What happens next', [*happens, 'Setup never formats a drive and never deletes your files.']),
     ]
 
 

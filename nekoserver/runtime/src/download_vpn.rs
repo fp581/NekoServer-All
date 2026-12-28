@@ -9,6 +9,7 @@
 //! OpenVPN file), keeping it root-only on the app SSD, the dashboard's switch, and the
 //! reading the dashboard shows (whether the VPN is up, and the address it shows outside).
 use crate::common::{self, Error, Result};
+use crate::words::{filled, Technical};
 use crate::Args;
 use serde_json::{json, Value};
 use std::{
@@ -69,7 +70,7 @@ pub(crate) struct Checked {
     pub needs_login: bool,
 }
 
-const NOT_A_VPN_FILE: &str = "NekoServer cannot use this file as a VPN file. On your VPN provider's site, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server. Then add that file here.";
+const NOT_A_VPN_FILE: &str = "NekoServer can't use this file as a VPN file. On your VPN provider's site, download a WireGuard file (.conf) or an OpenVPN file (.ovpn) for one server. Then add that file here.";
 
 /// Whether `text` is a VPN file gluetun can use as it is, and its kind; why not, in words
 /// a person can act on, otherwise.
@@ -93,9 +94,12 @@ pub(crate) fn check(text: &str) -> std::result::Result<Checked, String> {
 /// The name of a server where gluetun needs its address: gluetun never looks a name up
 /// before the VPN is up, so nothing leaks out of the tunnel (its own documentation).
 fn named_server(name: &str, setting: &str) -> String {
-    format!(
-        "This file names its server by name ({}), but the VPN needs the server's IP address. On your VPN provider's site, choose the file with IP addresses if there is one. Or replace that name after \"{setting}\" with the server's IP address, which your provider lists.",
-        name.chars().take(80).collect::<String>()
+    filled(
+        "This file gives its server by name ({server}), but the VPN needs the server's IP address. On your VPN provider's site, choose the file with IP addresses if there is one. Or replace the name after \"{setting}\" with the server's IP address, which your provider lists.",
+        &[
+            ("server", &Technical(name.chars().take(80).collect::<String>())),
+            ("setting", &setting),
+        ],
     )
 }
 
@@ -143,7 +147,10 @@ fn wireguard(text: &str) -> std::result::Result<Checked, String> {
         ("peer", "endpoint", "Endpoint"),
     ] {
         if setting(section, key).is_none() {
-            return Err(format!("This WireGuard file is not complete: it has no {said}. Download it again from your VPN provider."));
+            return Err(filled(
+                "This WireGuard file is not complete: {setting} is missing. Download it again from your VPN provider.",
+                &[("setting", &Technical(&said))],
+            ));
         }
     }
     let endpoint = setting("peer", "endpoint").unwrap_or("");
@@ -221,10 +228,16 @@ fn openvpn(text: &str) -> std::result::Result<Checked, String> {
         let directive = words.next().unwrap_or("").to_ascii_lowercase();
         let first = words.next();
         if RUNS.contains(&directive.as_str()) {
-            return Err(format!("This OpenVPN file asks to run a program or write a file ({directive}). NekoServer does not allow that. Download the plain file for one server from your VPN provider."));
+            return Err(filled(
+                "This OpenVPN file asks to run a program or write a file ({directive}), and NekoServer doesn't allow that. Download the plain file for one server from your VPN provider.",
+                &[("directive", &Technical(&directive))],
+            ));
         }
         if READS_A_FILE.contains(&directive.as_str()) && first.is_some_and(|f| f != "[inline]") {
-            return Err(format!("This OpenVPN file needs another file next to it ({}). From your VPN provider, download the single .ovpn file that has everything inside it.", first.unwrap_or("").chars().take(80).collect::<String>()));
+            return Err(filled(
+                "This OpenVPN file needs another file next to it ({file}). From your VPN provider, download the single .ovpn file that has everything inside it.",
+                &[("file", &Technical(first.unwrap_or("").chars().take(80).collect::<String>()))],
+            ));
         }
         match directive.as_str() {
             "remote" if remote.is_none() => remote = first.map(str::to_string),
@@ -234,7 +247,7 @@ fn openvpn(text: &str) -> std::result::Result<Checked, String> {
         }
     }
     if block.is_some() {
-        return Err("This OpenVPN file is cut off: a block in it never ends. Download it again from your VPN provider.".into());
+        return Err("This OpenVPN file is not complete: a block in it never ends. Download it again from your VPN provider.".into());
     }
     let Some(remote) = remote else {
         return Err(NOT_A_VPN_FILE.into());
@@ -298,8 +311,9 @@ pub(crate) fn keep(
         common::atomic(&dir.join(fact("control")), CONTROL.as_bytes(), 0o600)
     })();
     written.map_err(|e| {
-        format!(
-            "NekoServer could not save the VPN file on the apps drive ({e}). Nothing else changed."
+        filled(
+            "NekoServer couldn't save the VPN file on the apps drive: {error}. Nothing else was changed.",
+            &[("error", &e)],
         )
     })?;
     Ok(checked.kind)
@@ -346,7 +360,7 @@ pub fn keep_command(a: &Args) -> Result<()> {
     let login = match a.0.get("login") {
         Some(path) => {
             let both = String::from_utf8(common::bytes(Path::new(path), 1024)?)
-                .map_err(|_| Error::new("NekoServer could not read the username and password"))?;
+                .map_err(|_| Error::new("NekoServer couldn't read the username and password"))?;
             let mut lines = both.lines();
             Some((
                 lines.next().unwrap_or("").to_string(),
@@ -403,10 +417,7 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
     // a new file of the same kind that waited while the VPN is on (download_vpn.py
     // change_waits): the change did not take effect (the report's message says why).
     // A VPN switched on with no file kept is said apart.
-    let waited = on
-        && report["message"]
-            .as_str()
-            .is_some_and(|m| m.starts_with("Nothing was changed"));
+    let waited = on && unchanged(&report);
     let not_applied = !changing
         && ((wanted != on && (on || kept(data).is_some()))
             || report["prowlarr_pending"] == true
@@ -423,6 +434,20 @@ pub(crate) fn reading(cfg: &Value, data: Option<&Path>) -> Option<Value> {
         "message": common::sanitize(report["message"].as_str().unwrap_or("")),
     }))
 }
+/// The change asked for was not set up (the report's `unchanged`, download_vpn.py), so a
+/// VPN file kept with it is not used; for a report written by 2.0.0-rc.13 or earlier,
+/// with no such field, its message's first words (OLD_NOTHING_CHANGED).
+fn unchanged(report: &Value) -> bool {
+    match report["unchanged"].as_bool() {
+        Some(unchanged) => unchanged,
+        None => report["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with(OLD_NOTHING_CHANGED)),
+    }
+}
+/// How a report written by 2.0.0-rc.13 or earlier, with no `unchanged` field, begins its
+/// message when the change was not set up. Never shown, never reworded.
+const OLD_NOTHING_CHANGED: &str = "Nothing was changed";
 /// The VPN container as Docker sees it: "up" (running, its own health check passes: the
 /// tunnel works), "starting", "down", or "no_answer" when Docker does not answer.
 fn gluetun_state() -> &'static str {
@@ -437,6 +462,8 @@ fn gluetun_state() -> &'static str {
             "label=com.docker.compose.project=neko-qbittorrent",
             "--filter",
             "label=com.docker.compose.service=gluetun",
+            // The format prints every field, so without this Docker adds up the container's files.
+            "--size=false",
             "--format",
             "{{json .}}",
         ],
@@ -575,7 +602,7 @@ mod tests {
         }
         assert!(check(&"#".repeat(40_000)).unwrap_err().contains("too big"));
         let short = WIREGUARD.replace("Address = 10.2.0.2/32\n", "");
-        assert!(check(&short).unwrap_err().contains("no Address"));
+        assert!(check(&short).unwrap_err().contains("Address is missing"));
     }
 
     #[test]
@@ -694,9 +721,19 @@ mod tests {
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
         assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], true);
         // On as switched, but a new file of the same kind waited for a backup: not applied.
+        // Said by the report's `unchanged`, whatever its words.
+        let report = json!({"on": true, "wanted": true, "applied_at": 250.0,
+            "unchanged": true, "message": "Reworded"});
+        choose(&tmp, true, 200.0).unwrap();
+        fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
+        assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], true);
+        let report = json!({"on": true, "wanted": true, "applied_at": 250.0,
+            "unchanged": false, "message": "Nothing was changed yet: a backup was still running"});
+        fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
+        assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], false);
+        // A report as 2.0.0-rc.13 wrote it, without `unchanged`: read by its words.
         let report = json!({"on": true, "wanted": true, "applied_at": 250.0,
             "message": "Nothing was changed yet: a backup was still running"});
-        choose(&tmp, true, 200.0).unwrap();
         fs::write(tmp.join("reports/download-vpn.json"), report.to_string()).unwrap();
         assert_eq!(reading(&cfg, Some(&tmp)).unwrap()["not_applied"], true);
         fs::remove_dir_all(&tmp).unwrap();

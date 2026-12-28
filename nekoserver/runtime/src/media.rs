@@ -3,8 +3,10 @@
 //! makes and removes family members' logins in the same apps.
 use crate::{
     backup,
-    common::{self, Error, Result, MEDIA_APPS},
-    serve, Args,
+    common::{self, Error, ErrorKind, Result, MEDIA_APPS},
+    serve,
+    words::{counted, filled},
+    Args,
 };
 use serde_json::{json, Value};
 use std::{
@@ -22,24 +24,28 @@ fn port(app: &str) -> Result<u16> {
     let value = Some(app)
         .filter(|app| MEDIA_APPS.contains(app))
         .and_then(common::app_port)
-        .ok_or_else(|| Error::new("Unknown media service"))?;
+        .ok_or_else(|| Error::new("NekoServer doesn't know this app"))?;
     #[cfg(feature = "test-fixtures")]
     if let Ok(raw) = std::env::var(format!("NEKO_TEST_PORT_{}", app.to_ascii_uppercase())) {
         return raw.parse().map_err(|_| Error::new("Invalid fixture port"));
     }
     Ok(value)
 }
+/// An answer that is cut short, too long or not the kind the app gives.
+const BAD_ANSWER: &str = "The app gave an answer NekoServer couldn't read";
+/// The settings' list of media apps, damaged.
+const APPS_DAMAGED: &str =
+    "The list of media apps in the settings is damaged. Run setup again: sudo bash install.sh";
 fn decoded_chunks(mut bytes: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     loop {
         let n = bytes
             .windows(2)
             .position(|w| w == b"\r\n")
-            .ok_or_else(|| Error::new("Invalid HTTP chunks"))?;
-        let line =
-            std::str::from_utf8(&bytes[..n]).map_err(|_| Error::new("Invalid chunk length"))?;
+            .ok_or_else(|| Error::new(BAD_ANSWER))?;
+        let line = std::str::from_utf8(&bytes[..n]).map_err(|_| Error::new(BAD_ANSWER))?;
         let count = usize::from_str_radix(line.split(';').next().unwrap_or(""), 16)
-            .map_err(|_| Error::new("Invalid chunk length"))?;
+            .map_err(|_| Error::new(BAD_ANSWER))?;
         bytes = &bytes[n + 2..];
         if count == 0 {
             return Ok(out);
@@ -49,23 +55,24 @@ fn decoded_chunks(mut bytes: &[u8]) -> Result<Vec<u8>> {
             || &bytes[count..count + 2] != b"\r\n"
             || out.len() + count > LIMIT
         {
-            return Err(Error::new("Invalid HTTP chunks"));
+            return Err(Error::new(BAD_ANSWER));
         }
         out.extend_from_slice(&bytes[..count]);
         bytes = &bytes[count + 2..];
     }
 }
 /// A key the app does not (or no longer) accept: setup renews it, checks only report it.
-const REJECTED: &str = "The app did not accept NekoServer's key";
+const REJECTED: &str =
+    "The app did not accept NekoServer's key. Run setup again: sudo bash install.sh";
 /// What was asked for is not there (404): a family member's login removed by hand in the
 /// app is gone already, which is what removing it wanted.
-pub(crate) const NOT_THERE: &str = "API: not there";
+pub(crate) const NOT_THERE: &str = "The app doesn't have what NekoServer asked for";
 fn success(code: Option<u16>) -> Result<()> {
     match code {
         // 204: a change Jellyfin made, with nothing to say.
         Some(200 | 201 | 204) => Ok(()),
-        Some(401 | 403) => Err(Error::new(REJECTED)),
-        Some(404) => Err(Error::new(NOT_THERE)),
+        Some(401 | 403) => Err(Error::of(ErrorKind::Rejected, REJECTED)),
+        Some(404) => Err(Error::of(ErrorKind::NotThere, NOT_THERE)),
         _ => Err(Error::new("The app answered with an error")),
     }
 }
@@ -95,7 +102,9 @@ fn auth_headers(auth: Option<(&str, &str)>) -> Result<String> {
         || key.is_empty()
         || !key.bytes().all(|b| b.is_ascii_graphic())
     {
-        return Err(Error::new("Invalid local credential"));
+        return Err(Error::new(
+            "NekoServer's saved key for this app is damaged. Run setup again: sudo bash install.sh",
+        ));
     }
     // Navidrome's session token goes in its own header, as a bearer token.
     let bearer = if header == "X-ND-Authorization" {
@@ -133,10 +142,13 @@ fn read_answer(
         // A read that ran out of time is said as that, not as the system's "Resource
         // temporarily unavailable (os error 11)".
         let count = stream.read(&mut buf).map_err(|e| match e.kind() {
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Error::new(&format!(
-                "The app did not answer within {} seconds. {STARTING}",
-                wait.as_secs()
-            )),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Error::of(
+                ErrorKind::NotReady,
+                &filled(
+                    "The app did not answer within {seconds} seconds. {starting}",
+                    &[("seconds", &wait.as_secs()), ("starting", &STARTING)],
+                ),
+            ),
             _ => e.into(),
         })?;
         if count == 0 {
@@ -144,7 +156,7 @@ fn read_answer(
         }
         bytes.extend_from_slice(&buf[..count]);
         if bytes.len() > LIMIT {
-            return Err(Error::new("API response too large"));
+            return Err(Error::new(BAD_ANSWER));
         }
         if header_end.is_none() {
             header_end = bytes
@@ -153,7 +165,7 @@ fn read_answer(
                 .map(|n| n + 4);
         }
         if header_end.is_none() && bytes.len() > 32768 {
-            return Err(Error::new("API headers too large"));
+            return Err(Error::new(BAD_ANSWER));
         }
     }
 }
@@ -169,9 +181,13 @@ fn get(app: &str, endpoint: &str, auth: Option<(&str, &str)>) -> Result<Value> {
 fn app_end(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Result<()> {
     let own = common::euid();
     match serve::connection_owner(tables, stream) {
-        Some(serve::UNTRUSTED) => Err(Error::new(&format!(
-            "The app closed the connection at once. {STARTING}"
-        ))),
+        Some(serve::UNTRUSTED) => Err(Error::of(
+            ErrorKind::NotReady,
+            &filled(
+                "The app closed the connection at once. {starting}",
+                &[("starting", &STARTING)],
+            ),
+        )),
         Some(uid) if uid != 0 && uid != own => Err(Error::new(
             "A program of another account on your server is using the app's port",
         )),
@@ -190,10 +206,14 @@ pub(crate) fn call(
     wait: Duration,
 ) -> Result<Value> {
     if !endpoint.starts_with('/') || endpoint.starts_with("//") || endpoint.contains(['\r', '\n']) {
-        return Err(Error::new("Invalid local endpoint"));
+        return Err(Error::new(
+            "NekoServer made a request this app can't answer",
+        ));
     }
     if !["GET", "POST", "PUT", "DELETE"].contains(&method) {
-        return Err(Error::new("Invalid local method"));
+        return Err(Error::new(
+            "NekoServer made a request this app can't answer",
+        ));
     }
     let port = port(app)?;
     let address = SocketAddr::from(([127, 0, 0, 1], port));
@@ -218,15 +238,15 @@ pub(crate) fn call(
     request.push_str(&sent);
     stream.write_all(request.as_bytes())?;
     let (bytes, header_end) = read_answer(&mut stream, start, wait)?;
-    let end = header_end.ok_or_else(|| Error::new("Incomplete HTTP response"))?;
+    let end = header_end.ok_or_else(|| Error::new(BAD_ANSWER))?;
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut response = httparse::Response::new(&mut headers);
     if !response
         .parse(&bytes[..end])
-        .map_err(|_| Error::new("Invalid HTTP response"))?
+        .map_err(|_| Error::new(BAD_ANSWER))?
         .is_complete()
     {
-        return Err(Error::new("Incomplete HTTP response"));
+        return Err(Error::new(BAD_ANSWER));
     }
     success(response.code)?;
     let lengths = response
@@ -240,12 +260,12 @@ pub(crate) fn call(
         .filter(|h| h.name.eq_ignore_ascii_case("transfer-encoding"))
         .collect::<Vec<_>>();
     if lengths.len() > 1 || encodings.len() > 1 || (!lengths.is_empty() && !encodings.is_empty()) {
-        return Err(Error::new("Ambiguous HTTP framing"));
+        return Err(Error::new(BAD_ANSWER));
     }
     let raw = &bytes[end..];
     let body = if let Some(h) = encodings.first() {
         if !h.value.eq_ignore_ascii_case(b"chunked") {
-            return Err(Error::new("Unsupported HTTP encoding"));
+            return Err(Error::new(BAD_ANSWER));
         }
         decoded_chunks(raw)?
     } else {
@@ -253,9 +273,9 @@ pub(crate) fn call(
             let expected = std::str::from_utf8(h.value)
                 .ok()
                 .and_then(|n| n.trim().parse::<usize>().ok())
-                .ok_or_else(|| Error::new("Invalid response length"))?;
+                .ok_or_else(|| Error::new(BAD_ANSWER))?;
             if expected != raw.len() {
-                return Err(Error::new("Incomplete API body"));
+                return Err(Error::new(BAD_ANSWER));
             }
         }
         raw.to_vec()
@@ -295,11 +315,9 @@ fn seerr(key: &str, endpoint: &str) -> Result<Value> {
     )
 }
 fn array(v: &Value) -> Result<&Vec<Value>> {
-    let rows = v
-        .as_array()
-        .ok_or_else(|| Error::new("API list required"))?;
+    let rows = v.as_array().ok_or_else(|| Error::new(BAD_ANSWER))?;
     if rows.iter().any(|r| !r.is_object()) {
-        return Err(Error::new("API records required"));
+        return Err(Error::new(BAD_ANSWER));
     }
     Ok(rows)
 }
@@ -453,7 +471,7 @@ fn provider(data: &Path, key: &str, app: &str, chosen: Option<&str>) -> Result<b
     let values = seerr(key, &format!("/settings/{app}"))?;
     let values = array(&values)?;
     if values.iter().any(|v| !v["is4k"].is_boolean()) {
-        return Err(Error::new("Provider type missing"));
+        return Err(Error::new(BAD_ANSWER));
     }
     let standard = values
         .iter()
@@ -517,9 +535,7 @@ fn provider(data: &Path, key: &str, app: &str, chosen: Option<&str>) -> Result<b
     if local.is_empty() || !local.iter().any(|v| v["id"] == p["activeProfileId"]) {
         return Ok(false);
     }
-    let id = p["id"]
-        .as_u64()
-        .ok_or_else(|| Error::new("Provider ID missing"))?;
+    let id = p["id"].as_u64().ok_or_else(|| Error::new(BAD_ANSWER))?;
     let live = seerr(key, &format!("/service/{app}/{id}"))?;
     let remote = array(&live["profiles"])?;
     if remote.len() != local.len()
@@ -565,7 +581,7 @@ fn music_catalogue(data: &Path) -> Result<&'static str> {
     }
     let m = std::fs::metadata(&path)?;
     if m.uid() != 0 || m.mode() & 0o077 != 0 {
-        return Err(Error::new("Private music credential required"));
+        return Err(Error::new("Other accounts on this server can read the saved music login, so NekoServer does not use it. Run setup again: sudo bash install.sh"));
     }
     let value = common::json_from(&path, 64000)?;
     let user = text(&value["user"]);
@@ -582,7 +598,9 @@ fn music_catalogue(data: &Path) -> Result<&'static str> {
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         })
     {
-        return Err(Error::new("Invalid listener token"));
+        return Err(Error::new(
+            "The saved music login is damaged. Run setup again: sudo bash install.sh",
+        ));
     }
     let call = |endpoint: &str, extra: &str| -> Result<Value> {
         let query = format!(
@@ -591,21 +609,23 @@ fn music_catalogue(data: &Path) -> Result<&'static str> {
         );
         let response = get("navidrome", &query, None)?;
         if response["subsonic-response"]["status"] != "ok" {
-            return Err(Error::new("Music authentication failed"));
+            return Err(Error::new(
+                "Navidrome did not accept the listening account's saved login",
+            ));
         }
         Ok(response["subsonic-response"].clone())
     };
     call("ping", "")?;
     let info = call("getUser", &format!("&username={}", encoded(user)))?;
     if info["user"]["username"] != user || info["user"]["adminRole"] != false {
-        return Err(Error::new("Non-admin listener required"));
+        return Err(Error::new("The listening account of Navidrome is an administrator, and it must be an ordinary account"));
     }
     let folders = call("getMusicFolders", "")?;
     if folders["musicFolders"]["musicFolder"]
         .as_array()
         .is_none_or(|a| a.is_empty())
     {
-        return Err(Error::new("Music folder missing"));
+        return Err(Error::new("Navidrome shows no music folder"));
     }
     let albums = call("getAlbumList2", "&type=newest&size=1")?;
     if !albums["albumList2"].is_object()
@@ -613,7 +633,7 @@ fn music_catalogue(data: &Path) -> Result<&'static str> {
             .get("album")
             .is_some_and(|a| !a.is_array())
     {
-        return Err(Error::new("Invalid music catalogue"));
+        return Err(Error::new(BAD_ANSWER));
     }
     Ok("pass")
 }
@@ -682,7 +702,7 @@ fn jellyfin_ready(
     let info = get("jellyfin", "/System/Info/Public", None)?;
     *server_id = text(&info["Id"]).to_string();
     if server_id.is_empty() {
-        return Err(Error::new("Jellyfin identity missing"));
+        return Err(Error::new(BAD_ANSWER));
     }
     if info["StartupWizardCompleted"] != true {
         return Ok(false);
@@ -696,7 +716,7 @@ fn jellyfin_ready(
         Some(("X-Emby-Token", &key)),
     ) {
         // Revoked or replaced: needs setup (which renews it), not a failure.
-        Err(e) if e.to_string() == REJECTED => return Ok(false),
+        Err(e) if e.is(ErrorKind::Rejected) => return Ok(false),
         other => other?,
     };
     let libraries = array(&values)?;
@@ -750,7 +770,7 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
             &mut rows,
             "jellyfin:current_libraries",
             state_word(&outcome),
-            "Check first-run account, NekoServer's Jellyfin key (rerun setup if it was revoked) and authenticated movie/TV libraries.",
+            "Check that Jellyfin has its first account and its film and show libraries, and that it accepts NekoServer's key. If the key was deleted, run setup again.",
         );
     }
     if selected.contains(&"seerr") {
@@ -759,7 +779,7 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
             &mut rows,
             "seerr:current_libraries",
             state_word(&seerr_ready(key, &server_id, &ids)),
-            "Check Seerr login, Jellyfin identity and enabled movie/TV libraries.",
+            "Check that Seerr is signed in, uses this Jellyfin and has its film and show libraries switched on.",
         );
         for app in ["sonarr", "radarr"].iter().filter(|a| selected.contains(a)) {
             let outcome = if key.is_empty() {
@@ -771,7 +791,7 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
                 &mut rows,
                 &format!("seerr:provider:{app}"),
                 state_word(&outcome),
-                "Verify saved default routing, live profiles and root folders through Seerr.",
+                "Check in Seerr that this app is the default one, and that its quality profile and folder still exist.",
             );
         }
     }
@@ -781,7 +801,7 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
             &mut rows,
             "navidrome:catalogue",
             state,
-            "Authenticated non-admin listener/library check; audio playback remains witnessed.",
+            "Checks that the listening account can sign in and see the music. Whether music plays is for you to test.",
         );
     }
     for app in ["qbittorrent", "navidrome"]
@@ -792,20 +812,21 @@ fn readiness(cfg: &Value, data: &Path, selected: &[&str]) -> Value {
             &mut rows,
             &format!("{app}:authenticated_playback_or_transfer"),
             "needs_setup",
-            "Current authenticated transfer/playback needs a server acceptance test.",
+            "Whether downloads and playback work is not checked here. Test it on your server.",
         );
     }
     readiness_row(
         &mut rows,
         "end_to_end_media",
         "needs_setup",
-        "Complete a real request, acquisition, import and playback test on the deployed server.",
+        "Test it yourself: request a film, wait until it is downloaded, and play it.",
     );
     rows
 }
 /// Apps that import, move, rename or delete files in the media library. Jellyfin is one
-/// of them: you delete films and shows from its apps.
-pub(crate) const LIBRARY_WRITERS: [&str; 4] = ["sonarr", "radarr", "lidarr", "jellyfin"];
+/// of them: you delete films and shows from its apps. Bazarr writes each subtitle next
+/// to its film or episode.
+pub(crate) const LIBRARY_WRITERS: [&str; 5] = ["sonarr", "radarr", "lidarr", "jellyfin", "bazarr"];
 /// The mount's writability is what the app needs; while a monthly update checks the
 /// apps, a library writer's writable library may be read-only instead.
 fn writable_as_expected(app: &str, expected: bool, actual: &Value, checking: bool) -> bool {
@@ -829,33 +850,39 @@ fn own_data_mounted(app: &str, mounts: &[Value], expected: &Path) -> bool {
 /// `checking`: a maintenance run is checking the apps; before it commits, the library
 /// mounts of the apps that import, move or delete media may be read-only.
 /// `music`: the drive that holds the music library and its downloads (setup's choice).
-fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -> Result<Value> {
+fn inspect(
+    docker: &common::Patience,
+    app: &str,
+    data: &Path,
+    media: &Path,
+    music: &Path,
+    checking: bool,
+) -> Result<Value> {
     let filter = format!("label=com.docker.compose.project=neko-{app}");
     let service = format!("label=com.docker.compose.service={app}");
-    let (code, ids) = common::command(
-        &[
-            "docker", "ps", "-aq", "--filter", &filter, "--filter", &service,
-        ],
-        10,
-    )?;
+    let (code, ids) = docker.probe(&[
+        "docker", "ps", "-aq", "--filter", &filter, "--filter", &service,
+    ]);
     let ids = ids.lines().collect::<Vec<_>>();
     if code != 0 || ids.len() != 1 {
-        return Err(Error::new("Container missing or ambiguous"));
+        return Err(Error::new(
+            "Docker doesn't show exactly one container for this app",
+        ));
     }
-    let (code, raw) = common::command(&["docker", "inspect", ids[0]], 10)?;
+    let (code, raw) = docker.probe(&["docker", "inspect", ids[0]]);
     if code != 0 {
-        return Err(Error::new("Container inspection failed"));
+        return Err(Error::new("Docker couldn't describe the app's container"));
     }
     let values: Value = serde_json::from_str(&raw)?;
     let item = array(&values)?
         .first()
-        .ok_or_else(|| Error::new("Container missing"))?;
+        .ok_or_else(|| Error::new("Docker doesn't know the app's container any more"))?;
     let running = item["State"]["Status"] == "running";
     let health = item["State"]["Health"]["Status"]
         .as_str()
         .unwrap_or("not_defined");
     let network = on_apps_network(item, &|id| {
-        let (code, raw) = common::command(&["docker", "inspect", id], 10).ok()?;
+        let (code, raw) = docker.probe(&["docker", "inspect", id]);
         (code == 0)
             .then(|| serde_json::from_str::<Value>(&raw).ok())
             .flatten()
@@ -868,7 +895,7 @@ fn inspect(app: &str, data: &Path, media: &Path, music: &Path, checking: bool) -
         "navidrome" => vec![("music", "/music", false)],
         // Lidarr only handles music: one SSD mount keeps downloads and library on the same mount.
         "lidarr" => vec![("", "/data", true)],
-        "sonarr" | "radarr" => vec![("", "/data", true)],
+        "sonarr" | "radarr" | "bazarr" => vec![("", "/data", true)],
         // qBittorrent sees only the downloads (the music's checked below).
         "qbittorrent" => vec![("downloads", "/data/downloads", true)],
         _ => vec![],
@@ -926,11 +953,13 @@ fn on_apps_network(item: &Value, inspect: &dyn Fn(&str) -> Option<Value>) -> boo
         .is_some_and(|vpn| on(&vpn))
 }
 fn reachability(app: &str) -> Option<u16> {
-    port(app).ok().and_then(answers)
+    port(app)
+        .ok()
+        .and_then(|port| answers_within(port, PAGE_WAIT))
 }
-/// Whether the app on this local port answers a web request: the HTTP status for a
-/// page, a login redirect or a login challenge, None otherwise. API JSON is not
-/// required at the HTML root, and redirects are not followed.
+/// How long the hourly check waits for an app's page: its answer is shown for an hour, so
+/// a page that is only slow on a busy server is not taken for an app that does not respond.
+const PAGE_WAIT: Duration = Duration::from_secs(20);
 /// The status of an HTTP response from its first line alone. The rest of what was read
 /// may end inside a character (a page's text cut at 4096 bytes), so it is never decoded.
 fn status_code(response: &[u8]) -> u16 {
@@ -941,13 +970,19 @@ fn status_code(response: &[u8]) -> u16 {
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(0)
 }
+/// Whether the app on this local port answers a web request: the HTTP status for a
+/// page, a login redirect or a login challenge, None otherwise. API JSON is not
+/// required at the HTML root, and redirects are not followed.
 pub(crate) fn answers(port: u16) -> Option<u16> {
+    answers_within(port, Duration::from_secs(3))
+}
+fn answers_within(port: u16, wait: Duration) -> Option<u16> {
     let result = (|| -> Result<Option<u16>> {
         let mut stream = TcpStream::connect_timeout(
             &SocketAddr::from(([127, 0, 0, 1], port)),
             Duration::from_secs(2),
         )?;
-        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+        stream.set_read_timeout(Some(wait))?;
         stream.set_write_timeout(Some(Duration::from_secs(3)))?;
         stream.write_all(
             format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
@@ -973,13 +1008,13 @@ pub(crate) fn answers(port: u16) -> Option<u16> {
 fn checked_apps(cfg: &Value) -> Result<Vec<&str>> {
     let listed = cfg["media"]["services"]
         .as_array()
-        .ok_or_else(|| Error::new("Media services required"))?;
+        .ok_or_else(|| Error::new(APPS_DAMAGED))?;
     if listed.iter().any(|a| !MEDIA_APPS.contains(&text(a))) {
-        return Err(Error::new("Invalid media services"));
+        return Err(Error::new(APPS_DAMAGED));
     }
     let selected = common::media_services(cfg);
     if selected.is_empty() {
-        return Err(Error::new("Invalid media services"));
+        return Err(Error::new(APPS_DAMAGED));
     }
     Ok(selected)
 }
@@ -987,9 +1022,9 @@ fn checked_apps(cfg: &Value) -> Result<Vec<&str>> {
 /// apps and indexer), checked through its API with its key.
 fn integration(app: &str, data: &Path, selected: &[&str]) -> Value {
     let Some(key) = arr_key(data, app) else {
-        return json!({"result":"needs_setup","reason":"Application API key unavailable"});
+        return json!({"result":"needs_setup","reason":"NekoServer has no key for this app yet"});
     };
-    let mut row = json!({"result":"pass","note":"Configuration checks only; imports and playback still require acceptance"});
+    let mut row = json!({"result":"pass","note":"Only the settings were checked. Whether downloads and playback work is for you to test"});
     if arr(app, &key, "system/status").is_err() {
         row["result"] = json!("fail");
         return row;
@@ -1010,7 +1045,7 @@ fn integration(app: &str, data: &Path, selected: &[&str]) -> Value {
                 // backups and the monthly update work. It is reported, not held
                 // against the app.
                 if !valid && endpoint == "indexer" {
-                    row["note"] = json!("No indexer chosen yet: requests cannot be found until one is added in Prowlarr");
+                    row["note"] = json!("No source (indexer) is chosen yet, so nothing can be found until you add one in Prowlarr");
                 } else if !valid && row["result"] == "pass" {
                     row["result"] = json!("needs_setup");
                 }
@@ -1019,6 +1054,57 @@ fn integration(app: &str, data: &Path, selected: &[&str]) -> Value {
                 row[format!("{endpoint}_configured")] = Value::Null;
                 row["result"] = json!("fail");
             }
+        }
+    }
+    row
+}
+/// Bazarr's API key, under "auth" in its settings file (bazarr_setup.auth_key): the
+/// "sonarr" and "radarr" sections hold one too.
+fn bazarr_key(data: &Path) -> Option<String> {
+    let raw = common::bytes(&data.join("appdata/bazarr/config/config.yaml"), 256_000).ok()?;
+    auth_key(std::str::from_utf8(&raw).ok()?)
+}
+fn auth_key(text: &str) -> Option<String> {
+    let key = regex::Regex::new(r#"^\s+apikey:\s*['"]?([0-9a-f]{32})['"]?\s*$"#).ok()?;
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with(|c: char| !c.is_whitespace()) {
+            inside = line.trim_end() == "auth:";
+        } else if let Some(found) = key.captures(line).filter(|_| inside) {
+            return Some(found[1].to_string());
+        }
+    }
+    None
+}
+/// Bazarr's link to Sonarr and Radarr (bazarr_setup.py), through its API with its key:
+/// "fail" when Bazarr does not answer, "needs_setup" when it does not reach one of them.
+/// Bazarr asks each one for its version: Bazarr 1.6.3's /api/system/status gives
+/// {"data": {"sonarr_version": "<a version>"}} when it reaches Sonarr (seen in the
+/// real-apps run); anything but a version number counts as not reached. Its key goes in X-Api-Key, which Bazarr reads as it reads
+/// X-API-KEY (header names are not case-sensitive). A subtitle not found is never a row
+/// here: only the link is checked.
+fn subtitles_link(data: &Path, selected: &[&str]) -> Value {
+    let Some(key) = bazarr_key(data) else {
+        return json!({"result":"needs_setup","reason":"NekoServer has no key for this app yet"});
+    };
+    let status = match get("bazarr", "/api/system/status", Some(("X-Api-Key", &key))) {
+        Ok(status) => status,
+        Err(e) => return json!({"result":"fail","reason":e.to_string()}),
+    };
+    let version = regex::Regex::new(r"^[0-9]+(\.[0-9]+)+").unwrap();
+    let mut row = json!({"result":"pass"});
+    for (app, unreached) in [
+        ("sonarr", "Bazarr can't reach Sonarr"),
+        ("radarr", "Bazarr can't reach Radarr"),
+    ] {
+        if !selected.contains(&app) {
+            continue;
+        }
+        let reached = version.is_match(text(&status["data"][format!("{app}_version")]));
+        row[format!("{app}_reached")] = json!(reached);
+        if !reached {
+            row["result"] = json!("needs_setup");
+            row["reason"] = json!(unreached);
         }
     }
     row
@@ -1045,7 +1131,13 @@ pub(crate) fn once_started<T>(
             return judged;
         }
         if !said {
-            println!("Media check: an app was started moments ago and is not ready yet ({e}); checking again every 5 seconds for up to {}", common::plural(wait.div_ceil(60), "minute", "minutes"));
+            println!(
+                "{}",
+                filled(
+                    "App health checks: an app was started moments ago and is not ready yet ({error}). NekoServer checks again every 5 seconds, for up to {wait}.",
+                    &[("error", &e), ("wait", &counted(wait.div_ceil(60), &common::MINUTES, &[]))],
+                )
+            );
             said = true;
         }
         std::thread::sleep(Duration::from_secs(5));
@@ -1071,7 +1163,7 @@ pub fn run(a: &Args) -> Result<()> {
     let output = common::safe(&a.path("output")?)?;
     if output != data.join("reports/media/latest.json") {
         return Err(Error::new(
-            "Media report must use its fixed private destination",
+            "The report of the app health checks can be saved only in its own place",
         ));
     }
     // A maintenance run's check (before its snapshot and before it commits) waits for
@@ -1086,8 +1178,9 @@ pub fn run(a: &Args) -> Result<()> {
     let selected = checked_apps(&cfg)?;
     let checking = a.flag("checking");
     let mut services = json!({});
+    let docker = common::Patience::new(common::DOCKER_ANSWERS);
     for app in &selected {
-        services[app] = inspect(app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"Container, mounts or local HTTP inspection failed"}));
+        services[app] = inspect(&docker, app, &data, &films, &music, checking).unwrap_or_else(|_| json!({"result":"fail","reason":"NekoServer couldn't check the app's container, its folders or its answer"}));
     }
     let mut integrations = json!({});
     for app in ["sonarr", "radarr", "lidarr", "prowlarr"]
@@ -1095,6 +1188,9 @@ pub fn run(a: &Args) -> Result<()> {
         .filter(|a| selected.contains(a))
     {
         integrations[app] = integration(app, &data, &selected);
+    }
+    if selected.contains(&"bazarr") {
+        integrations["bazarr"] = subtitles_link(&data, &selected);
     }
     let mut report = json!({"services":services,"integrations":integrations,"readiness":readiness(&cfg, &data, &selected)});
     let mut counts = json!({"pass":0,"warning":0,"fail":0,"needs_setup":0});
@@ -1127,9 +1223,10 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let _held = listener.accept().unwrap();
-        let silent = read_answer(&mut stream, Instant::now(), Duration::from_millis(50))
-            .unwrap_err()
-            .to_string();
+        let silent =
+            read_answer(&mut stream, Instant::now(), Duration::from_millis(50)).unwrap_err();
+        assert!(silent.is(ErrorKind::NotReady), "{silent}");
+        let silent = silent.to_string();
         assert!(silent.ends_with(STARTING), "{silent}");
         assert!(!silent.contains("os error"), "{silent}");
     }
@@ -1192,17 +1289,32 @@ mod tests {
                 "radarr",
                 "prowlarr",
                 "seerr",
-                "qbittorrent"
+                "qbittorrent",
+                "bazarr"
             ]
         );
-        // Settings without groups check the whole list.
+        // Settings without groups check the whole list, and Bazarr with Sonarr and Radarr.
         let before = json!({"media": {"services": all}});
-        assert_eq!(checked_apps(&before).unwrap().len(), 8);
+        assert_eq!(checked_apps(&before).unwrap().len(), 9);
         // A name it does not know is still refused, even in a group that is off.
         let wrong = json!({"media": {"services": ["jellyfin", "plex"]}});
         assert!(checked_apps(&wrong).is_err());
         let none = json!({"media": {"services": ["navidrome"]}, "media_apps": {"music": false}});
         assert!(checked_apps(&none).is_err());
+    }
+    /// Bazarr's key is read from the "auth" section of its settings file only.
+    #[test]
+    fn bazarrs_key_is_its_own_not_sonarrs() {
+        let key = "ab".repeat(16); // a made-up key in the form Bazarr writes
+        let text = format!(
+            "sonarr:\n  apikey: {}\nauth:\n  type: form\n  apikey: '{key}'\nradarr:\n  apikey: {}\n",
+            "a".repeat(32),
+            "b".repeat(32)
+        );
+        assert_eq!(auth_key(&text).as_deref(), Some(key.as_str()));
+        assert_eq!(auth_key(&format!("sonarr:\n  apikey: {key}\n")), None);
+        assert_eq!(auth_key("auth:\n  apikey: not-a-key\n"), None);
+        assert!(LIBRARY_WRITERS.contains(&"bazarr"));
     }
     /// "Save new ones here too": Seerr's provider may save into the person's own folder,
     /// and the readiness check does not call that a changed provider. Anything else is.
@@ -1308,11 +1420,14 @@ mod tests {
         assert!(success(Some(200)).is_ok());
         assert!(success(Some(204)).is_ok());
         assert_eq!(success(Some(404)).unwrap_err().to_string(), NOT_THERE);
+        assert!(success(Some(404)).unwrap_err().is(ErrorKind::NotThere));
         for code in [401, 403] {
             assert_eq!(success(Some(code)).unwrap_err().to_string(), REJECTED);
+            assert!(success(Some(code)).unwrap_err().is(ErrorKind::Rejected));
         }
         for code in [Some(500), Some(404), None] {
             assert_ne!(success(code).unwrap_err().to_string(), REJECTED);
+            assert!(!success(code).unwrap_err().is(ErrorKind::Rejected));
         }
     }
     /// The same cases `tests/test_review_fixes.py` runs against Python.
@@ -1487,6 +1602,23 @@ mod vpn_network_tests {
 mod status_line_tests {
     use super::*;
     /// A page whose text is cut inside a character by the 4096-byte read still answers.
+    /// A page that takes longer than a moment is a slow server, not an app that is gone.
+    #[test]
+    fn a_slow_page_still_answers_the_hourly_check() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap().0;
+            let mut asked = [0u8; 512];
+            let _ = stream.read(&mut asked);
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+        });
+        assert_eq!(answers_within(port, PAGE_WAIT), Some(200));
+        served.join().unwrap();
+        assert!(PAGE_WAIT > Duration::from_secs(15));
+    }
+
     #[test]
     fn a_page_cut_inside_a_character_still_answers() {
         let mut page = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n".to_vec();
@@ -1615,7 +1747,10 @@ mod split_tests {
             ("X-Api-Key", "a\r\nHost: x"),
         ] {
             let refused = auth_headers(Some((header, key))).unwrap_err().to_string();
-            assert_eq!(refused, "Invalid local credential", "{header} {key:?}");
+            assert!(
+                refused.starts_with("NekoServer's saved key for this app is damaged"),
+                "{header} {key:?}: {refused}"
+            );
         }
     }
 
@@ -1630,7 +1765,10 @@ mod split_tests {
             "/a\n",
         ] {
             let refused = get("jellyfin", endpoint, None).unwrap_err().to_string();
-            assert_eq!(refused, "Invalid local endpoint", "{endpoint:?}");
+            assert_eq!(
+                refused, "NekoServer made a request this app can't answer",
+                "{endpoint:?}"
+            );
         }
     }
 
@@ -1677,11 +1815,11 @@ mod split_tests {
         let whole = |size: usize| [head.clone(), vec![b'x'; size - head.len()]].concat();
         assert_eq!(answered(whole(LIMIT)).unwrap().0.len(), LIMIT);
         let refused = answered(whole(LIMIT + 1)).unwrap_err().to_string();
-        assert_eq!(refused, "API response too large");
+        assert_eq!(refused, BAD_ANSWER);
         let (bytes, header_end) = answered(vec![b'h'; 32768]).unwrap();
         assert_eq!((bytes.len(), header_end), (32768, None));
         let refused = answered(vec![b'h'; 32769]).unwrap_err().to_string();
-        assert_eq!(refused, "API headers too large");
+        assert_eq!(refused, BAD_ANSWER);
     }
 
     /// The library is the one of its kind at its folder (a trailing / is the same folder),

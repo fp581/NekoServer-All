@@ -1,13 +1,15 @@
 """Independent home-network HTTPS access to selected applications."""
 
+from translatable import filled, technical
 import subprocess
 from pathlib import Path
 
 import gateway_tools
+import known_fixes
 from neko_common import SYSTEMD_UNITS, VERSION, check_units, safe_path, write_units
 
 DEPENDENCIES = ['storage', 'recovery']
-DESCRIPTION = 'Install LAN HTTPS gateway for selected apps; no Tailscale needed'
+DESCRIPTION = 'Give the apps secure addresses on your home network'
 
 
 # The job that follows this server to a new address on the home network: the runtime's
@@ -71,13 +73,13 @@ def forget_moves(run=subprocess.run):
 
 def run(ctx):
     if gateway_tools.no_apps(ctx.config):
-        ctx.log('Home addresses: ' + gateway_tools.NO_APP_SAID)
+        ctx.log(gateway_tools.NO_APP_SAID)
         if ctx.apply:
             forget_moves()
         return None
     gateway_tools.selected(ctx.config)
     if not ctx.apply:
-        ctx.log('LAN gateway: private HTTPS after LAN selection and secured app-account confirmation')
+        ctx.log('This run only looked: the home addresses were not changed.')
         return
     if not gateway_tools.configure(ctx, 'lan'):
         return {
@@ -86,7 +88,9 @@ def run(ctx):
         }
     gateway_tools.choose_lan_ports(ctx)
     result = gateway_tools.apply_lan(ctx.config)
-    ctx.log('LAN gateway: ' + result['portal'])
+    ctx.log(
+        filled('The home addresses are on. The page that lists them: {address}', address=technical(result['portal']))
+    )
     for note in result.pop('notes', []):
         ctx.log(note)
     follow_moves(ctx)
@@ -94,9 +98,13 @@ def run(ctx):
     # restart moves them (NekoServer follows by itself within about ten minutes, but
     # every bookmark and phone app then has the old address; the Tailscale ones are not affected).
     ctx.log(
-        'Tip: in your router, reserve '
-        + ctx.config['gateway']['lan_ip']
-        + ' for this server ("DHCP reservation" or "static lease") so the home addresses stay the same after a '
-        'restart. If the address does change, NekoServer moves the home addresses to the new one by itself.'
+        filled(
+            'Tip: in your router, reserve {address} for this server ("DHCP reservation" or "static lease") so the home '
+            'addresses stay the same after a restart. If the address does change, NekoServer moves the home addresses '
+            'to the new one by itself.',
+            address=technical(ctx.config['gateway']['lan_ip']),
+        )
     )
+    if 'left_out' in result:
+        raise known_fixes.failure_of(result['left_out'])
     return result

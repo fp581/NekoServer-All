@@ -47,6 +47,9 @@ class Jellyfin:
         # How many items Jellyfin lists in each library (by its ID).
         self.counts = {}
         self.calls = []
+        # A slow Jellyfin: how often its list is read before a library it was asked for has
+        # its ID, while the call that asked for it goes unanswered (None: answered at once).
+        self.adding = None
 
     def call(self, endpoint, method='GET', payload=None):
         self.calls.append((method, endpoint.split('?')[0]))
@@ -70,10 +73,18 @@ class Jellyfin:
                 return None
             return json.loads(json.dumps(self.settings))
         if endpoint == '/Library/VirtualFolders' and method == 'GET':
+            if self.adding is not None:
+                self.adding -= 1
+                if self.adding <= 0:
+                    self.libraries[-1].setdefault('ItemId', self.libraries[-1]['Name'])
             return self.libraries
         if endpoint.startswith('/Library/VirtualFolders?') and method == 'POST':
             query = dict(urllib.parse.parse_qsl(endpoint.split('?', 1)[1]))
-            self.libraries.append({'Name': query['name'], 'Locations': [query['paths']], 'ItemId': query['name']})
+            made = {'Name': query['name'], 'Locations': [query['paths']]}
+            self.libraries.append(made)
+            if self.adding is not None:
+                raise media_libraries.AppUnavailable('jellyfin')
+            made['ItemId'] = query['name']
             return None
         if endpoint.startswith('/Items?') and method == 'GET':
             query = dict(urllib.parse.parse_qsl(endpoint.split('?', 1)[1]))
@@ -201,10 +212,37 @@ class StreamingTests(unittest.TestCase):
         jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'saved'})
         self.connect(jellyfin)
         self.assertEqual(jellyfin.calls.count(('POST', '/Library/Refresh')), 1)
-        self.assertIn('jellyfin: scanning the libraries, so what you find and stream appears in them', self.said)
+        self.assertIn(
+            'Jellyfin: it looks through its libraries now, so what you find and stream appears in them.', self.said
+        )
         # Made and listing their titles: never scanned again.
         self.connect(jellyfin)
         self.assertEqual(jellyfin.calls.count(('POST', '/Library/Refresh')), 1)
+
+    def test_a_library_jellyfin_adds_slowly_is_waited_for(self):
+        # v2.0.0-rc.13 on 2026-12-21: Jellyfin was busy after its restarts and took longer
+        # than one call is waited for, so streaming was left not set up.
+        jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'saved'})
+        jellyfin.adding = 3
+        with mock.patch('time.sleep') as waited:
+            [row] = self.connect(jellyfin)
+        self.assertEqual(row['status'], 'pass')
+        self.assertTrue(waited.called)
+        self.assertEqual([f['Name'] for f in jellyfin.libraries], ['Films', 'Streaming films', 'Streaming shows'])
+        self.assertEqual(jellyfin.calls.count(('POST', '/Library/Refresh')), 1)
+
+    def test_a_library_jellyfin_never_adds_is_said_by_its_name(self):
+        jellyfin = Jellyfin(settings={**FRESH, 'TmdbApiKey': 'saved'})
+        jellyfin.adding = 10**6
+        clock = range(0, 10**6, 30)
+        with (
+            mock.patch.object(p2p_stream, 'prowlarr_sources', return_value=SOURCES),
+            mock.patch('time.monotonic', side_effect=clock),
+            mock.patch('time.sleep'),
+        ):
+            [row] = media_libraries.streaming_rows(jellyfin, self.root, True, True, True)
+        self.assertEqual(row['status'], 'fail')
+        self.assertIn('did not finish adding the library "Streaming films" within 2 minutes', row['reason'])
 
     def test_a_library_that_lists_nothing_while_its_folder_holds_titles_is_scanned(self):
         # Made while empty, Jellyfin never made its folder, and the plugin's quick scan
@@ -292,7 +330,7 @@ class RefreshTests(unittest.TestCase):
                 mock.patch.object(media_libraries, 'sign_in', side_effect=RuntimeError('jellyfin: HTTP 401')),
             ):
                 p2p_stream.refresh_sources(config, said.append, factory=lambda app: jellyfin)
-            self.assertIn('could not be set up yet', said[-1])
+            self.assertIn('is not set up yet', said[-1])
 
     def test_a_dashboard_answer_does_not_install_the_plugin(self):
         with tempfile.TemporaryDirectory() as d:
@@ -490,7 +528,7 @@ class DashboardKeyTests(unittest.TestCase):
         said = []
         self.assertEqual(self.give(jellyfin, said, checked=p2p_stream.UNCHECKED), 0)
         self.assertEqual(jellyfin.settings['TmdbApiKey'], '0123456789abcdef0123456789abcdef')
-        self.assertTrue(any('without being checked' in line for line in said), said)
+        self.assertTrue(any('saved, but not checked' in line for line in said), said)
 
     def test_no_key_is_said_to_the_dashboard_and_the_pasted_one_reaches_the_plugin(self):
         jellyfin = Jellyfin()
@@ -519,7 +557,7 @@ class DashboardKeyTests(unittest.TestCase):
         self.assertIn('could not take the key yet', said[-1])
         why = json.loads(self.needed.read_text())['why']
         self.assertIn("Jellyfin's login is not saved yet", why)
-        self.assertIn('It is kept', why)
+        self.assertIn('The key is saved', why)
 
     def test_a_key_kept_while_jellyfin_was_busy_is_given_by_the_next_setup(self):
         self.waiting.parent.mkdir(parents=True)

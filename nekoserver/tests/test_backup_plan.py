@@ -1,6 +1,6 @@
 """The "Protect your data" page's facts.
 
-- A new server keeps 3 nightly app backups and 3 nightly settings backups; setup accepts
+- A new server keeps 3 nightly app backups and 3 server settings backups; setup accepts
   only 1 to 7.
 - A count from an older setup outside 1 to 7 (where 0 meant "keep every one") is kept as
   it is, marked as the earlier setting, until the person approves a change. Setup never removes a backup.
@@ -66,8 +66,8 @@ class CountTests(unittest.TestCase):
                 with self.subTest(group=group, keep=keep), self.assertRaises(RuntimeError) as refused:
                     backup_plan.count(config, group)
                 said = str(refused.exception)
-                self.assertIn(f'"keep_snapshots" under "{group}" in my-config.json is {keep!r}.', said)
-                self.assertIn('write a whole number from 1 to 7 there (a new server keeps 3)', said)
+                self.assertIn(f'"keep_snapshots" under "{group}" in my-config.json is {keep!r}, but', said)
+                self.assertIn('Write a whole number from 1 to 7 there (a new server keeps 3)', said)
 
     def test_the_jobs_own_settings_refuse_it_too(self):
         config = template()
@@ -76,7 +76,7 @@ class CountTests(unittest.TestCase):
             app_backup.keep_snapshots(config)
         config = template()
         config['host_backup']['keep_snapshots'] = 0
-        with self.assertRaisesRegex(RuntimeError, 'NekoServer keeps from 1 to 7 nightly settings backups'):
+        with self.assertRaisesRegex(RuntimeError, 'NekoServer keeps from 1 to 7 server settings backups'):
             host_backup.settings(config)
 
     def test_the_scheduled_job_is_told_when_a_count_is_the_earlier_one(self):
@@ -120,11 +120,12 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(changed, run == 0)  # the marks are saved once
             self.assertEqual((config['app_backup']['keep_snapshots'], config['host_backup']['keep_snapshots']), (14, 0))
             self.assertNotIn(backup_plan.REVIEWED, config)  # still to be asked
-            self.assertIn('Backups: the newest 14 nightly app backups stay kept, as before', lines[0])
+            self.assertIn('Backups: the newest 14 nightly app backups are still kept, as before', lines[0])
             self.assertIn(
-                'every one of the nightly settings backups (none is removed to keep to a number) stay kept', lines[1]
+                'every one of the server settings backups (none is removed to keep to a number) is still kept',
+                lines[1],
             )
-            self.assertIn('nothing was removed', lines[0])
+            self.assertIn('Setup deleted no backup', lines[0])
         # The settings both jobs run with are valid meanwhile, and say the count is the earlier one.
         self.assertEqual(app_backup.keep_snapshots(config), 14)
         self.assertEqual(host_backup.settings(config)['keep_snapshots'], 0)
@@ -149,8 +150,8 @@ class UpgradeTests(unittest.TestCase):
             'This server keeps the newest 14 nightly app backups. New servers keep 3, and the most that can be '
             'chosen from now on is 7. There are 14 now. If you change it to 3, the 11 oldest are removed, but only '
             'after the next backup that succeeds. Nothing is removed now, and the newest backup always stays. A '
-            'backup that fails removes nothing, with one exception: when the HDD is too full for the next backup, '
-            'the oldest ones are removed first to make room (never the newest, and none when that would not make '
+            'backup that fails removes nothing, with one exception: when the media drive is too full for the next backup, '
+            'the oldest ones are deleted first to make room (never the newest, and none when that would not make '
             'enough room). Your photos, videos, films and music are not touched by this number.'
             '\nKeep the newest 3 nightly app backups from now on?',
         )
@@ -158,10 +159,10 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('A backup that fails removes nothing. Your photos', asked[1])
         self.assertIn(
             'not the newest 14 nightly app backups. An older one is removed only after a new backup has succeeded, '
-            'with one exception: when the HDD is too full',
+            'with one exception: when the media drive is too full',
             lines[0],
         )
-        self.assertIn('the newest 30 nightly settings backups stay kept, as before', lines[1])
+        self.assertIn('the newest 30 server settings backups are still kept, as before', lines[1])
         # Not asked again: the 30 that was kept goes on working, and the page shows it.
         again = installer.review_backup_counts(config, lambda question: self.fail('asked again'))
         self.assertEqual(again, ([], False))
@@ -173,7 +174,7 @@ class UpgradeTests(unittest.TestCase):
         installer.review_backup_counts(config, ask=None)
         config['app_backup']['keep_snapshots'] = 30  # typed into my-config.json afterwards
         self.assertFalse(backup_plan.note_earlier(config))
-        with self.assertRaisesRegex(RuntimeError, 'is 30. NekoServer keeps from 1 to 7'):
+        with self.assertRaisesRegex(RuntimeError, 'is 30, but NekoServer keeps from 1 to 7'):
             app_backup.keep_snapshots(config)
 
     def test_setup_never_removes_a_backup(self):
@@ -223,7 +224,7 @@ class ReviewTests(unittest.TestCase):
         # the count.
         self.assertIn(
             'This server keeps every one of the nightly app backups (none is removed to keep to a number; only a '
-            'full HDD removes the oldest, to make room).',
+            'full media drive removes the oldest, to make room).',
             said,
         )
         self.assertIn('the 37 oldest are removed', said)
@@ -240,23 +241,22 @@ class ReviewTests(unittest.TestCase):
 
         config = template()
         app, host = (backup_plan.count_field(config, group) for group in ('app_backup', 'host_backup'))
-        exception = (
-            'with one exception: when the HDD is too full for the next backup, the oldest ones are removed first'
-        )
+        exception = 'with one exception: when the media drive is too full for the next backup, the oldest ones are deleted first'
         self.assertIn(exception, app['rule'])
         self.assertEqual(host['rule'], 'An older one is removed only after a new backup has succeeded.')
         said = []
         with setup_progress.page('backup_times', {}):
             guided_setup.ask_backup_counts([app, host], lambda question='': '', said.append)
-        self.assertIn(app['rule'], said[0])
-        self.assertIn(host['rule'], said[1])
-        self.assertNotIn('exception', said[1])
+        self.assertIn(app['rule'], said[:3])
+        self.assertIn(host['rule'], said[4])
+        self.assertNotIn('exception', said[4])
         for keep in (0, 3):
-            self.assertIn('One exception: when the HDD is too full', app_backup.retention(keep))
+            self.assertIn('One exception: when the media drive is too full', app_backup.retention(keep))
         self.assertNotIn('automatically', app_backup.retention(0))
-        # The window shows the same sentence, not words of its own.
+        # The window shows the same sentences (count.said, guided_setup.count_said), not words of its own.
+        self.assertIn(app['rule'], guided_setup.count_said(app))
         window = (ROOT / 'setup-gui/setup.js').read_text(encoding='utf-8')
-        self.assertIn('count.rule', window)
+        self.assertIn('count.said', window)
         self.assertNotIn('removed only after', window)
 
     def test_a_change_inside_one_to_seven_is_reviewed_the_same_way(self):
@@ -449,8 +449,8 @@ class TableTests(unittest.TestCase):
         films, music = rows['not_copied_movies'], rows['not_copied_music']
         self.assertEqual((films['when'], films['kept'], films['covers']), ('never', None, None))
         self.assertIn('downloaded again', films['note'])
-        self.assertIn('music copy is switched off', music['note'])
-        # With the music copy on, the music is no longer listed; with Music off, neither.
+        self.assertIn('music backup is switched off', music['note'])
+        # With the music backup on, the music is no longer listed; with Music off, neither.
         config['music']['backup_enabled'] = True
         self.assertNotIn('not_copied_music', self.rows(config))
         config['media_apps'] = {'photos': True, 'movies': False, 'music': False}

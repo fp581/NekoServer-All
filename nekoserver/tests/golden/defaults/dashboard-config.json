@@ -18,6 +18,7 @@
       "navidrome",
       "sonarr",
       "radarr",
+      "bazarr",
       "lidarr",
       "prowlarr",
       "seerr",
@@ -77,7 +78,7 @@
   "assistant": {
     "wanted": false
   },
-  "acceptance_scope": "7e7f18afcee00b1ce7699feb2dcfea485cc1d3643105fa0a3115fbdcdce0fda8",
+  "acceptance_scope": "bdbc28049aed940f4b4e8c3792f8f487d25567d2350f35f0c721f47fa46724d5",
   "add_apps": {
     "items": [
       {
@@ -102,10 +103,10 @@
       },
       {
         "id": "media_movies",
-        "title": "Movies and shows - Jellyfin",
-        "explanation": "Watch your movies and shows.",
-        "small": "Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Prowlarr and qBittorrent.",
-        "requires": "Room on the media and backups drive for your films and shows.",
+        "title": "Films and shows - Jellyfin",
+        "explanation": "Watch your films and shows.",
+        "small": "Jellyfin. With finding and downloading: Seerr, Sonarr, Radarr, Bazarr (subtitles), Prowlarr and qBittorrent.",
+        "requires": "Room on the media drive for your films and shows.",
         "part": "apps",
         "under": null,
         "step": "media",
@@ -136,7 +137,8 @@
         "apps": [
           "seerr",
           "sonarr",
-          "radarr"
+          "radarr",
+          "bazarr"
         ],
         "on": true,
         "way": "add",
@@ -165,7 +167,7 @@
         "not_here": null,
         "choice": {
           "label": "Also find and download new ones",
-          "hint": "Finds and downloads music you are entitled to, and adds them to your library. You choose where it searches later.",
+          "hint": "Finds and downloads music you are entitled to, and adds it to your library. You choose where it searches later.",
           "default": true
         },
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/MUSIC.md"
@@ -173,7 +175,7 @@
       {
         "id": "music_downloads",
         "title": "Also find and download new ones",
-        "explanation": "Finds and downloads music you are entitled to, and adds them to your library. You choose where it searches later.",
+        "explanation": "Finds and downloads music you are entitled to, and adds it to your library. You choose where it searches later.",
         "small": null,
         "requires": "Room for what is downloaded. You choose the download sources in Prowlarr.",
         "part": "apps",
@@ -195,7 +197,7 @@
         "title": "Personal files - Nextcloud",
         "explanation": "Access your files from your devices.",
         "small": null,
-        "requires": "Room on the media and backups drive for your files.",
+        "requires": "Room on the media drive for your files.",
         "part": "apps",
         "under": null,
         "step": "nextcloud",
@@ -213,9 +215,9 @@
       {
         "id": "tv",
         "title": "Steam on your TV",
-        "explanation": "For a TV plugged into this PC: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this PC has no TV.",
+        "explanation": "For a TV plugged into this server: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut. Leave it off if this server has no TV.",
         "small": null,
-        "requires": "A TV plugged into this PC, and a desktop (a graphical session) on it. A controller is optional.",
+        "requires": "A TV plugged into this server, and a desktop (a graphical session) on it. A controller is optional.",
         "part": "extras",
         "under": null,
         "step": "tv",
@@ -226,7 +228,7 @@
         "needs": null,
         "not_here": null,
         "choice": {
-          "label": "Start Steam in Big Picture when this PC starts",
+          "label": "Open Steam in Big Picture mode when this server starts",
           "hint": "Big Picture is Steam's full-screen view, made for a TV and a controller.",
           "default": false
         },
@@ -262,7 +264,7 @@
         "apps": [],
         "on": true,
         "way": "terminal",
-        "why": "Setup asks for the check-in address of your outage service, so outage warnings are added by running setup again in a terminal on the server.",
+        "why": "Setup asks for the check-in address of the outside service, so outage warnings are added by running setup again in a terminal on the server.",
         "needs": null,
         "not_here": null,
         "choice": null,
@@ -271,7 +273,7 @@
       {
         "id": "assistant",
         "title": "Add a local AI assistant",
-        "explanation": "Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this PC. Setup shows how much memory each model needs before you choose one.",
+        "explanation": "Ask Neko, in the dashboard: it explains what the dashboard shows and what to do about a problem. It can suggest a fix, and the fix runs only when you say so. Its model runs on this server. Setup shows how much memory each model needs before you choose one.",
         "small": null,
         "requires": "Several GB of free memory for its model, and room for it on the apps drive.",
         "part": "extras",
@@ -290,7 +292,7 @@
         "id": "download_vpn",
         "title": "Downloads through a VPN",
         "explanation": "qBittorrent's downloads and Prowlarr's searches go through your VPN provider instead of your home address. When the VPN is down, qBittorrent downloads nothing. Your other apps do not change. Setup asks for your provider's WireGuard or OpenVPN file.",
-        "small": "Needs a paid VPN plan that allows torrents. Free plans usually forbid them. Streaming in Jellyfin still uses your home address.",
+        "small": "Free VPN plans usually forbid torrents. Streaming in Jellyfin still uses your home address.",
         "requires": "A paid VPN plan that allows torrents, and your provider's WireGuard (.conf) or OpenVPN (.ovpn) file.",
         "part": "extras",
         "under": null,
@@ -298,7 +300,7 @@
         "apps": [],
         "on": false,
         "way": "card",
-        "why": "Switch it on with your VPN file on the Downloads through a VPN card, on Your apps.",
+        "why": "Switch it on with your VPN file on the Downloads through a VPN card, on the Apps page.",
         "needs": null,
         "not_here": null,
         "choice": null,
@@ -308,7 +310,7 @@
         "id": "family_nest",
         "title": "Family Nest - backups with family",
         "explanation": "Back up the folders you choose to a family member's NekoServer in another house, and keep room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them cleans up old ones. You set it up on the dashboard.",
-        "small": "Both homes need NekoServer and Tailscale. No ports are opened on your router.",
+        "small": "No ports are opened on your router.",
         "requires": "This server signed in to Tailscale, and a family member who runs NekoServer too.",
         "part": "extras",
         "under": null,
@@ -325,7 +327,7 @@
       {
         "id": "network_storage",
         "title": "My media and backup drives are in a NAS (a storage device on my home network)",
-        "explanation": "For a NAS that offers iSCSI disks (a WD My Cloud EX, Synology, QNAP...) or shares folders over NFS. The apps drive stays on this PC. Setup asks for the NAS's address, sees which of the two it offers, and asks which disks or folders to use. It never formats one, and it tests a shared folder before using it. This is new: it was tested in a lab, not yet on many real NAS boxes (SUPPORT.md).",
+        "explanation": "For a NAS that offers iSCSI disks (a WD My Cloud EX, Synology, QNAP...) or shares folders over NFS. The apps drive stays on this server. Setup asks for the NAS's address, sees which of the two it offers, and asks which disks or folders to use. It never formats one, and it tests a shared folder before using it. This is new: it was tested in a lab, not yet on many real NAS boxes (SUPPORT.md).",
         "small": null,
         "requires": "A NAS on your home network that offers iSCSI disks or NFS shared folders.",
         "part": "extras",
@@ -344,7 +346,7 @@
         "id": "backup_cards",
         "title": "Backup cards",
         "explanation": "Copy your photos and documents onto SD cards or USB sticks you keep somewhere else. Each night a card is plugged in, NekoServer adds what is new. When a card is full, it asks for the next one. You choose the cards on the dashboard. The copies are not encrypted, so keep the cards somewhere safe.",
-        "small": "Immich's original photos and videos, and Nextcloud's files. The cards must be formatted ext4 or exFAT. NekoServer never formats one.",
+        "small": "What is copied: Immich's original photos and videos, and Nextcloud's files. NekoServer never formats a card.",
         "requires": "SD cards or USB sticks, formatted ext4 or exFAT.",
         "part": "extras",
         "under": null,

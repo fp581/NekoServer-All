@@ -18,6 +18,7 @@
 //!   minute.
 use crate::common::{self, Error, Result};
 use crate::drive_return;
+use crate::words::{filled, listed, How, Technical};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -149,7 +150,7 @@ pub(crate) fn nas_drives(cfg: &Value) -> Result<Vec<(PathBuf, String, &'static s
         }
         let uuid = cfg["storage"][key]["uuid"].as_str().unwrap_or("");
         if uuid.is_empty() || !uuid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-            return Err(Error::new("Drive identity missing from the settings"));
+            return Err(Error::new("Your settings don't say which drive this is"));
         }
         found.push((
             common::unlooked_mount_path(cfg[folder].as_str().unwrap_or(""))?,
@@ -229,11 +230,13 @@ pub fn run(a: &crate::Args) -> Result<()> {
                 .filter(|(_, h)| **h == Health::Fails)
                 .map(|((p, _, name), _)| format!("{name} ({})", p.display()))
                 .collect();
-            println!(
-                "NAS watch: {} does not take writes (it turned read-only after the network storage box was away for long, most likely). Stopping the apps so nothing carries on half-written; check the drive with  sudo bash install.sh --recover  ({})",
-                failing.join(", "),
-                crate::collect::check_drive_choice()
-            );
+            println!("{}", filled(
+                "NAS check: these drives can't save files any more: {drives}. They may have become read-only after the network storage box was away for long. The apps are stopped, so that nothing is saved only in part. To check a drive, run sudo bash install.sh --recover and choose {choice}",
+                &[
+                    ("drives", &listed(failing.iter(), How::And)),
+                    ("choice", &crate::collect::check_drive_choice()),
+                ],
+            ));
             if !stop_writers()? {
                 // Not "held": the next check (in a minute) stops them again. Recorded as
                 // held, a failed stop would count as done and never be tried again.
@@ -250,10 +253,10 @@ pub fn run(a: &crate::Args) -> Result<()> {
             // again, so "held" always means stopped.
             let running = running_writers();
             if !running.is_empty() {
-                println!(
-                    "NAS watch: {} still running while the drive does not take writes; stopping it again",
-                    running.join(", ")
-                );
+                println!("{}", filled(
+                    "NAS check: these are still running while the drive can't save files: {services}. Stopping them again.",
+                    &[("services", &Technical(listed(running.iter(), How::And)))],
+                ));
                 if !stop_writers()? {
                     record["stop_failed"] = json!(true);
                 }
@@ -262,7 +265,7 @@ pub fn run(a: &crate::Args) -> Result<()> {
         }
         Act::Resume => {
             if common::setup_running() {
-                println!("NAS watch: the drives take writes again; setup is running and starts the apps itself");
+                println!("NAS check: the drives can save files again. Setup is running and starts the apps itself.");
                 return Ok(());
             }
             // Never in the middle of an upgrade (its download, its check, its way back, all
@@ -270,7 +273,7 @@ pub fn run(a: &crate::Args) -> Result<()> {
             // run its resume service, which would write over its report. Held, and tried
             // again in a minute.
             if drive_return::upgrade_at_work() {
-                println!("NAS watch: the drives take writes again; the apps stay held while an upgrade is at work");
+                println!("NAS check: the drives can save files again. The apps stay paused while an upgrade is running.");
                 return Ok(());
             }
             let data = common::mount_path(cfg["data_mount"].as_str().unwrap_or(""))?;
@@ -280,7 +283,7 @@ pub fn run(a: &crate::Args) -> Result<()> {
             // An Extra drive that is away keeps only its own apps stopped (guard_present),
             // as at a drive's return; another drive in a drive's place still refuses.
             crate::backup::guard_present(&cfgpath, &data, &media)?;
-            println!("NAS watch: the drives on the network storage box take writes again; starting the apps");
+            println!("NAS check: the drives on the network storage box can save files again. Starting the apps.");
             // No longer held before the start: the start guard of Docker, Samba and the
             // gateway refuses while held (startup.rs held_back).
             let held = record.clone();
@@ -288,25 +291,35 @@ pub fn run(a: &crate::Args) -> Result<()> {
             save(&record)?;
             let started = match drive_return::drives_job() {
                 Some(job) => {
-                    println!("NAS watch: the apps stay stopped. {job}");
+                    println!(
+                        "{}",
+                        filled("NAS check: the apps stay stopped. {job}", &[("job", &job)])
+                    );
                     Ok(())
                 }
-                None => drive_return::start_again(&cfgpath, &data, &media, "NAS watch"),
+                None => drive_return::start_again(&cfgpath, &data, &media, "NAS check"),
             };
             if let Err(e) = started {
                 if !drive_return::apps_up() {
                     // Docker did not start: held again, so the next check (in a minute)
                     // starts them again. With the hold lifted, nothing else would.
-                    println!(
-                        "NAS watch: the apps did not start again ({e}); trying again in a minute"
-                    );
+                    println!("{}", filled(
+                        "NAS check: the apps did not start again: {error}. NekoServer tries again in a minute.",
+                        &[("error", &e)],
+                    ));
                     let _ = stop_writers(); // what did start, stopped again while held
                     return save(&held);
                 }
                 // The apps' services run; something after them failed (a job's own resume).
                 // No longer held: retrying every minute would restart everything each time.
                 // Said, in this check's log.
-                println!("NAS watch: the apps run again, but not everything finished ({e}); see the journal of the service named");
+                println!(
+                    "{}",
+                    filled(
+                        "NAS check: the apps run again, but not everything finished: {error}",
+                        &[("error", &e)]
+                    )
+                );
             }
             record["held"] = json!(false);
             record["since"] = Value::Null;
@@ -329,7 +342,10 @@ fn stop_writers_with(systemctl: Run) -> Result<bool> {
     args.extend(writers());
     let (code, _) = systemctl(&args)?;
     if code != 0 && code != 5 {
-        println!("NAS watch: stopping the apps did not work (systemctl exited {code}); trying again in a minute");
+        println!("{}", filled(
+            "NAS check: the apps couldn't be stopped (systemctl exited with {code}). NekoServer tries again in a minute.",
+            &[("code", &code)],
+        ));
         return Ok(false);
     }
     Ok(true)
@@ -357,11 +373,17 @@ fn log_in_again(cfg: &Value) {
         return;
     }
     match common::command(&["iscsiadm", "-m", "node", "--loginall=automatic"], 60) {
-        Ok((0, _)) => println!("NAS watch: the network storage box answers again; logged in to its drives"),
+        Ok((0, _)) => println!("NAS check: the network storage box responds again, and your server is connected to its drives."),
         // 15: logged in already.
         Ok((15, _)) => {}
-        Ok((code, _)) => println!("NAS watch: logging in to the network storage box did not work yet (iscsiadm exited {code}); trying again in a minute"),
-        Err(e) => println!("NAS watch: logging in to the network storage box did not work yet ({e})"),
+        Ok((code, _)) => println!("{}", filled(
+            "NAS check: your server couldn't connect to the network storage box's drives yet (iscsiadm exited with {code}). NekoServer tries again in a minute.",
+            &[("code", &code)],
+        )),
+        Err(e) => println!("{}", filled(
+            "NAS check: your server couldn't connect to the network storage box's drives yet: {error}",
+            &[("error", &e)],
+        )),
     }
 }
 /// The media drive is a folder the NAS shares (NFS) and is not mounted: the NAS was off
@@ -376,7 +398,10 @@ fn mount_shared_folder_again(cfg: &Value) {
     if !common::nfs_answers(export) {
         return;
     }
-    println!("NAS watch: the network storage box answers again; mounting its shared folder ({export}) and starting the apps");
+    println!("{}", filled(
+        "NAS check: the network storage box responds again. Connecting its shared folder ({export}) and starting the apps.",
+        &[("export", &Technical(&export))],
+    ));
     let start = [
         "systemctl",
         "start",
@@ -384,7 +409,10 @@ fn mount_shared_folder_again(cfg: &Value) {
         "nekoserver-drive-return.service",
     ];
     if let Err(e) = common::command(&start, 30) {
-        println!("NAS watch: the drive-return service could not be started ({e}); trying again in a minute");
+        println!("{}", filled(
+            "NAS check: NekoServer couldn't start the task that brings the drives back: {error}. It tries again in a minute.",
+            &[("error", &e)],
+        ));
     }
 }
 /// The lock on this check's record (shared.json nas_watch.lock), waited for.
@@ -397,7 +425,7 @@ fn state_lock() -> Result<std::fs::File> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(common::shared("nas_watch", "lock"))?;
     if file.lock().is_err() {
-        return Err(Error::new("The NAS check's lock could not be taken"));
+        return Err(Error::new("Another NAS check is still running"));
     }
     Ok(file)
 }

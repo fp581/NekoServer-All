@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 
+import resume_checks
 from neko_common import (
     MY_SETTINGS,
     OPTIONAL_STEPS,
@@ -290,7 +291,7 @@ def look(
     uses (my-config.json beside setup when not given). `default_state`: where setup keeps
     its record before the app drive is chosen (installer.DEFAULT_STATE). `recheck(settings,
     states)`: for a setup that was cut off, whether what each finished step made is still
-    there ({step: (ok | gone | unknown, words)}, resume_checks.looked); not asked when None."""
+    there ({step: (ok | gone | new | unknown, words)}, resume_checks.looked); not asked when None."""
     root = Path(root)
     own = Path(settings) if settings else root / MY_SETTINGS
     config = read_object(own)
@@ -370,8 +371,8 @@ def cut_off(seen):
     """The job that was cut off and can go on, or None: {'kind', 'step', 'left'}. An
     upgrade or a drive move comes before setup's own steps (they hold the server
     half-changed); for setup, `step` is the first one that did not finish, or that
-    finished but whose result is gone now (`checked`, when it was looked at), and also:
-    'gone': {step: words} of those finished ones, 'cut': whether `step` was cut off while
+    finished but runs again (`checked`, when it was looked at: its result is gone now, or
+    this release adds to it), and also: 'again': {step: (gone | new, words)} of those, 'cut': whether `step` was cut off while
     it worked (left "running": the PC restarted, or setup was closed), 'done': how many
     other steps are done (wherever they are in the order), 'checked': how many of those were looked at just now and
     are still there."""
@@ -381,12 +382,13 @@ def cut_off(seen):
     if not (seen['states'] and broken):
         return None
     looked = seen.get('checked') or {}
-    gone = {step: looked[step][1] for step in seen['plan'] if looked.get(step, (None,))[0] == 'gone'}
+    found = resume_checks.to_set_up(looked)
+    again = {step: found[step] for step in seen['plan'] if step in found}
     # The earliest one, a step that waits for the person among them: it is where setup
     # stopped. A later step that only waits for that one would send the person to the
     # wrong place ("Access from anywhere and phone setup" when the Tailscale sign-in
     # before it is what was left).
-    step = next(step for step in seen['plan'] if step in gone or step in broken or step in waiting)
+    step = next(step for step in seen['plan'] if step in again or step in broken or step in waiting)
     # Every part that is done, not only the ones before it in the order: with the Tailscale
     # sign-in (the second step) left for later, counting only those would say "1 earlier
     # part is done" on a server where 30 are.
@@ -395,10 +397,10 @@ def cut_off(seen):
         'kind': SETUP,
         'step': step,
         'left': broken,
-        'gone': gone,
+        'again': again,
         'cut': seen['states'].get(step) == 'running',
         'done': len(done),
-        'checked': sum(looked.get(s, (None,))[0] == 'ok' for s in done),
+        'checked': sum(looked.get(s, (None,))[0] == resume_checks.OK for s in done),
     }
 
 

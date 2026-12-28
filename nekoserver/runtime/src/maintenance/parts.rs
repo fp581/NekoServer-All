@@ -17,6 +17,7 @@
 use super::{compose, docker, image_id};
 use crate::common::{self, Error, Result};
 use crate::nest::machine::{Machine, LIBRARY, NEST};
+use crate::words::{filled, Technical};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -128,7 +129,7 @@ fn running(server: &dyn Server, part: &Part) -> Vec<&'static Project> {
 pub(super) fn install(server: &dyn Server, part: &Part, old: &str, new: &str) -> Outcome {
     let projects = running(server, part);
     if projects.is_empty() {
-        return Outcome::NotTried("it is not running here".into());
+        return Outcome::NotTried("It is not running on this server".into());
     }
     let checks: Vec<(&Project, &str)> = projects
         .iter()
@@ -154,14 +155,11 @@ pub(super) fn install(server: &dyn Server, part: &Part, old: &str, new: &str) ->
                 .try_for_each(|((p, s), b)| server.check(p, s, b))
         })
     };
-    // A check names the service that failed; the part's own is named by what is said of
-    // the part, so its name is said once.
-    let own = format!("{}: ", part.what);
-    let why = |e: Error| e.to_string().replacen(&own, "", 1);
+    let why = |e: Error| e.to_string();
     let outcome = match now {
-        Err(e) => Outcome::NotTried(format!(
-            "it does not pass its check as it runs now ({})",
-            why(e)
+        Err(e) => Outcome::NotTried(filled(
+            "The version that runs now does not pass its check: {why}",
+            &[("why", &why(e))],
         )),
         Ok(()) => match tried(new) {
             Ok(()) => Outcome::Kept,
@@ -264,7 +262,10 @@ fn marked(data: &Path) -> Vec<(&'static Part, Option<String>)> {
 /// alone meanwhile, started. Said, never a reason to stop the check or the night.
 fn put_back_cut_off(server: &dyn Server, data: &Path) {
     if let Err(e) = move_single_record(data) {
-        println!("An update of a part cut off part-way could not be read yet ({e}); the next check tries again");
+        println!("{}", filled(
+            "NekoServer couldn't read its record of an update that stopped half way: {error}. The next check for app updates tries again.",
+            &[("error", &e)],
+        ));
     }
     let left = marked(data);
     if left.is_empty() {
@@ -275,22 +276,28 @@ fn put_back_cut_off(server: &dyn Server, data: &Path) {
         let put = match old {
             Some(old) => server.start(part, &old, &running(server, part)).map(|()| {
                 server.tidy("rest-server");
-                println!(
-                    "{}: an update cut off part-way was put back to the image it ran before",
-                    part.what
-                )
+                println!("{}", filled(
+                    "{part}: an update that stopped half way was undone. The version it ran before is back.",
+                    &[("part", &part.what)],
+                ))
             }),
             // A record that names no image: nothing can be put back from it.
             None => Ok(()),
         };
         if let Err(e) = put.and_then(|()| unmark(data, part.name)) {
             all_back = false;
-            println!("{}: an update cut off part-way could not be put back yet ({e}); the next check tries again", part.what);
+            println!("{}", filled(
+                "{part}: an update that stopped half way couldn't be undone yet: {error}. The next check for app updates tries again.",
+                &[("part", &part.what), ("error", &e)],
+            ));
         }
     }
     if all_back {
         if let Err(e) = server.start_nest() {
-            println!("Family Nest could not be started again yet ({e}); its tick tries again within 10 minutes");
+            println!("{}", filled(
+                "NekoServer couldn't start Family Nest again yet: {error}. It tries again within 10 minutes.",
+                &[("error", &e)],
+            ));
         }
     }
 }
@@ -306,8 +313,9 @@ fn id_of(image: &str) -> Result<String> {
     let id = id.trim();
     match image_id(id) {
         true => Ok(id.to_string()),
-        false => Err(Error::new(&format!(
-            "{image} could not be found on your server by its ID"
+        false => Err(Error::new(&filled(
+            "NekoServer couldn't find {image} on your server",
+            &[("image", &Technical(image))],
         ))),
     }
 }
@@ -318,7 +326,7 @@ fn download(server: &dyn Server, data: &Path, part: &Part) -> Result<(String, St
     // a download would write over it and then remove it.
     if record(data, part.name).exists() {
         return Err(Error::new(
-            "its earlier update must first be undone, back to the version it ran before. Each check tries this again",
+            "Its earlier update must be undone first. Each check for app updates tries this again",
         ));
     }
     let old = server.image(part)?;
@@ -346,7 +354,7 @@ fn image_bytes(names: &[String]) -> Result<u64> {
             let size = docker(&["image", "inspect", "--format", "{{.Size}}", p.image])?;
             size.trim()
                 .parse::<u64>()
-                .map_err(|_| Error::new("the size of its new version could not be read"))
+                .map_err(|_| Error::new("NekoServer couldn't read how big the new version is"))
         })
         .sum()
 }
@@ -374,17 +382,26 @@ pub(super) fn look(
         here.push(part.name.to_string());
         let room = super::drive_space(data);
         if let Some(why) = super::no_download_room(cfg, data, part.name, room, image_bytes) {
-            println!("{}: {why}; the next check tries again", part.name);
-            said.push(format!("{}: {why}", part.name));
+            println!(
+                "{}",
+                filled(
+                    "{part}: {why} The next check tries again.",
+                    &[("part", &part.what), ("why", &why)]
+                )
+            );
+            said.push(filled(
+                "{part}: {why}",
+                &[("part", &part.what), ("why", &why)],
+            ));
             continue;
         }
         let (old, new) = match download(&server, data, part) {
             Ok(found) => found,
             Err(e) => {
-                println!(
-                    "{}: no new version could be looked for ({e}); the next check tries again",
-                    part.name
-                );
+                println!("{}", filled(
+                    "NekoServer couldn't check {part} for updates: {error}. The next check tries again.",
+                    &[("part", &part.what), ("error", &e)],
+                ));
                 said.push(super::not_looked_for(part.name, &e.to_string()));
                 continue;
             }
@@ -413,7 +430,7 @@ pub(super) fn update(
     cfg: &Value,
     data: &Path,
     done: &mut Vec<String>,
-    failed: &mut Vec<String>,
+    failed: &mut super::Failures,
 ) -> Result<usize> {
     let night = || super::night(cfg);
     update_on(&Docker { cfg, data }, cfg, data, &night, done, failed)
@@ -425,7 +442,7 @@ fn update_on(
     data: &Path,
     night: &dyn Fn() -> bool,
     done: &mut Vec<String>,
-    failed: &mut Vec<String>,
+    failed: &mut super::Failures,
 ) -> Result<usize> {
     let mut undone = 0;
     let (pending, approved) = (
@@ -443,17 +460,21 @@ fn update_on(
         let sig = found["sig"].as_str().unwrap_or("");
         let name = format!("{} {}", part.what, found["version"].as_str().unwrap_or(""));
         if !night() {
-            failed.push(format!(
-                "{}: the night ended first, so it is updated on the next update night",
-                part.what
-            ));
+            failed.push(
+                part.name,
+                filled(
+                    "{part}: the night ended before its update could be installed, so it is updated on the next update night",
+                    &[("part", &part.what)],
+                ),
+            );
             continue;
         }
         // Its earlier update's way back failed again just now (resume tried it): its
         // record must stay until that is done, and the next check tries it again.
         if record(data, part.name).exists() {
-            failed.push(format!(
-                "{name}: its earlier update could not be undone yet. The next update check tries again, and this update waits until then"
+            failed.push(part.name, filled(
+                "{name} was not installed: an earlier update of it couldn't be undone yet. The next check for app updates tries to undo it, and this update waits until then",
+                &[("name", &name)],
             ));
             continue;
         }
@@ -465,14 +486,23 @@ fn update_on(
         let old = match server.here(part, new).and_then(|()| server.image(part)) {
             Ok(old) => old,
             Err(e) => {
-                failed.push(format!("{name}: {e}"));
+                failed.push(
+                    part.name,
+                    filled(
+                        "{name} was not installed: {error}",
+                        &[("name", &name), ("error", &e)],
+                    ),
+                );
                 continue;
             }
         };
-        println!(
-            "Update: {name} ({}): checked as it runs now, then the new image, checked again and kept, or the previous image put back",
-            super::why_installed(false, &found)
-        );
+        println!("{}", filled(
+            "Updating to {name} ({why}). NekoServer checks the version that runs now, starts the new one and checks it too. If a check fails, the previous version is put back.",
+            &[
+                ("name", &name),
+                ("why", &super::why_installed(false, &found)),
+            ],
+        ));
         mark(data, part, &old)?;
         let outcome = install(server, part, &old, new);
         // A part left broken keeps its own record: the next check puts it back.
@@ -484,29 +514,46 @@ fn update_on(
                 crate::updates::installed(data, part.name, sig)?;
                 // The previous image is removed by the next check's clean-up.
                 super::remember_images(data, &[old]);
-                println!("Update: {name} installed and checked");
+                println!(
+                    "{}",
+                    filled(
+                        "{name} was installed, and its checks passed.",
+                        &[("name", &name)]
+                    )
+                );
                 done.push(name);
             }
             Outcome::NotTried(why) => {
-                failed.push(format!(
-                    "{name}: {why}. Nothing was changed, and the update is tried again next week"
-                ));
+                failed.push(
+                    part.name,
+                    filled(
+                        "{name} was not installed: {why}. The version that runs now stays. NekoServer tries again on the next update night",
+                        &[("name", &name), ("why", &why)],
+                    ),
+                );
             }
             Outcome::Undone(why) => {
                 crate::updates::unchoose(data, part.name, sig)?;
                 undone += 1;
-                failed.push(format!(
-                    "{name}: {why}. It went back to its previous version"
-                ));
+                failed.push(
+                    part.name,
+                    filled(
+                        "{name} was not installed: {why}. The update was undone, and the previous version runs again",
+                        &[("name", &name), ("why", &why)],
+                    ),
+                );
             }
             Outcome::Broken(why, then) => {
-                failed.push(format!("{name}: {why}. Then its previous version failed its check too ({then}). The next update check puts it back again"));
+                failed.push(part.name, filled(
+                    "{name} was not installed: {why}. The previous version was put back, but it failed its check too: {then}. The next check for app updates tries again to put it back",
+                    &[("name", &name), ("why", &why), ("then", &then)],
+                ));
             }
         }
     }
     // Each part's failure in a line of the night's log, as its success is.
-    for failure in &failed[said..] {
-        println!("Update: {failure}");
+    for failure in &failed.lines[said..] {
+        println!("{}", filled("{failure}.", &[("failure", &failure)]));
     }
     Ok(undone)
 }
@@ -542,15 +589,15 @@ fn machine(project: &Project) -> &'static Machine {
     }
 }
 /// What `service` in `project` is called in what is said.
-fn what(project: &Project, service: &str) -> String {
+fn what(project: &Project, service: &str) -> &'static str {
     match service {
-        "tailscale" => format!("{}'s Tailscale machine", machine(project).what),
-        _ => PARTS
-            .iter()
-            .find(|p| p.name == service)
-            .map_or(service, |p| p.what)
-            .into(),
+        "tailscale" => machine(project).what,
+        _ => named(service).unwrap_or("This part"),
     }
+}
+/// A part's name in what is said, from its id (None: not a part).
+pub(super) fn named(id: &str) -> Option<&'static str> {
+    PARTS.iter().find(|p| p.name == id).map(|p| p.what)
 }
 impl Server for Docker<'_> {
     fn running(&self, project: &Project) -> bool {
@@ -569,10 +616,13 @@ impl Server for Docker<'_> {
                 &["up", "-d", "--force-recreate"],
             )
             .map_err(|e| {
-                println!("{}: Docker said: {e}", project.name);
-                Error::new(&format!(
-                    "Docker could not start {} on it (what Docker said is in this run's log)",
-                    project.name
+                println!("{}", filled(
+                    "{project}: Docker said: {error}",
+                    &[("project", &Technical(project.name)), ("error", &e)],
+                ));
+                Error::new(&filled(
+                    "Docker couldn't start {project} on the new version. The log of this run has Docker's own words",
+                    &[("project", &Technical(project.name))],
                 ))
             })?;
         }
@@ -580,8 +630,12 @@ impl Server for Docker<'_> {
     }
     fn before(&self, project: &Project, service: &str) -> Result<Value> {
         match service {
-            "tailscale" => machine_reading(machine(project))
-                .ok_or_else(|| Error::new(&format!("{} does not answer", what(project, service)))),
+            "tailscale" => machine_reading(machine(project)).ok_or_else(|| {
+                Error::new(&filled(
+                    "{machine} is not responding",
+                    &[("machine", &what(project, service))],
+                ))
+            }),
             "rest-server" => Ok(json!({"password": crate::nest::invite::secret(32)?})),
             _ => Ok(json!({"model": crate::assist::model(self.cfg, self.data)})),
         }
@@ -593,6 +647,7 @@ impl Server for Docker<'_> {
         loop {
             let tried = match service {
                 "tailscale" => same_machine(
+                    what(project, service),
                     before,
                     &machine_reading(machine(project)).unwrap_or(Value::Null),
                 ),
@@ -601,9 +656,7 @@ impl Server for Docker<'_> {
             };
             match tried {
                 Ok(()) => return Ok(()),
-                Err(e) if started.elapsed() >= CHECK_WAIT => {
-                    return Err(Error::new(&format!("{}: {e}", what(project, service))))
-                }
+                Err(e) if started.elapsed() >= CHECK_WAIT => return Err(Error::new(&e)),
                 Err(_) => std::thread::sleep(CHECK_EVERY),
             }
         }
@@ -611,7 +664,10 @@ impl Server for Docker<'_> {
     fn tidy(&self, service: &str) {
         if service == "rest-server" {
             if let Err(e) = crate::nest::host::remove_login(&nest_settings()["host"], CHECK_LOGIN) {
-                println!("Family Nest's backup service: the update check's own login could not be removed ({e}); the next update removes it");
+                println!("{}", filled(
+                    "NekoServer couldn't remove the login it made to check Family Nest's backup service: {error}. The next update removes it.",
+                    &[("error", &e)],
+                ));
             }
         }
     }
@@ -637,7 +693,7 @@ impl Server for Docker<'_> {
 }
 
 /// A Tailscale machine as its check compares it: connected or not, who it is, and what it
-/// passes through. None when it does not answer.
+/// passes through. None when it is not responding.
 fn machine_reading(machine: &Machine) -> Option<Value> {
     let status: Value =
         serde_json::from_str(&machine.tailscale(&["status", "--json"], 20)?).ok()?;
@@ -652,23 +708,32 @@ fn machine_reading(machine: &Machine) -> Option<Value> {
 }
 /// The machine is the one it was `before`: signed in as the same machine (its key and
 /// its ID) when it was signed in, and passing through the same ports.
-fn same_machine(before: &Value, now: &Value) -> std::result::Result<(), String> {
+fn same_machine(machine: &str, before: &Value, now: &Value) -> std::result::Result<(), String> {
     if now.is_null() {
-        return Err("it does not answer".into());
+        return Err(filled(
+            "{machine} is not responding",
+            &[("machine", &machine)],
+        ));
     }
     if before["state"] == "Running" {
         if now["state"] != "Running" {
-            return Err(format!(
-                "it is not connected to Tailscale ({})",
-                now["state"]
+            return Err(filled(
+                "{machine} is not connected to Tailscale (its state is {state})",
+                &[("machine", &machine), ("state", &Technical(&now["state"]))],
             ));
         }
         if now["key"] != before["key"] || now["id"] != before["id"] {
-            return Err("it is no longer the same Tailscale machine (its identity changed)".into());
+            return Err(filled(
+                "{machine} is no longer the same Tailscale machine (its identity changed)",
+                &[("machine", &machine)],
+            ));
         }
     }
     if now["serve"] != before["serve"] {
-        return Err("it no longer uses the same ports".into());
+        return Err(filled(
+            "{machine} no longer uses the same ports",
+            &[("machine", &machine)],
+        ));
     }
     Ok(())
 }
@@ -684,8 +749,12 @@ fn backup_service(before: &Value, made: &mut bool) -> std::result::Result<(), St
     let host = &nest_settings()["host"];
     let password = before["password"].as_str().unwrap_or("");
     if !*made {
-        crate::nest::host::add_login(host, CHECK_LOGIN, password)
-            .map_err(|e| format!("its own login tool could not create a login ({e})"))?;
+        crate::nest::host::add_login(host, CHECK_LOGIN, password).map_err(|e| {
+            filled(
+                "The login tool of Family Nest's backup service couldn't create a login: {error}",
+                &[("error", &e)],
+            )
+        })?;
         *made = true;
     }
     let asked = |password: &str| {
@@ -705,7 +774,7 @@ fn backup_service(before: &Value, made: &mut bool) -> std::result::Result<(), St
     let (_, args) = common::probe(&["docker", "top", container, "-o", "pid,args"], 20);
     backup_service_verdict(asked(password), asked("not-the-password"), &args)
 }
-/// The answers to the check's login (`right`) and to a wrong password (`wrong`), and the
+/// The answers to the check's login (`right`) and a wrong password (`wrong`), and the
 /// service's command line: logins in force, a login of its own tool taken, append-only
 /// and private repositories.
 fn backup_service_verdict(
@@ -714,23 +783,28 @@ fn backup_service_verdict(
     args: &str,
 ) -> std::result::Result<(), String> {
     let (Some(right), Some(wrong)) = (right, wrong) else {
-        return Err("it does not answer on its port".into());
+        return Err("Family Nest's backup service is not responding on its port".into());
     };
     if wrong != 401 {
-        return Err(format!(
-            "it answered {wrong} to a wrong password, so the logins of the family spaces are not being checked"
+        return Err(filled(
+            "Family Nest's backup service accepted a wrong password or didn't check it (it answered {code}), so the logins of the family spaces are not being checked",
+            &[("code", &Technical(wrong))],
         ));
     }
     if matches!(right, 401 | 403) || right >= 500 {
-        return Err(format!(
-            "it refused a login made with its own tool (it answered {right})"
+        return Err(filled(
+            "Family Nest's backup service refused a login made with its own tool (it answered {code})",
+            &[("code", &Technical(right))],
         ));
     }
     match ["--append-only", "--private-repos"]
         .into_iter()
         .find(|flag| !args.split_whitespace().any(|w| w == *flag))
     {
-        Some(flag) => Err(format!("it runs without {flag}")),
+        Some(flag) => Err(filled(
+            "Family Nest's backup service runs without {flag}, a protection it needs",
+            &[("flag", &Technical(flag))],
+        )),
         None => Ok(()),
     }
 }
@@ -761,13 +835,19 @@ fn ollama_verdict(
     answer: &dyn Fn(&str) -> std::result::Result<String, String>,
 ) -> std::result::Result<(), String> {
     if !answers {
-        return Err("it does not answer".into());
+        return Err("Ollama is not responding".into());
     }
     match model.map(|m| (m, answer(m))) {
         None => Ok(()),
         Some((_, Ok(said))) if !said.trim().is_empty() => Ok(()),
-        Some((m, Ok(_))) => Err(format!("its model {m} gave an empty answer")),
-        Some((m, Err(e))) => Err(format!("its model {m} did not answer ({e})")),
+        Some((m, Ok(_))) => Err(filled(
+            "Ollama's AI model {model} gave an empty answer",
+            &[("model", &Technical(m))],
+        )),
+        Some((m, Err(e))) => Err(filled(
+            "Ollama's AI model {model} did not answer: {error}",
+            &[("model", &Technical(m)), ("error", &e)],
+        )),
     }
 }
 
@@ -837,10 +917,10 @@ mod tests {
         fn before(&self, _: &Project, service: &str) -> Result<Value> {
             Ok((self.reading)(service, &self.now(service)))
         }
-        fn check(&self, project: &Project, service: &str, before: &Value) -> Result<()> {
+        fn check(&self, _: &Project, service: &str, before: &Value) -> Result<()> {
             let now = (self.reading)(service, &self.now(service));
             let verdict = match service {
-                "tailscale" => same_machine(before, &now),
+                "tailscale" => same_machine("The nest", before, &now),
                 "rest-server" => backup_service_verdict(
                     now["right"].as_u64().map(|c| c as u16),
                     now["wrong"].as_u64().map(|c| c as u16),
@@ -853,7 +933,7 @@ mod tests {
                         .ok_or_else(|| "the AI assistant stopped answering".to_string())
                 }),
             };
-            verdict.map_err(|e| Error::new(&format!("{}: {e}", what(project, service))))
+            verdict.map_err(|e| Error::new(&e))
         }
         fn tidy(&self, service: &str) {
             self.log.borrow_mut().push(format!("tidy {service}"));
@@ -977,7 +1057,7 @@ mod tests {
     #[test]
     fn a_backup_service_that_lets_anyone_in_or_lost_its_rules_goes_back() {
         for (new, said) in [
-            ("new-open", "to a wrong password"),
+            ("new-open", "a wrong password"),
             ("new-flags", "without --append-only"),
         ] {
             let fake = Fake::new(&["nekoserver-nest"], reading);
@@ -991,11 +1071,14 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_check_names_the_service_only_when_it_is_not_the_part() {
+    fn a_failed_check_names_the_service() {
         let fake = Fake::new(&["nekoserver-nest"], reading);
         assert_eq!(
             install(&fake, part("rest-server"), "old", "new-flags"),
-            Outcome::Undone("it runs without --append-only".into())
+            Outcome::Undone(
+                "Family Nest's backup service runs without --append-only, a protection it needs"
+                    .into()
+            )
         );
         // The nest's backup service fails after Tailscale's update (both read Tailscale's
         // image here): it is named.
@@ -1006,7 +1089,7 @@ mod tests {
         fake.as_tailscale = true;
         let outcome = install(&fake, part("tailscale"), "old", "new");
         assert!(
-            matches!(&outcome, Outcome::Undone(why) if why.starts_with("Family Nest's backup service: it answered 404")),
+            matches!(&outcome, Outcome::Undone(why) if why.starts_with("Family Nest's backup service accepted a wrong password or didn't check it (it answered 404)")),
             "{outcome:?}"
         );
     }
@@ -1039,7 +1122,7 @@ mod tests {
         let idle = Fake::new(&[], reading);
         assert_eq!(
             install(&idle, part("tailscale"), "old", "new"),
-            Outcome::NotTried("it is not running here".into())
+            Outcome::NotTried("It is not running on this server".into())
         );
         assert!(idle.log().is_empty());
     }
@@ -1132,12 +1215,14 @@ mod tests {
         let mut fake = Fake::new(&["nekoserver-nest", "neko-assistant"], reading);
         fake.set("tailscale", &id('a'));
         fake.start_fails_with = vec![id('a')];
-        let (mut done, mut failed) = (vec![], vec![]);
+        let (mut done, mut failed) = (vec![], super::super::Failures::default());
         let cfg = json!({});
         update_on(&fake, &cfg, &data, &|| true, &mut done, &mut failed).unwrap();
         assert_eq!(done, ["Ollama (Ask Neko) 1.1"]);
+        // Each line names the part it is about, for the next Update now.
+        assert_eq!(failed.apps, ["tailscale"]);
         assert!(
-            failed[0].contains("The next update check puts it back"),
+            failed.lines[0].contains("The next check for app updates tries again to put it back"),
             "{failed:?}"
         );
         assert!(record(&data, "tailscale").exists());
@@ -1205,14 +1290,14 @@ mod tests {
                     nights.set(nights.get() + 1);
                     [first, second][nights.get() - 1] != NightEnded
                 };
-                let (mut done, mut failed) = (vec![], vec![]);
+                let (mut done, mut failed) = (vec![], super::super::Failures::default());
                 let undone =
                     update_on(&fake, &json!({}), &data, &night, &mut done, &mut failed).unwrap();
                 let ends = [first, second];
                 let failures: Vec<&Ends> = ends.iter().filter(|e| **e != Kept).collect();
                 assert_eq!(failed.len(), failures.len(), "{ends:?}: {failed:?}");
                 assert_eq!(
-                    super::super::undone_night(&failed, undone),
+                    super::super::undone_night(&failed.lines, undone),
                     !failures.is_empty() && failures.iter().all(|e| **e == Undone),
                     "{ends:?}: {failed:?}"
                 );
@@ -1250,28 +1335,28 @@ mod tests {
     #[test]
     fn a_machine_is_the_same_only_with_its_identity_and_its_ports() {
         let before = json!({"state": "Running", "key": "nodekey:a", "id": "n1", "serve": {"TCP": {"8096": {}}}});
-        assert_eq!(same_machine(&before, &before.clone()), Ok(()));
+        assert_eq!(same_machine("The nest", &before, &before.clone()), Ok(()));
         let mut starting = before.clone();
         starting["state"] = json!("Starting");
-        assert!(same_machine(&before, &starting)
+        assert!(same_machine("The nest", &before, &starting)
             .unwrap_err()
             .contains("not connected"));
         let mut other = before.clone();
         other["id"] = json!("n2");
-        assert!(same_machine(&before, &other)
+        assert!(same_machine("The nest", &before, &other)
             .unwrap_err()
             .contains("identity"));
         let mut closed = before.clone();
         closed["serve"] = json!({});
-        assert!(same_machine(&before, &closed)
+        assert!(same_machine("The nest", &before, &closed)
             .unwrap_err()
             .contains("ports"));
-        assert!(same_machine(&before, &Value::Null).is_err());
+        assert!(same_machine("The nest", &before, &Value::Null).is_err());
         // A machine not signed in yet has no identity to keep.
         let waiting = json!({"state": "NeedsLogin", "key": null, "id": null, "serve": null});
         let signed_in =
             json!({"state": "NeedsLogin", "key": "nodekey:c", "id": null, "serve": null});
-        assert_eq!(same_machine(&waiting, &signed_in), Ok(()));
+        assert_eq!(same_machine("The nest", &waiting, &signed_in), Ok(()));
     }
 
     #[test]
@@ -1285,7 +1370,7 @@ mod tests {
             .contains("refused a login"));
         assert!(backup_service_verdict(None, Some(401), WORKING)
             .unwrap_err()
-            .contains("does not answer"));
+            .contains("is not responding"));
         assert!(
             backup_service_verdict(Some(404), Some(401), "rest-server --append-only")
                 .unwrap_err()
@@ -1319,15 +1404,20 @@ mod tests {
             super::super::shown_version(&image("24.04"), ollama),
             super::super::shown_version(&image("26.04"), ollama),
         );
-        assert_eq!(new, "new build of 2026-12-10");
+        assert_eq!(new.shown, "new build of 2026-12-10");
+        assert!(!new.labelled);
         let mut pending = json!({});
         crate::updates::note_installed(&mut pending, "ollama", &now, 0.0);
-        assert!(!crate::updates::major_jump(&pending, "ollama", &new));
+        assert!(!crate::updates::major_jump(
+            &pending,
+            "ollama",
+            &new.saved()
+        ));
         // rest-server's label is its own version.
         let labelled = part("rest-server").labelled;
         assert_eq!(
             super::super::shown_version(&image("0.15.0"), labelled),
-            "0.15.0"
+            crate::updates::Version::label("0.15.0")
         );
     }
 

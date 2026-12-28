@@ -41,7 +41,7 @@ class BackupsPlaceTests(unittest.TestCase):
         config_checks.check_locations(settings(backups='d3'))
         config_checks.check_locations(settings(backups='media'))
         on_the_apps_drive, on_no_drive = settings(backups='ssd'), settings(backups='d9')
-        with self.assertRaisesRegex(RuntimeError, 'backups never "ssd"'):
+        with self.assertRaisesRegex(RuntimeError, 'backups never on "ssd"'):
             config_checks.check_locations(on_the_apps_drive)
         with self.assertRaises(RuntimeError):
             config_checks.check_locations(on_no_drive)

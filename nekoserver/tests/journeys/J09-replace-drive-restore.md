@@ -2,7 +2,7 @@
 
 ```
 ID: J09
-Purpose: Everything comes back from the backups on a different PC, byte for byte, and a replaced
+Purpose: Everything comes back from the backups on a different computer, byte for byte, and a replaced
   drive is never mistaken for the old one
 Preconditions: a finished install with data (adddata.py, its checksums in /root/r18-data.json);
   a copy of the USB drive's contents and one monthly snapshot folder saved aside;
@@ -10,11 +10,11 @@ Preconditions: a finished install with data (adddata.py, its checksums in /root/
 Actions: fresh install on the clean VM (J01); put the old USB contents on the new USB drive and
   the snapshot under backups/monthly (rig restore-r14.sh); sudo bash install.sh --recover:
   menu 1 photos, 2 Nextcloud files (one user), 4 app settings, 6 monthly snapshot;
-  then reformat the HDD (rig hdd-replaced.sh) and run setup again.
+  then reformat the media drive (rig hdd-replaced.sh) and run setup again.
   Since 1.0.0 the gate runs three drills from an installed checkpoint with test data (a few
   photos and an album, a Nextcloud file, a short film, a changed app setting) after its
-  nightly backup, monthly snapshot and weekly USB copy: both data drives lost, the SSD lost,
-  the HDD lost (below), each ending with the restored data opened in the apps
+  nightly backup, monthly snapshot and weekly USB copy: both data drives lost, the apps drive lost,
+  the media drive lost (below), each ending with the restored data opened in the apps
 Expected: see below
 Evidence: the recovery menu's output; the checksum comparison against r18-data.json; the
   refusal line at the drives step; the new settings' storage section
@@ -48,12 +48,12 @@ Recovery menu (`MENU`, recovery_wizard.py:68; RECOVERY.md:33):
   tests/test_wizards.py:1433).
 - A verified file that is missing stops the restore and is named
   (`test_a_restore_stops_when_a_verified_file_is_missing`, tests/test_wizards.py:1450); with
-  the HDD missing nothing is written to the system disk
+  the media drive missing nothing is written to the system disk
   (`test_a_restore_never_writes_onto_the_system_disk_when_the_hdd_is_missing`, tests/test_wizards.py:1544).
 
 Drive replacement: setup never takes another drive in the old one's place by itself. With
 a blank new drive it says the old drive is not connected and asks for the new one on the
-storage page (RECOVERY.md "The SSD or the HDD broke"); a drive the settings name that is
+storage page (RECOVERY.md "The apps drive or the media drive broke"); a drive the settings name that is
 there but is not the one they name is refused with the runtime's own reason (`test_a_refusal_says_the_runtimes_own_reason`,
 tests/test_storage_identity.py:170); once the old UUID is taken out, the replacement keeps
 nothing of the old drive and the size is checked before mounting or saving
@@ -61,8 +61,8 @@ nothing of the old drive and the size is checked before mounting or saving
 `test_the_size_is_checked_before_mounting_writing_fstab_or_saving`, tests/test_setup_round.py:743).
 The OS reinstall path follows RECOVERY.md:144.
 
-Both the SSD and the HDD lost (a new system disk, new blank SSD and HDD, a copy of the old USB
-drive), RECOVERY.md "Both the SSD and the HDD are lost":
+Both the apps drive and the media drive lost (a new system disk, new blank SSD and HDD, a copy of the old USB
+drive), RECOVERY.md "Both the apps drive and the media drive are lost":
 
 - The photos and the Immich database copy come back from the USB drive (the copy loaded as
   root, `sudo -i` first: its folders are root's), and Immich shows the photos and the album
@@ -81,19 +81,19 @@ drive), RECOVERY.md "Both the SSD and the HDD are lost":
   setup then makes the folder of each restored account the new drive lacks, so uploads work
   (`test_accounts_the_restored_database_lists_get_their_missing_folders`, tests/test_review_fixes.py);
   the files come back from the USB drive and a new upload is taken.
-- The next nightly backup, host snapshot, Immich database copy and USB copy all pass.
+- The next nightly app backup, server settings backup, Immich database copy and USB copy all pass.
 
-The SSD lost, with Nextcloud on:
+The apps drive lost, with Nextcloud on:
 
-- Setup on the new SSD finds this server's own Nextcloud backup on the HDD, the newest of
+- Setup on the new SSD finds this server's own Nextcloud backup on the media drive, the newest of
   the nightly backup (Nextcloud is in it from the first night since 1.0.0), the weekly
   database copy and the monthly snapshot, and asks `Bring Nextcloud back from the backup of
   <date>? [yes/no]`, with no default (`YesRestoresTests`, `NightlyBackupTests`,
   tests/test_nextcloud_restore.py).
 - Yes brings back the settings, the program and the database, asks the backup password when
   the backup is sealed, and leaves the files folder as it was; Nextcloud answers with the
-  old login and takes an upload. Image pins this PC does not have are taken out first
-  (`PinnedImagesTests`, tests/test_nextcloud_restore.py). A step that fails puts the SSD back
+  old login and takes an upload. Image pins this server does not have are taken out first
+  (`PinnedImagesTests`, tests/test_nextcloud_restore.py). A step that fails puts the apps drive back
   as it was (`FailedStepTests`).
 - No keeps the refusal and changes nothing (`NoKeepsTheRefusalTests`); another server's
   backup is never offered (`ForeignBackupTests`); before the first night there is nothing to
@@ -102,12 +102,12 @@ The SSD lost, with Nextcloud on:
   (`test_a_kept_key_says_which_password_is_in_force_also_on_new_drives`,
   tests/test_backup_secrets_words.py).
 
-The HDD lost, with the photos on it:
+The media drive lost, with the photos on it:
 
 - Setup on the new HDD, then the photos restored from the USB drive through the menu and
   copied with the menu's own command, then setup again: it makes Immich's other folders and
   their markers, and Immich starts with the photos and the album
-  (`ImmichFoldersAfterANewDriveTests`, tests/test_immich_compose.py). With the HDD unplugged,
+  (`ImmichFoldersAfterANewDriveTests`, tests/test_immich_compose.py). With the media drive unplugged,
   setup stops and nothing is made on the system disk.
 
 ## Manual parts
@@ -120,8 +120,8 @@ menu asked `Restore whose Nextcloud files?`, a per-user choice the rig driver di
 expect). Monthly snapshot restore and drive replacement: not tested.
 
 1.0.0 round (`tests/COVERAGE-MAP.md`): proved on the VM, on earlier commits of the release
-branch: both drives lost on e09cdbd (after T1-R1 to T1-R4 were found on 35ea7bc), the SSD lost
-on 047ee3d (T1-R5, T1-R9; from the monthly snapshot and from the nightly backup), the HDD lost
+branch: both drives lost on e09cdbd (after T1-R1 to T1-R4 were found on 35ea7bc), the apps drive lost
+on 047ee3d (T1-R5, T1-R9; from the monthly snapshot and from the nightly backup), the media drive lost
 on 047ee3d (T1-R6). The three drills on the final commit 597c800 passed (T1-final-2 to T1-final-4), with
 T1-R13 (downloads after a whole-server restore, fixed and proved on e2da4a2) and T1-R14 (a
 link share lost with a file uploaded again; the steps now say so).

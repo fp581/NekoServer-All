@@ -20,7 +20,9 @@ from neko_common import (
     remember_answer,
 )
 from source_import import source_list
+import setup_progress
 from neko_common import mounted_here
+from translatable import as_given, filled, listed
 
 KINDS = ('movies', 'tv', 'music')
 # What the folder to give holds, per category: its folders are copied into the library as
@@ -83,7 +85,9 @@ def agreed(question, reader):
     """yes or y: True; no, n or Enter: False. Anything else is asked again (a typed
     "yes" must never count as no)."""
     while True:
-        answer = reader(question + ' [yes/no, Enter = no]: ').strip().lower()
+        # A typed yes, no or Enter, in the window as well (a text answer there, as before).
+        with setup_progress.asked_as('text', question):
+            answer = reader(question + ' [yes/no, Enter = no]: ').strip().lower()
         if answer in ('yes', 'y'):
             return True
         if answer in ('', 'no', 'n'):
@@ -126,18 +130,17 @@ def level_warning(folder, category):
     seasons = [n for n in names if SEASON.fullmatch(n.strip())]
     loose = [n for n in names if n.lower().endswith(VIDEO)] if category in ('tv', 'movies') else []
     if seasons:
-        return (
-            'This folder holds seasons (' + ', '.join(sorted(seasons)[:3]) + '): it looks like one show. '
-            'Give the folder that contains your shows instead (the one above it), or each season would '
-            'become a show of its own.'
+        return filled(
+            'This folder holds seasons ({names}): it looks like one show. Give the folder that contains your '
+            'shows instead (the one above it), or each season would become a show of its own.',
+            names=listed([as_given(name) for name in sorted(seasons)[:3]], 'plain'),
         )
     if loose:
-        return (
-            'This folder holds video files directly ('
-            + ', '.join(sorted(loose)[:3])
-            + '). The library expects '
-            + HOLDS.get(category, 'one folder per item')
-            + '; loose files may not be recognised.'
+        return filled(
+            'This folder holds video files directly ({names}). The library expects {holds}; loose files may not '
+            'be recognised.',
+            names=listed([as_given(name) for name in sorted(loose)[:3]], 'plain'),
+            holds=HOLDS.get(category, 'one folder per item'),
         )
     return None
 
@@ -146,7 +149,8 @@ def one_source(reader):
     """One source typed in, checked; None for an unusable name (asked again)."""
 
     def ask(prompt):
-        return reader(prompt + ': ').strip()
+        with setup_progress.asked_as('text', prompt):
+            return reader(prompt + ': ').strip()
 
     category = ask('Category (movies/tv/music)').lower()
     kind = ask('Type (local/remote/indexer)').lower()
@@ -155,7 +159,7 @@ def one_source(reader):
         print('Invalid name; try again')
         return None
     field = 'path' if kind == 'local' else 'uri'
-    where = 'Folder that contains ' + HOLDS.get(category, 'your media') + ', as an absolute path'
+    where = filled('Folder that contains {holds}, as an absolute path', holds=HOLDS.get(category, 'your media'))
     candidate = {
         'category': category,
         'type': kind,
@@ -175,7 +179,7 @@ def one_source(reader):
             return None
     if kind in ('local', 'remote'):
         candidate['copy_to_library'] = agreed(
-            'Copy this folder into its managed library (music on SSD, video on HDD) during onboarding?', reader
+            'Copy this folder into the NekoServer library when setup connects the apps?', reader
         )
     return candidate
 
@@ -214,7 +218,7 @@ def main():
     data = mount_path(settings['data_mount'])
     if not mounted_here(data):
         raise SystemExit(
-            f'Nothing was saved: the data SSD is not mounted at {data}. Connect it (or restart) and try again.'
+            f'Nothing was saved: the apps drive is not open at {data}. Connect it, or restart the server, then try again.'
         )
     before = len(existing.get('sources', []))
     config = collect(existing)

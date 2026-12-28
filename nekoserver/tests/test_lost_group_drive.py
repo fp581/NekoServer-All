@@ -182,7 +182,7 @@ class LeftoverTests(unittest.TestCase):
             self.assertRaises(RuntimeError) as caught,
         ):
             storage.checked_before_mount({}, spec)
-        self.assertIn('NekoServer never removes files', str(caught.exception))
+        self.assertIn('setup stops here and removes none of them', str(caught.exception))
         self.assertTrue((self.folder / 'library/music/song.flac').is_file())
 
 
@@ -212,7 +212,7 @@ class MadeOnlyDriveTests(unittest.TestCase):
     def test_the_lost_drive_is_named_by_the_folder_made_on_it(self):
         found = install_state.missing_group_drives(self.config, self.by_uuid)
         self.assertEqual(list(found), ['d4'])
-        self.assertIn('Movies and shows', found['d4'])
+        self.assertIn('Films and shows', found['d4'])
         self.assertIn('a folder the Media folders page made', found['d4'])
         (self.by_uuid / 'lost-4').touch()
         self.assertEqual(install_state.missing_group_drives(self.config, self.by_uuid), {})
@@ -221,7 +221,7 @@ class MadeOnlyDriveTests(unittest.TestCase):
         said, chosen = [], {}
         storage.lost_ahead(self.config, chosen, said.append, str(self.by_uuid) + '/')
         self.assertEqual(len(said), 1)
-        self.assertTrue(said[0].startswith('The drive for Movies and shows'), said[0])
+        self.assertTrue(said[0].startswith('The drive for Films and shows'), said[0])
         self.assertEqual(chosen['lost']['d4']['apps'], [], 'no app of its own to make again')
         self.assertNotIn('"d4"', json.dumps(self.config))
         self.assertNotIn('d4', self.config['storage'])

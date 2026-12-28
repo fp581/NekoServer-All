@@ -73,7 +73,7 @@ class AccessTests(unittest.TestCase):
         os.chmod(self.folder, 0o777)
         link = self.top / 'link'
         link.symlink_to(self.folder)
-        with self.assertRaisesRegex(RuntimeError, 'Refusing symlink path: '):
+        with self.assertRaisesRegex(RuntimeError, 'is a link to another place'):
             permission_checks.access(link, ME, set(), 7)
         row = permission_checks.inspected('media:movies', link, ME, set(), True)
         self.assertEqual(row['status'], 'needs_setup')
@@ -83,7 +83,7 @@ class AccessTests(unittest.TestCase):
         row = permission_checks.inspected('media:movies', self.folder, SOMEONE_ELSE, {self.mine}, False)
         self.assertEqual(
             (row['id'], row['name'], row['status']),
-            ('permission:media:movies', 'media:movies filesystem access', 'pass'),
+            ('permission:media:movies', 'Access to a folder: media:movies', 'pass'),
         )
         row = permission_checks.inspected('media:movies', self.folder, SOMEONE_ELSE, {self.mine}, True)
         self.assertEqual(row['status'], 'needs_setup')

@@ -7,47 +7,79 @@ import status_checks as health
 from neko_common import app_port, cloud_files, local_opener
 
 DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
+# The check of its containers.
+CONTAINERS, PARTS = 'cloud:containers', 'Nextcloud and its database'
 SERVICES = {'nextcloud', 'database', 'redis', 'cron'}
 
 
 def check(config):
     rows = []
 
-    def record(key, ok, detail):
+    def record(key, name, ok, good, bad):
         rows.append(
-            {'id': 'cloud:' + key, 'name': 'Nextcloud ' + key, 'status': 'pass' if ok else 'fail', 'detail': detail}
+            {
+                'id': key,
+                'name': name,
+                'status': 'pass' if ok else 'fail',
+                'detail': good if ok else bad,
+            }
         )
 
     inspected = inspected_containers()
-    found = set()
-    good = len(inspected) == len(SERVICES)
-    for row in inspected:
-        service, ok = container_as_set_up(config, row)
-        found.add(service)
-        good = good and ok
+    if inspected is None:
+        from acceptance import NO_ANSWER
+
+        rows.append(
+            {'id': CONTAINERS, 'name': PARTS, 'status': 'blocked', 'detail': NO_ANSWER, 'no_answer': True},
+        )
+    else:
+        record(
+            CONTAINERS,
+            PARTS,
+            all_as_set_up(config, inspected),
+            'All parts of Nextcloud run with the folders and the port setup gave them.',
+            'A part of Nextcloud does not run, or not with the folders and the port setup gave it. Run setup again.',
+        )
     record(
-        'containers',
-        good and found == SERVICES,
-        'All four managed containers must run with expected persistent bind mounts and localhost-only publication.',
-    )
-    record(
-        'status',
+        'cloud:status',
+        'Nextcloud answers',
         live_status_ok(),
-        'Installed Nextcloud must answer its live status endpoint with no pending migration or maintenance mode.',
+        'Nextcloud answers and is ready to use.',
+        'Nextcloud does not answer, is in maintenance mode, or has an upgrade of its own to finish. Open it to see which, or '
+        'run setup again.',
     )
+    if rows[0]['status'] == 'pass' != rows[-1]['status']:
+        # Its containers run as setup made them, and it is not ready: as another app's health
+        # check would say. A busy server's Nextcloud can be a few minutes late (may_settle).
+        rows[-1]['unhealthy'] = True
     return rows
 
 
+def all_as_set_up(config, inspected):
+    """Each of Nextcloud's containers is there once, and as setup made it."""
+    checked = [container_as_set_up(config, row) for row in inspected]
+    return (
+        len(checked) == len(SERVICES)
+        and {service for service, _ in checked} == SERVICES
+        and all(ok for _, ok in checked)
+    )
+
+
 def inspected_containers():
-    """Docker's view of Nextcloud's four containers ([] unless there are exactly four)."""
+    """Docker's view of Nextcloud's four containers ([] unless there are exactly four), or
+    None when Docker gave no answer."""
     code, text = health.run(
         [*DOCKER, 'ps', '-aq', '--filter', 'label=com.docker.compose.project=neko-nextcloud'],
-        15,
+        health.DOCKER_ANSWERS,
     )
+    if code is None:
+        return None
     ids = text.split()
     if code != 0 or len(ids) != len(SERVICES):
         return []
-    code, text = health.run([*DOCKER, 'inspect', *ids], 15)
+    code, text = health.run([*DOCKER, 'inspect', *ids], health.DOCKER_ANSWERS)
+    if code is None:
+        return None
     try:
         return json.loads(text) if code == 0 else []
     except ValueError:

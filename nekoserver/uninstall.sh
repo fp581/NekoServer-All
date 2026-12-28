@@ -1,5 +1,5 @@
 #!/bin/bash
-# Remove NekoServer from this PC: what you choose, after two confirmations.
+# Remove NekoServer from this server: what you choose, after two confirmations.
 #   sudo bash uninstall.sh             choose what goes, see the plan, confirm twice
 #   sudo bash uninstall.sh --dry-run   see what each choice would remove; nothing changes
 set -euo pipefail

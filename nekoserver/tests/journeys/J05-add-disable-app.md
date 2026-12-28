@@ -9,7 +9,7 @@ Actions: take one app (say Lidarr) out of the app list in my-config.json; sudo b
   put it back; sudo bash install.sh again
 Expected: see below
 Evidence: docker ps before and after each run; the dashboard's app list; the health report
-  reports/jobs/*.json; the credentials file's keys (never its values); the setup log
+  reports/jobs/*.json; the keys in the list of app passwords (never its values); the setup log
 Cleanup: restore the post-install snapshot
 ```
 
@@ -17,10 +17,10 @@ Cleanup: restore the post-install snapshot
 
 After the app is taken out:
 
-- Its container is stopped and its files stay on the SSD
+- Its container is stopped and its files stay on the apps drive
   (`test_an_app_taken_out_of_the_list_is_stopped_and_keeps_its_files`, tests/test_media_unselected.py:20;
   `test_a_rerun_of_the_deployment_stops_the_app_taken_out`, tests/test_media_unselected.py:57).
-- The media monitor follows the list (`test_the_installed_monitor_follows_the_app_selection`,
+- The app health checks follow the list (`test_the_installed_monitor_follows_the_app_selection`,
   tests/test_media_unselected.py:108): the health report no longer names the app.
 - Prowlarr's and Seerr's links to it are taken away, only for an app setup had set up
   (`test_prowlarrs_link_to_a_removed_app_is_taken_away_and_a_changed_one_kept`,
@@ -29,7 +29,7 @@ After the app is taken out:
   tests/test_app_followups.py:270). A preview (`--dry-run`) removes nothing
   (`test_a_preview_removes_nothing`, tests/test_app_followups.py:222).
 - The dashboard's app list and the nightly app snapshot no longer include it; the
-  finishing screen still says `NekoServer is ready!`.
+  finishing screen still says `Setup complete`.
 
 After the app is put back:
 

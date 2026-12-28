@@ -572,12 +572,30 @@ class MoveTests(unittest.TestCase):
         self.assertIn(('umount', str(self.staging)), again)
         self.assertLess(again.index(('umount', str(self.staging))), again.index(('mount_staging', str(self.staging))))
 
+    def test_a_comparison_that_stopped_is_said_so_whatever_its_words(self):
+        """rsync stopping in the comparison is told by its exit code, never by the words of the
+        line that says so: in other words it is still no file that differs."""
+        real, stopped = migrate.differences, subprocess.CompletedProcess(['rsync'], 23, stdout='', stderr='')
+
+        def reworded(*given, **named):
+            with (
+                mock.patch.object(migrate, 'run', return_value=stopped),
+                mock.patch.object(migrate, 'COMPARISON_STOPPED', 'chopped short'),
+            ):
+                return real(*given, **named)
+
+        with mock.patch.object(migrate, 'differences', side_effect=reworded):
+            self.move()
+        said = '\n'.join(map(str, self.said))
+        self.assertIn('so the copy on the new drive could not be checked', said)
+        self.assertNotIn('not the same on both drives', said)
+
     def test_one_file_that_differs_is_said_as_one(self):
         """The count of differing files is said in good English ("1 file", not "1 files")."""
         with mock.patch.object(migrate, 'differences', return_value=['films/a.mkv']):
             self.move()
         said = '\n'.join(map(str, self.said))
-        self.assertIn('after the copy, 1 file is not the same on both drives (the first: films/a.mkv)', said)
+        self.assertIn('after the copy, 1 file is not the same on both drives (films/a.mkv)', said)
 
     def test_a_good_copy_switches_to_the_new_drive_and_keeps_the_old_one(self):
         with mock.patch.object(migrate, 'differences', return_value=[]):
@@ -1189,6 +1207,19 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(json.loads(self.settings.read_text())['storage']['data_ssd']['uuid'], 'ssd-0001')
         self.assertEqual(migrate.which_back(storage, 'data_ssd'), ('data_ssd', None))
         self.assertIsNone(migrate.which_back({'storage': {}}, 'media_hdd')[0])
+
+    def test_nothing_moved_is_known_by_its_kind_whatever_its_words(self):
+        """No drive moved at all ends with 1 (nothing to do); a drive named that was not moved
+        is a mistake (2): told apart by the answer's kind, not by its words."""
+        nothing = (None, migrate.NothingMoved('Kein Laufwerk wurde verschoben.'))
+        named = (None, migrate.NOT_MOVED)
+        for answer, code in ((nothing, 1), (named, 2)):
+            said = []
+            with mock.patch.object(migrate, 'which_back', return_value=answer):
+                self.assertEqual(
+                    migrate.back_held(self.settings, said.append, self.journal, self.staging, self.fstab), code
+                )
+            self.assertEqual(said, [answer[1]])
 
     def test_resume_after_the_check_failed_does_not_unmount_the_drive_in_use(self):
         # The final check failed after the apps had started again on the new drive:

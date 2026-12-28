@@ -36,12 +36,16 @@ fn theme_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The key the choices of the server's own browser are kept under. A format: their file
+/// is named after it.
+const ON_SERVER: &str = "local";
+
 /// (the key the choices are kept under, the name the page shows) of who is asking; None
 /// for someone with no name here (the home network).
 pub fn who(login: Option<&str>, local: bool) -> Option<(String, String)> {
     match (login, local) {
         (Some(login), _) => Some((format!("login:{login}"), login.to_string())),
-        (None, true) => Some(("local".to_string(), "this server".to_string())),
+        (None, true) => Some((ON_SERVER.to_string(), "this server".to_string())),
         (None, false) => None,
     }
 }
@@ -109,7 +113,8 @@ pub fn save(folder: &Path, key: &str, asked: &Value) -> std::result::Result<Valu
     Ok(choices)
 }
 
-/// GET or POST /api/preferences, answered: {"ok", "who": the name shown or null,
+/// GET or POST /api/preferences, answered: {"ok", "who": the name shown or null, "local":
+/// whether the browser is on the server itself (the page words it; `who` is only shown),
 /// "kept": whether choices can be kept here for them, "preferences": theirs or null}.
 pub fn answer(
     folder: Option<&Path>,
@@ -119,6 +124,7 @@ pub fn answer(
     body: &[u8],
 ) -> std::result::Result<(u16, Vec<u8>), &'static str> {
     let person = who(login, local);
+    let on_server = person.as_ref().is_some_and(|(key, _)| key == ON_SERVER);
     let kept = folder.is_some() && person.is_some();
     let mut preferences = Value::Null;
     if let (Some(folder), Some((key, _))) = (folder, &person) {
@@ -138,6 +144,7 @@ pub fn answer(
     let said = json!({
         "ok": true,
         "who": person.map(|(_, name)| name),
+        "local": on_server,
         "kept": kept,
         "preferences": preferences,
     });
@@ -224,8 +231,12 @@ mod tests {
         let first = said(answer(Some(&dir), Some("amy@x"), false, false, b""));
         assert_eq!(
             first,
-            json!({"ok": true, "who": "amy@x", "kept": true, "preferences": null})
+            json!({"ok": true, "who": "amy@x", "local": false, "kept": true, "preferences": null})
         );
+        // The server's own browser is said by a flag, not by the name shown.
+        let own = said(answer(Some(&dir), None, true, false, b""));
+        assert_eq!(own["local"], true);
+        assert_eq!(own["who"], "this server");
         let saved = said(answer(
             Some(&dir),
             Some("amy@x"),
@@ -242,7 +253,7 @@ mod tests {
         let home = said(answer(Some(&dir), None, false, true, br#"{"look":"neko"}"#));
         assert_eq!(
             home,
-            json!({"ok": true, "who": null, "kept": false, "preferences": null})
+            json!({"ok": true, "who": null, "local": false, "kept": false, "preferences": null})
         );
         assert_eq!(answer(Some(&dir), None, false, true, b"{}"), Err("E42"));
         assert_eq!(

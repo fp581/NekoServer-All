@@ -77,7 +77,8 @@ class SettingTests(unittest.TestCase):
             with self.subTest(wanted=wanted):
                 config = settings(wanted)
                 self.assertIs(neko_common.media_apps_wanted(config), expected)
-                self.assertEqual(neko_common.media_services(config), SERVICES if expected else [])
+                # A list from before Bazarr: it comes with Sonarr and Radarr all the same.
+                self.assertEqual(neko_common.media_services(config), [*SERVICES, 'bazarr'] if expected else [])
                 self.assertIs(neko_common.immich_wanted(config), expected)
 
     def test_immich_also_follows_its_own_switch(self):
@@ -184,15 +185,23 @@ class QuestionTests(unittest.TestCase):
 
     def test_the_drives_step_asks_it_before_the_drives_and_keeps_it_after(self):
         source = (ROOT / 'modules/storage.py').read_text()
-        body = source[source.index("raise RuntimeError('Mount configuration requires root')") :]
+        body = source[source.index('raise RuntimeError(NEEDS_ROOT)') :]
         self.assertLess(body.index('choose_media_apps(context)'), body.index('resolve_storage_identity('))
         self.assertLess(body.index('mount_all(context, specs)'), body.index('remember_media_apps(context)'))
 
     def test_the_drives_are_described_by_what_goes_on_them(self):
-        self.assertIn('movies', storage.drive_label(settings(), 'media_hdd', storage.DRIVES[1][1]))
+        self.assertIn('films and shows', storage.drive_label(settings(), 'media_hdd', storage.DRIVES[1][1]))
         hdd = storage.drive_label(settings(False), 'media_hdd', storage.DRIVES[1][1])
-        self.assertEqual(hdd, 'the media and backups drive (your Nextcloud files and the backups)')
+        self.assertEqual(hdd, 'the media drive (your Nextcloud files and the backups)')
         self.assertNotIn('photos', storage.drive_label(settings(False), 'data_ssd', storage.DRIVES[0][1]))
+
+    def test_downloads_are_named_only_with_their_download_apps_on(self):
+        for switch, kind in (('movies_downloads', 'movies'), ('music_downloads', 'music')):
+            for on in (True, False):
+                with self.subTest(kind=kind, on=on):
+                    config = {'media_apps': {'movies': True, 'music': True, switch: on}}
+                    for words in storage.files_named(config, kind):
+                        self.assertEqual('downloads' in words, on)
 
     def test_only_nextclouds_place_is_asked_without_the_media_apps(self):
         config = settings(False, folder=self.tmp.name)
@@ -241,7 +250,7 @@ class NoOnAServerWithTheAppsTests(unittest.TestCase):
         self.assertIs(ctx.config['media_apps']['wanted'], False)
         said = '\n'.join(ctx.logs)
         self.assertIn(
-            'you switched off a group this server already has (Jellyfin, Immich). They are stopped in this run', said
+            'you switched off a group this server already has (Jellyfin and Immich). They are stopped in this run', said
         )
         self.assertIn('Nothing is deleted', said)
         self.assertEqual(self.kept(folder), before)
@@ -306,7 +315,7 @@ class StepTests(unittest.TestCase):
             run = mock.Mock()
             media.left_out(ctx, run=run)
         run.assert_not_called()
-        self.assertIn('Media apps: left out (none of them is switched on); nothing was set up', ctx.logs)
+        self.assertIn('Films, shows and music: switched off, and none of their apps is installed.', ctx.logs)
 
     def test_media_stops_the_apps_a_server_had_and_keeps_their_data(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -322,9 +331,7 @@ class StepTests(unittest.TestCase):
         self.assertEqual([c[c.index('-p') + 1] for c in commands], ['neko-jellyfin', 'neko-sonarr'])
         self.assertTrue(all(c[-1] == 'down' and '-v' not in c and '--volumes' not in c for c in commands))
         self.assertEqual(sorted(kept), ['jellyfin', 'sonarr'])
-        self.assertTrue(
-            any('stopped and its containers removed, as its group is switched off' in line for line in ctx.logs)
-        )
+        self.assertTrue(any('is stopped, because its group of apps is switched off' in line for line in ctx.logs))
 
     def test_the_media_step_goes_there_before_anything_else(self):
         ctx = context(settings(False))
@@ -342,12 +349,15 @@ class StepTests(unittest.TestCase):
     def test_music_onboarding_and_hardware_video_have_nothing_to_do(self):
         config = settings(False)
         for step, words in (
-            (music, 'Music: switched off (Music (Navidrome) in setup); no music player to set up'),
+            (music, 'Music: switched off, so there is no music player to set up.'),
             (
                 onboarding,
-                'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
+                'Connecting the apps: films and shows and the downloads are switched off, so there is nothing to connect.',
             ),
-            (hardware_video, 'Hardware video: neither Jellyfin nor Immich runs on this server; nothing to switch over'),
+            (
+                hardware_video,
+                'Hardware video: neither Jellyfin nor Immich runs on this server, so there is nothing to switch on.',
+            ),
         ):
             with self.subTest(step=step.__name__):
                 ctx = context(config)
@@ -479,8 +489,8 @@ class StepTests(unittest.TestCase):
                 self.assertIn('   hosts deny = ALL\n', now)
                 self.assertEqual(ran, [['systemctl', 'try-restart', 'smb.service']])
                 self.assertIn(
-                    'Shared folders: Media, Mine are no longer shared (nothing is left to share in the settings). '
-                    'Other computers can no longer open them; the folders and every file in them stay on the drive.',
+                    'Shared folders: Media and Mine are no longer shared, because your settings name no folder to share. '
+                    'Other computers can no longer open them. The folders and every file in them stay on the drive.',
                     ctx.logs,
                 )
                 # The next run finds nothing left to take out.

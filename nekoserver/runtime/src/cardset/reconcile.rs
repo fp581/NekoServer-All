@@ -78,7 +78,7 @@ pub fn reconcile(vol: &Volume, cat: &mut dyn Catalogue) -> Res<Report> {
     if names.len() > STAGING_LIMIT {
         return Err(CardError::new(
             Kind::Invalid,
-            "too many files in the card's staging folder: nothing is written",
+            "The card holds too many unfinished files, so nothing is written to it",
         ));
     }
     let mut report = Report::default();

@@ -24,9 +24,9 @@ def usb_row(size, uuid='usb-0001'):
 
 
 class OfflineDriveTests(unittest.TestCase):
-    def test_a_drive_under_16_gb_is_too_small_and_says_so(self):
+    def test_a_drive_under_18_gb_is_too_small_and_says_so(self):
         self.assertIn('too small', drive_table.verdict(usb_row('8G'), 'usb', {}))
-        self.assertIn('at least 16 GB', drive_table.verdict(usb_row('8G'), 'usb', {}))
+        self.assertIn('at least 18 GB', drive_table.verdict(usb_row('8G'), 'usb', {}))
         self.assertEqual(drive_table.verdict(usb_row('64G'), 'usb', {}), '')
 
     def test_a_drive_chosen_on_the_page_for_files_or_installs_is_not_the_offline_copy_too(self):
@@ -64,7 +64,7 @@ class OfflineDriveTests(unittest.TestCase):
             mock.patch('modules.storage.inventory_now', return_value={'blockdevices': []}),
             mock.patch.object(photo_backup, 'eligible', return_value=[]),
             mock.patch.object(
-                photo_backup, 'no_backup_drive', return_value='No eligible backup drive: connect it first'
+                photo_backup, 'no_backup_drive', return_value='No eligible backup drive: connect it first.'
             ),
             mock.patch.object(photo_backup, 'select_external', side_effect=AssertionError('nothing to choose from')),
         ):
@@ -73,9 +73,10 @@ class OfflineDriveTests(unittest.TestCase):
         self.assertEqual(waiting['status'], 'needs_setup')  # no "Retry this step now?"
         self.assertIs(waiting['later'], True)
         # Without Immich or Nextcloud, the reason names only what the copy takes here.
-        self.assertIn('weekly copy of the password list and the app settings waits', waiting['reason'])
+        self.assertIn('there is no weekly USB copy of the password list and the app settings', waiting['reason'])
         self.assertEqual(
-            said, ['Offline backup drive: No eligible backup drive: connect it first. The weekly copy waits for it.']
+            said,
+            ['Weekly USB copy: No eligible backup drive: connect it first. Until then there is no weekly USB copy.'],
         )
 
     def test_none_for_now_says_how_to_add_one_without_editing_settings(self):
@@ -155,15 +156,33 @@ class DriveWordsTests(unittest.TestCase):
             'photos': {'deploy_immich': True},
             'nextcloud': {'enabled': True},
         }
-        self.assertEqual(drive_holds(everything, 'data_ssd'), 'your apps, photos and music')
-        self.assertEqual(drive_holds(everything, 'media_hdd'), 'your movies, shows, Nextcloud files and the backups')
-        self.assertEqual(drive_holds(everything, 'usb'), 'the weekly copy of your photos and Nextcloud files')
+        self.assertEqual(drive_holds(everything, 'data_ssd'), 'your apps, your photos and your music')
+        self.assertEqual(
+            drive_holds(everything, 'media_hdd'), 'your films and shows, your Nextcloud files and the backups'
+        )
+        self.assertEqual(drive_holds(everything, 'usb'), 'the weekly USB copy of your photos and Nextcloud files')
         films = {'media_apps': {'photos': False, 'movies': True, 'music': False}, 'nextcloud': {'enabled': False}}
         self.assertEqual(drive_holds(films, 'data_ssd'), 'your apps')
-        self.assertEqual(drive_holds(films, 'media_hdd'), 'your movies, shows and the backups')
+        self.assertEqual(drive_holds(films, 'media_hdd'), 'your films and shows and the backups')
         none = {'media_apps': {'photos': False, 'movies': False, 'music': False}, 'nextcloud': {'enabled': False}}
         self.assertEqual(drive_holds(none, 'media_hdd'), 'the backups')
-        self.assertEqual(drive_holds(none, 'usb'), 'the weekly copy of your files')
+        self.assertEqual(drive_holds(none, 'usb'), 'the weekly USB copy of your files')
+
+    def test_the_words_follow_where_the_settings_put_the_files(self):
+        """Photos and music placed on the media drive are named there, not on the apps drive
+        (the storage page's saved-drive label and the drive space step read these words)."""
+        from neko_common import drive_holds
+
+        config = {
+            'media_apps': {'photos': True, 'movies': True, 'music': True},
+            'photos': {'deploy_immich': True},
+            'nextcloud': {'enabled': False},
+            'locations': {'photos': 'media', 'music': 'media'},
+        }
+        self.assertEqual(drive_holds(config, 'data_ssd'), 'your apps')
+        self.assertEqual(
+            drive_holds(config, 'media_hdd'), 'your photos, your music, your films and shows and the backups'
+        )
 
 
 class MountedShareTests(unittest.TestCase):

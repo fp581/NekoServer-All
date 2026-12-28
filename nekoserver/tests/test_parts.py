@@ -81,7 +81,7 @@ class PartTests(unittest.TestCase):
                 self.assertEqual(len(person.asked), 1)
                 self.assertEqual(
                     person.shown[-1],
-                    'Saved for the next run of setup. Still to do: The first thing; The second thing; The third thing.',
+                    'Left for the next run of setup: The first thing, The second thing and The third thing.',
                 )
 
     def test_ctrl_d_at_show_a_login_keeps_the_part_for_the_next_run(self):
@@ -92,9 +92,7 @@ class PartTests(unittest.TestCase):
         with mock.patch.object(guided_setup, 'saved_logins', return_value=login):
             self.assertEqual(person.part(done=['two']), {'two'})
         self.assertEqual(person.asked, ['Show a login now? Type its number (Enter alone: go on): '])
-        self.assertEqual(
-            person.shown[-1], 'Saved for the next run of setup. Still to do: The first thing; The third thing.'
-        )
+        self.assertEqual(person.shown[-1], 'Left for the next run of setup: The first thing and The third thing.')
 
     def test_show_a_login_is_on_the_parts_own_page_and_continue_answers_both(self):
         """ "Show a login now?" is a field of the part's one page, whose steps have Show login
@@ -175,11 +173,17 @@ class PartTests(unittest.TestCase):
             ],
         )
 
+    def test_the_parts_page_has_an_id_that_is_not_its_words(self):
+        # The window keeps what was slid by this id over a reload, whatever the title says.
+        person = Person(['yes'])
+        person.part()
+        self.assertEqual(person.pages[0]['id'], QUESTION)
+
     def test_the_windows_switches_are_kept_when_some_are_still_off(self):
         # Continue with two of three on yes: the window answers no and says which are on.
         person = Person(['no'], window='one three')
         self.assertEqual(person.part(), {'one', 'three'})
-        self.assertEqual(person.shown[-1], 'Saved for the next run of setup. Still to do: The second thing.')
+        self.assertEqual(person.shown[-1], 'Left for the next run of setup: The second thing.')
         # Only ids of this part count, whatever is sent.
         person = Person(['no'], window='two bogus ../x')
         self.assertEqual(person.part(), {'two'})

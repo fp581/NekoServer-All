@@ -162,7 +162,7 @@ class LanChoiceTests(unittest.TestCase):
         with (
             mock.patch.object(network_access, 'command', return_value='[]'),
             self.assertRaisesRegex(
-                RuntimeError, 'This PC is not connected to your home network. Plug in a network cable'
+                RuntimeError, 'This server is not connected to your home network. Plug in a network cable'
             ),
         ):
             network_access.choose_lan(ctx, output=lambda *_: None)
@@ -194,7 +194,7 @@ class LanChoiceTests(unittest.TestCase):
             mock.patch.object(samba.network_access, 'choose_lan', side_effect=choose),
             mock.patch.object(samba.network_access, 'verify_lan') as verified,
             mock.patch.dict(samba.os.environ, {'SUDO_USER': 'root'}),
-            self.assertRaisesRegex(RuntimeError, 'real desktop account'),
+            self.assertRaisesRegex(RuntimeError, 'cannot tell whose account opens the shared folders'),
         ):
             samba.run(ctx)  # gets past the LAN step, to the next check
         self.assertEqual(asked, [ctx])
@@ -275,7 +275,7 @@ class SambaWaitsForItsFoldersTests(unittest.TestCase):
         self.assertIn('made by the photos (Immich) step', result['reason'])
 
     def test_a_folder_you_named_must_exist(self):
-        with self.assertRaisesRegex(RuntimeError, 'Share directory missing: .*Scans'):
+        with self.assertRaisesRegex(RuntimeError, 'The folder of the share "Scans" is missing'):
             self.run_with({'Media': 'library', 'Scans': 'scans'}, made=['library'])
 
 
@@ -290,7 +290,7 @@ class SambaCommandMessageTests(unittest.TestCase):
         with mock.patch.object(samba.subprocess, 'run', return_value=mock.Mock(returncode=1, stderr=stderr, stdout='')):
             with self.assertRaises(RuntimeError) as caught:
                 samba.call(['systemctl', 'enable', '--now', 'smb.service'])
-        self.assertIn('systemctl enable --now failed: Job for smb.service failed', str(caught.exception))
+        self.assertIn('systemctl said: Job for smb.service failed', str(caught.exception))
         self.assertNotIn('Created symlink', str(caught.exception))
 
 
@@ -381,7 +381,7 @@ class SambaPasswordTests(unittest.TestCase):
         chosen = 'chosen-' + 'x' * 9  # made here, not a literal
         done, calls, said = self.password(['one', 'other', chosen, chosen])
         self.assertTrue(done)
-        self.assertEqual(said, ['The two did not match (or were empty). Try again.'])
+        self.assertEqual(said, ["The passwords didn't match, or were empty. Try again."])
         # Given to smbpasswd on its input, twice, never on its command line.
         self.assertEqual(calls, [(['smbpasswd', '-s', '-a', 'neko'], f'{chosen}\n{chosen}\n')])
 
@@ -402,7 +402,7 @@ class SambaPasswordTests(unittest.TestCase):
         typed = iter([chosen, chosen])
         done = samba.samba_password('neko', run=run, ask=lambda prompt: next(typed), output=said.append)
         self.assertFalse(done)
-        self.assertEqual(said, ['Samba did not take that password: smbpasswd gave no answer within a minute'])
+        self.assertEqual(said, ['Samba did not take that password. smbpasswd said: no answer within a minute'])
 
     def test_a_password_too_long_for_smbpasswd_is_said_before_it_runs(self):
         # The real smbpasswd takes 254 bytes; 255 (or 128 letters with accents) end in
@@ -419,14 +419,14 @@ class SambaPasswordTests(unittest.TestCase):
                 self.assertEqual(calls, [])
                 self.assertIn('too long', said[-1])
         # The accounts page refuses it at once (128 letters, but 256 bytes).
-        with self.assertRaisesRegex(ValueError, 'too long for Samba'):
+        with self.assertRaisesRegex(ValueError, 'too long for the shared folders'):
             account_store.validate_other('shared_folders', 'é' * 128)
         account_store.validate_other('shared_folders', 'é' * 127)
 
     def test_a_password_samba_refuses_is_said_and_sets_nothing(self):
         done, calls, said = self.password(['same', 'same'], code=1)
         self.assertFalse(done)
-        self.assertEqual(said, ['Samba did not take that password: Failed to add entry'])
+        self.assertEqual(said, ['Samba did not take that password. smbpasswd said: Failed to add entry'])
         self.assertEqual(len(calls), 1)
 
 
@@ -458,9 +458,9 @@ class SambaExampleTests(unittest.TestCase):
             samba.unmanaged_config(main, mock.Mock(packaged_example=lambda path: True), logged.append)
             self.assertFalse(main.exists())
             self.assertEqual((Path(d) / 'smb.conf.packaged').read_text(), '# Sample configuration file\n[global]\n')
-            self.assertIn("the package's unchanged example", logged[0])
+            self.assertIn("was only the example that comes with Samba", logged[0])
             main.write_text('[global]\n   workgroup = HOME\n')
-            with self.assertRaisesRegex(RuntimeError, 'not written by NekoServer'):
+            with self.assertRaisesRegex(RuntimeError, 'already has settings of its own'):
                 samba.unmanaged_config(main, mock.Mock(packaged_example=lambda path: False), logged.append)
             self.assertTrue(main.exists())
 
@@ -651,7 +651,7 @@ class SambaHowToOpenTests(unittest.TestCase):
         """Through the whole step: the music on the SSD (the default)."""
         said = self.run_to_the_end(media_apps={'movies': True, 'music': True})
         self.assertIn('[Music]\n   path = <tmp>/ssd/library/music\n', self.written)
-        self.assertIn('Shares: Media, Music.', said)
+        self.assertIn('Shares: Media and Music.', said)
         self.assertIn('RequiresMountsFor=<tmp>/media <tmp>/ssd/library/music\n', self.guard)
         # The music on the media drive: it is in the Media share already.
         said = self.run_to_the_end(media_apps={'music': True}, locations={'music': 'media'})

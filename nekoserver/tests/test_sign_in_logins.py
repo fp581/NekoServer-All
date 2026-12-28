@@ -300,7 +300,7 @@ class StepTests(unittest.TestCase):
         [(title, steps)] = parts
         self.assertEqual(title, 'Use your apps away from home')
         logins = {step['title']: step.get('logins', []) for step in steps}
-        self.assertEqual(logins['Jellyfin: movies and shows'], ['jellyfin'])
+        self.assertEqual(logins['Jellyfin: films and shows'], ['jellyfin'])
         # Navidrome's login on the phone is the one this server gives the person.
         self.assertEqual(logins['Navidrome: music'], ['navidrome_listener'])
         self.assertEqual(logins['Tailscale on the phone'], [])
@@ -369,7 +369,7 @@ class StepTests(unittest.TestCase):
         self.assertIn('Do what the line of Navidrome administrator says first', said[0])
         self.assertNotIn('answers', said[0])
         # No "Finish" page for the listener while Navidrome's own login is still not right.
-        ctx = SimpleNamespace(config={}, apply=True, log=said.append)
+        ctx = SimpleNamespace(config={'data_mount': '/nonexistent'}, apply=True, log=said.append)
         with (
             mock.patch.object(account_setup, 'running', return_value=True),
             mock.patch.object(guided_setup, 'checkpoint', lambda *a, **k: asked.append(a[1]) and False),
@@ -398,7 +398,7 @@ class StepTests(unittest.TestCase):
                 mock.patch.object(account_store, 'save'),
             ):
                 account_store.collect(config, ['jellyfin'], prompt=lambda text: '1', output=said.append)
-        made = next(line for line in said if 'Made and saved' in line)
+        made = next(line for line in said if 'Created and saved' in line)
         self.assertIn('"Show login" shows it', made)
         self.assertRegex(made, r'username \S+, with a strong password')
         self.assertEqual(
@@ -406,7 +406,7 @@ class StepTests(unittest.TestCase):
                 [
                     line
                     for line in said
-                    if 'password' in line.lower() and 'strong' not in line and 'not printed' not in line
+                    if 'password' in line.lower() and 'strong' not in line and 'never shows the passwords' not in line
                 ]
             ),
             0,

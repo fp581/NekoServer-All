@@ -95,7 +95,7 @@ class RestoreTests(unittest.TestCase):
     def test_a_damaged_object_stops_the_restore(self):
         checksum = hashlib.sha256(b'x').hexdigest()
         (self.backup / 'objects' / checksum[:2] / checksum).write_bytes(b'y')
-        with self.assertRaisesRegex(RuntimeError, 'does not match its fingerprint'):
+        with self.assertRaisesRegex(RuntimeError, 'does not match its checksum'):
             music.restore(self.backup, self.snapshot, self.dir / 'restored')
         self.assertFalse((self.dir / 'restored').exists())
 
@@ -110,7 +110,7 @@ class RestoreTests(unittest.TestCase):
             return stream
 
         with mock.patch.object(music.os, 'fdopen', tamper):
-            with self.assertRaisesRegex(RuntimeError, 'does not match what was read'):
+            with self.assertRaisesRegex(RuntimeError, 'the file written does not match the backup'):
                 music.restore(self.backup, self.snapshot, out)
 
     def test_each_file_is_written_out_and_read_back_from_the_drive(self):
@@ -150,7 +150,7 @@ class RestoreTests(unittest.TestCase):
         for number in (errno.EINVAL, errno.ENOENT):  # Linux's exFAT driver; FUSE
             with self.subTest(errno=number), self.refusing_colons(number):
                 shutil.rmtree(out, ignore_errors=True)
-                with self.assertRaisesRegex(RuntimeError, r'1 of 4 music files were not restored.*Album/a:b\.mp3'):
+                with self.assertRaisesRegex(RuntimeError, r'1 of 4 music files was not restored.*Album/a:b\.mp3'):
                     music.restore(self.backup, self.snapshot, out)
                 for name, body in self.files.items():
                     self.assertEqual((out / name).read_bytes(), body)

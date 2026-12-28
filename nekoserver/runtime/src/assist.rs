@@ -13,7 +13,10 @@
 //! (REPAIRS), which the runtime checks again, the page shows, and the person approves
 //! with the PIN; for a NekoServer bug it writes a report for the person to read.
 
-use crate::{apps, collect, common};
+use crate::{
+    apps, collect, common,
+    words::{counted, filled, listed, sentences, How, Technical},
+};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -25,6 +28,12 @@ use std::time::{Duration, Instant};
 pub const OLLAMA: &str = "127.0.0.1:11434";
 /// What setup wrote about the assistant (modules/assistant.py report), on the app SSD.
 const REPORT: &str = "reports/assistant.json";
+/// The markers the model is told to write (the system prompt): the line naming a repair
+/// (`suggested`) and the start of a bug report, which the dashboard looks for too
+/// (app.js ASK_ACTION, ASK_BUG_REPORT). A protocol, never reworded or translated, also
+/// when the prompt around them is.
+const ACTION_MARKER: &str = "ACTION:";
+const BUG_REPORT_MARKER: &str = "BUG REPORT:";
 /// The collector's readings, which the summary is made from.
 pub const STATUS: &str = "/run/nekoserver-dashboard/status.json";
 /// The longest question taken, and the longest answer asked for.
@@ -55,7 +64,7 @@ pub const LIMITS: Limits = Limits {
     abandon: Duration::from_secs(15),
 };
 /// Said when Ollama cannot answer, before the reason.
-pub const NOT_AVAILABLE: &str = "Neko is not available right now";
+pub const NOT_AVAILABLE: &str = "Ask Neko is not available right now";
 /// Said instead, before the reason, when Neko answered but the answer is not whole: it
 /// did answer, so "not available" would be wrong.
 pub const ANSWER_CUT: &str = "Neko's answer was cut off";
@@ -130,7 +139,7 @@ const ORDINARY: &[&str] = &[
     "gone", "being", "been", "asked", "used", "safe", "secure", "secret", "something", "nothing",
     "anything", "protected", "encrypted", "hashed", "written", "printed", "given", "sent",
     "removed", "log", "sign", "get", "access", "open", "enter", "continue", "login", "use",
-    "jellyfin", "immich", "nextcloud", "navidrome", "sonarr", "radarr", "prowlarr", "seerr",
+    "jellyfin", "immich", "nextcloud", "navidrome", "sonarr", "radarr", "bazarr", "prowlarr", "seerr",
     "qbittorrent", "tailscale", "nekoserver", "neko", "dashboard", "server", "nas", "app",
     "apps", "account", "admin", "user", "root", "wifi", "router",
 ];
@@ -312,19 +321,21 @@ fn known_secrets_with(cfg: &Value, data: &Path, private: &[&Path]) -> Vec<String
     for folder in common::shared_list(&["secrets", "folders"]) {
         saved_secrets(&data.join(folder), SECRETS_DEPTH, &mut found);
     }
-    // The logins' store names its secrets by what they are for, not by a name that says
+    // The logins' stores name their secrets by what they are for, not by a name that says
     // secret: each app's login, and every one of the server's own secrets beside them
     // (the dashboard PIN, the shared folders' password, and any added there later).
-    let logins = common::json(&data.join(common::shared("secrets", "accounts")), 128_000);
-    for entry in logins["apps"].as_object().into_iter().flatten() {
-        for key in ["password", "username"] {
-            if let Some(v) = entry.1[key].as_str() {
-                found.push(v.to_string());
+    for store in ["accounts", "newer_accounts"] {
+        let logins = common::json(&data.join(common::shared("secrets", store)), 128_000);
+        for entry in logins["apps"].as_object().into_iter().flatten() {
+            for key in ["password", "username"] {
+                if let Some(v) = entry.1[key].as_str() {
+                    found.push(v.to_string());
+                }
             }
         }
+        let others = logins["others"].as_object().into_iter().flatten();
+        found.extend(others.filter_map(|(_, v)| v.as_str()).map(str::to_string));
     }
-    let others = logins["others"].as_object().into_iter().flatten();
-    found.extend(others.filter_map(|(_, v)| v.as_str()).map(str::to_string));
     for env in std::fs::read_dir(data.join("compose"))
         .into_iter()
         .flatten()
@@ -506,9 +517,15 @@ pub fn model_missing(data: &Path, model: &str, have: Option<&[String]>) -> Optio
         return None;
     }
     Some(if downloading(&data.join(STORE)) {
-        format!("its model {model} is still downloading. Ask again once the download is done")
+        filled(
+            "Its AI model {model} is still downloading. Ask again when the download is done",
+            &[("model", &Technical(&model))],
+        )
     } else {
-        format!("its model {model} is not downloaded yet. Run setup again while your server is online: sudo bash install.sh")
+        filled(
+            "Its AI model {model} is not downloaded yet. Run setup again while your server is online: sudo bash install.sh",
+            &[("model", &Technical(&model))],
+        )
     })
 }
 
@@ -542,7 +559,7 @@ pub fn item_id(value: &Value) -> Option<&str> {
 /// looked for.
 pub const NO_READINGS: &str =
     "The dashboard's readings could not be read, so how the server is now is not known. \
-Say that you cannot see the readings; do not say that nothing needs attention.";
+Say that you cannot see the readings; do not say that there are no alerts.";
 /// Readings older than this are not "now" (the collector writes them every minute).
 const FRESH_SECONDS: f64 = 300.0;
 /// Readings stamped further ahead of the clock than this have no known age (the
@@ -555,16 +572,37 @@ say that you do not know how old they are):";
 /// Said in place of the attention list when the readings have none (a file from another
 /// writer, or half a one): nobody looked, so it is not "nothing needs attention".
 pub const NO_ATTENTION_LIST: &str =
-    "What needs attention is not in these readings: do not say that nothing needs attention.";
+    "The alerts are not in these readings: do not say that there are no alerts.";
 
 /// How long ago, in the largest unit that fits: "12 minutes", "3 hours", "2 days".
 fn ago(seconds: f64) -> String {
     let (n, unit) = match seconds {
-        s if s < 7200.0 => ((s / 60.0).round(), "minute"),
-        s if s < 172_800.0 => ((s / 3600.0).round(), "hour"),
-        s => ((s / 86_400.0).round(), "day"),
+        s if s < 7200.0 => ((s / 60.0).round(), &common::MINUTES),
+        s if s < 172_800.0 => ((s / 3600.0).round(), &common::HOURS),
+        s => ((s / 86_400.0).round(), &common::DAYS),
     };
-    format!("{n:.0} {unit}{}", if n == 1.0 { "" } else { "s" })
+    counted(n.max(0.0) as u64, unit, &[])
+}
+/// A state as the dashboard words it, for the model to say the same (the id itself for
+/// one the dashboard has no word for).
+fn state_word(state: &str) -> &str {
+    match state {
+        "critical" => "urgent",
+        "pass" => "completed",
+        "fail" => "failed",
+        "stale" => "overdue",
+        "partial" => "finished only in part",
+        "running" => "running",
+        "disabled" => "off",
+        "mounted" => "connected",
+        "missing" => "not connected",
+        "wrong_drive" => "different drive detected",
+        "unavailable" => "not responding",
+        "exited" | "dead" => "stopped",
+        "created" => "not started",
+        "unhealthy" => "failed its health check",
+        other => other,
+    }
 }
 
 /// The readings for the model, under a line that says when they were taken: "now" only
@@ -608,7 +646,13 @@ fn backup_times(row: &Value, now: f64) -> String {
             }
         )),
         Some(_) => {}
-        None => said.push("no success yet".to_string()),
+        None => said.push(match row["earlier"]["at"].as_f64() {
+            Some(t) if t <= now + AHEAD_SECONDS => format!(
+                "the last one, {} ago, is not on the drive in use now",
+                ago(now - t)
+            ),
+            _ => "no success yet".to_string(),
+        }),
     }
     if let Some(t) = row["timer"]["next_run_at"].as_f64().filter(|t| *t > now) {
         said.push(format!("next run in {}", ago(t - now)));
@@ -616,7 +660,7 @@ fn backup_times(row: &Value, now: f64) -> String {
     if said.is_empty() {
         String::new()
     } else {
-        format!("; {}", said.join(", "))
+        format!("; {}", listed(said, How::Plain))
     }
 }
 
@@ -637,7 +681,7 @@ fn readings(status: &Value, now: f64) -> String {
     if !status["alerts"].is_array() {
         lines.push(NO_ATTENTION_LIST.into());
     } else if attention.is_empty() {
-        lines.push("Nothing needs attention.".into());
+        lines.push("No active alerts.".into());
     }
     // The urgent ones first: a small model answers in the order it reads, so with many
     // things wrong it would otherwise start with whatever comes first (the phone alerts).
@@ -651,9 +695,9 @@ fn readings(status: &Value, now: f64) -> String {
             .map(|d| format!(": {}", common::shortened(d.trim(), DETAIL_CHARS)))
             .unwrap_or_default();
         lines.push(format!(
-            "Needs attention: {} ({}){detail}",
+            "Alert: {} ({}){detail}",
             text(&a["title"]),
-            text(&a["level"])
+            state_word(&text(&a["level"]))
         ));
     }
     for b in rows("backups") {
@@ -679,7 +723,7 @@ fn readings(status: &Value, now: f64) -> String {
             "{kind} {}{}: {}{}{}{blocked}",
             text(&b["name"]),
             if kind == "Job" { " (not a backup)" } else { "" },
-            text(&b["status"]),
+            state_word(&text(&b["status"])),
             b["reason"]
                 .as_str()
                 .map(|r| format!(" ({r})"))
@@ -697,7 +741,7 @@ fn readings(status: &Value, now: f64) -> String {
         lines.push(format!(
             "Drive {}: {}, {free} free",
             text(&s["name"]),
-            text(&s["status"]),
+            state_word(&text(&s["status"])),
         ));
     }
     if let Some(pc) = this_pc(&status["metrics"]) {
@@ -707,9 +751,9 @@ fn readings(status: &Value, now: f64) -> String {
         lines.push(format!(
             "App {}: {}{}{}",
             text(&a["name"]),
-            text(&a["state"]),
+            state_word(&text(&a["state"])),
             match a["health"].as_str() {
-                Some(h @ ("unhealthy" | "starting")) => format!(", {h}"),
+                Some(h @ ("unhealthy" | "starting")) => format!(", {}", state_word(h)),
                 _ => String::new(),
             },
             app_use(&a),
@@ -735,7 +779,7 @@ fn this_pc(m: &Value) -> Option<String> {
     if let Some(t) = m["temperature"].as_f64() {
         said.push(format!("processor temperature {t:.0} °C"));
     }
-    (!said.is_empty()).then(|| format!("This PC: {}", said.join(", ")))
+    (!said.is_empty()).then(|| format!("This server: {}", listed(said, How::Plain)))
 }
 
 /// What an app's containers use together, as Your apps shows it. Docker counts the
@@ -878,10 +922,7 @@ pub fn offered(cfg: &Value, status: &Value, data: &Path) -> Vec<(String, String)
             format!("restart {}", app_name(app)),
         ));
     }
-    out.push((
-        "update_check".into(),
-        "look for new app versions now".into(),
-    ));
+    out.push(("update_check".into(), "check for app updates now".into()));
     for app in apps::installed(cfg) {
         if waiting_update(data, app).is_some() {
             out.push((
@@ -910,10 +951,10 @@ pub fn offered(cfg: &Value, status: &Value, data: &Path) -> Vec<(String, String)
 /// (the_guides_say_what_neko_is_told).
 pub const GUIDES: &[&str] = &[
     "A photo or video deleted by mistake: first look in Immich's Trash (in the menu of the app or the website), which keeps it for 30 days; Restore puts it back. Older than that, or emptied from the Trash: in a terminal on the server, sudo bash install.sh --recover, then 1. Restore something from a backup, then Photos and videos (Immich) (RECOVERY.md).",
-    "A Nextcloud file deleted by mistake: first look in Nextcloud's Deleted files (in Files, at the bottom left); older: plug in the USB drive, then the recovery menu as above, Nextcloud files (RECOVERY.md).",
+    "A Nextcloud file deleted by mistake: first look in Nextcloud's Deleted files (in Files, at the bottom left); older: plug in the USB backup drive, then the recovery menu as above, Nextcloud files (RECOVERY.md).",
     "Films, shows and music are not backed up: one deleted is found again in Radarr (films), Sonarr (shows) or Lidarr (music), or copied again from where it came from.",
     "Someone else in the family gets a login of their own in each app, never yours: in Immich, Administration, Users, Create user; in Nextcloud, your picture at the top right, then Accounts; in Jellyfin, Dashboard, Users, + with administrator off (for a child, Parental control) (README.md, \"Someone else in the family\").",
-    "The apps update by themselves one night a week; the dashboard's Updates page, Apps, has Update now. NekoServer itself: the Updates page, NekoServer, Upgrade NekoServer (with the PIN); or in a terminal in the NekoServer-All/nekoserver folder: git pull, then sudo bash install.sh (README.md, \"Updating to a newer release\").",
+    "The apps update automatically one night a week; the dashboard's Updates page, App updates, has Update now. NekoServer itself: the Updates page, NekoServer upgrade, has Upgrade NekoServer (with the PIN); or in a terminal in the NekoServer-All/nekoserver folder: git pull, then sudo bash install.sh (README.md, \"Updating to a newer release\"). Linux itself: the Updates page, Linux updates, shows what is waiting.",
     "A film on a TV: LG, Samsung and Roku TVs cannot reach the server (they have no Tailscale app): plug in a box or stick that has one, or connect the server to the TV with an HDMI cable. Casting from the phone does not work: use the Jellyfin app on the TV or stick, with the Jellyfin address ending in :8443 (GATEWAY.md, \"On a TV\").",
     "A new hard drive or a NAS folder for films, shows or music: connect it (for a NAS, mount its shared folder on the server), then on the dashboard's Media folders page (with the PIN): Add a folder, choose what is in it, type its path or press Pick a folder, choose Use it where it is, and tick New downloads go there to save new ones on it. The page says in plain words why a folder can't be used (DASHBOARD.md, \"Media folders\").",
     "The dashboard's Help page has step-by-step guides.",
@@ -946,9 +987,9 @@ pub fn messages(
          For a question that is not about this server or its apps, say in one sentence that you can only help with \
          the server. You cannot run commands or change anything yourself.\n\
          What the guides say:\n{guides}\n\
-         If one of these fixes would help, end your answer with exactly one line \"ACTION: <id>\" naming it, and \
+         If one of these fixes would help, end your answer with exactly one line \"{ACTION_MARKER} <id>\" naming it, and \
          nothing else on that line; otherwise write no ACTION line:\n{list}\n\
-         If the problem looks like a bug in NekoServer itself, end with a part that starts \"BUG REPORT:\": what \
+         If the problem looks like a bug in NekoServer itself, end with a part that starts \"{BUG_REPORT_MARKER}\": what \
          failed, what the log shows, and a fix you suggest in words."
     );
     let mut user = format!("{}\n\n{}", redact(question, known), redact(summary, known));
@@ -1036,25 +1077,34 @@ pub fn repair(
     };
     match kind {
         "update_check" if name.is_empty() => Ok(made(
-            "Looks for new versions of your apps now, as the daily check does. It changes nothing. The Updates page shows what it finds.".into(),
+            "Checks for app updates now, as the daily check does. It installs nothing. The Updates page shows what it finds.".into(),
             "",
         )),
         "restart_app" => installed()
             .map(|app| {
                 made(
-                    format!("Restarts {}. Its containers stop and start again, as Restart app on the Your apps page does. Its data stays as it is.", app_name(app)),
+                    filled(
+                        "Restarts {app}. Its containers stop and start again, as restarting it on the Apps page does. Its data stays as it is.",
+                        &[("app", &app_name(app))],
+                    ),
                     "",
                 )
             })
-            .ok_or_else(|| "That app is not installed on your server".to_string()),
+            .ok_or_else(|| "This app is not installed on your server".to_string()),
         "update_app" => {
-            let app = installed().ok_or("That app is not installed on your server")?;
+            let app = installed().ok_or("This app is not installed on your server")?;
             let (version, sig) = waiting_update(data, app)
-                .ok_or("No new version of that app is waiting. Check for updates looks again")?;
+                .ok_or("No new version of this app is waiting. Press Check for updates on the Updates page to check again")?;
             Ok(Repair {
                 sig,
                 ..made(
-                    format!("Updates {} to {version} now. NekoServer saves a snapshot first, then updates the app and checks it. If the check fails, the update is undone.", app_name(app)),
+                    filled(
+                        "Updates {app} to {version} now. NekoServer saves a snapshot first, then updates the app and checks it. If the check fails, NekoServer puts the previous version back.",
+                        &[
+                            ("app", &app_name(app)),
+                            ("version", &Technical(&version)),
+                        ],
+                    ),
                     "The app is unavailable for a few minutes while it updates.",
                 )
             })
@@ -1063,9 +1113,12 @@ pub fn repair(
             let (job, _, warning) = JOBS
                 .iter()
                 .find(|j| j.0 == name && job_runs_here(status, name))
-                .ok_or("That backup does not run on your server")?;
+                .ok_or("This backup does not run on your server")?;
             Ok(made(
-                format!("Runs the backup \"{}\" now, as it runs at its usual time. The Backups page shows how it ends.", job_name(job)),
+                filled(
+                    "Runs the backup \"{backup}\" now, as it runs at its usual time. The Backups page shows the result.",
+                    &[("backup", &job_name(job))],
+                ),
                 warning,
             ))
         }
@@ -1076,12 +1129,15 @@ pub fn repair(
 /// Why a backup cannot be started now, or None: setup is running, an upgrade or a drive
 /// move is under way, a job is at work or waits to be finished, or another NekoServer job
 /// is running (each job holds its own lock while it runs).
+/// Why a backup cannot start while setup runs (`job_blocked`); the page's refusal adds
+/// when to try again (control.rs).
+pub(crate) const SETUP_RUNNING: &str = "Setup is running.";
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     if common::setup_running() {
-        return Some("Setup is running. Try again when it is done".into());
+        return Some(SETUP_RUNNING.into());
     }
     if held(operation_lock) {
-        return Some("A NekoServer upgrade or a move to a new drive is running".into());
+        return Some("A NekoServer upgrade or a move to a new drive is running.".into());
     }
     if let Some(job) = apps::waits_for(apps::Change::Apps(None), &apps::journals()) {
         return Some(job);
@@ -1089,7 +1145,7 @@ pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Opti
     collect::JOBS
         .iter()
         .find(|j| active(&format!("{}.service", j.2)))
-        .map(|j| format!("{} is running now", j.1))
+        .map(|j| filled("{job} is running now.", &[("job", &j.1)]))
 }
 
 /// Another program holds this lock file now (tried without waiting, let go at once).
@@ -1195,9 +1251,9 @@ impl Drop for Turn {
 /// the person's own, asked on a page they closed or reloaded (the only way to stop an
 /// answer), so "ask again once it has answered" would point to an answer nobody sees.
 pub fn busy() -> String {
-    format!(
-        "Neko is still answering another question. Ask again in a moment. A question from a page that was closed or reloaded stops within {} seconds",
-        LIMITS.abandon.as_secs()
+    filled(
+        "Neko is still answering another question. Ask again in a moment. A question from a page that was closed or reloaded stops within {seconds} seconds",
+        &[("seconds", &LIMITS.abandon.as_secs())],
     )
 }
 /// How long an answer is kept for the page after it has ended.
@@ -1240,8 +1296,12 @@ pub fn begin(
     limits: Limits,
 ) -> std::result::Result<String, String> {
     // A random id: 32 hex characters from the kernel's random numbers.
-    let id = crate::control::random_hex(16)
-        .map_err(|e| format!("your server could not make a random number ({e})"))?;
+    let id = crate::control::random_hex(16).map_err(|e| {
+        filled(
+            "NekoServer couldn't make a random number: {error}",
+            &[("error", &e)],
+        )
+    })?;
     {
         let mut all = asks();
         all.retain(|_, a| a.ended.is_none_or(|t| t.elapsed() < KEEP_AFTER));
@@ -1291,7 +1351,7 @@ pub fn begin(
                 a.ended = a.ended.or(Some(Instant::now()));
             }
         })
-        .map_err(|e| format!("could not start ({e})"))?;
+        .map_err(|e| filled("It couldn't start: {error}", &[("error", &e)]))?;
     Ok(id)
 }
 
@@ -1326,7 +1386,7 @@ fn failed_words(why: &str) -> String {
     } else {
         NOT_AVAILABLE
     };
-    format!("{start}: {why}")
+    sentences([start, why])
 }
 
 /// The answer is still wanted: not ended (its time limit ends it in progress), and its
@@ -1463,20 +1523,18 @@ pub fn stream(
 }
 
 /// Said when an answer passes its time limit (Limits.total, or a pause too long).
-const TOO_LONG: &str = "the answer took too long, so it was stopped";
+const TOO_LONG: &str = "The answer took too long, so it was stopped";
 /// Said when the assistant closes the connection without a word (it was restarting, or
 /// its runner ended).
 const HUNG_UP: &str =
-    "the AI assistant hung up without answering. It may be restarting. Ask again in a minute";
+    "The AI model ended the connection without answering. It may be restarting. Ask again in a minute";
 
 /// Why no line came, in words; `slow` is what to say when the wait was too long.
 fn why_none(why: Waited, slow: &str) -> String {
     match why {
         Waited::TooLong => slow.to_string(),
-        Waited::NotWanted => "the page stopped asking for the answer, so it was stopped".into(),
-        Waited::Broken => {
-            "the AI assistant stopped answering. It may have run out of memory".into()
-        }
+        Waited::NotWanted => "The page stopped waiting for the answer, so it was stopped".into(),
+        Waited::Broken => "The AI model stopped answering. It may have run out of memory".into(),
     }
 }
 
@@ -1491,9 +1549,9 @@ fn asked_ollama(
 ) -> std::result::Result<BufReader<std::io::Take<TcpStream>>, String> {
     let at = address
         .parse::<SocketAddr>()
-        .map_err(|_| "its address is not valid".to_string())?;
+        .map_err(|_| "The address of the AI model's program is not valid".to_string())?;
     let mut ollama = TcpStream::connect_timeout(&at, Duration::from_secs(3)).map_err(|_| {
-        "the AI assistant does not answer (it may be stopped, or still starting)".to_string()
+        "The AI model's program (Ollama) is not responding. It may be stopped, or still starting".to_string()
     })?;
     let _ = ollama.set_write_timeout(Some(Duration::from_secs(5)));
     let _ = ollama.set_read_timeout(Some(tick));
@@ -1501,10 +1559,10 @@ fn asked_ollama(
     let request = format!("POST /api/chat HTTP/1.0\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
     ollama
         .write_all(request.as_bytes())
-        .map_err(|_| "the AI assistant did not take the question".to_string())?;
+        .map_err(|_| "The AI model's program (Ollama) did not accept the question".to_string())?;
     let mut reader = BufReader::new(ollama.take(4_000_000));
     let mut line = vec![];
-    let slow_start = "the AI assistant took too long to start answering";
+    let slow_start = "The AI model took too long to start answering";
     match next_line(&mut reader, &mut line, limits.first, keep) {
         // Hung up at once: that is not "too slow", so it is not said to be.
         Ok(0) => return Err(HUNG_UP.into()),
@@ -1513,7 +1571,7 @@ fn asked_ollama(
     }
     let status = String::from_utf8_lossy(&line).to_string();
     let code = status.split_whitespace().nth(1).unwrap_or("");
-    let stopped = "the AI assistant stopped answering";
+    let stopped = "The AI model stopped answering";
     loop {
         line.clear();
         match next_line(&mut reader, &mut line, limits.next, keep) {
@@ -1563,22 +1621,22 @@ fn answer_line(
 }
 
 /// Said when the answer stopped before Ollama marked it as finished.
-pub const CUT_OFF: &str = "it stopped before the end. Ask again";
+pub const CUT_OFF: &str = "It stopped before the end. Ask again";
 
 /// Said when the answer reached the length an answer may have (ANSWER_TOKENS) before the
 /// model had finished it.
 pub const LENGTH_LIMIT: &str =
-    "it reached its length limit before the end. Ask about one thing at a time";
+    "It reached its length limit before the end. Ask about one thing at a time";
 
 /// Said when the model could not have the memory it needs: free memory comes back when
 /// the apps need less, and a smaller model needs less (ASSISTANT.md, "Changing your mind").
-pub const MEMORY: &str = "the model needs more memory than is free right now, so it was stopped. Ask again later, when your apps use less. If it keeps happening, choose a smaller model (see ASSISTANT.md, \"Changing your mind\")";
+pub const MEMORY: &str = "The AI model needs more memory than is free right now, so it was stopped. Ask again later, when your apps use less. If it keeps happening, choose a smaller model (see ASSISTANT.md, \"Changing your mind\")";
 
 /// Ollama's error in words a person can act on.
 fn plain_error(said: &str) -> String {
     let lower = said.to_lowercase();
     if lower.contains("not found") {
-        "its model is not there yet. It may still be downloading. Running setup again also downloads it"
+        "Its AI model is not there yet. It may still be downloading. Running setup again also downloads it"
             .into()
     } else if lower.contains("memory") || lower.contains("killed") {
         // Say what a person can do about it, not only that it was stopped.
@@ -1586,9 +1644,12 @@ fn plain_error(said: &str) -> String {
     } else if lower.contains("while running the model") || lower.contains("unexpectedly stopped") {
         // Its runner was ended under it: most often the kernel takes the memory back for
         // the apps (the model goes first), and Ollama then says only "unexpected".
-        "the model was stopped while it answered, most likely because your apps needed the memory. Ask again later".into()
+        "The AI model was stopped while it answered, probably because your apps needed the memory. Ask again later".into()
     } else {
-        format!("it said \"{}\"", chars(&redact(said, &[])))
+        filled(
+            "The error: {error}",
+            &[("error", &chars(&redact(said, &[])))],
+        )
     }
 }
 
@@ -1600,7 +1661,7 @@ pub fn suggested(answer: &str, offered: &[(String, String)]) -> Option<String> {
     let named = answer
         .lines()
         .rev()
-        .find_map(|l| l.trim_start_matches(dressing).strip_prefix("ACTION:"))?
+        .find_map(|l| l.trim_start_matches(dressing).strip_prefix(ACTION_MARKER))?
         .trim_matches(dressing);
     offered
         .iter()
@@ -1689,12 +1750,9 @@ pub(crate) mod tests {
         let known = vec!["envsecret-555".to_string()];
         let m = messages(
             "Why did my backup fail? My mail is me@example.org",
-            "Needs attention: Host and user snapshot (critical)",
-            Some(("Host and user snapshot: failed", &log_with_secrets())),
-            &[(
-                "update_check".into(),
-                "look for new app versions now".into(),
-            )],
+            "Alert: Server settings backup (urgent)",
+            Some(("Server settings backup: failed", &log_with_secrets())),
+            &[("update_check".into(), "check for app updates now".into())],
             &known,
         );
         let sent = m.to_string();
@@ -2076,6 +2134,11 @@ pub(crate) mod tests {
                            "added_later": "QuietMeadowLane"}})
             .to_string(),
         );
+        let newer = json!({"username": "neko_ef34gh", "state": "verified", "allow_create": false});
+        write(
+            common::shared("secrets", "newer_accounts"),
+            &json!({"format": 1, "mode": "per-app", "apps": {"bazarr": newer}}).to_string(),
+        );
         write(&in_folder("download_vpn", "user"), "vpnuser-kestrel\n");
         write(&in_folder("download_vpn", "password"), "OrchidValley-pw\n");
         write(
@@ -2102,6 +2165,7 @@ pub(crate) mod tests {
         let missed: Vec<&str> = [
             ("an app's password", "Pw-from-the-store"),
             ("an app's login", "neko_ab12cd"),
+            ("a newer app's login", "neko_ef34gh"),
             ("the dashboard PIN", "48151623"),
             ("the shared folders' password", "LemonTreeHarbour"),
             ("a server secret added later", "QuietMeadowLane"),
@@ -2176,16 +2240,16 @@ pub(crate) mod tests {
     #[test]
     fn the_summary_names_what_needs_attention_the_backups_drives_and_apps() {
         let status = json!({"version": "0.49.0",
-            "alerts": [{"id": "backup:host", "title": "Host and user snapshot failed", "level": "critical"}],
-            "backups": [{"id": "host", "name": "Host and user snapshot", "status": "fail", "reason": "No space left"}],
+            "alerts": [{"id": "backup:host", "title": "Server settings backup failed", "level": "critical"}],
+            "backups": [{"id": "host", "name": "Server settings backup", "status": "fail", "reason": "No space left"}],
             "storage": [{"name": "Media drive", "status": "mounted", "total": 20_000_000_000u64, "used": 8_000_000_000u64}],
             "applications": [{"name": "Jellyfin", "state": "running", "health": "unhealthy"}]});
         let s = readings(&status, 1_800_000_000.0);
         assert!(s.contains("NekoServer 0.49.0"));
-        assert!(s.contains("Needs attention: Host and user snapshot failed (critical)"));
-        assert!(s.contains("Backup Host and user snapshot: fail (No space left)"));
-        assert!(s.contains("Drive Media drive: mounted, 12.0 GB free"));
-        assert!(s.contains("App Jellyfin: running, unhealthy"));
+        assert!(s.contains("Alert: Server settings backup failed (urgent)"));
+        assert!(s.contains("Backup Server settings backup: failed (No space left)"));
+        assert!(s.contains("Drive Media drive: connected, 12.0 GB free"));
+        assert!(s.contains("App Jellyfin: running, failed its health check"));
     }
 
     /// "When were my photos last backed up?": the model is told when each backup last
@@ -2197,22 +2261,26 @@ pub(crate) mod tests {
         let status = json!({"backups": [
             {"name": "Photo archive", "status": "pass", "last_success": now - 3.0 * 86_400.0,
              "timer": {"next_run_at": now + 4.0 * 86_400.0}},
-            {"name": "USB copy (photos and files)", "status": "fail", "reason": "Plug it in", "last_success": null,
+            {"name": "Weekly USB copy", "status": "fail", "reason": "Plug it in", "last_success": null,
              "timer": {"next_run_at": now + 5.0 * 3600.0}},
-            {"name": "Host and user snapshot", "status": "pass", "last_success": now + 7200.0}]});
+            {"name": "Server settings backup", "status": "pass", "last_success": now + 7200.0}]});
         let s = readings(&status, now);
         assert!(
-            s.contains("Backup Photo archive: pass; last success 3 days ago, next run in 4 days"),
+            s.contains(
+                "Backup Photo archive: completed; last success 3 days ago, next run in 4 days"
+            ),
             "{s}"
         );
         assert!(
-            s.contains("Backup USB copy (photos and files): fail (Plug it in); no success yet, next run in 5 hours"),
+            s.contains(
+                "Backup Weekly USB copy: failed (Plug it in); no success yet, next run in 5 hours"
+            ),
             "{s}"
         );
         // Stamped by a clock that was ahead: no age is made up for it.
         assert!(
-            s.contains("Backup Host and user snapshot: pass\n")
-                || s.ends_with("Backup Host and user snapshot: pass"),
+            s.contains("Backup Server settings backup: completed\n")
+                || s.ends_with("Backup Server settings backup: completed"),
             "{s}"
         );
     }
@@ -2225,7 +2293,7 @@ pub(crate) mod tests {
         let now = 1_800_000_000.0;
         let waiting = "The media drive is not connected, so this backup can't run until it is connected again.";
         let status = json!({"backups": [
-            {"id": "host", "name": "Host and user snapshot", "status": "pass", "last_success": now - 3600.0,
+            {"id": "host", "name": "Server settings backup", "status": "pass", "last_success": now - 3600.0,
              "timer": {"next_run_at": now + 6.0 * 3600.0}, "blocked": waiting},
             {"id": "updates", "name": "Weekly app updates", "status": "pass", "last_success": now - 3600.0},
             {"id": "maintenance", "name": "Monthly check and snapshot", "status": "pass", "last_success": now - 3600.0},
@@ -2233,22 +2301,25 @@ pub(crate) mod tests {
              "last_success": null, "last_attempt": null}]});
         let s = readings(&status, now);
         assert!(
-            s.contains(&format!("Backup Host and user snapshot: pass; last success 60 minutes ago, next run in 6 hours; {waiting}")),
+            s.contains(&format!("Backup Server settings backup: completed; last success 60 minutes ago, next run in 6 hours; {waiting}")),
             "{s}"
         );
         assert!(
-            s.contains("Job Weekly app updates (not a backup): pass"),
+            s.contains("Job Weekly app updates (not a backup): completed"),
             "{s}"
         );
         assert!(!s.contains("Backup Weekly app updates"), "{s}");
         // The monthly run makes a snapshot: a backup.
-        assert!(s.contains("Backup Monthly check and snapshot: pass"), "{s}");
+        assert!(
+            s.contains("Backup Monthly check and snapshot: completed"),
+            "{s}"
+        );
         assert!(!s.contains("NekoServer upgrade"), "{s}");
         // An upgrade that ran is said, as a job.
         let ran = json!({"backups": [{"id": "upgrade", "name": "NekoServer upgrade", "status": "fail",
             "reason": "Failed: download", "last_success": null, "last_attempt": now - 60.0}]});
         assert!(readings(&ran, now)
-            .contains("Job NekoServer upgrade (not a backup): fail (Failed: download)"));
+            .contains("Job NekoServer upgrade (not a backup): failed (Failed: download)"));
     }
 
     /// The model gets each alert's own words of what to do, not only its title ("Media drive
@@ -2271,43 +2342,46 @@ pub(crate) mod tests {
             "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": "exited", "health": "unknown"},
                 {"id": "immich", "name": "Immich", "state": "running", "health": "unhealthy"},
                 {"id": "seerr", "name": "Seerr", "state": "restarting", "health": "unknown"}],
-            "backups": [fail("host", "Host and user snapshot"), fail("applications", "Media application snapshot"),
+            "backups": [fail("host", "Server settings backup"), fail("applications", "Media application snapshot"),
                 fail("database", "Immich database"), fail("archive", "Photo archive")]});
         status["alerts"] = collect::alerts(&status);
         assert!(status["alerts"].as_array().unwrap().len() >= 10);
-        assert_eq!(
-            status["alerts"][0]["level"], "warning",
-            "the collector's own order"
+        let levels: Vec<&Value> = status["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["level"])
+            .collect();
+        assert!(
+            levels
+                .windows(2)
+                .any(|w| w[0] == "warning" && w[1] == "critical"),
+            "the collector's own order is not by urgency"
         );
         let s = summary(&status, now);
-        let attention: Vec<&str> = s
-            .lines()
-            .filter(|l| l.starts_with("Needs attention:"))
-            .collect();
+        let attention: Vec<&str> = s.lines().filter(|l| l.starts_with("Alert:")).collect();
         let urgent = attention
             .iter()
-            .take_while(|l| l.contains("(critical)"))
+            .take_while(|l| l.contains("(urgent)"))
             .count();
         assert!(
-            attention[urgent..]
-                .iter()
-                .all(|l| !l.contains("(critical)")),
+            attention[urgent..].iter().all(|l| !l.contains("(urgent)")),
             "{s}"
         );
         assert!(urgent >= 5, "{s}");
         // What to do, in the alert's own words.
         assert!(
-            s.contains("Needs attention: Media drive is almost full (critical): "),
+            s.contains("Alert: Media drive is almost full (urgent): "),
             "{s}"
         );
         assert!(s.contains("sudo tailscale up"), "{s}");
         // And the rest still fits.
         assert!(
-            s.contains("Drive Media drive: mounted, 80.0 GB free"),
+            s.contains("Drive Media drive: connected, 80.0 GB free"),
             "{s}"
         );
         assert!(s.contains("App Seerr: restarting"), "{s}");
-        assert!(s.contains("Backup Photo archive: fail"), "{s}");
+        assert!(s.contains("Backup Photo archive: failed"), "{s}");
     }
 
     /// "What's using the CPU?": the model is given the PC's processor, memory and
@@ -2323,7 +2397,7 @@ pub(crate) mod tests {
                 {"name": "Seerr", "state": "exited", "health": "unknown", "cpu_percent": null, "memory_used": null}]});
         let s = readings(&status, 0.0);
         assert!(
-            s.contains("This PC: processor 87% busy, memory 61% used (9.5 of 15.6 GB), processor temperature 79 °C"),
+            s.contains("This server: processor 87% busy, memory 61% used (9.5 of 15.6 GB), processor temperature 79 °C"),
             "{s}"
         );
         assert!(
@@ -2334,11 +2408,11 @@ pub(crate) mod tests {
         );
         assert!(s.contains("App Immich: running, using 0% processor"), "{s}");
         assert!(
-            s.contains("App Seerr: exited\n") || s.ends_with("App Seerr: exited"),
+            s.contains("App Seerr: stopped\n") || s.ends_with("App Seerr: stopped"),
             "{s}"
         );
         // Nothing read: no line made up.
-        assert!(!readings(&json!({"metrics": {"cpu_percent": null}}), 0.0).contains("This PC"));
+        assert!(!readings(&json!({"metrics": {"cpu_percent": null}}), 0.0).contains("This server:"));
     }
 
     /// An unreadable status file (read as {}) never tells the model "Nothing needs
@@ -2350,14 +2424,14 @@ pub(crate) mod tests {
         for none in [json!({}), json!(null), json!({"version": "0.50.0"})] {
             let s = summary(&none, now);
             assert_eq!(s, NO_READINGS, "{none}");
-            assert!(!s.contains("Nothing needs attention.\n"));
+            assert!(!s.contains("No active alerts.\n"));
         }
         let taken =
             |age: f64| json!({"version": "0.50.0", "generated_at": now - age, "alerts": []});
         // Fresh: "now", and with nothing in the list, nothing needs attention.
         let fresh = summary(&taken(40.0), now);
         assert!(
-            fresh.starts_with("The dashboard now:\nNekoServer 0.50.0\nNothing needs attention."),
+            fresh.starts_with("The dashboard now:\nNekoServer 0.50.0\nNo active alerts."),
             "{fresh}"
         );
         // Old: how old, never "now".
@@ -2403,10 +2477,7 @@ pub(crate) mod tests {
                 "{s}"
             );
             // The readings themselves are still handed over.
-            assert!(
-                s.contains("NekoServer 0.50.0\nNothing needs attention."),
-                "{s}"
-            );
+            assert!(s.contains("NekoServer 0.50.0\nNo active alerts."), "{s}");
         }
         assert!(summary(&taken(59.0), now).starts_with("The dashboard now:"));
         // No "alerts" list at all (not the collector's own file, or half of one): what
@@ -2418,11 +2489,11 @@ pub(crate) mod tests {
         ] {
             let s = summary(&odd, now);
             assert!(s.contains(NO_ATTENTION_LIST), "{odd}: {s}");
-            assert!(!s.contains("Nothing needs attention."), "{odd}: {s}");
+            assert!(!s.contains("No active alerts."), "{odd}: {s}");
         }
         // An empty list is the collector saying that nothing does.
         let none = summary(&json!({"generated_at": now, "alerts": []}), now);
-        assert!(none.contains("Nothing needs attention.") && !none.contains(NO_ATTENTION_LIST));
+        assert!(none.contains("No active alerts.") && !none.contains(NO_ATTENTION_LIST));
     }
 
     /// The collector gives a drive's "total" and "used", never "free": the summary works
@@ -2440,26 +2511,26 @@ pub(crate) mod tests {
         assert!(row.get("free").is_none(), "the collector gives no \"free\"");
         let not_mounted = readings(&json!({"storage": [row.clone()]}), 0.0);
         assert!(
-            not_mounted.contains("Drive Media drive: mounted, ? free"),
+            not_mounted.contains("Drive Media drive: connected, ? free"),
             "{not_mounted}"
         );
         row["total"] = json!(2_000_000_000_000u64);
         row["used"] = json!(1_487_500_000_000u64);
         let s = readings(&json!({"storage": [row]}), 0.0);
         assert!(
-            s.contains("Drive Media drive: mounted, 512.5 GB free"),
+            s.contains("Drive Media drive: connected, 512.5 GB free"),
             "{s}"
         );
         // A reading that makes no sense (more used than there is) is never a negative.
         let odd =
             json!({"storage": [{"name": "SSD", "status": "mounted", "total": 10, "used": 20}]});
-        assert!(readings(&odd, 0.0).contains("Drive SSD: mounted, 0.0 GB free"));
+        assert!(readings(&odd, 0.0).contains("Drive SSD: connected, 0.0 GB free"));
     }
 
     #[test]
     fn an_item_names_the_log_that_explains_it() {
         let status = json!({"alerts": [
-            {"id": "backup:host", "title": "Host and user snapshot", "detail": "failed"},
+            {"id": "backup:host", "title": "Server settings backup", "detail": "failed"},
             {"id": "app:jellyfin", "title": "Jellyfin needs attention", "detail": "exited"},
             {"id": "mount:media_hdd", "title": "Media drive", "detail": "missing"}]});
         assert_eq!(
@@ -2474,7 +2545,7 @@ pub(crate) mod tests {
         assert!(item(&status, "app:unknown").is_none());
         assert_eq!(
             item(&status, "backup:host").unwrap().0,
-            "Host and user snapshot: failed"
+            "Server settings backup: failed"
         );
     }
 
@@ -2517,6 +2588,7 @@ pub(crate) mod tests {
                 "restart_app:jellyfin",
                 "restart_app:immich",
                 "restart_app:sonarr",
+                "restart_app:bazarr",
                 "update_check",
                 "run_job:applications",
                 "run_job:host"
@@ -2602,10 +2674,7 @@ pub(crate) mod tests {
         std::fs::write(&lock, "").unwrap();
         assert_eq!(job_blocked(&lock, &|_| false), None);
         let busy = job_blocked(&lock, &|unit| unit == "nekoserver-photo-backup.service");
-        assert_eq!(
-            busy.as_deref(),
-            Some("USB copy (photos and files) is running now")
-        );
+        assert_eq!(busy.as_deref(), Some("Weekly USB copy is running now."));
         let held_open = std::fs::File::open(&lock).unwrap();
         use std::os::unix::io::AsRawFd;
         assert_eq!(
@@ -2616,7 +2685,7 @@ pub(crate) mod tests {
         let said = job_blocked(&lock, &|_| false);
         assert_eq!(
             said.as_deref(),
-            Some("A NekoServer upgrade or a move to a new drive is running")
+            Some("A NekoServer upgrade or a move to a new drive is running.")
         );
         drop(held_open);
         assert_eq!(job_blocked(&lock, &|_| false), None);
@@ -2668,8 +2737,13 @@ pub(crate) mod tests {
         );
         let system = m[0]["content"].as_str().unwrap();
         assert!(system.contains("- update_check: look now"));
-        assert!(system.contains("ACTION: <id>"));
-        assert!(system.contains("BUG REPORT:"));
+        assert!(system.contains("exactly one line \"ACTION: <id>\""));
+        assert!(system.contains("starts \"BUG REPORT:\""));
+        // The markers are a protocol the dashboard reads too: their bytes are pinned.
+        assert_eq!(
+            (ACTION_MARKER, BUG_REPORT_MARKER),
+            ("ACTION:", "BUG REPORT:")
+        );
         assert!(system.contains("cannot run commands"));
         assert!(!system.contains("restart_app"));
     }
@@ -2754,7 +2828,9 @@ pub(crate) mod tests {
         assert!(guide("RECOVERY.md").contains("sudo bash install.sh --recover"));
         let dashboard = guide("DASHBOARD.md");
         for word in [
-            "**NekoServer**",
+            "**App updates**",
+            "**NekoServer upgrade**",
+            "**Linux updates**",
             "**Upgrade NekoServer** (with the PIN)",
             "**Update now**",
             "Step-by-step guides",
@@ -3023,7 +3099,7 @@ pub(crate) mod tests {
         wait_until(|| asks().get(&id).is_some_and(|a| a.ended.is_some()));
         wait_until(|| Turn::take().is_some());
         let cut = progress(&id, "local").unwrap();
-        assert_eq!(cut["failed"], format!("{ANSWER_CUT}: {CUT_OFF}"), "{cut}");
+        assert_eq!(cut["failed"], format!("{ANSWER_CUT}. {CUT_OFF}"), "{cut}");
         assert_eq!(cut["done"], false, "{cut}");
         assert_eq!(cut["repair"], Value::Null, "{cut}");
         assert_eq!(cut["text"], said);
@@ -3070,7 +3146,7 @@ pub(crate) mod tests {
         );
         let took = start.elapsed();
         assert!(
-            result.unwrap_err().contains("stopped asking"),
+            result.unwrap_err().contains("stopped waiting"),
             "took {took:?}"
         );
         assert!(pieces > 5, "it was streaming: {pieces}");
@@ -3112,7 +3188,7 @@ pub(crate) mod tests {
             .unwrap()
             .to_string();
         let why = collect(&free, &LIMITS).0.unwrap_err();
-        assert!(why.contains("does not answer"), "{why}");
+        assert!(why.contains("is not responding"), "{why}");
     }
 
     #[test]
@@ -3221,7 +3297,10 @@ pub(crate) mod tests {
     fn an_assistant_that_hangs_up_at_once_is_not_called_slow() {
         let (address, _) = fake_ollama(Some(String::new()));
         let why = collect(&address, &LIMITS).0.unwrap_err();
-        assert!(why.contains("hung up without answering"), "{why}");
+        assert!(
+            why.contains("ended the connection without answering"),
+            "{why}"
+        );
     }
 
     /// The asks share one slot: these tests take it in turn (and serve.rs's route test).
@@ -3266,21 +3345,21 @@ pub(crate) mod tests {
         wait_until(|| Turn::take().is_some());
     }
 
-    /// An answer cut off part-way does not begin "Neko is not available right now", since
+    /// An answer cut off part-way does not begin "Ask Neko is not available right now", since
     /// Neko did answer. Only a reason with no answer says that.
     #[test]
     fn a_cut_off_answer_says_it_was_cut_off() {
         assert_eq!(
             failed_words(LENGTH_LIMIT),
-            "Neko's answer was cut off: it reached its length limit before the end. Ask about one thing at a time"
+            "Neko's answer was cut off. It reached its length limit before the end. Ask about one thing at a time"
         );
         assert_eq!(
             failed_words(CUT_OFF),
-            "Neko's answer was cut off: it stopped before the end. Ask again"
+            "Neko's answer was cut off. It stopped before the end. Ask again"
         );
         assert_eq!(
             failed_words(TOO_LONG),
-            format!("Neko is not available right now: {TOO_LONG}")
+            format!("Ask Neko is not available right now. {TOO_LONG}")
         );
     }
 
@@ -3317,7 +3396,7 @@ pub(crate) mod tests {
         assert_eq!(cut["repair"], Value::Null, "{cut}");
         assert_eq!(
             cut["failed"],
-            format!("{ANSWER_CUT}: {LENGTH_LIMIT}"),
+            format!("{ANSWER_CUT}. {LENGTH_LIMIT}"),
             "{cut}"
         );
         // The page still gets what came, to show it marked as cut off.
@@ -3398,7 +3477,7 @@ pub(crate) mod tests {
             asked.elapsed()
         );
         let why = asks().get(&id).and_then(|a| a.failed.clone()).unwrap();
-        assert!(why.contains("stopped asking"), "{why}");
+        assert!(why.contains("stopped waiting"), "{why}");
         // The connection to Ollama is closed: its stand-in reads the end at once.
         let _ = server.join();
         wait_until(|| Turn::take().is_some());

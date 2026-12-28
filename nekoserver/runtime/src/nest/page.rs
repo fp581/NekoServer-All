@@ -14,6 +14,7 @@ use super::kit;
 use super::library;
 use super::{read, write, Place};
 use crate::common::{self, Error, Result};
+use crate::words::{filled, sentences, Given, Technical};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -46,24 +47,23 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
     };
     // Which nest a request of this home's side is for: "" the first; "new" (pairing with
     // one more) the next free one; another nest's id.
-    let nest = match (op, request["nest"].as_str().unwrap_or("")) {
-        ("nest_pair", "new") => match (2..=super::MOST_NESTS)
-            .map(|n| format!("n{n}"))
-            .find(|id| !place.for_nest(id).pairing_file().exists())
-        {
-            Some(id) => id,
-            None => {
-                return refuse(&format!(
-                    "Your server already backs up to {} nests, the most it can",
-                    super::MOST_NESTS
-                ))
-            }
-        },
-        (_, word) => match super::nest_id(word) {
-            Some(id) => id,
-            None => return refuse("Your server does not back up to this nest"),
-        },
-    };
+    let nest =
+        match (op, request["nest"].as_str().unwrap_or("")) {
+            ("nest_pair", "new") => match (2..=super::MOST_NESTS)
+                .map(|n| format!("n{n}"))
+                .find(|id| !place.for_nest(id).pairing_file().exists())
+            {
+                Some(id) => id,
+                None => return refuse(&filled(
+                    "Your server already backs up to {count} nests, which is the most it can use",
+                    &[("count", &super::MOST_NESTS)],
+                )),
+            },
+            (_, word) => match super::nest_id(word) {
+                Some(id) => id,
+                None => return refuse("Your server doesn't back up to this nest"),
+            },
+        };
     for id in place.nests() {
         settle_cut_off_jobs(&place.for_nest(&id));
     }
@@ -130,7 +130,7 @@ fn start(place: &Place, job: &str, message: &str) -> Result<Value> {
     match common::probe(&["systemctl", "start", "--no-block", &unit(place, job)], 30).0 {
         0 => Ok(ok(message)),
         _ => Err(Error::new(
-            "This could not be started. If setup is still running on your server, wait for it to finish and try again.",
+            "This couldn't start. If setup is still running on your server, wait for it to finish and try again.",
         )),
     }
 }
@@ -182,7 +182,7 @@ fn asking_for_snapshots(place: &Place) -> Result<Value> {
     start(
         place,
         "snapshots",
-        "Asking the nest for its list of backups.",
+        "Getting the list of backups from the nest.",
     )
 }
 
@@ -199,7 +199,7 @@ fn browse(place: &Place, request: &Value) -> Result<Value> {
     // The job at work would answer for the folder it was asked first.
     if read(&place.client_file("browse.json"))["running"] == true {
         return Err(Error::new(
-            "Still looking inside a backup. Wait for it to finish",
+            "NekoServer is still reading a backup. Wait for it to finish",
         ));
     }
     write(
@@ -210,7 +210,7 @@ fn browse(place: &Place, request: &Value) -> Result<Value> {
         &place.client_file("browse.json"),
         &json!({"running": true, "at": super::now(), "snapshot": snapshot, "path": path}),
     )?;
-    start(place, "browse", "Looking inside the backup.")
+    start(place, "browse", "Reading the backup.")
 }
 
 /// Whether the Family Nest job's service `unit` is starting or at work.
@@ -223,7 +223,7 @@ fn job_at_work(unit: &str) -> bool {
 /// which the page then shows (machine::status). Nothing to do once it is signed in.
 fn machine_sign_in(place: &Place) -> Result<Value> {
     if !place.host_enabled() {
-        return Err(Error::new("Your server does not store family backups"));
+        return Err(Error::new("Your server doesn't store family backups"));
     }
     if super::machine::NEST.status()["state"] != "on" {
         super::machine::NEST
@@ -334,7 +334,7 @@ fn client_state(place: &Place) -> Value {
 
 fn slot_create(place: &Place, request: &Value) -> Result<Value> {
     if !place.host_enabled() {
-        return Err(Error::new("Your server does not store family backups"));
+        return Err(Error::new("Your server doesn't store family backups"));
     }
     host::SlotRequest::from_value(request)?;
     if read(&place.host_file("slot-result.json"))["state"] == "running" {
@@ -357,33 +357,34 @@ fn slot_create(place: &Place, request: &Value) -> Result<Value> {
 /// A slot made bigger or removed, by the slot job (host::slot_requested).
 fn slot_change(place: &Place, request: &Value) -> Result<Value> {
     if !place.host_enabled() {
-        return Err(Error::new("Your server does not store family backups"));
+        return Err(Error::new("Your server doesn't store family backups"));
     }
     let slot = request["slot"].as_str().unwrap_or("");
     let known = host::slots(place).into_iter().find(|s| s["id"] == slot);
     let Some(known) = known else {
-        return Err(Error::new("This space is not on your server any more"));
+        return Err(Error::new("This space is no longer on your server"));
     };
     let (asked, message) = match request["change"].as_str() {
         Some("grow") => {
             let size = request["quota_gb"].as_u64().unwrap_or(0);
             let now = known["quota_gb"].as_u64().unwrap_or(0);
             if size <= now {
-                return Err(Error::new(&format!(
-                    "Choose a size above this space's {now} GB. A space can only grow, never shrink"
+                return Err(Error::new(&filled(
+                    "Choose a size above this space's {now} GB. A space can only grow, not shrink",
+                    &[("now", &now)],
                 )));
             }
             (
                 json!({"change": "grow", "slot": slot, "quota_gb": size}),
-                "Making the space bigger. It stays in use meanwhile.",
+                "Making the space bigger. It can still be used meanwhile.",
             )
         }
         Some("remove") if request["confirm"] == known["name"] => (
             json!({"change": "remove", "slot": slot}),
-            "Removing the space and deleting its backups.",
+            "Deleting the space and its backups.",
         ),
         Some("remove") => return Err(Error::new(
-            "Type the space's name to confirm. Its backups are deleted, and that cannot be undone",
+            "Type the name of the space to confirm. Its backups are deleted, and this can't be undone",
         )),
         _ => {
             return Err(Error::new(
@@ -410,11 +411,11 @@ fn invite_once(place: &Place, request: &Value) -> Result<Value> {
     // A slot of the list only, as every other slot request: the name goes into a file
     // path (private/invite-<slot>.txt) that root reads, returns and deletes.
     if !host::slots(place).iter().any(|s| s["id"] == slot) {
-        return Err(Error::new("This space is not on your server any more"));
+        return Err(Error::new("This space is no longer on your server"));
     }
     match host::take_invite(place, slot) {
         Some(text) => Ok(json!({"ok": true, "invite": text})),
-        None => Err(Error::new("This space's invite was shown once and is not stored. A new invite needs a new space, and removing this space deletes all of that family's backups in it. First ask them if they still have the invite or their Recovery Kit")),
+        None => Err(Error::new("This space's invite was shown once and is not stored. A new invite needs a new space, and deleting this space deletes all of that family member's backups in it. First ask them whether they still have the invite or their Recovery Kit")),
     }
 }
 
@@ -444,7 +445,7 @@ fn retention(place: &Place, request: &Value) -> Result<Value> {
         let slot = all["slots"]
             .as_array_mut()
             .and_then(|list| list.iter_mut().find(|s| s["id"] == wanted))
-            .ok_or_else(|| Error::new("This space is not on your server any more"))?;
+            .ok_or_else(|| Error::new("This space is no longer on your server"))?;
         slot["retention"] = policy;
         Ok(())
     })?;
@@ -470,7 +471,7 @@ fn host_settings(place: &Place, request: &Value) -> Result<Value> {
 fn preview(place: &Place, request: &Value) -> Result<Value> {
     let slot = request["slot"].as_str().unwrap_or("");
     if !host::slots(place).iter().any(|s| s["id"] == slot) {
-        return Err(Error::new("This space is not on your server any more"));
+        return Err(Error::new("This space is no longer on your server"));
     }
     write(
         &place.host_file("preview-request.json"),
@@ -479,7 +480,7 @@ fn preview(place: &Place, request: &Value) -> Result<Value> {
     start(
         place,
         "preview",
-        "Looking at which old backups the next clean-up deletes.",
+        "Checking which old backups the next clean-up deletes.",
     )
 }
 
@@ -489,7 +490,7 @@ fn preview(place: &Place, request: &Value) -> Result<Value> {
 fn forget(place: &Place) -> Result<Value> {
     if place.nest.is_empty() {
         return Err(Error::new(
-            "This is your first nest. To change it, pair with another invite",
+            "This is your first nest. To change it, connect with another invite",
         ));
     }
     refuse_while_restoring(place)?;
@@ -503,7 +504,7 @@ fn forget(place: &Place) -> Result<Value> {
     }
     let _ = std::fs::remove_file(place.pairing_file());
     let _ = std::fs::remove_dir_all(place.client());
-    Ok(ok("Your server no longer backs up to that nest. Your backups there stay until its owner removes your space."))
+    Ok(ok("Your server stopped sending backups to this nest. Your backups that are already there stay until the nest's owner deletes your space. Your other backups continue as before."))
 }
 
 /// Refused while a restore from this nest is at work: it writes its progress and result in
@@ -514,7 +515,7 @@ fn forget(place: &Place) -> Result<Value> {
 fn refuse_while_restoring(place: &Place) -> Result<()> {
     match client::restore_at_work(place) {
         true => Err(Error::new(
-            "A restore from this nest is running. Try again once it has finished. The Family Nest page shows when it is done",
+            "A restore from this nest is running. Try again when it is done. The Family Nest page shows its progress",
         )),
         false => Ok(()),
     }
@@ -523,7 +524,9 @@ fn refuse_while_restoring(place: &Place) -> Result<()> {
 fn pair(place: &Place, request: &Value) -> Result<Value> {
     paired_with(place, request["invite"].as_str().unwrap_or(""))?;
     start_check(place)?;
-    Ok(ok("Paired. Testing the connection to the nest now."))
+    Ok(ok(
+        "Your server saved the invite. Testing the connection to the nest now.",
+    ))
 }
 
 /// nekoserver-nest@pair.service: setup restoring a new server pairs it with the invite
@@ -546,7 +549,7 @@ pub fn pair_requested(place: &Place) -> Result<()> {
 fn paired_with(place: &Place, text: &str) -> Result<()> {
     if !place.client_enabled() {
         return Err(Error::new(
-            "Backing up to a family nest is switched off on your server",
+            "Backing up to a Family Nest is switched off on your server",
         ));
     }
     let invite = Invite::from_text(text)?;
@@ -562,9 +565,9 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
         .filter_map(|id| client::paired(&place.for_nest(id)))
         .find(|other| other.same_slot(&invite))
     {
-        return Err(Error::new(&format!(
-            "This invite is for {}, which your server already backs up to. Ask another family member for their nest's invite",
-            other.from
+        return Err(Error::new(&filled(
+            "This invite is for {nest}, and your server already backs up there. Ask another family member for an invite to their nest",
+            &[("nest", &Given(other.from))],
         )));
     }
     // A backup at work would write the old nest's results over the new pairing's clean
@@ -572,7 +575,7 @@ fn paired_with(place: &Place, text: &str) -> Result<()> {
     // was forgotten during the wait (client.rs try_again).
     if client::backup_running(place) {
         return Err(Error::new(
-            "A backup to this nest is running. Pair again when it has finished",
+            "A backup to this nest is running. Connect again when it has finished",
         ));
     }
     refuse_while_restoring(place)?;
@@ -628,26 +631,25 @@ fn start_check(place: &Place) -> Result<Value> {
 /// and not the Family Nest's own.
 pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
     let path = PathBuf::from(folder.trim_end_matches('/'));
-    let named = || format!("\"{folder}\"");
     if !path.is_absolute() || folder.len() > 4096 {
-        return Err(Error::new(&format!(
-            "{} is not a full folder path. A full path starts with /",
-            named()
+        return Err(Error::new(&filled(
+            "\"{folder}\" is not a full folder path. A full path starts with /",
+            &[("folder", &Technical(folder))],
         )));
     }
     common::safe(&path).map_err(|_| {
-        Error::new(&format!(
-            "{} is a link to another folder. Choose the folder it leads to",
-            named()
+        Error::new(&filled(
+            "\"{folder}\" is a link to another folder. Choose the folder it leads to",
+            &[("folder", &Technical(folder))],
         ))
     })?;
     // The folders a restore refuses too (client::system_folder): one of them in a backup
     // would make the whole restore on a new server refuse (/root/Documents beside the
     // photos, say). /tmp is never backed up either.
     if path.starts_with("/tmp") || client::system_folder(&path) {
-        return Err(Error::new(&format!(
-            "{} is one of the system's own folders",
-            named()
+        return Err(Error::new(&filled(
+            "\"{folder}\" is one of the system's own folders",
+            &[("folder", &Technical(folder))],
         )));
     }
     // Inside the nest's own folders, or a folder that holds them (the media drive's top
@@ -659,15 +661,15 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
             .iter()
             .any(|own| path.starts_with(own) || own.starts_with(&path))
     {
-        return Err(Error::new(&format!(
-            "{} can't be backed up to the nest",
-            named()
+        return Err(Error::new(&filled(
+            "\"{folder}\" can't be backed up to the nest, because it holds NekoServer's own files or a nest's backups",
+            &[("folder", &Technical(folder))],
         )));
     }
     if !path.is_dir() {
-        return Err(Error::new(&format!(
-            "{} is not a folder on your server",
-            named()
+        return Err(Error::new(&filled(
+            "\"{folder}\" is not a folder on your server",
+            &[("folder", &Technical(folder))],
         )));
     }
     Ok(path)
@@ -676,8 +678,9 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
 fn client_settings(place: &Place, request: &Value) -> Result<Value> {
     let folders = request["folders"].as_array().cloned().unwrap_or_default();
     if folders.len() > MOST_FOLDERS {
-        return Err(Error::new(&format!(
-            "Choose at most {MOST_FOLDERS} folders"
+        return Err(Error::new(&filled(
+            "Choose at most {most} folders",
+            &[("most", &MOST_FOLDERS)],
         )));
     }
     // A folder chosen before stays chosen while its drive is not connected, so changing
@@ -712,7 +715,7 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
     // messages are measured against it).
     if let Some(size) = request["quota_gb"].as_u64() {
         let mut invite = client::paired(place)
-            .ok_or_else(|| Error::new("Pair your server with a nest first"))?;
+            .ok_or_else(|| Error::new("Connect your server to a Family Nest first"))?;
         if !(1..=100_000).contains(&size) {
             return Err(Error::new("Choose a space size between 1 and 100000 GB"));
         }
@@ -732,20 +735,20 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
 
 fn backup_now(place: &Place) -> Result<Value> {
     if client::paired(place).is_none() {
-        return Err(Error::new("Pair your server with a family nest first"));
+        return Err(Error::new("Connect your server to a Family Nest first"));
     }
     if client::folders(&read(&place.client_file("settings.json"))).is_empty() {
         return Err(Error::new("Choose the folders to back up first"));
     }
-    if let Some(why) = client::backup_held(place) {
-        return Err(Error::new(why));
+    if let Some(hold) = client::backup_held(place) {
+        return Err(Error::new(hold.words()));
     }
     // Also ends the wait of a backup waiting to try again (client.rs try_again).
     common::atomic(&place.client_file("run-now"), b"", 0o600)?;
     start(
         place,
         "backup",
-        "Backing up now. You can close this page. The backup goes on.",
+        "Backing up now. You can close this page: the backup continues.",
     )
 }
 
@@ -755,11 +758,11 @@ fn backup_now(place: &Place) -> Result<Value> {
 fn start_new_backups(place: &Place, request: &Value) -> Result<Value> {
     if request["confirm"] != true {
         return Err(Error::new(
-            "Confirm first. With new backups, the nest's clean-up deletes the backups from before over time",
+            "Confirm this first. When new backups start, the nest's clean-up deletes the older backups over time",
         ));
     }
     client::start_new_backups(place)?;
-    Ok(ok("New backups start now. The backups from before stay at the nest for now. Its clean-up deletes them over the coming weeks and months, as it does with all old backups."))
+    Ok(ok("New backups start now. The older backups stay at the nest for now. The nest's clean-up deletes them over the coming weeks and months, as it does with all old backups."))
 }
 
 fn restore(place: &Place, request: &Value) -> Result<Value> {
@@ -796,11 +799,11 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
     let everything = request["everything"] == true;
     if paths.len() != named.len() || paths.is_empty() != everything {
         return Err(Error::new(
-            "Tick the folders to restore, or Everything, then press Restore again",
+            "Select the folders to restore, or Everything, then press Restore again",
         ));
     }
     if read(&place.client_file("restore.json"))["state"] == "running" {
-        return Err(Error::new("A restore is running already"));
+        return Err(Error::new("A restore is already running"));
     }
     write(
         &place.client_file("restore-request.json"),
@@ -813,7 +816,7 @@ fn restore(place: &Place, request: &Value) -> Result<Value> {
     start(
         place,
         "restore",
-        "Restoring. You can close this page. The restore goes on.",
+        "Restoring. You can close this page: the restore continues.",
     )
 }
 
@@ -849,18 +852,19 @@ const KIT_MOUNTS: &str = "/run/nekoserver-kit-save";
 /// The control service may not mount (it has no CAP_SYS_ADMIN), so the kit is saved by
 /// the kit job: the passphrase waits in the private folder (root only) until it starts.
 fn kit_save(place: &Place, cfg: &Value, request: &Value) -> Result<Value> {
-    client::paired(place).ok_or_else(|| Error::new("Pair your server with a family nest first"))?;
+    client::paired(place)
+        .ok_or_else(|| Error::new("Connect your server to a Family Nest first"))?;
     let wanted = request["drive"].as_str().unwrap_or("");
     if !usable_keys(cfg)?.iter().any(|d| d.path == wanted) {
         return Err(Error::new(
-            "That USB key is not plugged in any more. Plug it in and choose it again",
+            "This USB key is no longer connected. Connect it and choose it again",
         ));
     }
     let passphrase = request["passphrase"].as_str().unwrap_or("");
     kit::check_passphrase(passphrase)?;
     if read(&place.client_file("kit-result.json"))["state"] == "running" {
         return Err(Error::new(
-            "The kit is already being saved. Wait for it to finish",
+            "The Recovery Kit is already being saved. Wait for it to finish",
         ));
     }
     let asked = json!({"drive": wanted, "passphrase": passphrase});
@@ -897,11 +901,19 @@ pub fn kit_requested(place: &Place) -> Result<()> {
                     .to_string_lossy()
                     .to_string()
             };
-            let kept = match &saved.kept {
-                Some(kept) => format!(" The key already had a different Recovery Kit under that name. It may be another family's, or one saved earlier or with another passphrase. It is now stored as {}, and a restore still finds it.", name(kept)),
-                None => String::new(),
-            };
-            json!({"state": "completed", "at": super::now(), "message": format!("The Recovery Kit is saved on the USB key as {}.{kept} You can unplug the key now. Store it away from your server, and remember the passphrase: without it nobody can open the kit.", name(&saved.path))})
+            let file = name(&saved.path);
+            let mut said = vec![filled(
+                "The Recovery Kit is saved on the USB key as {file}.",
+                &[("file", &Technical(&file))],
+            )];
+            if let Some(kept) = &saved.kept {
+                said.push(filled(
+                    "The USB key already had a different Recovery Kit with this name. It may belong to another family, or be one you saved earlier or with another passphrase. It is now stored as {kept}, and a restore still finds it.",
+                    &[("kept", &Technical(name(kept)))],
+                ));
+            }
+            said.push("You can unplug the USB key now. Store it away from your server, and remember the passphrase: without it nobody can open the Recovery Kit.".to_string());
+            json!({"state": "completed", "at": super::now(), "message": sentences(said)})
         }
         Err(e) => json!({"state": "failed", "at": super::now(), "message": e.to_string()}),
     };
@@ -910,13 +922,13 @@ pub fn kit_requested(place: &Place) -> Result<()> {
 
 fn kit_saved(place: &Place, asked: &Value) -> Result<(kit::Saved, String)> {
     let invite = client::paired(place)
-        .ok_or_else(|| Error::new("Pair your server with a family nest first"))?;
+        .ok_or_else(|| Error::new("Connect your server to a Family Nest first"))?;
     let wanted = asked["drive"].as_str().unwrap_or("");
     let drive = crate::cards::drives::plugged_in()?
         .into_iter()
         .find(|d| d.path == wanted && d.removable && !d.system)
         .ok_or_else(|| {
-            Error::new("That USB key is not plugged in any more. Plug it in and choose it again")
+            Error::new("This USB key is no longer connected. Connect it and choose it again")
         })?;
     let (mount, ours) = match &drive.mount {
         Some(mount) => (mount.clone(), false),
@@ -940,10 +952,14 @@ fn kit_saved(place: &Place, asked: &Value) -> Result<(kit::Saved, String)> {
 fn mounted_for_kit(drive: &crate::cards::drives::Drive) -> Result<PathBuf> {
     let name = Path::new(&drive.path)
         .file_name()
-        .ok_or_else(|| Error::new("That USB key has no device name"))?;
+        .ok_or_else(|| Error::new("Linux shows no device name for this USB key"))?;
     let mount = Path::new(KIT_MOUNTS).join(name);
-    std::fs::create_dir_all(&mount)
-        .map_err(|e| Error::new(&format!("{} could not be made: {e}", mount.display())))?;
+    std::fs::create_dir_all(&mount).map_err(|e| {
+        Error::new(&filled(
+            "NekoServer couldn't make the folder {folder}: {error}",
+            &[("folder", &Technical(mount.display())), ("error", &e)],
+        ))
+    })?;
     match common::command(
         &[
             "mount",
@@ -957,7 +973,7 @@ fn mounted_for_kit(drive: &crate::cards::drives::Drive) -> Result<PathBuf> {
         Ok((0, _)) => Ok(mount),
         _ => {
             let _ = std::fs::remove_dir(&mount);
-            Err(Error::new("The USB key could not be opened. It may not be formatted as FAT, exFAT or ext4. Try another USB key"))
+            Err(Error::new("NekoServer couldn't open the USB key. It may not be formatted as FAT, exFAT or ext4. Try another USB key"))
         }
     }
 }
@@ -966,12 +982,13 @@ fn mounted_for_kit(drive: &crate::cards::drives::Drive) -> Result<PathBuf> {
 /// attention no longer says no kit is kept. A USB save beside it is kept; a new pairing
 /// with another slot makes it outdated (paired_with).
 fn kit_kept(place: &Place, request: &Value) -> Result<Value> {
-    client::paired(place).ok_or_else(|| Error::new("Pair your server with a family nest first"))?;
+    client::paired(place)
+        .ok_or_else(|| Error::new("Connect your server to a Family Nest first"))?;
     let how = match request["how"].as_str() {
         Some(how @ ("paper" | "password_manager")) => how,
         _ => {
             return Err(Error::new(
-                "Say where you store the kit: on paper, or in a password manager",
+                "Choose where you store the Recovery Kit: on paper, or in a password manager",
             ))
         }
     };
@@ -983,14 +1000,14 @@ fn kit_kept(place: &Place, request: &Value) -> Result<Value> {
     kit["how"] = json!(how);
     write(&place.client_file("kit.json"), &kit)?;
     Ok(ok(
-        "Noted. Store it away from your server, where only you can find it.",
+        "Saved. Store the Recovery Kit away from your server, where only you can find it.",
     ))
 }
 
 /// The Recovery Kit as text, for a password manager or paper.
 fn kit_text(place: &Place) -> Result<Value> {
     let invite = client::paired(place)
-        .ok_or_else(|| Error::new("Pair your server with a family nest first"))?;
+        .ok_or_else(|| Error::new("Connect your server to a Family Nest first"))?;
     Ok(json!({"ok": true, "kit": invite.to_text()}))
 }
 
@@ -1046,7 +1063,7 @@ mod tests {
         std::fs::create_dir_all(p.client()).unwrap();
         let mark = json!({"state": "running", "started_at": super::super::now() - 600});
         write(&p.client_file("restore.json"), &mark).unwrap();
-        let held = common::lock(&p.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&p.client_file("restore.lock"));
         settle_cut_off_jobs(&p);
         assert_eq!(read(&p.client_file("restore.json"))["state"], "running");
         drop(held);
@@ -1064,7 +1081,7 @@ mod tests {
         let mark = json!({"running": true, "at": super::super::now(), "path": "/srv"});
         write(&p.client_file("browse.json"), &mark).unwrap();
         let refused = browse(&p, &json!({"snapshot": "ab12", "path": "/home"})).unwrap_err();
-        assert!(refused.to_string().contains("Still looking"), "{refused}");
+        assert!(refused.to_string().contains("still reading"), "{refused}");
         assert_eq!(read(&p.client_file("browse.json")), mark);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1142,11 +1159,11 @@ mod tests {
         );
         assert!(
             refused(json!({"slot": "nest-aa", "change": "remove", "confirm": "amy"}))
-                .contains("Type the space's name")
+                .contains("Type the name of the space")
         );
         assert!(
             refused(json!({"slot": "nest-zz", "change": "remove", "confirm": "Amy"}))
-                .contains("This space is not on your server any more")
+                .contains("This space is no longer on your server")
         );
         assert!(refused(json!({"slot": "nest-aa", "change": "shrink"})).contains("not supported"));
         // Nothing was asked of the slot job.
@@ -1164,7 +1181,7 @@ mod tests {
         write(&p.client_file("kit.json"), &json!({"saved_at": 1})).unwrap();
         let invite = crate::nest::invite::tests::sample().to_text();
         // Not while a backup to the old nest is at work, except while it waits to try again.
-        let held = common::lock(&p.client_file("backup.lock")).unwrap();
+        let held = crate::testkit::lock_now(&p.client_file("backup.lock"));
         write(
             &p.client_file("status.json"),
             &json!({"state": "uploading"}),
@@ -1230,7 +1247,7 @@ mod tests {
         std::fs::create_dir_all(second.client()).unwrap();
         let refused = paired_with(&second, &invite).unwrap_err().to_string();
         assert!(
-            refused.contains("your server already backs up to"),
+            refused.contains("your server already backs up there"),
             "{refused}"
         );
         assert!(!second.pairing_file().exists());
@@ -1245,7 +1262,7 @@ mod tests {
             .join(format!("target/nest-forget-{}", std::process::id()));
         let p = place(&root).for_nest("n2");
         std::fs::create_dir_all(p.client()).unwrap();
-        let held = common::lock(&p.client_file("backup.lock")).unwrap();
+        let held = crate::testkit::lock_now(&p.client_file("backup.lock"));
         write(
             &p.client_file("status.json"),
             &json!({"state": "uploading"}),
@@ -1276,7 +1293,7 @@ mod tests {
         std::fs::create_dir_all(p.client()).unwrap();
         let mark = json!({"state": "running", "started_at": super::super::now() - 600});
         write(&p.client_file("restore.json"), &mark).unwrap();
-        let held = common::lock(&p.client_file("restore.lock")).unwrap();
+        let held = crate::testkit::lock_now(&p.client_file("restore.lock"));
         let refused = forget(&p).unwrap_err().to_string();
         assert!(
             refused.contains("A restore from this nest is running"),
@@ -1319,14 +1336,14 @@ mod tests {
         let into = root.join("restored").display().to_string();
         let asked = |request: Value| restore(&p, &request).map_err(|e| e.to_string());
         let refused = asked(json!({"snapshot": "aa11", "target": into, "paths": []})).unwrap_err();
-        assert!(refused.contains("Tick the folders"), "{refused}");
+        assert!(refused.contains("Select the folders"), "{refused}");
         let refused =
             asked(json!({"snapshot": "aa11", "target": into, "paths": ["photos"]})).unwrap_err();
-        assert!(refused.contains("Tick the folders"), "{refused}");
+        assert!(refused.contains("Select the folders"), "{refused}");
         let refused =
             asked(json!({"snapshot": "aa11", "target": into, "paths": ["/x"], "everything": true}))
                 .unwrap_err();
-        assert!(refused.contains("Tick the folders"), "{refused}");
+        assert!(refused.contains("Select the folders"), "{refused}");
         let refused =
             asked(json!({"snapshot": "bb22", "target": into, "paths": ["/x"]})).unwrap_err();
         assert!(refused.contains("no longer at the nest"), "{refused}");

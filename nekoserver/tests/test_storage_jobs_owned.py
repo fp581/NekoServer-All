@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests import foreign_files  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 
 REAL_COPY = migrate.copy
 
@@ -40,7 +40,7 @@ class OwnedTests(Jobs):
         self.sentinel.assert_untouched()
         message = last_result(self.root)['message']
         self.assertIn('already has the name NekoServer gives the new copy', message)
-        foreign_files.assert_unchanged_when_said(self, message, before, foreign_files.tree_hash(self.d3))
+        foreign_files.assert_unchanged_when_said(self, last_result(self.root), before, foreign_files.tree_hash(self.d3))
         self.assertEqual(self.started, [])
 
     def test_a_move_back_never_takes_a_folder_of_the_owner_with_the_name_of_its_new_copy(self):
@@ -73,10 +73,8 @@ class OwnedTests(Jobs):
         self.assertEqual(self.run_job('back', kind='movies', copy='f' * 16), 1)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('your films and shows are on that drive now', result['message'])
-        foreign_files.assert_unchanged_when_said(
-            self, result['message'], before, foreign_files.tree_hash(self.root / 'media')
-        )
+        self.assertIn('everything in Films and shows is on that drive now', result['message'])
+        foreign_files.assert_unchanged_when_said(self, result, before, foreign_files.tree_hash(self.root / 'media'))
         self.assertTrue(old.is_dir(), 'the old copy keeps the name the page shows')
         self.assertEqual(self.started, [], 'no app was stopped')
         self.assertIsNotNone(storage_jobs.same_place_words(self.config, {'kind': 'movies', 'place': 'media'}))
@@ -111,8 +109,9 @@ class OwnedTests(Jobs):
         storage_jobs.wait_for(self.root / 'state', {'job': 'retire', 'kind': 'music', 'here': 'd4', 'id': 'b' * 16})
         self.assertEqual(self.release_away(), 1)
         said = last_result(self.root)['message']
-        self.assertIn('old copy of your photos', said)
+        self.assertIn('old copy of Photos', said)
         self.assertIn('Nothing was changed', said)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertIn('d3', self.config['storage'])
         # The drive is gone for good: the owner ticks that the old copy is forgotten.
         self.assertEqual(self.release_away(old_copy_ok=True), 0)
@@ -132,7 +131,7 @@ class OwnedTests(Jobs):
             self.assertEqual(self.run_job('move', kind='movies', to='d3'), 1)
         self.assertEqual(self.started, [['nekoserver-immich.service']], 'the apps run again')
         result = last_result(self.root)
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('could not be taken out of the way', result['message'])
         self.assertIsNotNone(saved_journal(self.root), 'kept, so Try again or the next start finish the undo')
         # Try again finishes the undo, and never blames a power cut.
@@ -141,6 +140,7 @@ class OwnedTests(Jobs):
         result = last_result(self.root)
         self.assertEqual(result['state'], 'undone')
         self.assertIn('Everything is as it was before', result['message'])
+        self.assertTrue(promises_nothing_changed(result), 'by its code too')
         self.assertFalse(result['power_cut'])
         self.assertFalse((self.d3 / f'nekoserver-new-movies-{ID}').exists())
         self.assertEqual((self.root / 'media/library/tv/show.mkv').read_text(), 'show')

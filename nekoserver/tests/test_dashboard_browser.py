@@ -124,7 +124,7 @@ def drives_snapshot():
             'kind': 'photos',
             'words': 'Photos',
             'place': 'media',
-            'place_words': 'Media and backups drive',
+            'place_words': 'Media drive',
             'bytes': 4e11,
             'measured_at': time.time() - 600,
             'old_copies': [],
@@ -143,7 +143,7 @@ def drives_snapshot():
             'targets': [
                 {
                     'to': 'media',
-                    'words': 'Media and backups drive',
+                    'words': 'Media drive',
                     'ok': True,
                     'beside': ['music'],
                     'beside_words': beside,
@@ -179,7 +179,7 @@ def drives_to_press():
         'kind': 'music', 'words': 'Music', 'place': 'ssd', 'place_words': 'Apps drive', 'bytes': 3e10,
         'measured_at': time.time() - 600, 'same_drive': False, 'targets': [],
         'old_copies': [{'copy': '70d5306d30f68726', 'id': '1a2b3c4d5e6f7081', 'place': 'media',
-                        'place_words': 'Media and backups drive', 'bytes': 3e10, 'at': time.time() - 3600,
+                        'place_words': 'Media drive', 'bytes': 3e10, 'at': time.time() - 3600,
                         'delete_words': 'delete music'}],
     }  # fmt: skip
     status = {
@@ -334,7 +334,7 @@ class DashboardInBrowserTests(unittest.TestCase):
             with self.subTest(route=route, label=label):
                 self.assertEqual(answer, {'before': label, 'after': label})
 
-    def test_a_page_whose_work_needs_the_control_service_says_it_is_not_running(self):
+    def test_a_page_whose_work_needs_the_control_service_says_its_controls_are_unavailable(self):
         # No control service here (E21): every page whose work needs it says so at once,
         # instead of offering to unlock or asking for the PIN first.
         routes = ['cooling', 'media', 'drives', 'updates', 'ask', 'home', 'apps']
@@ -344,10 +344,28 @@ class DashboardInBrowserTests(unittest.TestCase):
                 if route in ('home', 'apps'):  # their own work goes on without it
                     self.assertNotIn('E21', said)
                 else:
-                    self.assertIn('E21 · The control service is not running', said)
+                    # Its title first; the code after it, for searching and for Help.
+                    away = 'Fan and lighting controls' if route == 'cooling' else 'Server controls'
+                    self.assertTrue(said.startswith(away + ' are unavailable. '), said)
+                    self.assertIn('Can’t reach the control service.', said)
+                    self.assertTrue(said.endswith('Help with E21'), said)
         (media,) = self.browse(('pageText', {'route': 'media', 'id': 'media-folders'}))
         self.assertIn('E21', media)
         self.assertNotIn('Unlock', media)
+        (keys,) = self.browse(('pageKeys', {'route': 'media', 'id': 'media-folders'}))
+        self.assertNotIn('media-unlock', keys)
+
+    def test_the_menu_never_hides_alerts_and_help(self):
+        # With every extra's page in it: all of it in a window 900 pixels high; in a lower one,
+        # or on a tablet's narrow menu, the last two stay at its foot.
+        (whole, low, tablet) = self.browse(
+            ('menuInSight', {'width': 1280, 'height': 900}),
+            ('menuInSight', {'width': 1280, 'height': 620}),
+            ('menuInSight', {'width': 1000, 'height': 700}),
+        )
+        self.assertEqual(len(whole), 18)
+        for seen in (low, tablet):
+            self.assertEqual(seen[-2:], ['attention', 'help'])
 
     def test_a_phone_at_200_percent_zoom_needs_no_sideways_scrolling(self):
         # A 390 px phone at 200% zoom is 195 CSS pixels wide: the cards' badges ("Won't start
@@ -361,6 +379,62 @@ class DashboardInBrowserTests(unittest.TestCase):
                 with self.subTest(route=route, width=width):
                     self.assertLessEqual(scroll, window)
                     self.assertFalse(overlap, "the title of the page is under its buttons")
+
+
+def long_labels_snapshot():
+    """The snapshot after the media drive was replaced: the USB backup drive was away for the
+    weekly copy, and six backups are not on the new drive yet. That gives a long label in the
+    Backups page's top tiles and on every card."""
+    now = time.time()
+    timer = {'installed': True, 'active': True, 'known': True}
+    away = {'id': 'usb', 'name': 'Weekly USB copy', 'status': 'fail', 'usb_away': True, 'last_success': now - 9e5}
+    names = ('Immich database backup', 'Nightly app backup', 'Server settings backup', 'Music backup')
+    names += ('Photo copy to the media drive', 'Nextcloud files backup')
+    elsewhere = [
+        {'id': f'copy-{n}', 'name': name, 'status': 'unknown', 'earlier': {'at': now - 9e5, 'replaced': True}}
+        for n, name in enumerate(names)
+    ]
+    checks = [
+        {'id': 'archive', 'name': 'Photo copy to the media drive', 'at': None, 'full_at': None, 'elsewhere': True},
+        {'id': 'apps', 'name': 'Nightly app backup', 'at': now, 'full_at': now - 9e6, 'damaged': 0, 'unverified': 3},
+    ]
+    backups = [{**job, 'timer': timer} for job in [away, *elsewhere]]
+    return {**snapshot(), 'backups': backups, 'backups_listed': True, 'integrity': checks}
+
+
+@unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
+class LongLabelsInBrowserTests(unittest.TestCase):
+    LONGEST = '1 backup needs attention · 6 backups are not on the drive in use yet'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        status = Path(cls.folder.name) / 'status.json'
+        status.write_text(json.dumps(long_labels_snapshot()))
+        cls.server, cls.address = serve(status, Path(cls.folder.name) / 'no-control.sock')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.terminate()
+        cls.server.wait(timeout=10)
+        cls.folder.cleanup()
+
+    browse = DashboardInBrowserTests.browse
+
+    def test_a_long_label_wraps_inside_its_tile_and_a_short_one_stays_on_one_line(self):
+        (words,) = self.browse(('pageText', {'route': 'backups', 'id': 'protection'}))
+        self.assertIn(self.LONGEST, words)
+        wanted = [(route, width) for route in ('backups', 'home') for width in (1280, 1000, 390, 360, 320, 195)]
+        answers = self.browse(*[('labelsInside', {'route': r, 'width': w}) for r, w in wanted])
+        for (route, width), seen in zip(wanted, answers):
+            with self.subTest(route=route, width=width):
+                self.assertEqual(seen['out'], [])
+                self.assertFalse(seen['wide'])
+                if route == 'backups':
+                    latest, *others = seen['lines']
+                    self.assertGreater(latest, 1)
+                    if width > 300:  # below that, a phone at 200% zoom, every label wraps
+                        self.assertEqual(others, [1, 1])
 
 
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
@@ -493,7 +567,7 @@ class DrivesInBrowserTests(unittest.TestCase):
     browse = DashboardInBrowserTests.browse
 
     def test_a_move_beside_the_backups_is_ticked_first_in_both_looks_at_phone_width(self):
-        # The tick before "Move here", the card's "same drive as its backup", and the tick
+        # The tick before "Move Music to Media drive", the card's "same drive as its backup", and the tick
         # reaching the job through serve.rs.
         for look in ('neko', 'professional'):
             for width in (390, 320):
@@ -503,10 +577,10 @@ class DrivesInBrowserTests(unittest.TestCase):
                     self.assertEqual(answer['errors'], [])
                     self.assertEqual(answer['wide'], [], 'nothing wider than the phone')
                     photos, music = answer['cards']
-                    self.assertEqual(photos['badge'], 'Media and backups drive')
+                    self.assertEqual(photos['badge'], 'Media drive')
                     self.assertIn(
                         'Its backup is on this same drive. That backup protects you from a mistake, but not from '
-                        'losing the drive. Only the weekly copy on the USB drive is on a different drive.',
+                        'losing the drive. Only the weekly USB copy is on a different drive.',
                         photos['hints'],
                     )
                     self.assertEqual(music['badge'], 'Apps drive')
@@ -516,7 +590,7 @@ class DrivesInBrowserTests(unittest.TestCase):
                     self.assertEqual(
                         answer['before']['tick'], 'I understand that the backup will be on the same drive.'
                     )
-                    self.assertIs(answer['before']['off'], True, '"Move here" waits for the tick')
+                    self.assertIs(answer['before']['off'], True, 'the move waits for the tick')
                     self.assertIs(answer['on'], True)
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_move']
                     self.assertEqual(len(sent), 1, self.control.asked)
@@ -543,7 +617,7 @@ STUCK_JOB = {
         'kind': 'photos',
         'committed': True,
         'needs': [
-            {'place': 'media', 'words': 'Media and backups drive', 'away': None},
+            {'place': 'media', 'words': 'Media drive', 'away': None},
             {'place': 'd3', 'words': 'Extra drive d3', 'away': 'missing'},
         ],
     },
@@ -575,17 +649,24 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 (answer,) = self.browse(('drivesButtons', {'width': width, 'look': look}))
                 self.assertEqual(answer['errors'], [])
                 for name in ('Use this drive', 'Erase and prepare', 'Use for films, shows or music',
-                             'Stop using this drive', 'Move music back to Media and backups drive', 'Delete the old copy'):  # fmt: skip
+                             'Stop using this drive', 'Switch Music back to Media drive', 'Delete old copy'):  # fmt: skip
                     self.assertIn(name, answer['buttons'])
                 self.assertEqual(answer['use'], {'title': 'Use WDC WD5000?', 'typed': False, 'wide': False})
-                self.assertEqual(answer['erase'], {'title': 'Erase Windows disk?', 'typed': True, 'wide': False})
+                self.assertEqual(
+                    answer['erase'], {'title': 'Permanently erase Windows disk?', 'typed': True, 'wide': False}
+                )
                 self.assertIn('S-0002', answer['eraseFacts'])
                 # The button waits for the server's own words; case and runs of spaces do not matter.
                 self.assertEqual((answer['eraseOffWrong'], answer['eraseOffRight']), (True, False))
                 self.assertEqual(answer['release']['title'], 'Stop using Extra drive d4?')
-                self.assertEqual(answer['back']['title'], 'Move your music back to the Media and backups drive?')
+                self.assertEqual(answer['back']['title'], 'Switch Music back to Media drive?')
                 self.assertEqual(
-                    answer['remove'], {'title': 'Delete the old copy of your music?', 'typed': True, 'wide': False}
+                    answer['remove'],
+                    {
+                        'title': 'Permanently delete the old copy of Music on Media drive?',
+                        'typed': True,
+                        'wide': False,
+                    },
                 )
                 sent = {r['op']: r for r in self.control.asked if r.get('op', '').startswith(('app_drive', 'app_data'))}
                 self.assertEqual(
@@ -624,10 +705,9 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
                     self.assertEqual(answer['errors'], [])
                     shown = answer['shown']
                     self.assertEqual(shown['title'], 'Stopped half way')
-                    self.assertEqual(
-                        shown['needs'], ['Media and backups drive: connected', 'Extra drive d3: not connected']
-                    )
-                    self.assertEqual(shown['buttons'], [['Try again', True], ['Finish without that drive', False]])
+                    self.assertEqual(shown['needs'], ['Media drive: connected', 'Extra drive d3: not connected'])
+                    self.assertEqual(shown['buttons'], [['Retry', True], ['Finish without that drive', False]])
+                    self.assertEqual(shown['keys'], [['data-retry', True], ['data-give-up', False]])
                     self.assertFalse(shown['wide'], shown['out'])
                     self.assertEqual(answer['dialog'], {'typed': False, 'focused': 'drive-pin', 'wide': False})
                     sent = [r for r in self.control.asked if r.get('op') == 'app_data_give_up']
@@ -639,7 +719,7 @@ class DrivesStuckInBrowserTests(DrivesInBrowserTests):
         dialog gives way to Unlock changes instead of repeating E43."""
         (answer,) = self.browse(('drivesStuck', {'width': 390, 'look': 'neko', 'runOut': True}))
         self.assertEqual(answer['errors'], [])
-        self.assertEqual(answer['after'], 'Unlock changes')
+        self.assertEqual(answer['after'], 'Enter your dashboard PIN')
 
 
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
@@ -741,4 +821,4 @@ class PinInBrowserTests(unittest.TestCase):
         self.control.run_out = True
         clicks = [['button', 'Actions for Sonarr'], ['menuitem', 'Restart app'], ['button', 'Restart Sonarr']]
         (answer,) = self.browse(('pinAsked', {'route': 'apps', 'clicks': clicks}))
-        self.assertEqual(answer['dialog'], ['APP CONTROLS', 'Unlock changes'])
+        self.assertEqual(answer['dialog'], ['APP CONTROLS', 'Enter your dashboard PIN'])

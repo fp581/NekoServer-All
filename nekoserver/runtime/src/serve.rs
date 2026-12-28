@@ -13,6 +13,7 @@ use crate::{
     assist,
     common::{self, Error, Result},
     live::Live,
+    words::sentences,
     Args,
 };
 use serde_json::{json, Value};
@@ -32,21 +33,21 @@ const CSP:&str="default-src 'none'; script-src 'self'; style-src 'self'; img-src
 /// Every error the dashboard server answers with. Short, stable codes: the page and
 /// DASHBOARD.md explain each one (E01/E02/E12 are detected by the page itself).
 pub const ERRORS: &[(&str, u16, &str)] = &[
-    ("E10", 503, "No readings yet"),
-    ("E11", 503, "Can’t read the latest readings"),
-    ("E20", 503, "No live readings right now"),
+    ("E10", 503, "Waiting for your server’s status"),
+    ("E11", 503, "Couldn’t load the latest server status"),
+    ("E20", 503, "Live hardware data is unavailable"),
     // Not "fan and light control" (its first job): the control service also unlocks the
     // PIN for app restarts, updates and Ask Neko, where that title made no sense.
-    ("E21", 503, "The control service is not running"),
+    ("E21", 503, "Server controls are unavailable"),
     ("E40", 404, "Page not found"),
-    ("E41", 403, "Open the dashboard from its own address"),
+    ("E41", 403, "Use your dashboard address"),
     ("E42", 400, "This request is not supported"),
-    ("E43", 403, "Enter your PIN to change this"),
-    ("E44", 403, "Wrong PIN"),
-    ("E45", 429, "Too many wrong PINs"),
-    ("E46", 503, "Your change could not be saved"),
-    ("E47", 409, "Not now, your server is busy"),
-    ("E48", 403, "This can’t be stopped from here"),
+    ("E43", 403, "Enter your dashboard PIN"),
+    ("E44", 403, "Incorrect PIN"),
+    ("E45", 429, "Too many PIN attempts"),
+    ("E46", 503, "Couldn’t save your change"),
+    ("E47", 409, "Can’t complete this action right now"),
+    ("E48", 403, "Can’t stop this process here"),
 ];
 /// The HTTP status for a coded answer from the control service.
 fn status_of(code: &str) -> u16 {
@@ -305,10 +306,16 @@ pub(crate) const CONTROL_WAIT: Duration = Duration::from_secs(15);
 /// one call after another (nest/library.rs lets a change take 120 s and waits up to 60 s
 /// for the one before it; the machine's status may take 20 s while Docker is slow). A
 /// shorter wait would say the control service is not running while the change goes on,
-/// and the new member's one-time password would be lost.
+/// and the new member's one-time password would be lost. "Let NekoServer control this
+/// fan" waits for another program to stop, and to start again when that didn't work.
 pub(crate) const NEST_WAIT: Duration = Duration::from_secs(190);
 fn wait_for(op: &str) -> Duration {
-    if op.starts_with("nest_library") || matches!(op, "nest_machine_sign_in" | "nest_state") {
+    if op.starts_with("nest_library")
+        || matches!(
+            op,
+            "nest_machine_sign_in" | "nest_state" | crate::control::TAKE_FAN_OVER
+        )
+    {
         NEST_WAIT
     } else {
         CONTROL_WAIT
@@ -521,7 +528,7 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     }
     // The fan cards: a group's id, name, outputs and removal, and the name given to an
     // output or a fan, each for its own request only (control.rs checks each one).
-    if op == "fan_group" {
+    if op == "fan_group" || op == crate::control::TAKE_FAN_OVER {
         copy_fields(&mut request, body, &["group", "name", "outputs", "delete"]);
     }
     if op == "fan_name" {
@@ -1046,6 +1053,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("detect-cancel", "detect_cancel"),
     ("fan-group", "fan_group"),
     ("fan-name", "fan_name"),
+    ("fan-take-over", crate::control::TAKE_FAN_OVER),
     ("app-restart", "app_restart"),
     ("update-now", "app_update_now"),
     ("update-run", "app_update_run"),
@@ -1260,7 +1268,8 @@ fn ask(
     // while each check runs, and real questions would get "Neko is still answering".
     let unlocked = matches!(token, Some(t) if !t.is_empty());
     if !who.local && !unlocked {
-        let locked = json!({"ok": false, "error": "E43", "message": "Enter your PIN to ask Neko"});
+        let locked =
+            json!({"ok": false, "error": "E43", "message": "Enter your dashboard PIN to ask Neko"});
         return reply(
             stream,
             status_of("E43"),
@@ -1309,7 +1318,7 @@ fn ask(
             json!({"ok": true, "id": id, "model": model, "excerpt": ready["excerpt"], "question": ready["question"]})
         }
         Err(why) => {
-            json!({"ok": false, "error": "E21", "message": format!("{}: {why}", assist::NOT_AVAILABLE)})
+            json!({"ok": false, "error": "E21", "message": sentences([assist::NOT_AVAILABLE, &why])})
         }
     };
     reply(
@@ -1351,24 +1360,26 @@ fn listener(port: u16) -> Result<TcpListener> {
 }
 pub fn run(a: &Args) -> Result<()> {
     if common::root() && !cfg!(feature = "test-fixtures") {
-        return Err(Error::new("Unprivileged user required"));
+        return Err(Error::new("The dashboard's web server doesn't run as the administrator. Run setup again: sudo bash install.sh"));
     }
     let assets = common::safe(&a.path("assets")?)?;
     if !fs::metadata(&assets)?.is_dir() {
-        return Err(Error::new("Assets directory required"));
+        return Err(Error::new("The folder with the dashboard's pages is missing. Run setup again: sudo bash install.sh"));
     }
     let status = common::safe(Path::new(
         &a.value("status", "/run/nekoserver-dashboard/status.json"),
     ))?;
     let n = a.number("port", 8787)?;
     if !(1024..=65535).contains(&n) {
-        return Err(Error::new("Invalid unprivileged port"));
+        return Err(Error::new("The dashboard's port must be 1024 or higher"));
     }
     let port = n as u16;
     let public = match a.value("public-host", "").as_str() {
         "" => None,
         name if valid_public(name) => Some(name.to_string()),
-        _ => return Err(Error::new("Invalid Tailscale dashboard name")),
+        _ => return Err(Error::new(
+            "The dashboard's Tailscale name is not valid. Run setup again: sudo bash install.sh",
+        )),
     };
     let listener = listener(port)?;
     let server = Arc::new(Server {
@@ -1755,7 +1766,7 @@ pub(crate) mod tests {
         // With the control service stopped, Ask Neko's PIN dialog must not say "E21 · Fan
         // and light control unavailable" while asking a question.
         let (_, _, said) = error_entry("E21");
-        assert_eq!(said, "The control service is not running");
+        assert_eq!(said, "Server controls are unavailable");
         assert!(!said.to_lowercase().contains("fan"));
     }
     #[test]
@@ -2160,6 +2171,7 @@ pub(crate) mod tests {
         };
         // The server's own browser.
         assert_eq!(ask(None, "", None)["who"], "this server");
+        assert_eq!(ask(None, "", None)["local"], true);
         let saved = ask(None, "", Some(r#"{"look":"neko","theme":"light"}"#));
         assert_eq!(
             saved["preferences"],
@@ -2169,7 +2181,7 @@ pub(crate) mod tests {
         let amy = "X-Forwarded-For: 100.64.0.7\r\nTailscale-User-Login: amy@x\r\n";
         assert_eq!(
             ask(Some(0), amy, None),
-            json!({"ok": true, "who": "amy@x", "kept": true, "preferences": null})
+            json!({"ok": true, "who": "amy@x", "local": false, "kept": true, "preferences": null})
         );
         ask(Some(0), amy, Some(r#"{"look":"professional"}"#));
         assert_eq!(
@@ -2182,7 +2194,7 @@ pub(crate) mod tests {
         let posed = ask(Some(968), amy, Some(r#"{"look":"neko"}"#));
         assert_eq!(
             posed,
-            json!({"ok": true, "who": null, "kept": false, "preferences": null})
+            json!({"ok": true, "who": null, "local": false, "kept": false, "preferences": null})
         );
         assert_eq!(
             ask(Some(0), amy, None)["preferences"],

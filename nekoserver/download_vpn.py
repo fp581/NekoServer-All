@@ -47,7 +47,9 @@ from neko_common import (
     media_services,
     read_settings,
     safe_path,
+    with_stop,
 )
+from translatable import filled, technical
 
 FACTS = SHARED['download_vpn']
 SECTION, KEY = 'media', 'download_vpn'
@@ -146,7 +148,7 @@ def keep_file(config, path, login=None, ask_runtime=None):
             args += ['--login', str(both)]
         code, said = (ask_runtime or native_runtime.ask_runtime)(project, config, args)
     if code != 0:
-        return None, native_runtime.reason_of(said, 'the file could not be kept')
+        return None, native_runtime.reason_of(said, 'The file could not be saved.')
     return said.strip().splitlines()[-1], None
 
 
@@ -166,13 +168,20 @@ def ask_login(path, ask):
     return ((ask('vpn_user') or '').strip(), ask('vpn_password', secret=True) or '')
 
 
+# Said once a VPN file is saved, by its kind.
+FILE_SAVED = {
+    'wireguard': 'Downloads through a VPN: your WireGuard file is saved.',
+    'openvpn': 'Downloads through a VPN: your OpenVPN file is saved.',
+}
+
+
 def offer_file(config, log, keep, path, login):
     """Keeps the file at path when it is a usable VPN file, and returns its kind, or None when it is not taken."""
     kind, why = keep(config, path, login)
     if kind:
-        log(f'Downloads through a VPN: your {"WireGuard" if kind == "wireguard" else "OpenVPN"} file is kept')
+        log(FILE_SAVED[kind] if kind in FILE_SAVED else FILE_SAVED['openvpn'])
         return kind
-    log(f'Downloads through a VPN: that file was not taken. {why}')
+    log(filled('Downloads through a VPN: that file was not used. {why}', why=why))
     return None
 
 
@@ -193,7 +202,12 @@ def ask_for_file(config, log, ask=None, keep=None):
                 return None
             path = Path(answer).expanduser()
             if not path.is_file():
-                log(f'Downloads through a VPN: there is no file at {path}. Give the place of the file you downloaded.')
+                log(
+                    filled(
+                        'Downloads through a VPN: there is no file at {path}. Type where the file you downloaded is.',
+                        path=technical(str(path)),
+                    )
+                )
                 continue
             login = ask_login(path, ask)
         except EOFError:
@@ -217,8 +231,8 @@ def for_setup(config, log, interactive=None, asked=None):
     if have is None:
         choose(data, False)
         log(
-            'Downloads through a VPN: no VPN file was given, so it stays off and qBittorrent downloads from your '
-            "home address. Add the file on the dashboard's Apps page (the Downloads through a VPN card) to switch it on."
+            'Downloads through a VPN: off, because no VPN file was given. qBittorrent downloads from your home address. To '
+            "switch it on, add the file on the dashboard's Apps page, on the card Downloads through a VPN."
         )
         return None
     return have
@@ -281,8 +295,29 @@ def proxy_settings(current, on):
 # Said when Prowlarr's proxy could not be changed: the report marks it as not applied, so
 # the card offers Try again and an alert says so (download_vpn.rs reading).
 PROWLARR_LATER = (
-    'Prowlarr could not be changed now: once it answers, press Try again on the Downloads through a VPN card'
+    'NekoServer could not change Prowlarr now, because it does not answer. Once it runs, press Retry on the card Downloads '
+    'through a VPN.'
 )
+
+
+PROWLARR_LATER_OFF = PROWLARR_LATER + ' Until then its searches fail, because they still go to the VPN, which is off.'
+
+
+class ProxySaid(str):
+    """What prowlarr_proxy says, and whether it says Prowlarr's proxy waits for Try again
+    (`prowlarr_pending`): the card's report keeps that fact apart from the words."""
+
+    def __new__(cls, words, prowlarr_pending=False):
+        said = super().__new__(cls, words)
+        said.prowlarr_pending = prowlarr_pending
+        return said
+
+
+def prowlarr_waits(said):
+    """Whether `said` (prowlarr_proxy's answer) says Prowlarr's proxy waits for Try again."""
+    return getattr(said, 'prowlarr_pending', False) is True
+
+
 # Seconds Prowlarr is given to answer: setup and the weekly updates have often only just
 # started it again, and a Prowlarr still starting is no reason to say it was not changed.
 PROWLARR_WAIT = 180
@@ -296,22 +331,22 @@ def prowlarr_proxy(config, on, log=print, opener=None):
     key = prowlarr_key(config['data_mount'])
     if not key:
         # With the VPN off there is nothing to take away from a Prowlarr not set up yet.
-        return (
-            'Prowlarr is not set up yet, so its searches are sent through the VPN once setup has connected it'
-            if on
-            else ''
-        )
+        return 'Prowlarr is not set up yet. Its searches go through the VPN once setup has connected it.' if on else ''
     try:
         current = prowlarr_host_settings(key, opener)
         changed = proxy_settings(current, on)
         if changed is None:
             if on and current.get('proxyEnabled') and not ours(current):
-                return 'Prowlarr has a proxy of your own, which is left as it is: its searches do not use the VPN'
+                return (
+                    'Prowlarr has a proxy of your own, so NekoServer left it as it is. Its searches do not use the VPN.'
+                )
             return ''
         host_settings(key, 'PUT', changed, opener=opener)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return proxy_not_changed(config, on, exc, log)
-    log('Prowlarr: ' + ('its searches go through the download VPN' if on else 'its searches no longer use the VPN'))
+    log(
+        'Prowlarr: its searches go through the download VPN.' if on else 'Prowlarr: its searches no longer use the VPN.'
+    )
     return ''
 
 
@@ -328,13 +363,18 @@ def prowlarr_host_settings(key, opener=None):
             time.sleep(5)
 
 
+# Prowlarr's proxy that could not be changed, by what was wanted.
+PROXY_NOT_SET = 'Prowlarr: its searches could not be sent through the VPN. The error: {why}'
+PROXY_NOT_REMOVED = 'Prowlarr: its searches could not be taken off the VPN. The error: {why}'
+
+
 def proxy_not_changed(config, on, exc, log):
     """Prowlarr's proxy could not be changed (`exc`): logged, and what to say about it."""
-    log(f'Prowlarr: its proxy could not be {"set" if on else "taken away"} ({exc})')
+    log(filled(PROXY_NOT_SET if on else PROXY_NOT_REMOVED, why=str(exc)))
     # With no VPN file ever kept, no proxy of NekoServer's can be there to take away.
     if not on and kept(config['data_mount']) is None:
         return ''
-    return PROWLARR_LATER + ('' if on else '. Until then its searches fail: they still go to the VPN, which is off')
+    return ProxySaid(PROWLARR_LATER if on else PROWLARR_LATER_OFF, prowlarr_pending=True)
 
 
 # ---- what was set up ----------------------------------------------------------------------
@@ -362,10 +402,13 @@ def deployed(data):
         return False
 
 
-def report(config, on, message='', asked_at=None):
+def report(config, on, message='', asked_at=None, unchanged=False, prowlarr_pending=None):
     """What was set up, for the dashboard's card (download_vpn.rs reading). `asked_at`: when
     the switch was read for it (now when not given). A switch pressed after that moment is
-    newer than what was set up, so the card goes on saying it is changing."""
+    newer than what was set up, so the card goes on saying it is changing. `unchanged`: the
+    change asked for was not set up (the message says why), so a VPN file kept with it is
+    not read by the VPN that runs. `prowlarr_pending`: Prowlarr's proxy waits for Try again
+    (by default, as the message, prowlarr_proxy's answer, says it: prowlarr_waits)."""
     data = config['data_mount']
     atomic_json(
         safe_path(Path(data) / FACTS['report']),
@@ -377,12 +420,16 @@ def report(config, on, message='', asked_at=None):
             'applied_at': asked_at or time.time(),
             'streaming': streaming_on(config),
             'message': message,
-            'prowlarr_pending': PROWLARR_LATER in message,
+            'prowlarr_pending': prowlarr_waits(message) if prowlarr_pending is None else prowlarr_pending,
+            'unchanged': unchanged,
         },
     )
 
 
 NOTHING_CHANGED = 'Nothing was changed'  # how the card's message starts when a change was not set up
+# How a report written by 2.0.0-rc.13 or earlier, with no `unchanged` field, starts its
+# message when the change was not set up. A file format now: never reworded.
+OLD_NOTHING_CHANGED = 'Nothing was changed'
 
 
 def card_report(data):
@@ -397,7 +444,16 @@ def card_report(data):
 def change_waits(data):
     """The dashboard's last change was not set up (apply_once): a VPN file kept with it
     is not read by the VPN that runs."""
-    return str(card_report(data).get('message')).startswith(NOTHING_CHANGED)
+    value = card_report(data)
+    if isinstance(value.get('unchanged'), bool):
+        return value['unchanged']
+    return unchanged_by_old_words(value)
+
+
+def unchanged_by_old_words(value):
+    """Whether a report written before the `unchanged` field says, in its words, that the
+    change was not set up."""
+    return str(value.get('message')).startswith(OLD_NOTHING_CHANGED)
 
 
 def say_on_card(config, message):
@@ -409,7 +465,7 @@ def say_on_card(config, message):
     value = card_report(config['data_mount'])
     if value and value.get('message') != message:
         path = safe_path(Path(config['data_mount']) / FACTS['report'])
-        atomic_json(path, {**value, 'message': message, 'prowlarr_pending': PROWLARR_LATER in message})
+        atomic_json(path, {**value, 'message': message, 'prowlarr_pending': prowlarr_waits(message)})
 
 
 class Step:
@@ -453,7 +509,7 @@ def apply(config, log=print):
         # dashboard only writes files, so only a file written since is a new press.
         if all(now == before or now[1] is None for now, before in zip(asked(data), seen)):
             return code
-        log('Downloads through a VPN: changed again on the dashboard while it was being set up; setting it up again')
+        log('Downloads through a VPN: changed again on the dashboard meanwhile, so NekoServer sets it up once more.')
     return code
 
 
@@ -478,7 +534,7 @@ def apply_once(config, log):
         with lock(config, patient=True, limit=LOCK_WAIT_SECONDS, changes_apps=False):
             unfinished = migrate.unfinished_job()
             if unfinished:
-                raise RuntimeError(unfinished + '. Press Try again once it has finished')
+                raise RuntimeError(filled('{busy}. Press Retry once it has finished.', busy=unfinished))
             vpn = kept(data) if wanted(config, data) else None  # as it stands once the wait is over
             try:
                 media.redeploy(Step(config, log), 'qbittorrent', vpn)
@@ -489,13 +545,18 @@ def apply_once(config, log):
                 forget_unbound_files(data, vpn)
     except RuntimeError as exc:  # the shared lock: busy, or an update left unfinished
         said = lock_not_taken(exc)
-        report(config, deployed(data), said, asked_at)
+        report(config, deployed(data), said, asked_at, unchanged=True)
         log(f'Downloads through a VPN: {said}')
         return 1
     said = prowlarr_proxy(config, vpn is not None, log)
     report(config, vpn is not None, said, asked_at)
-    log('Downloads through a VPN: ' + ('on' if vpn else 'off'))
+    log('Downloads through a VPN: on.' if vpn else 'Downloads through a VPN: off.')
     return 0
+
+
+NOT_SET_UP = (
+    'NekoServer could not set qBittorrent up with this change, so it may not be running. Press Retry. The error: {why}'
+)
 
 
 def not_set_up(config, vpn, exc, asked_at, log):
@@ -509,10 +570,11 @@ def not_set_up(config, vpn, exc, asked_at, log):
     report(
         config,
         deployed(config['data_mount']),
-        f'qBittorrent could not be set up: {exc}' + (f'. {said}' if said else ''),
+        filled('{why} {said}', why=filled(NOT_SET_UP, why=with_stop(exc)), said=said).strip(),
         asked_at,
+        prowlarr_pending=prowlarr_waits(said),
     )
-    log(f'Downloads through a VPN: qBittorrent could not be set up ({exc})')
+    log(filled('Downloads through a VPN: {why}', why=filled(NOT_SET_UP, why=with_stop(exc))))
 
 
 def forget_unbound_files(data, vpn):
@@ -530,17 +592,18 @@ def forget_unbound_files(data, vpn):
 
 def lock_not_taken(exc):
     """What the card says when the shared lock was not taken (`exc`): nothing was changed."""
-    from recovery_tools import BUSY
+    from recovery_tools import Busy
 
     # Setup (an app added, an upgrade, a run at a terminal) holds the shared lock too.
     holder = held_lock_reason([(SETUP_LOCK, 'setup (an app being added, an upgrade or a run at a terminal)')])
-    if str(exc) != BUSY:
+    if not isinstance(exc, Busy):
         return f'{NOTHING_CHANGED}: {exc}'
-    where = '' if holder else ' (the Backups page shows it)'
+    minutes = LOCK_WAIT_SECONDS // 60
+    if holder:
+        return f'{NOTHING_CHANGED} yet: {holder} was still running after {minutes} minutes. Press Retry once it has finished.'
     return (
-        f'{NOTHING_CHANGED} yet: {holder or "a backup or monthly update"} was still running after '
-        f'{LOCK_WAIT_SECONDS // 60} minutes{where}. '
-        'Press Try again once that has finished.'
+        f'{NOTHING_CHANGED} yet: a backup or an app update was still running after {minutes} minutes. Press Retry once it has '
+        'finished. The Backups page shows it.'
     )
 
 

@@ -87,7 +87,7 @@ class PageTests(unittest.TestCase):
         # Films: three folders refused. Shows: Enter alone (none of those), which is an answer.
         with mock.patch.object(existing_media, 'check', side_effect=refused):
             self.assertTrue(existing_page.ask(ctx, typed('yes', 'a', 'b', 'c', ''), said.append))
-        self.assertIn('NekoServer uses no folder of films for now. To add one, run setup again.', said)
+        self.assertIn(existing_page.NO_FOLDER['movies'], said)
         self.assertEqual(ctx.config[existing_page.ANSWERED], ['tv'])
         # The next run asks again, about films only.
         keys = []
@@ -127,7 +127,7 @@ class PageTests(unittest.TestCase):
             self.assertTrue(existing_page.ask(ctx, answers, said.append))
         check.assert_called_once_with(ctx.config, 'movies', '/mnt/tank/films', False)
         self.assertIn(
-            'Your films: /mnt/tank/films (nas:/tank). NekoServer uses them where they are. Nothing is copied or changed.',
+            'Your films in /mnt/tank/films (nas:/tank) are used where they are. Nothing is copied or changed.',
             said,
         )
         self.assertEqual(
@@ -139,6 +139,17 @@ class PageTests(unittest.TestCase):
                 }
             ],
         )  # fmt: skip
+
+    def test_the_backup_question_names_the_folders_place_by_a_value_not_a_cut(self):
+        """The Media folders page's words for a folder made on an Extra drive are the question's
+        own, with its place given, never the share's words with a part replaced."""
+        asked = existing_page.backup_question()
+        self.assertIn('on the network share', asked['hint'])
+        self.assertIn('in the new folder', asked['hint_made'])
+        made = {**questions.Q['existing_backup']['variants'], 'made': {'hint': 'Copied each night.'}}
+        with mock.patch.dict(questions.Q['existing_backup'], variants=made):
+            reworded = existing_page.backup_question()
+        self.assertEqual(reworded['hint_made'], 'Copied each night.')
 
     def test_a_music_folder_on_a_drive_of_this_pc_is_not_called_a_share(self):
         """A local drive's "share" is its device: the page said "Your music: /mnt/big/music
@@ -169,17 +180,15 @@ class PageTests(unittest.TestCase):
         ctx = context()
         with mock.patch.object(existing_media, 'check', side_effect=[refused, dict(FOUND)]):
             found = existing_page.folder_found(
-                ctx.config, 'movies', 'films', (typed('/mnt/tank/films', '/mnt/tank/films'), said.append)
+                ctx.config, 'movies', (typed('/mnt/tank/films', '/mnt/tank/films'), said.append)
             )
         self.assertEqual(found['path'], '/mnt/tank/films')
         self.assertIn(str(refused), said)
-        self.assertIn('/mnt/tank/films is not a folder on this PC.', str(refused))
+        self.assertIn('/mnt/tank/films is not a folder on this server.', str(refused))
         # Three folders that cannot be used: none is taken, and that is said.
         with mock.patch.object(existing_media, 'check', side_effect=refused):
-            self.assertIsNone(
-                existing_page.folder_found(ctx.config, 'movies', 'films', (typed('a', 'b', 'c'), said.append))
-            )
-        self.assertIn('NekoServer uses no folder of films for now. To add one, run setup again.', said)
+            self.assertIsNone(existing_page.folder_found(ctx.config, 'movies', (typed('a', 'b', 'c'), said.append)))
+        self.assertIn(existing_page.NO_FOLDER['movies'], said)
 
     def test_a_folder_dragged_in_or_copied_from_a_shell_is_the_folder(self):
         """A folder dragged into the terminal comes in quotes, one copied from a shell has its
@@ -195,13 +204,19 @@ class PageTests(unittest.TestCase):
                 with self.subTest(given=given):
                     seen = []
                     with mock.patch.object(existing_media, 'check', side_effect=lambda c, k, f, n: seen.append(f)):
-                        existing_page.folder_found(ctx.config, 'movies', 'films', (typed(given), print))
+                        existing_page.folder_found(ctx.config, 'movies', (typed(given), print))
                     self.assertEqual(seen, [folder])
                     self.assertTrue(os.path.isdir(seen[0]))
         home = pwd.getpwnam('nobody').pw_dir.rstrip('/')
         self.assertEqual(neko_common.typed_folder('~/Videos', {'SUDO_USER': 'nobody'}), home + '/Videos')
         self.assertEqual(neko_common.typed_folder('/mnt/tank/films'), '/mnt/tank/films')
         self.assertEqual(neko_common.typed_folder('~other/x', {'SUDO_USER': 'nobody'}), '~other/x')
+
+    def test_new_ones_going_to_the_library_are_said_in_each_kinds_own_sentence(self):
+        said = []
+        existing_page.another_place({}, 'music', (typed('1'), said.append))
+        self.assertEqual(said, ['New music is saved in the NekoServer library.'])
+        self.assertEqual(set(existing_page.NEW_IN_LIBRARY), {kind for kind, _, _ in existing_page.KINDS})
 
     def test_the_words(self):
         asked = questions.Q['existing_media']
@@ -211,11 +226,12 @@ class PageTests(unittest.TestCase):
             [label for _, label in questions.Q['existing_use']['choices']],
             ['Use the files where they are (nothing is copied)', 'Copy them into the NekoServer library'],
         )
-        self.assertEqual(questions.Q['existing_new_files']['title'], 'Save new {what} here too?')
+        self.assertEqual(questions.words('existing_new_files', variant='music')['title'], 'Save new music here too?')
         self.assertIn('The files already there stay where they are', questions.Q['existing_new_files']['hint'])
         self.assertEqual((asked['yes'], asked['no']), ('Yes, I have some', 'No, start empty'))
-        self.assertIn('not its network address', questions.Q['existing_folder']['hint'])
-        self.assertEqual(questions.Q['existing_folder']['skip_label'], 'I have none')
+        shows = questions.words('existing_folder', variant='tv')
+        self.assertIn('not its network address', shows['hint'])
+        self.assertEqual(shows['skip_label'], 'I have no shows')
 
 
 def writable(found, ok=True, **more):
@@ -236,7 +252,7 @@ class NewFilesTests(unittest.TestCase):
     def ask(self, checks, *answers, **settings):
         ctx, said = context(storage=dict(DRIVES), **settings), []
         with mock.patch.object(existing_media, 'check', side_effect=checks) as check:
-            existing_page.one_kind(ctx.config, 'movies', 'films', (typed(*answers), said.append))
+            existing_page.one_kind(ctx.config, 'movies', (typed(*answers), said.append))
         return ctx.config, said, check
 
     def test_yes_saves_the_folder_as_the_place_for_new_ones(self):
@@ -294,7 +310,7 @@ class MoreFoldersTests(unittest.TestCase):
             mock.patch.object(existing_media, 'check', side_effect=checks),
             mock.patch.object(existing_page, 'typed', side_effect=noting),
         ):
-            existing_page.one_kind(ctx.config, 'movies', 'films', (typed(*answers), said.append))
+            existing_page.one_kind(ctx.config, 'movies', (typed(*answers), said.append))
         return ctx.config, said, keys
 
     def test_any_other_folder_is_asked_for_until_enter_alone(self):
@@ -308,11 +324,11 @@ class MoreFoldersTests(unittest.TestCase):
         )
         self.assertEqual(config[existing_page.COPIES], [{'holds': 'movies', 'path': '/mnt/tank/kids'}])
         more = [values for key, values in keys if key == 'existing_more_folder']
-        self.assertEqual(more, [{'what': 'films', 'cap': existing_media.FOLDERS_PER_KIND}] * 3)
-        words = questions.words('existing_more_folder', what='films', cap=existing_media.FOLDERS_PER_KIND)
+        self.assertEqual(more, [{'variant': 'movies', 'cap': existing_media.FOLDERS_PER_KIND}] * 3)
+        words = questions.words('existing_more_folder', variant='movies', cap=existing_media.FOLDERS_PER_KIND)
         self.assertEqual(words['title'], 'Do you have films in another folder?')
         self.assertIn(f'up to {existing_media.FOLDERS_PER_KIND} folders', words['hint'])
-        self.assertEqual(questions.Q['existing_more_folder']['skip_label'], 'That is all')
+        self.assertEqual(questions.Q['existing_more_folder']['skip_label'], 'Done adding folders')
 
     def test_a_folder_given_twice_is_said_and_a_full_kind_takes_no_more(self):
         _, said, _ = self.ask([self.found('/mnt/tank/films')] * 2, '/mnt/tank/films', '1', '/mnt/tank/films')
@@ -345,7 +361,7 @@ class DownloadOnlyStaysTests(unittest.TestCase):
             *('/mnt/tank/kids', '1', 'yes'),  # another folder, which takes the new films
         )
         with mock.patch.object(existing_media, 'check', side_effect=checks):
-            existing_page.one_kind(ctx.config, 'movies', 'films', (answers, said.append))
+            existing_page.one_kind(ctx.config, 'movies', (answers, said.append))
         self.assertEqual(
             [(e['path'], e['use'], e['new_files'], e['slot']) for e in existing_media.extras(ctx.config)],
             [
@@ -368,10 +384,10 @@ class CopyTests(unittest.TestCase):
     def test_the_choice_is_kept_until_the_copy_and_nothing_is_mounted_for_it(self):
         ctx, said = context(), []
         with mock.patch.object(existing_media, 'check', return_value=dict(FOUND)):
-            existing_page.one_kind(ctx.config, 'movies', 'films', (typed('/mnt/tank/films', '2'), said.append))
+            existing_page.one_kind(ctx.config, 'movies', (typed('/mnt/tank/films', '2'), said.append))
         self.assertEqual(ctx.config[existing_page.COPIES], [{'holds': 'movies', 'path': '/mnt/tank/films'}])
         self.assertNotIn('placement', ctx.config)
-        self.assertIn('copies them into its library once that drive is ready', said[-1])
+        self.assertIn('are copied into the NekoServer library once its drive is ready', said[-1])
 
     def test_the_copy_says_what_it_will_do_then_copies_and_forgets_the_folder(self):
         ctx = context(**{existing_page.COPIES: [{'holds': 'movies', 'path': '/mnt/tank/films'}]})
@@ -386,8 +402,8 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(
             ctx.logs[0],
             'Copying /mnt/tank/films to /mnt/media/library/movies: 12 files, 12.3 GB; 80.0 GB free. Your folder is '
-            'not changed. 1 files are already in the library with other content and are left as they are: '
-            'Old Film (1999).mkv',
+            'not changed. 1 file is already in the library with other content and is left as it is: '
+            'Old Film (1999).mkv.',
         )
         self.assertEqual(ctx.logs[1], 'Copied into the library: 11 files from /mnt/tank/films')
         self.assertNotIn(existing_page.COPIES, ctx.config)
@@ -402,7 +418,7 @@ class CopyTests(unittest.TestCase):
             mock.patch.object(existing_media, 'copy_now', side_effect=AssertionError('copied')),
         ):
             self.assertEqual(existing_page.copy(ctx), wanted)  # the step goes on
-        self.assertIn('was not copied: /mnt/tank/films is not a folder on this PC.', ctx.logs[0])
+        self.assertIn('was not copied: /mnt/tank/films is not a folder on this server.', ctx.logs[0])
         self.assertEqual(ctx.config[existing_page.COPIES], wanted)
         # Nothing chosen: nothing looked at.
         self.assertEqual(existing_page.copy(context()), [])
@@ -503,9 +519,9 @@ class MusicTests(unittest.TestCase):
         """With Lidarr taken out, the step does not say "Lidarr imports into the same
         folder"."""
         _, _, ctx = self.music_step([])
-        self.assertTrue([line for line in ctx.logs if 'Lidarr imports into the same folder' in line])
+        self.assertTrue([line for line in ctx.logs if 'Lidarr puts new music in it' in line])
         _, _, ctx = self.music_step([], music_downloads=False)
-        said = [line for line in ctx.logs if line.startswith('Music uses ')]
+        said = [line for line in ctx.logs if line.startswith('Navidrome plays the music in ')]
         self.assertEqual(len(said), 1)
         self.assertNotIn('Lidarr', said[0])
 
@@ -530,7 +546,7 @@ class MusicTests(unittest.TestCase):
             [{'check': 'navidrome:existing:music', 'status': 'needs_setup', 'reason': why}]
         )
         self.assertEqual(result['status'], 'needs_setup')
-        self.assertIn('Your own music folder is not in Navidrome yet: ' + why, result['reason'])
+        self.assertIn('Your own music folder is not in Navidrome yet. ' + why, result['reason'])
 
 
 class TableTests(unittest.TestCase):
@@ -570,7 +586,7 @@ class SetupTests(unittest.TestCase):
         ):
             self.assertEqual(existing_page.mount(ctx), mounted)
         self.assertEqual(use.call_args.args[1], [line])
-        self.assertIn('Your own folder (movies): /mnt/tank/films is used where it is', ctx.logs)
+        self.assertIn('Your own folder /mnt/tank/films is used where it is.', ctx.logs)
         # The media step calls it before any app is started.
         source = (ROOT / 'modules/media.py').read_text()
         self.assertLess(source.index('existing_page.mount(context)'), source.index('compose_up('))
@@ -602,12 +618,12 @@ class SetupTests(unittest.TestCase):
         restarted = []
         with mock.patch.object(media, 'compose_image_override', return_value=[]):
             done = media.restart_for_own_folders(
-                manifests, ['sonarr: did not start'], ctx.log, lambda argv, timeout: restarted.append(argv)
+                manifests, {'sonarr': 'sonarr: did not start'}, ctx.log, lambda argv, timeout: restarted.append(argv)
             )
         # The apps that see /data/existing; not the ones that don't, nor one that failed to start.
         self.assertEqual(done, ['jellyfin', 'radarr'])
         self.assertEqual(restarted[0][-3:], ['-p', 'neko-jellyfin', 'restart'])
-        self.assertIn('these apps were restarted to see them as they are now', ctx.logs[-1])
+        self.assertIn('setup restarted the apps that use them', ctx.logs[-1])
         # Nothing changed: nothing is restarted.
         with (
             mock.patch.object(existing_media, 'folder_answers', return_value=False),
@@ -617,6 +633,27 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(ctx.existing_mounts_changed)
         source = (ROOT / 'modules/media.py').read_text()
         self.assertLess(source.index('restart_for_own_folders(manifests'), source.index('stop_unselected(compose_dir'))
+
+    def test_an_app_that_did_not_start_is_known_by_its_name_not_its_reason(self):
+        """Which app failed is the key of its reason: a reason worded without the app's name
+        first still keeps that app from being restarted."""
+        from modules import media
+
+        manifests = {
+            name: (Path(f'/srv/neko/compose/{name}/compose.yaml'), (ROOT / f'compose/{name}.yaml').read_text())
+            for name in ('jellyfin', 'radarr')
+        }
+        context = SimpleNamespace(existing_mounts_changed=True, log=lambda line: None)
+        reasons = {'jellyfin': None, 'radarr': 'Radarr did not start: port in use'}
+        restarted = []
+        with (
+            mock.patch.object(media, 'deployed', side_effect=lambda ctx, name, *_: reasons[name]),
+            mock.patch.object(media, 'compose_image_override', return_value=[]),
+            mock.patch.object(media, 'run_cmd', side_effect=lambda argv, timeout: restarted.append(argv)),
+        ):
+            failed = media.deploy_manifests(context, manifests, {}, [])
+        self.assertEqual([argv[-2] for argv in restarted], ['neko-jellyfin'])
+        self.assertIn('Radarr did not start: port in use', media.not_started(failed))
 
     def test_setup_run_again_restarts_no_app_for_a_folder_as_it_was(self):
         """A folder that is connected already is remounted at every setup run, with the
@@ -668,9 +705,7 @@ class SetupTests(unittest.TestCase):
         ):
             existing_page.mount(ctx)
         self.assertEqual(use.call_args.args[1], [])
-        self.assertIn(
-            'Your own folder (movies): /mnt/tank/films is not there now: nas:/tank is not connected', ctx.logs
-        )
+        self.assertIn('Your own folder /mnt/tank/films is not there now: nas:/tank is not connected.', ctx.logs)
         # No folder: nothing is touched.
         with mock.patch.object(existing_media, 'use_in_place', side_effect=AssertionError('called')):
             self.assertEqual(existing_page.mount(context()), [])

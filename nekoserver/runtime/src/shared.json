@@ -28,12 +28,13 @@
     "heartbeat": "/etc/nekoserver-heartbeat/config.json"
   },
   "secrets": {
-    "_about": "Where NekoServer keeps the secrets it saves on the app SSD (THREAT-MODEL.md, \"Where passwords and keys live\"): the folders in `folders`, root's only. Ask Neko reads everything in them to take each secret out of what the model sees (assist.rs known_secrets), so a secret kept there later is taken out without being named anywhere else; a test (assist.rs secrets_are_kept_where_neko_reads) fails when shared.json puts one somewhere else. In `accounts`, setup's store of the logins (account_store.py), that is each app's username and password and every value under \"others\", the server's own secrets chosen with them (the dashboard PIN, the shared folders' password). In any other JSON file, the text values whose name says secret; in a file of one line (a key, the download VPN's login), the line; in any other file, each line name=value whose name says secret (a WireGuard file's keys). Family Nest's private folder is `folder` under \"nest\", then private. The alert addresses' files are under \"private_settings\".",
+    "_about": "Where NekoServer keeps the secrets it saves on the app SSD (THREAT-MODEL.md, \"Where passwords and keys live\"): the folders in `folders`, root's only. Ask Neko reads everything in them to take each secret out of what the model sees (assist.rs known_secrets), so a secret kept there later is taken out without being named anywhere else; a test (assist.rs secrets_are_kept_where_neko_reads) fails when shared.json puts one somewhere else. In `accounts`, setup's store of the logins (account_store.py), that is each app's username and password and every value under \"others\", the server's own secrets chosen with them (the dashboard PIN, the shared folders' password); `newer_accounts` is the same for the apps an older release does not know (account_store.py NEWER_APPS). In any other JSON file, the text values whose name says secret; in a file of one line (a key, the download VPN's login), the line; in any other file, each line name=value whose name says secret (a WireGuard file's keys). Family Nest's private folder is `folder` under \"nest\", then private. The alert addresses' files are under \"private_settings\".",
     "folders": [
       "secrets",
       "nest/private"
     ],
-    "accounts": "secrets/accounts/credentials.json"
+    "accounts": "secrets/accounts/credentials.json",
+    "newer_accounts": "secrets/accounts/newer-apps.json"
   },
   "nas_watch": {
     "state": "/run/nekoserver-nas-watch.json",
@@ -123,7 +124,7 @@
     "arguments": ["-i", "-t", "exfat"]
   },
   "storage_jobs": {
-    "_about": "1.0.1's Drives page (plans/1.0.1-contract.md): the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
+    "_about": "The dashboard's Drives page: the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
     "unit": "nekoserver-storage.service",
     "resume": "nekoserver-storage-resume.service",
     "folder": "/run/nekoserver-control/storage",
@@ -166,8 +167,8 @@
     },
     "role_words": {
       "apps": "Apps drive",
-      "media": "Media and backups drive",
-      "offline_backup": "Offline backup drive",
+      "media": "Media drive",
+      "offline_backup": "USB backup drive",
       "extra": "Extra drive",
       "mirror_member": "Mirror drive",
       "system": "System drive",
@@ -326,7 +327,7 @@
     {
       "id": "jellyfin",
       "name": "Jellyfin",
-      "role": "Movies & shows",
+      "role": "Films and shows",
       "port": 8096,
       "media": true,
       "groups": ["movies"],
@@ -370,8 +371,16 @@
     {
       "id": "radarr",
       "name": "Radarr",
-      "role": "Manage your movie library",
+      "role": "Manage your film library",
       "port": 7878,
+      "media": true,
+      "groups": ["movies", "movies_downloads"]
+    },
+    {
+      "id": "bazarr",
+      "name": "Bazarr",
+      "role": "Subtitles for films and shows",
+      "port": 6767,
       "media": true,
       "groups": ["movies", "movies_downloads"]
     },
@@ -409,6 +418,30 @@
       "tailnet": 8447
     }
   ],
+  "job_names": {
+    "_about": "The one name of each backup, check and update, by the id of its report: setup's steps, the finishing page, the server check, the dashboard, Ask Neko and the phone alerts all say it (neko_common.JOB_NAMES, common.rs job_name). A name is true for every schedule the settings allow. The glossary (WRITING-GLOSSARY.md) lists them.",
+    "music": "Music backup",
+    "archive": "Photo copy to the media drive",
+    "database": "Immich database backup",
+    "external": "Weekly USB copy",
+    "applications": "Nightly app backup",
+    "host": "Server settings backup",
+    "maintenance": "Monthly check",
+    "updates": "Weekly app updates",
+    "update_check": "Daily update check",
+    "upgrade": "NekoServer upgrade",
+    "system_updates": "Linux updates",
+    "system_updates_monthly": "Monthly Linux updates",
+    "cards": "Backup cards"
+  },
+  "fan_programs": {
+    "_about": "Programs that set the fans of an Intel Mac. While one runs, the control service leaves those fans alone (runtime/src/fan_programs.rs). When a person lets NekoServer control a fan, the program is switched off and how it was is kept in \"record\" under /etc/nekoserver-control; the control service, or the uninstaller, puts it back like that. needs_manual: it sets a fan only while the fan is switched to manual, which it does when it starts.",
+    "record": "fan-programs.json",
+    "programs": [
+      { "name": "mbpfan", "unit": "mbpfan.service", "needs_manual": true },
+      { "name": "macfanctld", "unit": "macfanctld.service", "needs_manual": false }
+    ]
+  },
   "gateway_start": {
     "_about": "How long the home-network gateway's start check (startup.rs wait_for_lan) waits for this server's home-network address to appear before it refuses. After a power cut the PC is up before the router hands out addresses again; refused at once, the gateway used up its tries and the home addresses stayed down until someone started it. The gateway's unit (gateway_tools.unit) gives the check this long.",
     "address_wait_seconds": 240

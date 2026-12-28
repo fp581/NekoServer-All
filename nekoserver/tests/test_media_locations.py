@@ -91,6 +91,10 @@ elif me == 'docker':
 '''
 
 
+# A problem media-connect.py writes for root_folders, in words that are not looked for.
+REWORDED_PROBLEM = 'Radarr: no answer, so its folder was not set'
+
+
 class PC:
     """A stand-in PC: the app SSD, the media drive, and a NAS share (mounted, in
     /etc/fstab) with films, shows and music on it; NekoServer's settings in both places
@@ -280,7 +284,7 @@ class CopyProgressTests(unittest.TestCase):
             progress = media_locations.CopyProgress(folder, '0123456789abcdef', said.append, clock=lambda: now[0])
             told = progress('tv', '/mnt/nas/shows')
             self.assertEqual(said, [media_locations.COPYING.format(source='/mnt/nas/shows')])
-            self.assertIn('Backups and monthly updates wait for the copy', said[0])
+            self.assertIn('Backups, updates and the monthly check wait for the copy', said[0])
             path = Path(folder) / 'progress.json'
             told(0, 0, 10, 1000)
             written = json.loads(path.read_text())
@@ -314,7 +318,7 @@ class GuideTests(unittest.TestCase):
         for guide, said in (
             ('DASHBOARD.md', f'Each kind can have up to {cap} folders of yours connected'),
             ('STORAGE.md', f'Each kind (films, shows, music) can have up to {cap} such folders'),
-            ('GUIDED-SETUP.md', f'up to {cap}, until you answer **That is all**'),
+            ('GUIDED-SETUP.md', f'up to {cap}; in the window, **Done adding folders**'),
         ):
             self.assertIn(said, (ROOT / guide).read_text(encoding='utf-8'), guide)
         self.assertNotIn('one folder used where it is, and one more', (ROOT / 'DASHBOARD.md').read_text())
@@ -399,7 +403,7 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(answer['state'], 'refused')
         self.assertIn("The apps' account", answer['message'])
         self.assertIn('cannot read', answer['message'])
-        self.assertIn('On the NAS, give this PC', answer['message'])
+        self.assertIn('On the NAS, give this server', answer['message'])
         self.assertNotIn('placement', self.pc.settings())
         self.assertNotIn(existing_media.BEGIN, self.pc.fstab.read_text())
         self.assertEqual(self.pc.calls(), [c for c in self.pc.calls() if c.startswith('findmnt')])
@@ -407,7 +411,7 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(self.kind(answer)['folders'], [])
         # A folder that is not there at all, and a request field that is not plain.
         missing = self.add(self.pc.top / 'nowhere')
-        self.assertIn('is not a folder on this PC', missing['message'])
+        self.assertIn('is not a folder on this server', missing['message'])
         odd = self.pc.ask(change='add', kind='movies', path='/mnt/../etc', how='in_place', downloads=False)
         self.assertEqual(odd['state'], 'refused')
         self.assertIn('full path', odd['message'])
@@ -580,7 +584,7 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(no['state'], 'done', no)
         (entry,) = self.pc.settings()['placement']['music']['extra']
         self.assertIs(entry['backup'], False)
-        self.assertIn('Your music: not backed up by NekoServer.', no['notes'])
+        self.assertIn('NekoServer does not back up your music in this folder.', no['notes'])
         self.assertEqual(self.kind(no, 'music')['folders'][0]['backup_said'], 'not backed up by NekoServer.')
         self.assertEqual(self.pc.jobs[-1], [])
         self.pc.ask(change='remove', kind='music', slot='music')
@@ -589,7 +593,7 @@ class MediaFoldersTests(unittest.TestCase):
         yes = self.pc.ask(change='add', kind='music', path=str(music), how='in_place', downloads=False, backup=True)
         (entry,) = self.pc.settings()['placement']['music']['extra']
         self.assertIs(entry['backup'], True)
-        self.assertIn('Your music: copied each night with the music backup.', yes['notes'])
+        self.assertIn('Your music in this folder is copied each night with the music backup.', yes['notes'])
         self.assertEqual([f['slot'] for f in self.pc.jobs[-1]], ['music'])
         # A music folder on a drive of this PC is not a NAS's: not asked, not backed up.
         (local,) = self.big_drive('music')
@@ -627,7 +631,7 @@ class MediaFoldersTests(unittest.TestCase):
         music.assert_called_once()  # the nightly music copy follows the settings too
         page.assert_called_once()  # the dashboard's own copy too (a drive it now watches)
         waited.assert_called_once()  # and the drives drive-return waits for
-        self.assertIn('Backups: settings brought up to date', out['log'])
+        self.assertIn('Backups: brought up to date.', out['log'])
 
     def test_the_hourly_media_check_gets_the_new_folders_at_once(self):
         """The hourly check of the apps gets the new settings at once; with its own old copy
@@ -653,7 +657,7 @@ class MediaFoldersTests(unittest.TestCase):
         ):
             media_locations.jobs(config, out)
         self.assertEqual(json.loads(monitor.read_text()), config)
-        self.assertIn('Media monitor: settings brought up to date', out['log'])
+        self.assertIn('App health checks: brought up to date.', out['log'])
 
     def test_a_drive_holding_only_a_made_folder_is_one_the_jobs_and_the_dashboard_watch(self):
         """An Extra drive with only a films folder on it is watched: pulled and plugged in
@@ -795,8 +799,8 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(
             answer['next'],
             [
-                "Jellyfin's library was not updated: Jellyfin did not answer (HTTP 503). Check that Jellyfin runs "
-                '(Your apps), then run setup again.'
+                "Jellyfin's library was not updated. Check that Jellyfin runs on the Apps "
+                'page, then run setup again. The error: Jellyfin did not answer (HTTP 503)'
             ],
         )
         self.assertEqual(answer['failed'], ['jellyfin'])
@@ -808,8 +812,8 @@ class MediaFoldersTests(unittest.TestCase):
         (other,) = self.big_drive('other-films')
         mounted = self.add(other, downloads=False)
         self.assertEqual(mounted['state'], 'partial', mounted)
-        self.assertIn('Your folders were not connected to the library: mount: /x', mounted['next'][0])
-        self.assertIn('Run setup again to connect them', mounted['next'][0])
+        self.assertIn('The error: mount: /x', mounted['next'][0])
+        self.assertIn('Run setup again, or restart the server: both connect them', mounted['next'][0])
         self.assertEqual(len(self.pc.settings()['placement']['movies']['extra']), 2)
 
     def test_a_folder_change_leaves_jellyfins_plugins_alone(self):
@@ -857,16 +861,21 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(
             out['next'],
             [
-                "Jellyfin's library was not updated: Library API/path check failed. Check that Jellyfin runs "
-                '(Your apps), then run setup again.',
+                "Jellyfin's library was not updated. Check that Jellyfin runs on the Apps "
+                'page, then run setup again. The error: Library API/path check failed',
                 'Jellyfin: Remove "Shows (your folder)"',
             ],
         )
-        done = mock.Mock(returncode=1, stdout='radarr: root folder incomplete (Radarr did not answer)\n')
-        media_locations.root_folders({}, '/x/my-config.json', out, run=lambda *a, **k: done)
+
+        def done(argv, **named):
+            # The problems as media-connect.py writes them; its output is not read.
+            Path(argv[argv.index('--problems') + 1]).write_text(json.dumps([REWORDED_PROBLEM]))
+            return mock.Mock(returncode=1, stdout='Another words line.\n')
+
+        media_locations.root_folders({}, '/x/my-config.json', out, run=done)
         self.assertIn(
-            'The folder for new downloads in Sonarr, Radarr or Lidarr was not updated: radarr: root folder '
-            'incomplete (Radarr did not answer). Check that they run',
+            f'The folder for new downloads in Sonarr, Radarr or Lidarr was not updated. Check that they run '
+            f'on the Apps page, then run setup again. The error: {REWORDED_PROBLEM}',
             out['next'][-1],
         )
         self.assertEqual(out['failed'], ['jellyfin', 'root folders'])
@@ -1022,9 +1031,21 @@ class MediaFoldersTests(unittest.TestCase):
         # Said where the page shows the next steps, not only in the log.
         (step,) = answer['next']
         self.assertIn('still connected', step)
-        self.assertIn('Restart the PC', step)
+        self.assertIn('Restart the server', step)
         # Closed to new files meanwhile: nothing more is saved in a folder taken away.
         self.assertIn([self.pc.point(), 'remount,bind,ro'], self.pc.load_state()['remounts'])
+
+    def test_only_the_page_lock_held_leaves_the_answer_to_the_run_at_work(self):
+        """Known by the refusal's kind, not its words: any words of the page lock's refusal leave
+        the answer alone, and another refusal that happens to say the same is written."""
+        out = {'log': []}
+        nowhere = self.pc.top / 'nowhere.json'
+        self.assertFalse(
+            media_locations.refusal_said(media_locations.PageBusy('Other words.'), out, False, nowhere, ())
+        )
+        said_alike = media_locations.Refusal(media_locations.BUSY)
+        self.assertTrue(media_locations.refusal_said(said_alike, out, False, nowhere, ()))
+        self.assertEqual((out['state'], out['message']), ('refused', media_locations.BUSY))
 
     def test_a_second_change_while_one_is_at_work_is_already_working_on_it(self):
         with open(self.pc.control / 'lock', 'a') as held:
@@ -1047,7 +1068,9 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertEqual(answer['message'], media_locations.SETUP_RUNNING)
         self.assertNotIn('placement', self.pc.settings())
         # A backup at work holds the apps: refused in the page's words.
-        busy = mock.Mock(side_effect=RuntimeError('A NekoServer backup or monthly update is running right now'))
+        import recovery_tools
+
+        busy = mock.Mock(side_effect=recovery_tools.Busy(recovery_tools.BUSY))
         path.write_text(
             json.dumps(
                 {
@@ -1137,6 +1160,53 @@ class MediaFoldersTests(unittest.TestCase):
         self.assertIn('the daemon did not answer', said)
         self.assertIn('Restart the server, or run setup again.', said)
 
+    def test_an_app_not_restarted_is_said_whatever_the_words(self):
+        """The restart step says which app was not restarted as a fact of its own: other
+        words for it still make the change partial, never done."""
+        from modules import media
+
+        def refused(command, **_):
+            raise RuntimeError('docker: the daemon did not answer')
+
+        own = self.pc.steps
+
+        def steps():
+            return {
+                **own(),
+                'restart': lambda found, failed, log: media.restart_for_own_folders(found, failed, log, refused),
+            }
+
+        with (
+            mock.patch.object(self.pc, 'steps', steps),
+            mock.patch.object(media, 'NOT_RESTARTED', 'App {name} kept running as before ({why})'),
+        ):
+            answer = self.add(downloads=False)
+        self.assertEqual(answer['state'], 'partial', answer)
+        self.assertIn('restart', answer['failed'])
+
+    def test_a_folder_still_connected_is_a_next_step_whatever_the_words(self):
+        self.add(downloads=True)
+        self.pc.load_state()
+        self.pc.state['busy'] = [self.pc.point()]
+        self.pc.save_state()
+        with mock.patch.object(existing_media, 'STILL_CONNECTED', 'Made-up words for {point}. {written}'):
+            answer = self.pc.ask(change='remove', kind='movies', slot='movies')
+        (step,) = answer['next']
+        self.assertIn('Made-up words for', step)
+
+    def test_a_backup_holding_the_lock_is_said_whatever_its_words(self):
+        """The shared lock's refusal is known by its kind, not its words."""
+        import recovery_tools
+
+        path = self.pc.control / 'request.json'
+        request = {'id': 'abcdef0123456789', 'change': 'add', 'kind': 'movies', 'path': str(self.pc.films)}
+        path.write_text(json.dumps({**request, 'how': 'in_place', 'downloads': False}))
+        path.chmod(0o600)
+        busy = mock.Mock(side_effect=recovery_tools.Busy('Made-up words for a busy lock'))
+        media_locations.run(self.pc.kept, path, self.pc.own, steps=self.pc.steps(), lock=busy)
+        said = json.loads((self.pc.control / 'result.json').read_text())
+        self.assertEqual(said['message'], media_locations.BACKUP_RUNNING)
+
     def test_copy_into_the_library_is_setups_copy_with_the_folder_kept(self):
         copied, seen = [], []
 
@@ -1161,7 +1231,7 @@ class MediaFoldersTests(unittest.TestCase):
         ((progress, result),) = seen
         self.assertEqual((progress['id'], progress['files_done'], progress['bytes_total']), (answer['id'], 1, 10))
         self.assertEqual(result['state'], 'working')
-        self.assertIn('Backups and monthly updates wait for the copy', result['message'])
+        self.assertIn('Backups, updates and the monthly check wait for the copy', result['message'])
         self.assertFalse((self.pc.control / 'progress.json').exists(), 'gone once the copy ended')
         self.assertNotIn(existing_page.COPIES, self.pc.settings(), 'copied: off the list')
         self.assertNotIn(existing_media.BEGIN, self.pc.fstab.read_text(), 'a copy connects nothing')
@@ -1384,7 +1454,7 @@ class DriveFolderTests(unittest.TestCase):
             self.assertEqual(media_locations.run(self.pc.kept, request, self.pc.own, quiet=True), 0)
         said = json.loads((self.pc.control / 'result.json').read_text())
         self.assertEqual(said['state'], 'partial')
-        self.assertIn('the switch to the extra room waits while a change on the Drives page', said['message'])
+        self.assertIn('A change on the Drives page is not finished yet', said['message'])
         self.assertEqual(self.pc.settings(), before)
         self.assertEqual([c for c in self.pc.calls() if c.startswith('docker compose')], restarts)
 
@@ -1417,7 +1487,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertTrue(answer['message'].startswith('An app update or the monthly check is not finished'), answer)
         said = json.loads((self.pc.control / 'result.json').read_text())
         self.assertEqual(said['state'], 'partial', said)
-        self.assertIn('the switch to the extra room waits while an app update', said['message'])
+        self.assertIn('An app update or the monthly check is not finished yet', said['message'])
         self.assertEqual(self.pc.settings(), before)
 
     def test_the_timers_run_refused_leaves_the_persons_last_answer_on_the_page(self):
@@ -1425,10 +1495,11 @@ class DriveFolderTests(unittest.TestCase):
         it has finished" over the person's own last answer: they did not ask for it."""
         self.assertEqual(self.make(downloads=False, when_full=True)['state'], 'done')
         shown = (self.pc.control / 'result.json').read_bytes()
+        import recovery_tools
 
         @contextlib.contextmanager
         def backup_at_work(config):
-            raise RuntimeError('A NekoServer backup or monthly update is running')
+            raise recovery_tools.Busy(recovery_tools.BUSY)
             yield
 
         request = self.pc.control / 'overflow-request.json'
@@ -1563,7 +1634,7 @@ class DriveFolderTests(unittest.TestCase):
         self.assertEqual(yes['state'], 'done', yes)
         entry = self.pc.settings()['placement']['music']['extra'][0]
         self.assertIs(entry['backup'], True)
-        self.assertIn('Your music: copied each night with the music backup.', yes['notes'])
+        self.assertIn('Your music in this folder is copied each night with the music backup.', yes['notes'])
         existing = str(self.pc.ssd / 'library' / 'existing' / 'music')
         self.assertEqual(self.pc.jobs[-1], [{'slot': 'music', 'path': existing}])
         import backup_plan

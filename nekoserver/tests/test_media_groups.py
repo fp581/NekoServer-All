@@ -1,5 +1,5 @@
 """The media apps in three groups, each chosen on its own:
-Photos (Immich); Movies and shows (Jellyfin, Seerr and the download apps); Music
+Photos (Immich); Films and shows (Jellyfin, Seerr and the download apps); Music
 (Navidrome). Any combination is allowed, none and photos alone included. A group
 switched off on a server that has it is stopped and keeps everything; a question that
 belongs to a group that is off is not asked."""
@@ -36,8 +36,8 @@ from modules import (  # noqa: E402
     storage,
 )
 
-SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
-MOVIES = ['jellyfin', 'sonarr', 'radarr', 'prowlarr', 'seerr', 'qbittorrent']
+SERVICES = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
+MOVIES = ['jellyfin', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'seerr', 'qbittorrent']
 MUSIC = ['navidrome', 'lidarr', 'prowlarr', 'qbittorrent']
 GROUPS = neko_common.MEDIA_GROUPS
 
@@ -84,7 +84,7 @@ class MembershipTests(unittest.TestCase):
         # Prowlarr and qBittorrent, which both use, with either.
         groups = neko_common.APP_GROUPS
         self.assertEqual((groups['prowlarr'], groups['qbittorrent']), (('downloads',), ('downloads',)))
-        for app in ('sonarr', 'radarr', 'seerr'):
+        for app in ('sonarr', 'radarr', 'bazarr', 'seerr'):
             self.assertEqual(groups[app], ('movies', 'movies_downloads'))
         self.assertEqual(groups['lidarr'], ('music', 'music_downloads'))
         # Nextcloud is in no group: it has its own switch, as before.
@@ -101,7 +101,7 @@ class MembershipTests(unittest.TestCase):
                 expected = [
                     app
                     for app in SERVICES
-                    if (app in MOVIES[:1] + ['sonarr', 'radarr', 'seerr'] and answers['movies'])
+                    if (app in MOVIES[:1] + ['sonarr', 'radarr', 'bazarr', 'seerr'] and answers['movies'])
                     or (app in ('navidrome', 'lidarr') and answers['music'])
                     or (app in ('prowlarr', 'qbittorrent') and (answers['movies'] or answers['music']))
                 ]
@@ -281,7 +281,7 @@ class TurnedOffLaterTests(unittest.TestCase):
         before = sorted(str(p.relative_to(folder)) for p in folder.rglob('*') if p.is_file())
         self.assertEqual(guided_setup.settle_no_with_apps(ctx), ['navidrome', 'lidarr'])
         said = '\n'.join(ctx.logs)
-        self.assertIn('a group this server already has (Navidrome, Lidarr). They are stopped in this run', said)
+        self.assertIn('a group this server already has (Navidrome and Lidarr). They are stopped in this run', said)
         self.assertIn('Nothing is deleted', said)
         # The media step then stops exactly those, and never removes a volume or a file.
         run = mock.Mock()
@@ -318,7 +318,7 @@ class WindowTests(unittest.TestCase):
                 shown,
                 {
                     'media_photos': ('Photos and phone backup - Immich', True, 'Apps'),
-                    'media_movies': ('Movies and shows - Jellyfin', True, 'Apps'),
+                    'media_movies': ('Films and shows - Jellyfin', True, 'Apps'),
                     'media_music': ('Music - Navidrome', True, 'Apps'),
                 },
             )
@@ -365,7 +365,7 @@ class StepTests(unittest.TestCase):
             mounts.assert_not_called()
         # A list that names something else is still refused.
         wrong = context({**settings(), 'media': {'services': ['plex']}})
-        with self.assertRaisesRegex(RuntimeError, 'media.services must be a list of known services'):
+        with self.assertRaisesRegex(RuntimeError, '"services" under "media" in my-config.json must be a list'):
             media._run(wrong)
 
     def test_only_the_logins_it_signs_in_with_hold_up_connecting(self):
@@ -404,7 +404,7 @@ class StepTests(unittest.TestCase):
         ctx = context(config)
         self.assertIsNone(onboarding.run(ctx))
         self.assertIn(
-            'Connecting the apps: Movies and shows and the downloads are switched off, so there is nothing to connect',
+            'Connecting the apps: films and shows and the downloads are switched off, so there is nothing to connect.',
             ctx.logs,
         )
         with mock.patch('modules._schedules.retire') as retire:
@@ -427,7 +427,7 @@ class StepTests(unittest.TestCase):
         off = settings(**only('photos', 'movies'))
         ctx = context(off)
         self.assertIsNone(music.run(ctx))
-        self.assertIn('Music: switched off (Music (Navidrome) in setup); no music player to set up', ctx.logs)
+        self.assertIn('Music: switched off, so there is no music player to set up.', ctx.logs)
         with mock.patch('modules._schedules.retire') as retire:
             music_backup.run(context(off))
         self.assertIn('nekoserver-music-backup.timer', [Path(p).name for p in retire.call_args.args[0]])

@@ -110,21 +110,21 @@ class LoginsAfterARestoreTests(unittest.TestCase):
         step = part[part.index('4. Start Immich') :]
         self.assertIn('Sign in with the Immich login you had before', step)
         self.assertIn('The list of app passwords', step)
-        self.assertIn('choose **c** at Immich', step)
-        self.assertIn("couldn't sign in to Immich with the saved credentials", step)
+        self.assertIn('type `c` at Immich', step)
+        self.assertIn("couldn't sign in to Immich with its saved login", step)
 
     def test_nextcloud_s_database_restore_says_setup_asks_for_the_old_login(self):
         part = doc('RECOVERY.md').split("### Nextcloud's database")[1].split('\n### ')[0]
         step = part[part.index('5. Start Nextcloud') :]
         # The words of setup's own question (questions.py login_retry).
-        self.assertIn("couldn't sign in to {app} with the saved credentials", doc('questions.py'))
-        self.assertIn("couldn't sign in to Nextcloud with the saved credentials", step)
-        self.assertIn('choose **c** at Nextcloud', step)
+        self.assertIn("couldn't sign in to {app} with its saved login", doc('questions.py'))
+        self.assertIn("couldn't sign in to Nextcloud with its saved login", step)
+        self.assertIn('type `c` at Nextcloud', step)
 
     def test_an_app_s_settings_put_back_say_its_passwords_are_that_night_s(self):
         part = doc('APP-BACKUPS.md').split("## Putting one app's settings back")[1].split('\n## ')[0]
         self.assertIn('Its logins come back as they were that night', part)
-        self.assertIn('choose **c** at that app', part)
+        self.assertIn('type `c` at that app', part)
 
 
 class DeletedFilmTests(unittest.TestCase):
@@ -305,7 +305,7 @@ class AlertsStoppedTests(unittest.TestCase):
         form.assert_not_called()
         self.assertEqual(len(server.requests), 1)
         self.assertEqual(state['status'], 'needs_setup')
-        self.assertIn('network problem', state['reason'])
+        self.assertIn('could not reach the alert server', state['reason'])
 
 
 class NextcloudOffTests(unittest.TestCase):

@@ -61,6 +61,12 @@ REASONS = {
         'Drive check failed: /mnt/nekoserver-media should be the HDD (UUID 5fa5-0000, ext4); nothing is mounted there',
         'Drive check failed: the media drive (UUID 5fa5-0000, ext4) is not connected. Linux shows no drive at /mnt/nekoserver-media',
         'External drive missing',
+        'The USB backup drive you chose at setup is not connected. Connect it.',
+    ),
+    'app_silent': (
+        'Immich did not answer on this PC (http://127.0.0.1:2283: [Errno 104] Connection reset by peer); see its own '
+        'step above, then run setup again',
+        'Music did not answer on this PC (timed out); see the music step above, then run setup again',
     ),
     'download_timeout': (
         'docker compose pull did not finish within 1800 seconds',
@@ -69,6 +75,10 @@ REASONS = {
         'Error response from daemon: context deadline exceeded',
         'curl: (28) Operation timed out after 300001 milliseconds with 0 out of 0 bytes received',
         'error pulling image configuration: read tcp 10.0.2.15:41234->104.16.1.1:443: read: connection reset by peer',
+    ),
+    'server_slow': (
+        'systemctl enable --now nekoserver-dashboard.service did not finish within 60 seconds',
+        'its file scan did not finish within 30 minutes',
     ),
     'tailscale_certificate': (
         'Tailscale has not got the HTTPS certificate for neko.tail1234.ts.net yet, so the app addresses on the phone '
@@ -98,6 +108,11 @@ class FixTableTests(unittest.TestCase):
                 # A fix never has the person force something that could lose data.
                 for never in ('rm -rf', 'mkfs', '--force', 'kill -9', 'dd if='):
                     self.assertNotIn(never, said)
+                # The dashboard, with no Retry button, leaves that step out by its number.
+                # (A last step that says more than that stays, and has no number.)
+                shown = known_fixes.fix_for(None, fix['id'])
+                last = len(fix['steps']) - 1 if fix['steps'][-1] is known_fixes.RETRY else None
+                self.assertEqual(shown['retry_step'], last)
                 for pattern in fix['matches']:
                     self.assertTrue(isinstance(pattern, str) and len(pattern) >= 6, pattern)
 
@@ -106,7 +121,7 @@ class FixTableTests(unittest.TestCase):
             '',
             None,
             'Jellyfin was not ready after 5 minutes (Container not healthy)',
-            'Stopped at a question (end of input); run setup again in a terminal',
+            'Setup stopped at a question that got no answer (end of input, such as Ctrl+D). Run setup again in a terminal.',
             'Filesystem type mismatch for media_hdd',
             'Waits for Docker to finish first',
         ):
@@ -146,7 +161,7 @@ class RetryQuestionTests(unittest.TestCase):
     def test_the_step_that_just_failed_says_why_the_fix_and_asks(self):
         answer, said, pages = self.asked([self.row()], ['maybe', 'YES'], leave='no')
         self.assertEqual(answer, 'yes')
-        self.assertEqual(said[0], 'Docker did not finish: Docker is not running')
+        self.assertEqual(said[0], "Couldn't finish Docker: Docker is not running")
         self.assertEqual(said[1], '  What usually fixes it: Docker, which runs the apps, is not running.')
         self.assertIn('Retry this step now? [yes/no]: ', said)
         self.assertIn('Type yes or no.', said)
@@ -161,10 +176,10 @@ class RetryQuestionTests(unittest.TestCase):
         rows = [self.row('1'), self.row('2', 'something NekoServer has no fix for')]
         answer, said, _ = self.asked(rows, ['7', '2'])
         self.assertEqual(answer, '2')
-        self.assertEqual(said[0], '  1) Docker did not finish: Docker is not running')
-        self.assertIn('  2) Docker did not finish: something NekoServer has no fix for', said)
-        self.assertIn('Retry one now? Type its number (Enter alone: finish): ', said)
-        self.assertIn('Type one of the numbers above, or press Enter alone to finish.', said)
+        self.assertEqual(said[0], "  1) Couldn't finish Docker: Docker is not running")
+        self.assertIn("  2) Couldn't finish Docker: something NekoServer has no fix for", said)
+        self.assertIn('Retry one now? Type its number (Enter alone: finish setup): ', said)
+        self.assertIn('Type one of the numbers above, or press Enter alone to finish setup.', said)
         self.assertEqual(self.asked(rows, [''])[0], '')  # Enter alone: finish
 
     def test_ctrl_d_or_three_wrong_answers_leave_it(self):
@@ -205,8 +220,8 @@ class RetryNowTests(unittest.TestCase):
         yes.reset_mock()
         self.assertFalse(installer.retry_now('docker', 'x', installer.MOST_RETRIES, said.append, True, yes))
         yes.assert_not_called()
-        self.assertIn('tried again 3 times and it still does not finish', said[-1])
-        self.assertIn('run  sudo bash install.sh  again later', said[-1])
+        self.assertIn("retried 3 times and it still doesn't finish", said[-1])
+        self.assertIn('run  sudo bash install.sh  later', said[-1])
 
     def test_a_retry_question_left_unanswered_is_taken_as_no_after_the_hour(self):
         # Setup's lock holds up upgrades, Add apps and drive returns while the question waits.
@@ -396,7 +411,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         busy = RuntimeError('An app update is running right now')
         code, retried, said = self.end([self.FAILED], ['1', ''], refused=busy)
         self.assertEqual((code, retried), (5, ['docker']))
-        self.assertIn('\nDocker: Not tried again: An app update is running right now', said)
+        self.assertIn("\nDocker: Setup didn't retry it: An app update is running right now", said)
         self.assertEqual([row['title'] for row in said[-1]], ['Docker', 'Tailscale'])
         card = setup_progress.last('step')
         self.assertEqual((card['name'], card['status']), ('docker', 'failed'))
@@ -443,7 +458,7 @@ class RetryAtTheEndTests(unittest.TestCase):
         self.assertEqual(retried, ['docker', 'docker', 'docker'])
         self.assertEqual(code, 5)
         self.assertIn(
-            'Docker was tried 3 times and still does not finish', '\n'.join(s for s in said if isinstance(s, str))
+            "Docker was retried 3 times and still doesn't finish", '\n'.join(s for s in said if isinstance(s, str))
         )
         # Docker is no longer offered; Tailscale still is.
         self.assertEqual([row['title'] for row in said[-1]], ['Tailscale'])
@@ -484,7 +499,7 @@ class DashboardNoteTests(unittest.TestCase):
 
     def test_the_dashboard_never_runs_setup(self):
         collect = (ROOT / 'runtime/src/collect.rs').read_text()
-        self.assertIn('This page never starts setup itself', collect)
+        self.assertIn("The dashboard can't start setup for you", collect)
         control = (ROOT / 'runtime/src/serve.rs').read_text() + (ROOT / 'dashboard/app.js').read_text()
         self.assertNotIn('install.sh --module', control)
         self.assertNotIn('retry_step', control)

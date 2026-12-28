@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import storage_jobs  # noqa: E402
 from neko_common import hold_operation  # noqa: E402
-from tests.test_storage_jobs import ID, Jobs, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, Jobs, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 
 MIRROR = 'fedcba9876543210'
 
@@ -37,6 +37,7 @@ class FollowedRebuild(Jobs):
         message = last_result(self.root)['message']
         self.assertIn('goes on by itself', message)
         self.assertIn('Nothing was changed', message)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
 
     def test_the_rebuild_never_removes_another_jobs_journal(self):
         move = storage_jobs.Job(
@@ -77,7 +78,7 @@ class IncompleteJournal(Jobs):
         self.assertEqual(storage_jobs.finish(self.config, self.settings, self.root / 'state', self.root / 'run'), 1)
         result = last_result(self.root)
         self.assertEqual(result['state'], 'problem')
-        self.assertIn('Your photos are on Media and backups drive, where your settings keep them', result['message'])
+        self.assertIn('Everything in Photos is on Media drive, where your settings keep it', result['message'])
         self.assertIn(['nekoserver-immich.service'], self.started)
         self.assertIsNone(saved_journal(self.root), 'the same error would come at every start')
 

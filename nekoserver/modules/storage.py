@@ -12,7 +12,16 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+from typing import NamedTuple
+
+import known_fixes
+from translatable import counted, filled, listed, size_words, technical
 from neko_common import (
+    NEEDS_ROOT,
+    app_named,
+    command_failed,
+    without_stop,
+    in_english,
     nextcloud_enabled,
     atomic_json,
     atomic_write,
@@ -27,7 +36,7 @@ from neko_common import (
 DEPENDENCIES = ['system', 'network_storage']
 # The two roles every server has: (its record under "storage", the setting that says where it is mounted).
 OLD_ROLES = (('data_ssd', 'data_mount'), ('media_hdd', 'media_mount'))
-DESCRIPTION = 'Inspect disks; --apply mounts explicitly identified apps drive and media and backups drive by UUID'
+DESCRIPTION = 'Find the drives, open the ones you chose at every start, and place your apps and files on them'
 
 
 # How /etc/fstab names a drive by its UUID ("UUID=1234-..."), and the file itself.
@@ -42,24 +51,45 @@ def window_row(answer):
     return answer.removeprefix(WINDOW_ROW) if answer.startswith(WINDOW_ROW) else None
 
 
+class CommandFailed(RuntimeError):
+    """A command that did not work: `said`, its own words, apart from the sentence."""
+
+    def __init__(self, argv, said):
+        self.said = said
+        super().__init__(command_failed(argv, said))
+
+
 def call(argv, timeout=30):
-    p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    """A tool's output, read with its messages in English (btrfs's "Some devices missing")."""
+    p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False, env=in_english())
     if p.returncode:
-        raise RuntimeError(f'{argv[0]} failed: {p.stderr.strip()[:400]}')
+        raise CommandFailed(argv, p.stderr.strip()[:400])
     return p.stdout.strip()
 
 
 def inventory_now():
-    """Every disk and partition, as lsblk JSON (one command, used by all drive pickers)."""
-    return json.loads(
-        call(['lsblk', '-J', '-o', 'NAME,SIZE,TYPE,FSTYPE,UUID,MOUNTPOINT,MOUNTPOINTS,MODEL,RM,TRAN,LABEL,WWN,ROTA'])
-    )
+    """Every disk and partition, as lsblk JSON (one command, used by all drive pickers),
+    each size exact ("16000900661248B")."""
+    columns = 'NAME,SIZE,TYPE,FSTYPE,UUID,MOUNTPOINT,MOUNTPOINTS,MODEL,RM,TRAN,LABEL,WWN,ROTA'
+    found = json.loads(call(['lsblk', '-J', '-b', '-o', columns]))
+    return {**found, 'blockdevices': [with_exact_size(row) for row in found.get('blockdevices', [])]}
+
+
+def with_exact_size(row):
+    """An lsblk row and the rows in it, each size in bytes with its unit: lsblk -b gives the
+    bare number (as text in older releases), which size_bytes would not know as bytes."""
+    size = str(row.get('size', ''))
+    exact = {**row, 'size': size + 'B'} if re.fullmatch(r'\d+', size, re.ASCII) else dict(row)
+    if 'children' in row:
+        exact['children'] = [with_exact_size(child) for child in row['children']]
+    return exact
 
 
 # What can hold a filesystem: a disk or partition, an opened encrypted drive (LUKS), an
 # LVM volume or a software RAID array. The last three sit on top of one or more disks.
 VOLUME_KINDS = ('part', 'disk', 'crypt', 'lvm', 'raid0', 'raid1', 'raid4', 'raid5', 'raid6', 'raid10', 'md')
 DEV = '/dev/'  # where Linux shows drives
+MAPPER = DEV + 'mapper/'  # and the unlocked encrypted ones, by the name they were opened with
 BY_UUID = DEV + 'disk/by-uuid/'  # each filesystem by its UUID
 # Where Linux keeps itself: the root and the boot folders (Arch often mounts the EFI
 # partition at /efi). A disk holding any of them is the system disk.
@@ -82,7 +112,7 @@ def holds_system(dev):
 def device_sub_uuid(name):
     """A Btrfs device's own UUID (UUID_SUB): each device of a pool has its own, a cloned
     drive the same as its original. None when it can't be read."""
-    for path in (DEV + name, DEV + 'mapper/' + name):
+    for path in (DEV + name, MAPPER + name):
         if os.path.exists(path):
             try:
                 return call(['blkid', '-s', 'UUID_SUB', '-o', 'value', path]) or None
@@ -102,7 +132,10 @@ def merged(rows, sub_uuid=device_sub_uuid):
     return [one_filesystem(group, sub_uuid) for group in by_uuid.values()]
 
 
-CLONED = 'Duplicate filesystem UUID detected; identify cloned drives before continuing'
+CLONED = (
+    'Two connected drives have the same ID (UUID): one is a copy (a clone) of the other. Setup cannot tell them apart, so '
+    'it stops here. Disconnect the copy, then run setup again.'
+)
 
 
 def one_filesystem(group, sub_uuid=device_sub_uuid):
@@ -166,7 +199,7 @@ def data_profiles(names):
     (`btrfs inspect-internal dump-tree -t chunk`, which needs root and the btrfs tool),
     or None when they can't be read. More than one while a conversion is unfinished."""
     for name in names:
-        path = DEV + name if os.path.exists(DEV + name) else DEV + 'mapper/' + name
+        path = DEV + name if os.path.exists(DEV + name) else MAPPER + name
         if not os.path.exists(path):
             continue
         try:
@@ -200,21 +233,41 @@ def pool_size(group, mountpoint):
     when the profile can't be read, only its smallest drive, to be safe (and said so)."""
     members = {r['name']: size_bytes(r.get('size')) for r in group}
     sizes = sorted(s for s in members.values() if s)
-    shown = f"a Btrfs pool of {len(members)} drives ({' + '.join(size_words(f'{s}B') for s in sizes)})"
+    named = {'sizes': ' + '.join(size_words(s) for s in sizes)}
     usable = mounted_capacity(mountpoint) if mountpoint else None
     if usable is not None:
-        return {'size': f'{usable}B', 'size_note': f'{shown}, usable space as the pool itself reports it'}
+        return {'size': f'{usable}B', 'size_note': counted(len(members), POOL_REPORTED, **named)}
     profiles = data_profiles(sorted(members)) if sizes else None
     if profiles:
         return {
             'size': f'{min(profile_capacity(p, sizes) for p in profiles)}B',
-            'size_note': f"{shown} keeping its data as {' and '.join(sorted(profiles))}: this much is usable",
+            'size_note': counted(
+                len(members), POOL_BY_PROFILE, profiles=listed([technical(p) for p in sorted(profiles)]), **named
+            ),
         }
-    return {
-        'size': f'{sizes[0]}B' if sizes else None,
-        'size_note': f'{shown} whose layout (RAID1 or not) could not be read, so only its smallest drive is '
-        'counted, to be safe. Run setup with sudo, with the btrfs tool installed, to read it',
-    }
+    return {'size': f'{sizes[0]}B' if sizes else None, 'size_note': counted(len(members), POOL_UNREAD, **named)}
+
+
+# The size note of a Btrfs pool over several drives (read inside brackets in the drive
+# list), by the number of its drives. {sizes}: each drive's size ("500 GB + 1.0 TB").
+POOL_REPORTED = {
+    'one': 'a Btrfs pool of {count} drive ({sizes}); the usable space is what the pool itself reports',
+    'other': 'a Btrfs pool of {count} drives ({sizes}); the usable space is what the pool itself reports',
+}
+POOL_BY_PROFILE = {
+    'one': 'a Btrfs pool of {count} drive ({sizes}) that stores its data as {profiles}; this much is usable',
+    'other': 'a Btrfs pool of {count} drives ({sizes}) that stores its data as {profiles}; this much is usable',
+}
+POOL_UNREAD = {
+    'one': (
+        'a Btrfs pool of {count} drive ({sizes}) whose layout (RAID1 or not) could not be read, so only its '
+        'smallest drive is counted, to be safe. To read it, run setup with sudo, with the btrfs tool installed'
+    ),
+    'other': (
+        'a Btrfs pool of {count} drives ({sizes}) whose layout (RAID1 or not) could not be read, so only its '
+        'smallest drive is counted, to be safe. To read it, run setup with sudo, with the btrfs tool installed'
+    ),
+}
 
 
 def pool_members(names, sub_uuid=device_sub_uuid):
@@ -225,9 +278,12 @@ def pool_members(names, sub_uuid=device_sub_uuid):
     unread = [n for n, sub in zip(names, subs) if sub is None]
     if unread:
         raise RuntimeError(
-            f'Could not read the Btrfs device ID of /dev/{unread[0]}, which tells the drives of a Btrfs '
-            'pool apart from copies of one drive. Run setup with sudo (sudo bash install.sh) so it can '
-            'read it; if it still can\'t, check that the drive is connected and working.'
+            filled(
+                'Setup could not read the Btrfs device ID of {drive}, so it stops here: without it, the drives of a '
+                'Btrfs pool look the same as copies of one drive. Run  sudo bash install.sh  so setup may read it. If '
+                'it still cannot, check that the drive is connected and working.',
+                drive=technical(DEV + unread[0]),
+            )
         )
     if len(set(subs)) != len(subs):
         raise RuntimeError(CLONED)
@@ -255,10 +311,11 @@ def boot_unlock_problem(device, crypttab=CRYPTTAB):
     locked = [n for n in names if not unlocked_at_boot(n, crypttab)]
     if not locked:
         return None
-    return (
-        f"/dev/mapper/{locked[0]} is an encrypted drive that you opened by hand. Setup mounts it at every "
-        'start, so Linux must unlock it then: add it to /etc/crypttab (with a key file, or a password asked '
-        'at start-up), restart, and run setup again.'
+    return filled(
+        '{drive} is an encrypted drive that you unlocked by hand. NekoServer needs it at every start, so Linux must '
+        'unlock it then. Add it to /etc/crypttab (with a key file, or a password asked at start-up), restart, and run '
+        'setup again.',
+        drive=technical(MAPPER + locked[0]),
     )
 
 
@@ -302,7 +359,8 @@ RAID_KINDS = ('md', 'linear', 'raid0', 'raid1', 'raid4', 'raid5', 'raid6', 'raid
 
 def raid_lost(name, sys_block=None):
     """What a software RAID array is missing, or None: the array `name` (md0, as lsblk
-    and /sys/block name it) with a failed or absent drive. Reads nothing for other names."""
+    and /sys/block name it) with a failed or absent drive, as the names of its failed drives
+    (an empty list: a drive is missing). Reads nothing for other names."""
     md = Path(sys_block or SYS_BLOCK) / name / 'md'
     if not md.is_dir():
         return None
@@ -320,7 +378,53 @@ def raid_lost(name, sys_block=None):
             failed.append(member.name[len('dev-') :])
     if not missing and not failed:
         return None
-    return ('the drive ' + ', '.join(failed) + ' failed') if failed else 'a drive is missing'
+    return failed
+
+
+# A RAID array that has lost a drive, chosen for NekoServer (setup stops), or already in use
+# (a warning: a rerun never stops a working server for it): by the drives that failed, or
+# MISSING when none failed and one is absent.
+ARRAY_LOST_DRIVE = {
+    'one': (
+        'The RAID array {array} has lost a drive: {drives} failed. Files you put on it would be less protected: if '
+        'another drive fails too, you may lose them. So setup stops here. Replace or reconnect the drive and let the '
+        'array rebuild (cat /proc/mdstat shows the progress), then run setup again.'
+    ),
+    'other': (
+        'The RAID array {array} has lost drives: {drives} failed. Files you put on it would be less protected: if '
+        'another drive fails too, you may lose them. So setup stops here. Replace or reconnect the drives and let the '
+        'array rebuild (cat /proc/mdstat shows the progress), then run setup again.'
+    ),
+}
+ARRAY_MISSING_DRIVE = (
+    'The RAID array {array} has lost a drive: a drive is missing. Files you put on it would be less protected: if '
+    'another drive fails too, you may lose them. So setup stops here. Replace or reconnect the drive and let the array '
+    'rebuild (cat /proc/mdstat shows the progress), then run setup again.'
+)
+IN_USE_LOST_DRIVE = {
+    'one': (
+        '{target}: the RAID array {array} has lost a drive ({drives} failed), so your files there are less protected: '
+        'if another drive fails too, you may lose them. Replace the failed drive and let the array rebuild. The '
+        'dashboard shows its state on Server health, under "Drive space and health".'
+    ),
+    'other': (
+        '{target}: the RAID array {array} has lost drives ({drives} failed), so your files there are less protected: '
+        'if another drive fails too, you may lose them. Replace the failed drives and let the array rebuild. The '
+        'dashboard shows its state on Server health, under "Drive space and health".'
+    ),
+}
+IN_USE_MISSING_DRIVE = (
+    '{target}: the RAID array {array} has lost a drive (a drive is missing), so your files there are less protected: if '
+    'another drive fails too, you may lose them. Replace or reconnect the drive and let the array rebuild. The '
+    'dashboard shows its state on Server health, under "Drive space and health".'
+)
+
+
+def array_words(lost, forms, missing, **named):
+    """The sentence for a RAID array that has lost a drive (raid_lost's `lost`)."""
+    if not lost:
+        return filled(missing, **named)
+    return counted(len(lost), forms, drives=listed([technical(name) for name in lost]), **named)
 
 
 def whole(device, sys_block=None):
@@ -329,11 +433,9 @@ def whole(device, sys_block=None):
     if device.get('kind') not in RAID_KINDS:
         return device
     lost = raid_lost(device.get('name', ''), sys_block)
-    if lost:
+    if lost is not None:
         raise RuntimeError(
-            f"The RAID array {device['name']} has lost a drive ({lost}), so what you put on it "
-            'would have no second copy. Replace or reconnect the drive and let the array rebuild '
-            '(cat /proc/mdstat shows the progress), then run setup again.'
+            array_words(lost, ARRAY_LOST_DRIVE, ARRAY_MISSING_DRIVE, array=technical(device.get('name', '')))
         )
     return device
 
@@ -389,27 +491,24 @@ def empty_disk(dev):
     )
 
 
-# The drives setup asks for: (settings key, what it is for, its short name).
-DRIVES = (
-    ('data_ssd', 'the apps drive (apps, photos and music)', 'the apps drive'),
-    (
-        'media_hdd',
-        'the media and backups drive (movies, shows, Nextcloud files and backups)',
-        'the media and backups drive',
-    ),
-)
+# The two drive roles as a sentence names them.
+THE_APPS_DRIVE = 'the apps drive'
+THE_MEDIA_DRIVE = 'the media drive'
+# The two drive roles of the settings, each with its short name.
+DRIVES = (('data_ssd', THE_APPS_DRIVE), ('media_hdd', THE_MEDIA_DRIVE))
 
 
-def drive_label(config, key, label):
-    """What setup calls a drive when it asks for it: what goes on it on this server."""
+def drive_label(config, key, short):
+    """What setup calls a drive when it asks for it: its short name, and what goes on it
+    on this server (only that)."""
     from neko_common import drive_holds
 
-    # Only what goes on the drive on this server.
-    return label.split(' (')[0] + ' (' + drive_holds(config, key) + ')'
+    return short + ' (' + drive_holds(config, key) + ')'
 
 
 GIB = 1024**3
-UNITS = {'B': 0, 'K': 1, 'M': 2, 'G': 3, 'T': 4, 'P': 5}
+# lsblk's size letters, either case, and the power of 1024 each stands for.
+UNITS = {letter: power for power, unit in enumerate('BKMGTP') for letter in (unit, unit.lower())}
 
 
 def size_bytes(text):
@@ -417,18 +516,14 @@ def size_bytes(text):
     match = re.fullmatch(r'\s*(\d+(?:[.,]\d+)?)\s*([BKMGTP])i?B?\s*', str(text or ''), re.IGNORECASE)
     if not match:
         return None
-    return int(float(match[1].replace(',', '.')) * 1024 ** UNITS[match[2].upper()])
+    return int(float(match[1].replace(',', '.')) * 1024 ** UNITS[match[2]])
 
 
-def size_words(text):
-    """A size as people read it on a box: "16 GB", "1.8 TB" (lsblk's own words when unknown)."""
+def drive_size_words(text):
+    """lsblk's size as it stands on the drive's box: "16.0 GB", "2.0 TB" (lsblk's own words
+    when they say no size)."""
     found = size_bytes(text)
-    if found is None:
-        return str(text or 'size unknown')
-    gib = found / GIB
-    if gib < 1:
-        return f'{found / 1024**2:.0f} MB'
-    return f'{gib / 1024:.1f} TB' if gib >= 1024 else f'{gib:.0f} GB'
+    return str(text or 'size unknown') if found is None else size_words(found)
 
 
 def sizes(key):
@@ -453,11 +548,18 @@ def big_enough(device, smallest):
     return found is None or found >= smallest * GIB * OVERHEAD
 
 
+def gb_on_box(size):
+    """A drive's smallest size, in bytes, in the whole GB of a drive's box: rounded up, so a
+    drive with that number on its box is never too small."""
+    return math.ceil(size / 10**9)
+
+
 def drive_needed(smallest):
-    """The drive size that has `smallest` GB free once formatted, in the GB `size_words`
-    shows drives in: said with the minimum, so a 20 GB drive is never refused as "too
-    small: it needs at least 20 GB"."""
-    return math.ceil(smallest * OVERHEAD)
+    """The drive size that has `smallest` GB free once formatted, in the GB of a drive's box
+    (size_words): said with the minimum, so a 23 GB drive is never refused as "too small: it
+    needs at least 23 GB". The free space itself is counted in units of 1024, as the drive
+    space step and the "minimum_free_gb" settings count it."""
+    return gb_on_box(smallest * GIB * OVERHEAD)
 
 
 def local_ssd(key, device):
@@ -468,8 +570,8 @@ def local_ssd(key, device):
 
         raise RuntimeError(
             f"{drive_table.said(device, first=True)} is a disk on the NAS. The apps drive must be connected to "
-            'this PC (by USB 3, or inside it): it holds the databases and setup\'s own records, and is what makes '
-            'the apps fast. Choose the NAS disk for the media and backups drive, then run setup again. Nothing was changed.'
+            'this server (by USB 3, or inside it): it holds the databases and setup\'s own records, and is what makes '
+            'the apps fast. Choose the NAS disk for the media drive, then run setup again. Nothing was changed.'
         )
     return device
 
@@ -484,6 +586,13 @@ def new_drive(record, device):
     record.update(uuid=device['uuid'], fstype=device['fstype'])
     if device.get('network'):
         record['network'] = {'transport': 'iscsi', 'wwn': device.get('wwn')}
+
+
+# A role with no drive yet, in a run that only looks, by the number of drives it could have.
+NOT_CHOSEN = {
+    'one': '{role}: not chosen yet. {count} formatted drive could be used.',
+    'other': '{role}: not chosen yet. {count} formatted drives could be used.',
+}
 
 
 def role_drive(config, key, label, found, asking):
@@ -513,7 +622,7 @@ def role_drive(config, key, label, found, asking):
     if uuid:
         return uuid
     if not apply:
-        out_fn(f'{key} is not configured; {len(items)} formatted candidates discovered (dry-run only)')
+        out_fn(counted(len(items), NOT_CHOSEN, role=PAGE_ROLES[key]))
         return None
     if not interactive:
         raise RuntimeError(
@@ -534,6 +643,15 @@ def role_drive(config, key, label, found, asking):
     return device['uuid']
 
 
+# One filesystem saved for both roles as if it were two drives (one drive for both is saved
+# with a folder for each, on_one_drive_both).
+SAME_FILESYSTEM = (
+    'my-config.json names the same drive as the apps drive and as the media drive, without a folder for each, '
+    'so setup stops here. Take "media_hdd" out of "storage" in my-config.json and run  sudo bash install.sh  again: it '
+    'asks for that drive anew, and you may choose the same one.'
+)
+
+
 def resolve_storage_identity(config, inventory, apply=False, interactive=False, input_fn=None, out_fn=print):
     """Identify disks by verified UUID. Explicit confirmation is required for unknown devices."""
     input_fn = input_fn or input  # looked up now: setup's own, or a test's stand-in
@@ -545,8 +663,8 @@ def resolve_storage_identity(config, inventory, apply=False, interactive=False, 
     table = drive_table.rows(inventory, config, items) if apply else []
     selected = set()
     selected_disks = set()
-    for key, label, _ in DRIVES:
-        label = drive_label(config, key, label)
+    for key, short in DRIVES:
+        label = drive_label(config, key, short)
         record = configured.setdefault(key, {})
         if shared_folder(record, key):
             # A folder the NAS shares (NFS): no disk to look for here; network_storage
@@ -559,7 +677,7 @@ def resolve_storage_identity(config, inventory, apply=False, interactive=False, 
         if uuid is None:
             continue
         if uuid in selected:
-            raise RuntimeError('The apps drive and the media and backups drive cannot use the same filesystem')
+            raise RuntimeError(SAME_FILESYSTEM)
         selected_disks |= own_disks(uuid, items, selected_disks, apply)
         selected.add(uuid)
     return configured
@@ -624,7 +742,10 @@ def system_filesystem():
     """(UUID, filesystem type) of the filesystem Linux runs from."""
     found = (findmnt('UUID,FSTYPE', '/', '--target') or '').split()
     if len(found) != 2:
-        raise RuntimeError('Setup cannot tell which filesystem Linux runs from (findmnt / gave no UUID)')
+        raise RuntimeError(
+            'Setup cannot tell which drive Linux runs from, so it cannot keep anything of NekoServer on it. Run setup '
+            'again and choose another drive. (findmnt / gave no UUID.)'
+        )
     return found[0], found[1]
 
 
@@ -724,17 +845,29 @@ def validate_system_folder(uuid, fstype):
     reinstalled Linux has another: setup stops instead of using a folder of it unasked)."""
     if system_filesystem() != (uuid, fstype):
         raise RuntimeError(
-            f'The settings place a part of NekoServer on the system drive (UUID {uuid}), but Linux now runs '
-            'from another filesystem: it was reinstalled, or the settings are from another PC. Take that drive\'s '
-            'entry out of "storage" in my-config.json and run setup again to choose where it goes. Nothing was changed.'
+            f'The settings keep a part of NekoServer on the system drive (UUID {uuid}), but Linux now runs from '
+            'another one. That happens when Linux was installed again, or when the settings come from another server. '
+            'Take that drive\'s entry out of "storage" in my-config.json and run setup again to choose where it goes. '
+            'Nothing was changed.'
+        )
+
+
+def no_spaces(folder):
+    """The folder a drive opens at, which /etc/fstab cannot hold with a space in its name."""
+    if any(c.isspace() for c in folder):
+        raise RuntimeError(
+            filled(
+                'A drive cannot open at a folder with a space in its name: {folder}. Change that folder in '
+                'my-config.json, then run setup again.',
+                folder=technical(folder),
+            )
         )
 
 
 def bind_line(folder, mountpoint):
     """The fstab line that mounts a folder of the system disk, or of the drive both roles
     share (once that drive is mounted), at a role's place."""
-    if any(c.isspace() for c in mountpoint):
-        raise RuntimeError('Mountpoint cannot contain whitespace')
+    no_spaces(mountpoint)
     if on_one_drive(folder):
         # nofail: a drive that is late or missing (a mirror that lost a disk) never stops
         # the PC from starting; the apps wait for these mounts.
@@ -787,8 +920,8 @@ def replaceable_line(lines, mountpoint, mine, connected, notes, replaced_by, wri
     if len(matches) == 1 and own_line(found) and not connected(found[0][len(BY_UUID_WORD) :]):
         if notes is not None:
             notes.append(
-                f'{mountpoint}: the earlier drive ({found[0]}) is not connected; its line in /etc/fstab '
-                f'is replaced by one for {replaced_by}'
+                f'{mountpoint}: the earlier drive ({found[0]}) is not connected. Its line in /etc/fstab '
+                f'is replaced by one for {replaced_by}.'
             )
         return index
     theirs = '\n'.join('    ' + lines[i].strip() for i, _ in matches)
@@ -809,7 +942,7 @@ def shared_folder(record, key):
     if export and key == 'data_ssd':
         raise RuntimeError(
             f'The apps drive cannot be a folder shared over NFS ({export}): it holds the databases and '
-            "setup's own records, and must be connected to this PC (by USB 3, or inside it). Take \"data_ssd\" out "
+            "setup's own records, and must be connected to this server (by USB 3, or inside it). Take \"data_ssd\" out "
             'of "storage" in my-config.json and run  sudo bash install.sh  again. Nothing was changed.'
         )
     return export
@@ -883,12 +1016,12 @@ def saved_choice(
     is not connected (replaced) and someone is at the keyboard."""
     matches = [d for d in items if d['uuid'] == uuid]
     if len(matches) > 1:
-        raise RuntimeError(f'Two connected drives have the UUID {uuid} of {label}. Disconnect one and run setup again.')
+        raise RuntimeError(CLONED)
     if not matches:
         asking = apply and interactive
         said = gone_said(key, uuid, not_offered(inventory or {}, uuid), asking)
         if not asking:
-            raise RuntimeError(said)
+            raise known_fixes.KnownFailure(said, 'drive_missing')
         out_fn(said)
         record.pop('uuid', None)
         record.pop('fstype', None)
@@ -898,7 +1031,14 @@ def saved_choice(
         record.pop('fstype', None)
         return ''
     if record.get('fstype') and record['fstype'] != matches[0]['fstype']:
-        raise RuntimeError(f'Filesystem type mismatch for {key}')
+        raise RuntimeError(
+            filled(
+                OTHER_FORMAT,
+                uuid=technical(uuid),
+                found=technical(matches[0]['fstype']),
+                saved=technical(record['fstype']),
+            )
+        )
     if apply:
         unlocked(matches[0])
         local_ssd(key, matches[0])
@@ -915,7 +1055,7 @@ def gone_said(key, uuid, reason, asking):
     """A saved drive that setup cannot use now, in plain words: the drive that held the
     apps is not connected (or is connected but cannot be used, `reason`), and what to do:
     choose the new one now when setup asks (`asking`), else in a terminal. Nothing is
-    formatted either way. "(UUID ...) is not connected" is what known_fixes.py knows."""
+    formatted either way. Raised, it names its fix (known_fixes 'drive_missing')."""
     drive = f'The drive that held {HELD.get(key, "your files")} (UUID {uuid})'
     if asking:
         unplugged, choose = 'stop here (Ctrl+C), connect it', 'choose the new one below'
@@ -955,6 +1095,17 @@ def same_nas_disk(record, device, label):
         record.pop('network', None)
 
 
+# A saved drive smaller than its role needs; {note} says how a Btrfs pool's size was counted.
+TOO_SMALL = (
+    '{drive}, the drive saved as {role}, is too small: NekoServer needs one of at least {needed} GB ({free} GB free once '
+    'formatted).'
+)
+TOO_SMALL_POOL = (
+    '{drive}, the drive saved as {role}, is too small ({note}): NekoServer needs one of at least {needed} GB ({free} GB '
+    'free once formatted).'
+)
+
+
 def too_small(device, key, label, config, interactive, out_fn):
     """A saved drive smaller than the drive needs (older settings were checked only after
     mounting it): True when setup asks for the drive again. A server already set up
@@ -967,11 +1118,14 @@ def too_small(device, key, label, config, interactive, out_fn):
         return False
     import drive_table
 
-    counted = f" ({device['size_note']})" if device.get('size_note') else ''
-    said = (
-        f'{drive_table.said(device, first=True)}, the drive saved as {drive_table.role(key)}, is too small{counted}: '
-        f'it needs a drive of at least {drive_needed(smallest)} GB ({smallest} GB free once formatted).'
-    )
+    named = {
+        'drive': drive_table.said(device, first=True),
+        'role': drive_table.role(key),
+        'needed': drive_needed(smallest),
+        'free': smallest,
+        'note': device.get('size_note'),
+    }
+    said = filled(TOO_SMALL_POOL if device.get('size_note') else TOO_SMALL, **named)
     if device.get('mountpoint') and device['mountpoint'] == folder:
         raise RuntimeError(
             f'{said} To choose another, take it out first:  sudo umount {folder} , take the line with '
@@ -989,13 +1143,17 @@ def own_disks(uuid, items, taken, apply):
     array), none of which the other drive may share."""
     physical = set(next(v['physical_disks'] for v in items if v['uuid'] == uuid))
     if physical & taken:
-        raise RuntimeError('The apps drive and the media and backups drive must be on different physical disks')
+        raise RuntimeError(
+            'The apps drive and the media drive are two parts of one physical drive, so setup stops here. Run '
+            ' sudo bash install.sh  again and choose either a second drive, or the same part for both. If '
+            'my-config.json already names them, take "media_hdd" out of "storage" there first.'
+        )
     if not physical and apply:
         name = next((v['name'] for v in items if v['uuid'] == uuid), uuid)
         raise RuntimeError(
-            f'Setup cannot tell which physical drive /dev/{name} is on (it sits on something Linux does not '
-            'list as a disk, such as a loop device or a disk image), so it cannot make sure the apps drive and '
-            'the media and backups drive are two different drives. Choose a partition of a real drive instead.'
+            f'Setup cannot tell which physical drive /dev/{name} is on, so it cannot make sure the apps drive and '
+            'the media drive are two different drives. It stops here. Run setup again and choose a part of '
+            'a real drive instead. (Linux lists no disk under it, as with a loop device or a disk image.)'
         )
     return physical
 
@@ -1009,6 +1167,25 @@ def network_uuids(config):
     )
 
 
+# Settings of a drive that are not as setup writes them ({name}: "data_ssd", "d3" ...).
+NO_UUID = (
+    '"uuid" of "{name}" under "storage" in my-config.json is missing or is not a drive\'s ID, so setup stops here. Take '
+    '"{name}" out of "storage" and run  sudo bash install.sh  again to choose the drive, or put its UUID there (lsblk -f '
+    'lists them).'
+)
+WRONG_FSTYPE = (
+    '"fstype" of "{name}" under "storage" in my-config.json must be ext4, xfs or btrfs. Setup stops until it is fixed '
+    '(lsblk -f shows how the drive is formatted).'
+)
+
+
+# A connected drive that is not formatted as the settings say it is.
+OTHER_FORMAT = (
+    'The drive with ID {uuid} is formatted {found}, but the settings say {saved}, so setup stops here. Check that it is '
+    'the right drive. If it is, correct its "fstype" under "storage" in my-config.json, then run setup again.'
+)
+
+
 def role_spec(config, key, mount_key):
     """What to mount for one of the two roles, from the settings, checked: (the role, the
     UUID, the filesystem type, where it is mounted, its Btrfs subvolume or None)."""
@@ -1017,20 +1194,37 @@ def role_spec(config, key, mount_key):
     fstype = record.get('fstype', '').strip()
     target = str(mount_path(config[mount_key]))
     if not uuid or not re.fullmatch(r'[A-Za-z0-9-]{8,80}', uuid):
-        raise RuntimeError(f'storage.{key}.uuid must be explicitly configured from lsblk -f')
+        raise RuntimeError(filled(NO_UUID, name=key))
     if not shared_folder(record, key) and fstype not in ('ext4', 'xfs', 'btrfs'):
-        raise RuntimeError(f'storage.{key}.fstype must be ext4, xfs or btrfs')
+        raise RuntimeError(filled(WRONG_FSTYPE, name=key))
     if not Path(target).is_absolute() or str(Path(target)) in ('/', '/mnt', '/srv', '/home', '/var'):
-        raise RuntimeError(f'Setup never opens a drive at {target}: that folder is not safe for it')
+        raise RuntimeError(
+            filled(
+                'Setup never opens a drive at {folder}: that folder belongs to Linux or holds other drives. Change '
+                '"{setting}" in my-config.json (config.json shows the usual one), then run setup again.',
+                folder=technical(target),
+                setting=technical(mount_key),
+            )
+        )
     if Path(target).is_symlink():
-        raise RuntimeError(f'Mount path must not be symlink: {target}')
+        raise RuntimeError(
+            filled(
+                '{folder} is a link to another folder, and setup never opens a drive at a link. Take the link away, or '
+                'change "{setting}" in my-config.json, then run setup again.',
+                folder=technical(target),
+                setting=technical(mount_key),
+            )
+        )
     return key, uuid, fstype, target, subvolume_of(record)
 
 
 def mount_specs(config):
     roles = [role_spec(config, key, mount_key) for key, mount_key in OLD_ROLES]
     if Path(roles[0][3]) in Path(roles[1][3]).parents or Path(roles[1][3]) in Path(roles[0][3]).parents:
-        raise RuntimeError('Data and media mountpoints must not be nested')
+        raise RuntimeError(
+            '"data_mount" and "media_mount" in my-config.json must be two folders, neither inside the other. Setup stops '
+            'until they are fixed.'
+        )
     shared = shared_with(config)
     # One drive for both roles: the drive itself first, then the two folders of it.
     specs = [(ONE_DRIVE_KEY, shared[0], shared[1], ONE_DRIVE, None)] if shared else []
@@ -1039,7 +1233,10 @@ def mount_specs(config):
     # told apart by their folders. Two drives of their own are two filesystems.
     drives = [s[1] for s in specs if s[3] not in system_folders(config)]
     if len(set(drives)) != len(drives) or len({s[3] for s in specs}) != len(specs):
-        raise RuntimeError('Data and media require different UUIDs and mountpoints')
+        raise RuntimeError(
+            'my-config.json names one drive, or one folder to open a drive at, twice, so setup stops here. Each entry '
+            'under "storage" needs a UUID of its own, and "data_mount" and "media_mount" must be two folders.'
+        )
     return specs
 
 
@@ -1058,13 +1255,13 @@ def extra_specs(config):
         record = extra_drives(config)[name]
         uuid, fstype = str(record.get('uuid', '')).strip(), str(record.get('fstype', '')).strip()
         if not re.fullmatch(r'[A-Za-z0-9-]{8,80}', uuid):
-            raise RuntimeError(f'storage.{name}.uuid must be explicitly configured from lsblk -f')
+            raise RuntimeError(filled(NO_UUID, name=name))
         if name not in in_use and not Path(BY_UUID + uuid).exists():
             # Added with nothing on it yet, and unplugged (a USB disk): setup, upgrades and
             # Add go on without it. Setup run again with it plugged in mounts it.
             continue
         if not shared_folder(record, name) and fstype not in ('ext4', 'xfs', 'btrfs'):
-            raise RuntimeError(f'storage.{name}.fstype must be ext4, xfs or btrfs')
+            raise RuntimeError(filled(WRONG_FSTYPE, name=name))
         specs.append((name, uuid, fstype, str(EXTRA_MOUNTS / name), subvolume_of(record)))
     return specs
 
@@ -1079,7 +1276,8 @@ def subvolume_of(record):
         # A role on the system disk: the folder as findmnt shows it, learned when it was mounted.
         if not isinstance(value, str) or not value.startswith('/') or any(c.isspace() for c in value):
             raise RuntimeError(
-                'storage subvolume must be the folder findmnt shows for the role, such as /var/lib/nekoserver/apps'
+                '"subvolume" under "storage" in my-config.json must be the folder findmnt shows for that drive, such as '
+                '/var/lib/nekoserver/apps. Take the line out and run setup again: setup finds the folder itself.'
             )
         return value.rstrip('/')
     if (
@@ -1089,7 +1287,10 @@ def subvolume_of(record):
         or '..' in value.split('/')
         or any(c.isspace() or c == ',' for c in value)
     ):
-        raise RuntimeError('storage subvolume must be a Btrfs subvolume path such as /@data')
+        raise RuntimeError(
+            '"subvolume" under "storage" in my-config.json must be the path of a Btrfs subvolume, such as /@data, and only '
+            'a drive formatted Btrfs has one. Setup stops until it is fixed.'
+        )
     return value.rstrip('/')
 
 
@@ -1119,19 +1320,28 @@ def remember_subvolumes(config, run=subprocess.run):
 def validate_device(uuid, fstype):
     source = Path(BY_UUID + uuid)
     if not source.exists():
-        raise RuntimeError(
-            f'The drive with ID {uuid} is not connected. Plug it in (lsblk -f lists the drives this PC sees)'
+        raise known_fixes.KnownFailure(
+            f'The drive with ID {uuid} is not connected, so setup stops here. Connect it, then run setup again '
+            '(lsblk -f lists the drives this server sees).',
+            'drive_missing',
+            f'The drive with ID {uuid} is not connected',
         )
     actual_type = call(['blkid', '-s', 'TYPE', '-o', 'value', str(source)])
     if actual_type != fstype:
-        raise RuntimeError(f'Filesystem mismatch for {uuid}: actual={actual_type}, configured={fstype}')
+        raise RuntimeError(
+            filled(OTHER_FORMAT, uuid=technical(uuid), found=technical(actual_type), saved=technical(fstype))
+        )
     real = source.resolve()
     host_source = (findmnt('SOURCE', '/', '--target') or '').split('[')[0]
     host_block = Path(host_source)
     # Refuse using the exact OS filesystem even when identified by alternate device path,
     # or by its UUID (by-uuid may name another device of a Btrfs system pool).
     if (host_block.exists() and host_block.resolve() == real) or findmnt('UUID', '/', '--target') == uuid:
-        raise RuntimeError(f'UUID {uuid} belongs to the OS filesystem')
+        raise RuntimeError(
+            f'The settings name the system drive (UUID {uuid}, the drive Linux runs from) as if it were a drive of its '
+            'own, so setup stops here. Take that drive\'s entry out of "storage" in my-config.json and run setup again '
+            'to choose where it goes.'
+        )
     return str(source)
 
 
@@ -1184,8 +1394,7 @@ OLDER_OPTIONS = ('defaults,nofail,x-systemd.device-timeout=15s',)
 def fstab_line(uuid, fstype, mountpoint, subvolume=None, network=None):
     """The line that mounts a drive at every start. `network`: the drive is on a NAS
     (None: found out from the drive itself, on_network)."""
-    if any(c.isspace() for c in mountpoint):
-        raise RuntimeError('Mountpoint cannot contain whitespace')
+    no_spaces(mountpoint)
     if network is None:
         network = on_network(uuid) is not None
     options = MOUNT_OPTIONS
@@ -1263,8 +1472,8 @@ def existing_line(lines, uuid, mountpoint, entry, resolve=uuid_of, connected=dri
     ):
         if notes is not None:
             notes.append(
-                f'{mountpoint}: the earlier drive ({found[0]}) is not connected; its line in /etc/fstab '
-                f'is replaced by one for the new drive (UUID {uuid})'
+                f'{mountpoint}: the earlier drive ({found[0]}) is not connected. Its line in /etc/fstab '
+                f'is replaced by one for the new drive (UUID {uuid}).'
             )
         return index
     # Older options are upgraded; with a subvolume the line must carry the same one. A
@@ -1289,7 +1498,7 @@ def existing_line(lines, uuid, mountpoint, entry, resolve=uuid_of, connected=dri
         raise RuntimeError(
             f'/etc/fstab already has a line for this drive (UUID {uuid}) or for {mountpoint}, '
             f'which NekoServer did not write:\n{theirs}\nNekoServer opens the drive itself at '
-            f'{mountpoint} (with options that let the PC start even when the drive is missing). '
+            f'{mountpoint} (with options that let the server start even when the drive is missing). '
             f'Take that line out of /etc/fstab, close the drive if it is open there '
             f'(sudo umount <folder>), and run  sudo bash install.sh  again.'
         )
@@ -1331,8 +1540,8 @@ def open_shared_folder(target):
         os.listdir(target)
     except OSError as exc:
         raise RuntimeError(
-            f'The shared folder for {target} could not be opened ({exc.strerror}). Check that the NAS is on '
-            'and still shares it with this PC, then run setup again'
+            f'Your server could not open the shared folder for {target}, so setup stops here. Check that the NAS is '
+            f'on and still shares it with this server, then run setup again. The error: {exc.strerror}'
         ) from None
 
 
@@ -1346,7 +1555,7 @@ def shared_folder_line(lines, mountpoint, entry, connected=drive_connected, note
 
     shared = f'the shared folder {entry.split()[0]}'
     why = (
-        f'NekoServer mounts the shared folder itself at {mountpoint} (with options that let the PC start even '
+        f'NekoServer mounts the shared folder itself at {mountpoint} (with options that let the server start even '
         'when the NAS is off). '
     )
     return replaceable_line(lines, mountpoint, nfs_exports.own_line, connected, notes, shared, shared, why)
@@ -1413,13 +1622,25 @@ def disk_line(inventory):
     """One line naming this PC's drives (for the log), without loop devices, swap in
     memory and anything under 1 GB, which only push the drive question off the screen."""
     found = [
-        f"{d.get('name')} {size_words(d.get('size'))}"
-        + (f" {str(d['model']).strip()}" if d.get('model') else '')
-        + (' (Linux runs from it)' if holds_system(d) else '')
+        disk_words(d)
         for d in inventory.get('blockdevices', [])
         if not NOT_DRIVES.match(str(d.get('name', ''))) and (size_bytes(d.get('size')) or 0) >= GIB
     ]
-    return 'Drives on this PC: ' + ('; '.join(found) if found else 'none found')
+    if not found:
+        return 'No drives were found on this server.'
+    return filled('Drives on this server: {drives}', drives=listed(found, 'plain'))
+
+
+def disk_words(disk):
+    """One drive in disk_line: its name, size and model, and whether Linux runs from it."""
+    shown = technical(
+        ' '.join(
+            str(part).strip()
+            for part in (disk.get('name'), drive_size_words(disk.get('size')), disk.get('model'))
+            if part
+        )
+    )
+    return filled('{drive} (the system drive)', drive=shown) if holds_system(disk) else shown
 
 
 def run(context):
@@ -1427,13 +1648,19 @@ def run(context):
     context.log(disk_line(inventory))
     if not context.apply:
         resolve_storage_identity(context.config, inventory, apply=False, out_fn=context.log)
-        context.log('Read-only inspection; no disk changes.')
+        context.log('This run only looked: no drive was changed.')
         return
     if os.geteuid() != 0:
-        raise RuntimeError('Mount configuration requires root')
+        raise RuntimeError(NEEDS_ROOT)
     for tool in ('findmnt', 'blkid', 'mount', 'systemctl'):
         if not shutil.which(tool):
-            raise RuntimeError(f'Required tool missing: {tool}')
+            raise RuntimeError(
+                filled(
+                    'The program {tool}, which setup needs to open the drives, is not installed. Install it with your '
+                    "Linux's package manager, then run setup again.",
+                    tool=technical(tool),
+                )
+            )
     # Before the drives: what goes on them depends on it (guided_setup.choose_media_apps).
     choose_media_apps(context)
     # Every drive question of this step is one page in the setup window (storage_page).
@@ -1442,18 +1669,35 @@ def run(context):
     choose_backup_times(context)
 
 
+def chosen_drives(context, inventory):
+    """The drives named in the settings or chosen now, checked: what to mount. Nothing is
+    mounted or saved yet."""
+    config, interactive = context.config, sys.stdin.isatty()
+    resolve_storage_identity(config, inventory, apply=True, interactive=interactive, out_fn=context.log)
+    remember_subvolumes(config)
+    installation_drives_connected(config, asked=lost_drive_asked if interactive else None)
+    specs = mount_specs(config)
+    checked_before_mount(config, specs)
+    return specs
+
+
 def place_drives(context, inventory):
     """The drives chosen, checked and mounted, then where each app keeps your files and
     the drive of the weekly offline copy."""
-    interactive = sys.stdin.isatty()
-    resolve_storage_identity(context.config, inventory, apply=True, interactive=interactive, out_fn=context.log)
-    remember_subvolumes(context.config)
-    installation_drives_connected(context.config, asked=lost_drive_asked if interactive else None)
-    specs = mount_specs(context.config)
-    checked_before_mount(context.config, specs)
+    before = copy.deepcopy(context.config)
+    try:
+        specs = chosen_drives(context, inventory)
+    except BaseException:
+        # What this step was told so far is not kept (a retry, or a later save, would write it
+        # to the settings file): "Nothing was changed." is true.
+        context.config.clear()
+        context.config.update(before)
+        raise
     # Saved for unattended reruns only once the choice passed these checks: a wrong pick
     # is asked again on the next run instead of being kept.
     save_storage(context)
+    if context.config != before:
+        context.drives_changed = True
     mount_all(context, specs)
     remember_media_apps(context)
     before = drives_in_use(context.config)
@@ -1476,6 +1720,8 @@ def place_drives(context, inventory):
 # (<apps' drive>/appdata/<app>), so every path stays what it is. The folder underneath is
 # made unwritable: with the drive away, the app finds a folder it cannot write to
 # instead of starting over empty on the apps' drive.
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
 INSTALL_BEGIN = '# NekoServer: apps installed on another drive (written by setup from my-config.json)'
 INSTALL_END = '# NekoServer: end of apps installed on another drive'
 
@@ -1517,7 +1763,13 @@ def installed_line(source, target, drive, data):
     """The fstab line that mounts an app's folder on its drive at its usual place, once
     both drives are there; a drive that is away never stops the PC from starting."""
     if any(c.isspace() for c in f'{source}{target}{drive}{data}'):
-        raise RuntimeError('A folder of an app installed on another drive cannot contain spaces')
+        raise RuntimeError(
+            filled(
+                'An app cannot keep its settings in a folder with a space in its name: {folder}. Setup stops here. '
+                'Change the drive folders in my-config.json, then run setup again.',
+                folder=technical(source),
+            )
+        )
     wait = f'x-systemd.requires-mounts-for={drive},x-systemd.requires-mounts-for={data}'
     return f'{source} {target} none bind,nofail,{wait} 0 0'
 
@@ -1534,7 +1786,15 @@ def with_block(text, begin, end, lines):
         elif not inside:
             kept.append(line)
     if inside:
-        raise RuntimeError(f'/etc/fstab has "{begin}" without its end line. Look at the file before setup changes it')
+        raise RuntimeError(
+            filled(
+                'The end line of NekoServer\'s part of /etc/fstab is missing, so setup cannot tell which lines are its '
+                'own and does not change the file. Put this line back after the last line of that part, then run setup '
+                'again:  {end}  (the part starts with  {begin} )',
+                begin=technical(begin),
+                end=technical(end),
+            )
+        )
     body = '\n'.join(kept).rstrip('\n') + '\n'
     return body + ''.join(line + '\n' for line in ([begin, *lines, end] if lines else []))
 
@@ -1573,24 +1833,36 @@ def block_targets(text, begin, end):
 
 
 GIVEN_UP_MOUNTED = (
-    '{target} holds the settings of an app that is installed on another drive, and the settings no longer '
-    'place it there. Setup does not move an app that is set up back to the drive of NekoServer: its settings and '
-    'database would have to be copied with the app stopped. Put its group back under "install" in my-config.json '
-    'and run setup again. Nothing was changed.'
+    'An app is installed on another drive ({target} shows it), but my-config.json no longer places it there, so setup '
+    'stops here. Setup does not move an app that is set up back to the apps drive: its settings and database would have '
+    'to be copied with the app stopped. Put its group back under "install" in my-config.json and run setup again. '
+    '{promise}'
 )
+# How a refusal of the drive step ends: the first while this step has changed nothing, the
+# second once it has opened a drive or written /etc/fstab or the settings (step_promise). The
+# first is one of the sentences the Drives jobs know by its words (storage_jobs.OLD_STEP_PROMISES):
+# never reworded.
+NOTHING_CHANGED = 'Nothing was changed.'
+FILES_LEFT = 'Your drives are open, and setup moved or deleted no file.'
 
 
-def given_up(text, binds, log, run=subprocess.run):
+def step_promise(context):
+    """What a refusal in this step may promise, by what the step has done so far."""
+    return FILES_LEFT if getattr(context, 'drives_changed', False) is True else NOTHING_CHANGED
+
+
+def given_up(text, binds, log, run=subprocess.run, promise=NOTHING_CHANGED):
     """The apps the settings placed on another drive at an earlier run and no longer do.
     With the folder still mounted from that drive the app is set up there: setup stops
     and says why. With the drive gone the closed folder underneath is opened again, so
     the app can be set up on the apps' drive; its settings come back from a backup."""
     wanted = {str(target) for _, _source, target, _drive in binds}
-    for target in block_targets(text, INSTALL_BEGIN, INSTALL_END):
-        if target in wanted:
-            continue
-        if os.path.ismount(target):
-            raise RuntimeError(GIVEN_UP_MOUNTED.format(target=target))
+    gone = [target for target in block_targets(text, INSTALL_BEGIN, INSTALL_END) if target not in wanted]
+    # Every one is looked at before the first folder is opened again: a refusal changes nothing.
+    mounted = next((target for target in gone if os.path.ismount(target)), None)
+    if mounted:
+        raise RuntimeError(filled(GIVEN_UP_MOUNTED, target=technical(mounted), promise=promise))
+    for target in gone:
         folder = safe_path(Path(target))
         if folder.is_dir():
             run(['chattr', '-i', str(folder)], capture_output=True, text=True, timeout=30, check=False)
@@ -1598,42 +1870,57 @@ def given_up(text, binds, log, run=subprocess.run):
             # app's user, as it makes new app folders (0o750).
             os.chmod(folder, 0o750)  # nosec B103  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - owner and group only; nothing for other accounts
             log(
-                f'{target}: the drive this app was installed on is no longer in the settings, so the app is set up '
-                'on the drive of NekoServer with empty settings. To bring its settings back from a backup, run  '
+                f'{target}: the drive this app was installed on is no longer in the settings, so setup installs the '
+                'app on the apps drive with empty settings. To bring its settings back from a backup, run  '
                 'sudo bash install.sh --recover  (RECOVERY.md says how).'
             )
 
 
-LOST_DRIVE = (
-    'The drive that {apps} are installed on is not connected (UUID {uuid}). If it is only unplugged, connect it and '
-    'run setup again. If it is lost, run  sudo bash install.sh  in a terminal on the server: it asks, and sets these '
-    'apps up again on the drive of NekoServer with empty settings; bring their settings back from a backup with  '
-    'sudo bash install.sh --recover  (it restores into a new folder, never over an app; RECOVERY.md says how to put '
-    'them in place). Nothing was changed.'
-)
+# A drive a group's apps are installed on that is not connected, by the number of apps on it.
+LOST_DRIVE = {
+    'one': (
+        'The drive that {apps} is installed on is not connected (UUID {uuid}), so setup stops here. If it is only '
+        'unplugged, connect it and run setup again. If it is lost, run  sudo bash install.sh  in a terminal on the '
+        'server: it asks, and sets {apps} up again on the apps drive with empty settings. You can then '
+        'bring its settings back from a backup with  sudo bash install.sh --recover  (it restores into a new '
+        'folder, never over an app; RECOVERY.md says how to put them in place). Nothing was changed.'
+    ),
+    'other': (
+        'The drive that {apps} are installed on is not connected (UUID {uuid}), so setup stops here. If it is only '
+        'unplugged, connect it and run setup again. If it is lost, run  sudo bash install.sh  in a terminal on the '
+        'server: it asks, and sets these apps up again on the apps drive with empty settings. You can then '
+        'bring their settings back from a backup with  sudo bash install.sh --recover  (it restores into a new '
+        'folder, never over an app; RECOVERY.md says how to put them in place). Nothing was changed.'
+    ),
+}
 
 
 def installation_drives_connected(config, by_uuid=None, asked=None):
     """Every drive a group's apps are installed on is connected. A drive that is not:
     `asked` (someone at the keyboard) says whether it is lost, and a lost one is given up
-    (its groups are set up again on the drive of NekoServer, their settings brought back
-    from a backup by the recovery menu). Otherwise setup stops and says what to do."""
+    (its groups are set up again on the apps drive, their settings brought back from a
+    backup by the recovery menu). Otherwise setup stops and says what to do. Every drive is
+    asked about before the first is given up, so a stop changes nothing in the settings."""
     import placement
     from neko_common import APPS
 
+    lost = []
     for drive in sorted(set(placement.apps_elsewhere(config).values())):
         uuid = str(extra_drives(config)[drive].get('uuid', ''))
         if Path((by_uuid or BY_UUID) + uuid).exists():
             continue
-        apps = ', '.join(APPS[app][0] for app, on in sorted(placement.apps_elsewhere(config).items()) if on == drive)
+        names = [APPS[app][0] for app, on in sorted(placement.apps_elsewhere(config).items()) if on == drive]
+        apps = listed(names)
         if asked is None or not asked(apps, uuid):
-            raise RuntimeError(LOST_DRIVE.format(apps=apps, uuid=uuid))
+            raise RuntimeError(counted(len(names), LOST_DRIVE, apps=apps, uuid=technical(uuid)))
+        lost.append(drive)
+    for drive in lost:
         give_up_drive(config, drive)
 
 
 def give_up_drive(config, drive):
     """A lost drive taken out of the settings: the groups installed on it go back to the
-    drive of NekoServer, and the drive is no longer one of the server's, unless files of
+    apps drive, and the drive is no longer one of the server's, unless files of
     an app are kept there too (then the step that mounts it says it is missing)."""
     install = config.get('install') if isinstance(config.get('install'), dict) else {}
     for row in [row for row, on in install.items() if on == drive]:
@@ -1647,9 +1934,9 @@ def give_up_drive(config, drive):
 # on the page itself, never "edit the settings file".
 LOST_GROUP_DRIVE = (
     'The drive for {what} (UUID {uuid}) is not connected. If it is only unplugged, stop here (Ctrl+C), connect '
-    'it and run setup again. If it was lost, choose the drive that replaces it below: {what} start again there '
-    'with empty settings, unless you bring them back from a backup afterwards (sudo bash install.sh --recover, '
-    '"App settings, from a nightly backup"). Nothing is formatted.'
+    'it and run setup again. If it was lost, choose the drive that replaces it below. The apps that were on it start '
+    'there with empty settings. You can bring their settings back from a backup afterwards: run  sudo bash install.sh '
+    '--recover  and choose "App settings, from a nightly backup". Nothing is formatted.'
 )
 
 
@@ -1703,7 +1990,7 @@ def lost_ahead(draft, chosen, log, by_uuid=None):
     copy of the settings, so the page asks for the drive that replaces it among the drive
     list. Kept in `chosen` for the settings once the person approves (keep_ahead)."""
     for name, (words, uuid, apps) in lost_placed_drives(draft, by_uuid).items():
-        log(LOST_GROUP_DRIVE.format(what=words, uuid=uuid))
+        log(filled(LOST_GROUP_DRIVE, what=words, uuid=technical(uuid)))
         give_up_placed(draft, name)
         chosen.setdefault('lost', {})[name] = {'what': words, 'apps': apps}
 
@@ -1752,25 +2039,25 @@ def lost_drive_asked(apps, uuid):
 
 def kept_words(app, source, target, drive):
     if app == 'backups':
-        return f'Backups: {target} is kept on the drive at {drive} ({source})'
-    return f'{app}: its settings are kept on the drive at {drive} ({source})'
+        return f'Backups: {target} is kept on the drive at {drive} ({source}).'
+    return f'{app_named(app)}: its settings are kept on the drive at {drive} ({source}).'
 
 
-def never_over_files(binds):
+def never_over_files(binds, promise=NOTHING_CHANGED):
     """Setup stops, before anything is changed, when a usual place still holds the files
     the settings put on another drive: moving them is a job of its own."""
     for app, _source, target, drive in binds:
         if app == 'backups' and not on_its_drive(target, drive) and has_files(target):
             raise RuntimeError(
-                f'Your backups are still in {target}, and the settings put them on {drive}. Moving them is a task of '
-                'the dashboard (Drives page), which copies them first. Take "backups" out of "locations" in '
-                'my-config.json and run setup again. Nothing was changed.'
+                f'Your backups are still in {target}, but my-config.json puts them on {drive}, so setup stops here. '
+                'Setup does not move files. Take "backups" out of "locations" in my-config.json and run setup again, then '
+                f'move them on the dashboard\'s Drives page. {promise}'
             )
         if not on_its_drive(target, drive) and has_files(target):
             raise RuntimeError(
-                f'{app} already keeps its settings on the drive of the apps ({target}), and the settings place it '
-                'on another drive. Moving an app that is set up is a task of its own, with the app stopped. Take its '
-                'group out of "install" in my-config.json and run setup again. Nothing was changed.'
+                f'{app_named(app)} already keeps its settings on the apps drive ({target}), but my-config.json places '
+                'it on another drive, so setup stops here. Setup does not move an app that is set up. Take its group out '
+                f'of "install" in my-config.json and run setup again. {promise}'
             )
 
 
@@ -1780,11 +2067,12 @@ def mount_installed(context, fstab=FSTAB):
     is never moved: setup stops and says so before anything is changed."""
     config = context.config
     binds = installed_binds(config)
-    never_over_files(binds)
+    promise = step_promise(context)
+    never_over_files(binds, promise)
     lines = [installed_line(source, target, drive, bind_parent(config, target)) for _, source, target, drive in binds]
     fstab = safe_path(fstab)
     text = fstab.read_text() if fstab.exists() else ''
-    given_up(text, binds, context.log)
+    given_up(text, binds, context.log, promise=promise)
     wanted = with_block(text, INSTALL_BEGIN, INSTALL_END, lines)
     if wanted != text and (lines or INSTALL_BEGIN in text):
         atomic_write(fstab, wanted, 0o644)
@@ -1797,7 +2085,14 @@ def mount_installed(context, fstab=FSTAB):
         unwritable(target)
         call(['mount', str(target)])
         if not on_its_drive(target, drive):
-            raise RuntimeError(f'{target} is not the folder of {app} on its drive after mounting it')
+            raise RuntimeError(
+                filled(
+                    'Setup opened the folder of {app} on its own drive, but {target} does not show it, so setup stops '
+                    'here: {app} would start with empty settings. Restart the server, then run setup again.',
+                    app=app_named(app),
+                    target=technical(target),
+                )
+            )
         context.log(kept_words(app, source, target, drive))
 
 
@@ -1848,7 +2143,19 @@ def choose_ahead(config, log):
     # only what needs the running server asks.
     others_ahead(draft, log)
     chosen['settings'] = section_changes(config, draft)
+    roles_asked(draft)
     return chosen
+
+
+def roles_asked(draft):
+    """The drives of the two roles as the storage page leaves them, kept for the review
+    (explanations.drives_changed)."""
+    import drive_table
+
+    storage = draft.get('storage') or {}
+    chosen = {key: (storage.get(key) or {}).get('uuid') for key in ('data_ssd', 'media_hdd')}
+    drive_table.ROLES_ASKED.clear()
+    drive_table.ROLES_ASKED.update({key: uuid for key, uuid in chosen.items() if uuid})
 
 
 def existing_ahead(draft, log):
@@ -1914,7 +2221,7 @@ def drives_ahead(draft, chosen, log):
     # seen without running all of setup again. What it had asked so far is dropped.
     start, asked_before = copy.deepcopy(draft), copy.deepcopy(chosen)
     if page_fields(draft) and sys.stdin.isatty():
-        log(drive_table.LOOK_AGAIN_SAID)
+        drive_table.say_look_again(log)
     while True:
         try:
             with storage_page(context, inventory, again=True):
@@ -2077,7 +2384,7 @@ def wished_places(context, inventory):
     room = room_ahead(config, table)
     on_nas = bool(config.get('storage', {}).get('media_hdd', {}).get('network'))
     others = data_drives(config, inventory)
-    # The window's page offers every drive as "a drive of their own" (the roles are chosen
+    # The window's page offers every drive as "a separate drive" (the roles are chosen
     # on the same page); the ones that became the app SSD or the backups' drive are those.
     taken = {
         str(row['number']): WINDOW_ROLES[role]
@@ -2085,14 +2392,14 @@ def wished_places(context, inventory):
         if (role := drive_table.role_of(row, config)) in WINDOW_ROLES
     }
     places = {}
-    for what, words, threshold in WHERE:
+    for what, threshold in WHERE:
         if what not in asked:
             continue
         if kept_location(config, what):
             setup_progress.page_answer(what)  # not a choice: said once the drives are mounted
             continue
         best = recommended(room['ssd'], threshold)
-        places[what] = asked_location(context, words, best, room, on_nas, key=what, others=others, taken=taken)
+        places[what] = asked_location(context, what, best, room, on_nas, others=others, taken=taken)
     return places
 
 
@@ -2172,7 +2479,7 @@ def installs_asked(config):
         return []
     asked = page_fields(config)
     named = config.get('install') if isinstance(config.get('install'), dict) else {}
-    return [what for what, _words, _threshold in WHERE if what in asked and what not in named]
+    return [what for what, _threshold in WHERE if what in asked and what not in named]
 
 
 def settle_installs(context):
@@ -2188,10 +2495,10 @@ def settle_installs(context):
     for what, row in drive_table.INSTALL_AHEAD.items():
         name = INSTALLED_NAMES[what]
         if any(has_files(data / 'appdata' / app) for app in placement.apps_of(what)):
-            context.log(f'{name}: kept on the apps drive, where its settings already are')
+            context.log(f'{name}: kept on the apps drive, where its settings already are.')
             continue
         config.setdefault('install', {})[what] = placed_on(config, row)
-        context.log(f'{name}: installed on {drive_table.brief(row)}, a drive of its own')
+        context.log(f'{name}: installed on {drive_table.brief(row)}, a drive of its own.')
     drive_table.INSTALL_AHEAD.clear()
 
 
@@ -2218,11 +2525,11 @@ def free_on(row):
     return int((size_bytes(row['size']) or 0) * (100 - (row['full'] or 0)) / 100) // 10**9
 
 
-PLACE_SAID = {'ssd': 'on the apps drive', 'media': 'on the media and backups drive'}
+PLACE_SAID = {'ssd': 'on the apps drive', 'media': 'on the media drive'}
 ONE_PLACE_SAID = 'on the one drive of this server, with the apps and the backups'
 
 
-def place_line(config, what, words, place):
+def place_line(config, what, place):
     """Where one kind of files is kept, as the review says it."""
     import drive_table
 
@@ -2234,10 +2541,33 @@ def place_line(config, what, words, place):
     elif isinstance(place, str):
         said = PLACE_SAID[place]
     else:
-        said = 'on ' + drive_table.brief(place) + ', a drive of their own'
+        said = filled('on {drive}, a separate drive', drive=drive_table.brief(place))
     if (place == 'media' or one) and what in backed_up_beside(config):
-        said += '. ' + SAME_DRIVE_AS_BACKUP
-    return f'{words[0].upper()}{words[1:]}: {said}'
+        said = filled('{where}. {note}', where=said, note=SAME_DRIVE_AS_BACKUP)
+    return filled('{files}: {where}', files=files_named(config, what).heading, where=said)
+
+
+# What happens to a folder of the person's own, as the review says it, for each kind of files.
+NEW_FILES_THERE = {
+    'movies': 'New films are saved in {path}',
+    'tv': 'New shows are saved in {path}',
+    'music': 'New music is saved in {path}',
+}
+USED_THERE = {
+    'movies': 'Your films in {path}: used where they are',
+    'tv': 'Your shows in {path}: used where they are',
+    'music': 'Your music in {path}: used where it is',
+}
+USED_AND_NEW_THERE = {
+    'movies': 'Your films in {path}: used where they are, and new ones are saved there',
+    'tv': 'Your shows in {path}: used where they are, and new ones are saved there',
+    'music': 'Your music in {path}: used where it is, and new music is saved there',
+}
+COPIED_FROM_THERE = {
+    'movies': 'Your films in {path}: copied into the NekoServer library. Your folder stays as it is',
+    'tv': 'Your shows in {path}: copied into the NekoServer library. Your folder stays as it is',
+    'music': 'Your music in {path}: copied into the NekoServer library. Your folder stays as it is',
+}
 
 
 def own_folder_lines(config):
@@ -2247,17 +2577,13 @@ def own_folder_lines(config):
 
     lines = []
     for entry in existing_media.extras(config):
-        what = existing_media.WHAT[entry['holds']]
         if entry['use'] == existing_media.NEW:
-            lines.append(f"New {what} are saved in {entry['path']}")
-            continue
-        new = ', and new ones are saved there' if entry['new_files'] else ''
-        lines.append(f"Your {what} in {entry['path']}: used where they are{new}")
+            words = NEW_FILES_THERE
+        else:
+            words = USED_AND_NEW_THERE if entry['new_files'] else USED_THERE
+        lines.append(filled(words[entry['holds']], path=technical(entry['path'])))
     for wanted in config.get(existing_page.COPIES) or []:
-        what = existing_media.WHAT[wanted['holds']]
-        lines.append(
-            f"Your {what} in {wanted['path']}: copied into the NekoServer library; your folder is kept as it is"
-        )
+        lines.append(filled(COPIED_FROM_THERE[wanted['holds']], path=technical(wanted['path'])))
     return lines
 
 
@@ -2266,17 +2592,17 @@ def offline_line(config, named):
     chosen (no drive connected can be one, so nothing was asked)."""
     photos = config.get('photos', {})
     if photos.get('external_backup_uuid'):
-        return ['Offline backup: ' + named(photos['external_backup_uuid'])]
+        return ['USB backup drive: ' + named(photos['external_backup_uuid'])]
     if photos.get(OFFLINE_WANTED) is False:
-        return ['Offline backup: none for now']
+        return ['USB backup drive: none for now']
     return [OFFLINE_NONE_YET]
 
 
 # The review's line when no connected drive could be the offline backup (as the weekly
 # copy's step then says, photo_backup.NO_DRIVE_YET).
 OFFLINE_NONE_YET = (
-    'Offline backup: none yet, as no drive connected now can be one. Connect a drive you can unplug and run  '
-    'sudo bash install.sh  again to choose it'
+    'USB backup drive: not set up, because no drive connected now can be one. To add one, connect a drive you can unplug '
+    'and run  sudo bash install.sh  again'
 )
 
 
@@ -2296,14 +2622,15 @@ def ahead_lines(config, inventory, places, installs=None):
         folder = system_folder(record, key)
         where = 'the system drive' if folder and not on_one_drive(folder) else named(record.get('uuid'))
         lines.append(f'{PAGE_ROLES[key]}: {where}')
-    lines += [place_line(config, what, words, places[what]) for what, words, _ in WHERE if what in places]
+    lines += [place_line(config, what, places[what]) for what, _threshold in WHERE if what in places]
     for what, row in (installs or {}).items():
         lines.append(f'{INSTALLED_NAMES[what]}: installed on {drive_table.brief(row)}, a drive of its own')
     return lines + offline_line(config, named) + own_folder_lines(config)
 
 
 def checked_before_mount(config, specs):
-    """Every drive to mount is the one the settings name, and nothing else is in its place."""
+    """Every drive to mount is the one the settings name, and nothing else is in its place.
+    The drives first, all of them: place_checked may already tidy empty folders away."""
     exports = shared_folders(config)
     folders = system_folders(config)
     for _, uuid, fstype, target, _ in specs:
@@ -2311,6 +2638,7 @@ def checked_before_mount(config, specs):
             validate_system_folder(uuid, fstype)
         elif uuid not in exports:
             validate_device(uuid, fstype)  # raises if the drive identity is wrong
+    for _, uuid, fstype, target, _ in specs:
         if waits_for_first_use(target):
             continue  # a shared folder not opened since the start: mount_all opens and checks it
         place_checked(target, uuid, fstype, target in folders)
@@ -2323,14 +2651,20 @@ def place_checked(target, uuid, fstype, a_folder):
     if current is not None:
         mounted = current.split('[')[0]
         if mounted_filesystem(target) != (uuid, fstype):
-            raise RuntimeError(f'Another drive ({mounted}) is already open at {target}, not the one your settings name')
+            raise RuntimeError(
+                filled(
+                    'Another drive ({drive}) is already open at {folder}, not the one your settings name, so setup stops '
+                    'here. Close it with  sudo umount {folder} , then run setup again.',
+                    drive=technical(mounted),
+                    folder=technical(target),
+                )
+            )
         if not a_folder:
             only_a_folder(target, fstype, mounted_subvolume(target))
     elif Path(target).exists() and not clear_leftovers(Path(target)):
         raise RuntimeError(
-            f'Setup does not open a drive over {target}: there are files in that folder (on the system '
-            'drive), and NekoServer never removes files. Move them elsewhere, or pick another drive, and run '
-            'setup again'
+            f'There are files in the folder {target}, on the system drive. A drive opened there would hide them, so '
+            'setup stops here and removes none of them. Move them to another folder, then run setup again.'
         )
 
 
@@ -2357,29 +2691,44 @@ def clear_leftovers(folder):
 OFFLINE_WANTED = 'external_backup_wanted'
 PAGE_TITLE = 'Where should NekoServer store your apps and files?'
 PAGE_HINT = (
-    'Choose a drive for each line. Setup never formats a drive, and choosing one changes nothing on it. '
-    'A drive that cannot be used for a line says why.'
+    'Choose a drive for each line. Setup never formats a drive: the files on it stay, and NekoServer adds folders of '
+    'its own once you approve the installation. A drive that cannot be used for a line says why.'
 )
 # How the page names the drive roles and the places (the terminal's own words are drive_table's).
 PAGE_ROLES = {
     'data_ssd': 'Apps drive',
-    'media_hdd': 'Media and backups drive',
-    'usb': 'Offline backup drive (optional)',
+    'media_hdd': 'Media drive',
+    'usb': 'USB backup drive (optional)',
+}
+# Each role as a sentence names it, where the window says a drive is taken ("already the apps
+# drive"; setup.js takenDrives). The words the window made from the title before 2.0.0-rc.15.
+PAGE_ROLES_IN_SENTENCE = {
+    'data_ssd': THE_APPS_DRIVE,
+    'media_hdd': THE_MEDIA_DRIVE,
+    'usb': 'the USB backup drive (optional)',
 }
 PAGE_PLACES = {
     'ssd': 'Apps drive',
-    'media': 'Media and backups drive',
+    'media': 'Media drive',
+}
+PAGE_PLACES_RECOMMENDED = {
+    'ssd': 'Recommended: apps drive',
+    'media': 'Recommended: media drive',
 }
 # What the Backups line holds, as the page says it: your files are there too unless their
 # own line names another drive.
-BACKUPS_HOLD = 'every backup NekoServer makes, and your files where a line below says "Media and backups drive"'
+MEDIA_DRIVE_SAID = (
+    'The media drive holds the backups NekoServer makes (all but the weekly USB copy), and those of your films and shows, '
+    'photos, music and Nextcloud files whose line below says "Media drive".'
+)
 SAME_DRIVE_AS_BACKUP = (
-    'Their backup is then on the same drive: it protects against a mistake, not against losing that drive. '
-    'Only the offline backup is a copy on another drive'
+    'The backup is then on the same drive: it protects against a mistake, not against losing that drive. For a copy '
+    'on another drive, choose a USB backup drive too'
 )
 SMB_SAID = (
-    'A drive on a NAS (a storage device on your home network) is connected first (the switch on setup\'s first page): as a disk of its '
-    'own (iSCSI) or a shared folder (NFS). Folders shared the Windows way (SMB) are not supported yet.'
+    "To use a drive on a NAS (a storage device on your home network), choose that on setup's first page. NekoServer "
+    'uses it as a disk of its own (iSCSI) or as a shared folder (NFS). Folders shared the Windows way (SMB) cannot be '
+    'used here yet.'
 )
 
 
@@ -2395,8 +2744,7 @@ def place_options(best, others):
     """The places a kind of files may be kept, as the page lists them: the recommended
     one first and said so, then the other of the two, then the drives of their own."""
     other = 'ssd' if best == 'media' else 'media'
-    words = PAGE_PLACES[best]
-    return [[best, 'Recommended: ' + words[0].lower() + words[1:]], [other, PAGE_PLACES[other]], *others]
+    return [[best, PAGE_PLACES_RECOMMENDED[best]], [other, PAGE_PLACES[other]], *others]
 
 
 @contextlib.contextmanager
@@ -2421,7 +2769,10 @@ def storage_page(context, inventory, again=False):
         {
             'key': key,
             'title': PAGE_ROLES[key],
-            'holds': BACKUPS_HOLD if key == 'media_hdd' else drive_table.holds(config, key),
+            'in_sentence': PAGE_ROLES_IN_SENTENCE[key],
+            'said': MEDIA_DRIVE_SAID
+            if key == 'media_hdd'
+            else filled('For {what}.', what=drive_table.holds(config, key)),
             'needs': drive_table.needs(key),
             'optional': key == 'usb',
             'rows': drive_table.for_window(table, key, config),
@@ -2434,7 +2785,7 @@ def storage_page(context, inventory, again=False):
         if key in asked
     ]
     others = [
-        [f"drive:{row['number']}", f"On a drive of their own: {row['number']} · {drive_table.words(row)}"]
+        [f"drive:{row['number']}", f"On a separate drive: {row['number']} · {drive_table.words(row)}"]
         for row in data_drives(config, inventory)
     ]
     # A group's line is a row of the table: the drive its apps are installed on, and the
@@ -2448,7 +2799,7 @@ def storage_page(context, inventory, again=False):
     places = [
         {
             'key': what,
-            'title': words[0].upper() + words[1:],
+            'title': files_named(config, what).heading,
             'options': place_options(recommended(ssd_room, threshold), others),
             # Chosen already when the page opens, and named: nothing is left for setup to decide unseen.
             'recommended': window_place_before(what, data_drives(config, inventory))
@@ -2461,7 +2812,7 @@ def storage_page(context, inventory, again=False):
                 else {}
             ),
         }
-        for what, words, threshold in WHERE
+        for what, threshold in WHERE
         if what in asked
     ]
     asked = {**asked, **{'install_' + what: '' for what in installs}}
@@ -2484,12 +2835,12 @@ def page_fields(config):
     with no drive yet, a kind of files with no place yet, the offline drive not chosen."""
     storage = config.get('storage', {})
     asked = {}
-    for key, _label, _short in DRIVES:
+    for key, _short in DRIVES:
         record = storage.get(key) if isinstance(storage.get(key), dict) else {}
         if not str(record.get('uuid', '')).strip():
             asked[key] = ''
     places = config.get('locations') if isinstance(config.get('locations'), dict) else {}
-    for what, _words, _threshold in WHERE:
+    for what, _threshold in WHERE:
         if what == 'movies' and set_up_before(config):
             continue  # a server that is set up keeps its films where they are, unasked
         if (
@@ -2518,8 +2869,9 @@ def save_storage(context):
 
 
 DRIVES_CLOSED = (
-    '{top} was closed ({mode}), so neither the apps nor shared folders could reach a folder on an Extra drive; '
-    "it is NekoServer's own folder of the drives' mount points, and open to pass through now (0755, root's)"
+    'The folder {top}, where NekoServer opens your extra drives, was closed to other accounts (mode {mode}), so the '
+    'apps and the shared folders could not reach files on those drives. Setup opened it (mode {now}). The files on the '
+    'drives keep their own permissions.'
 )
 
 
@@ -2542,7 +2894,13 @@ def drives_folder_open(specs, log, top=None, like=None):
         top.mkdir()
     seen = top.lstat()
     if not stat.S_ISDIR(seen.st_mode):
-        raise RuntimeError(f'{top} must be a folder (NekoServer opens its Extra drives in it)')
+        raise RuntimeError(
+            filled(
+                '{top} must be a folder, because NekoServer opens your extra drives in it, but something else has that '
+                'name. Move it away, then run setup again.',
+                top=technical(top),
+            )
+        )
     root = os.geteuid() == 0
     if stat.S_IMODE(seen.st_mode) == wanted and (not root or (seen.st_uid, seen.st_gid) == owner):
         return
@@ -2550,7 +2908,8 @@ def drives_folder_open(specs, log, top=None, like=None):
         os.chown(top, *owner, follow_symlinks=False)
     os.chmod(top, wanted)
     if not made:
-        log(DRIVES_CLOSED.format(top=top, mode=f'{stat.S_IMODE(seen.st_mode):04o}'))
+        modes = {'mode': stat.S_IMODE(seen.st_mode), 'now': wanted}
+        log(filled(DRIVES_CLOSED, top=technical(top), **{name: technical(f'{m:04o}') for name, m in modes.items()}))
 
 
 def mount_all(context, specs, fstab=FSTAB):
@@ -2561,7 +2920,9 @@ def mount_all(context, specs, fstab=FSTAB):
     the default) mounts the same files, and the next run finds the line its own."""
     exports = shared_folders(context.config)
     folders = system_folders(context.config)
-    install_fstab(specs, fstab, context.log, network_uuids(context.config), exports, folders)
+    written = install_fstab(specs, fstab, context.log, network_uuids(context.config), exports, folders)
+    if written or not all(os.path.ismount(spec[3]) for spec in specs):
+        context.drives_changed = True  # a refusal later in this step says so (step_promise)
     call(['systemctl', 'daemon-reload'])
     drives_folder_open(specs, context.log)
     pinned = []
@@ -2574,12 +2935,13 @@ def mount_all(context, specs, fstab=FSTAB):
             context.config['storage'][key]['subvolume'] = found
             pinned.append((key, uuid, fstype, target, found))
             context.log(
-                f'{target}: kept in the folder {found} of the system drive; saved, so every check knows it'
+                f'{target}: kept in the folder {found} of the system drive.'
                 if target in folders
-                else f'{target}: the drive\'s default Btrfs subvolume is {found}; saved, so it is always mounted'
+                else f'{target}: the drive\'s default Btrfs subvolume is {found}. NekoServer always opens this one from '
+                'now on.'
             )
         named = folders.get(target) or exports.get(uuid) or f'UUID={uuid}'
-        context.log(f'Mounted {named} on {target}; fstab configured for reboot')
+        context.log(f'{target} is open ({named}), and opens again at every start.')
     if pinned:
         save_storage(context)
         install_fstab(mount_specs(context.config), fstab, context.log, network_uuids(context.config), exports, folders)
@@ -2595,12 +2957,9 @@ def raid_note(target, sys_block=None):
     source = (findmnt('SOURCE', target) or '').split('[')[0]
     name = os.path.basename(source)
     lost = raid_lost(name, sys_block) if name.startswith('md') else None
-    if not lost:
+    if lost is None:
         return None
-    return (
-        f'{target}: the RAID array {name} has lost a drive ({lost}), so your data there has one copy fewer. '
-        "Replace the failed drive and let the array rebuild; the dashboard's Server health → Drives shows the state."
-    )
+    return array_words(lost, IN_USE_LOST_DRIVE, IN_USE_MISSING_DRIVE, target=technical(target), array=technical(name))
 
 
 def only_a_folder(target, fstype, inside):
@@ -2610,9 +2969,9 @@ def only_a_folder(target, fstype, inside):
     whole drive instead. Setup stops and says so."""
     if fstype != 'btrfs' and inside:
         raise RuntimeError(
-            f'Only the folder {inside} of the drive is mounted (open) at {target}, not the whole drive. '
-            f'Close it (sudo umount {target}, and take out its line in /etc/fstab if you added one), '
-            'then run  sudo bash install.sh  again. Setup then opens the whole drive there itself'
+            f'Only the folder {inside} of the drive is open at {target}, not the whole drive, so setup stops here. '
+            f'Close it with  sudo umount {target} , and take out its line in /etc/fstab if you added one. Then run  '
+            'sudo bash install.sh  again: setup opens the whole drive there itself.'
         )
 
 
@@ -2651,8 +3010,9 @@ def mount_target(target, uuid, fstype, log=None):
         call(['mount', '-o', 'degraded', target], timeout=MOUNT_WAIT)
         if log:
             log(
-                f'{target}: a drive of the Btrfs pool is missing, so it was mounted on the drives left (degraded). '
-                'Your data there has one copy fewer until the drive is replaced; RECOVERY.md shows how'
+                f'{target}: a drive of the Btrfs pool is missing, so setup opened the pool on the drives left '
+                '(degraded). Your files there are less protected until the drive is replaced: if another drive fails, '
+                'you may lose them. RECOVERY.md shows how to replace it.'
             )
 
 
@@ -2665,9 +3025,18 @@ def mounted_now(target, uuid, fstype, log):
     except subprocess.TimeoutExpired:
         if findmnt('TARGET', target) is None:  # the kernel may still have finished it
             raise RuntimeError(
-                f'Opening {target} took longer than {MOUNT_WAIT // 60} minutes. Check the drive '
-                '(sudo dmesg shows what it is doing) and run setup again'
+                f'The drive for {target} did not open within {MOUNT_WAIT // 60} minutes, so setup stops here. Check '
+                'that it is connected and working (sudo dmesg shows what it is doing), then run setup again.'
             ) from None
+    except CommandFailed as exc:
+        raise RuntimeError(
+            filled(
+                'Setup could not open the drive for {folder}, so it stops here. Check that the drive is connected and '
+                'working, then run setup again. mount said: {said}',
+                folder=technical(target),
+                said=technical(exc.said),
+            )
+        ) from None
 
 
 def the_folder_mounted(target, folder, found):
@@ -2676,7 +3045,8 @@ def the_folder_mounted(target, folder, found):
     if not found or not found.endswith(inside_filesystem(folder)):
         raise RuntimeError(
             f'{target} should be the folder {folder} of the system drive, but something else is '
-            f'open there ({found or "a whole filesystem"}). Close it (sudo umount {target}) and run setup again'
+            f'open there ({found or "a whole drive"}), so setup stops here. Close it with  sudo umount {target} , then '
+            'run setup again.'
         )
 
 
@@ -2695,7 +3065,10 @@ def mount_and_check(uuid, target, subvolume, fstype='btrfs', log=None, folder=No
     elif waits_for_first_use(target):
         open_shared_folder(target)
     if mounted_filesystem(target) != (uuid, fstype):
-        raise RuntimeError(f'The drive opened at {target} is not the one your settings name')
+        raise RuntimeError(
+            f'The drive opened at {target} is not the one your settings name, so setup stops here and puts nothing on '
+            f'it. Close it with  sudo umount {target} , then run setup again.'
+        )
     found = mounted_subvolume(target)
     if folder:
         the_folder_mounted(target, folder, found)
@@ -2703,19 +3076,48 @@ def mount_and_check(uuid, target, subvolume, fstype='btrfs', log=None, folder=No
         only_a_folder(target, fstype, found)
     if subvolume is not None and found != subvolume:
         raise RuntimeError(
-            f'{target} is open with Btrfs subvolume {found or "(default)"}, but the settings say '
-            f'{subvolume}. After a restart, a different part of the drive would open there'
+            f'{target} is open with the Btrfs subvolume {found or "(default)"}, but the settings say {subvolume}, so '
+            'setup stops here: after a restart, a different part of the drive would open there. Correct "subvolume" '
+            f'under "storage" in my-config.json, or close the drive with  sudo umount {target} , then run setup again.'
         )
     return found
 
 
-# The three places setup asks about (neko_common.LOCATIONS), in the words it asks them.
-WHERE = (
-    ('photos', "Immich's photos and videos", 500),
-    ('movies', 'the films and shows (and their downloads)', None),
-    ('music', 'the music library (and its downloads)', 400),
-    ('cloud', "Nextcloud's files", None),
-)
+# The four kinds of files setup asks a place for (neko_common.LOCATIONS), each with the room, in
+# GB, that makes the apps drive the better one for it (recommended()).
+WHERE = (('photos', 500), ('movies', None), ('music', 400), ('cloud', None))
+
+
+class FilesNamed(NamedTuple):
+    """The name of one kind of files, whole in both places it is read."""
+
+    in_sentence: str
+    heading: str  # at the start of a line ("The music library: on the apps drive")
+
+
+FILES_NAMED = {
+    'photos': FilesNamed("Immich's photos and videos", "Immich's photos and videos"),
+    'movies': FilesNamed('the films and shows', 'The films and shows'),
+    'music': FilesNamed('the music library', 'The music library'),
+    'cloud': FilesNamed("Nextcloud's files", "Nextcloud's files"),
+}
+# The same when its apps also find and download new ones: the downloads go with it.
+WITH_DOWNLOADS = {
+    'movies': FilesNamed(
+        'the films and shows (and their downloads)',
+        'The films and shows (and their downloads)',
+    ),
+    'music': FilesNamed('the music library (and its downloads)', 'The music library (and its downloads)'),
+}
+
+
+def files_named(config, what):
+    """The name of a kind of files on this server: its downloads are part of it only when its
+    download apps are part of this server (neko_common.FINDING)."""
+    from neko_common import FINDING, media_group
+
+    finds = what in FINDING and media_group(config, what) and media_group(config, FINDING[what])
+    return (WITH_DOWNLOADS if finds else FILES_NAMED)[what]
 
 
 def asked_where(config, what):
@@ -2769,18 +3171,25 @@ def free_gb(folder):
     return found.f_bavail * found.f_frsize // 10**9
 
 
-DRIVE_WORDS = {'ssd': 'the apps drive', 'media': 'the media and backups drive'}
+DRIVE_WORDS = {'ssd': THE_APPS_DRIVE, 'media': THE_MEDIA_DRIVE}
+OTHER_DRIVE_TOO = {
+    'ssd': 'The apps drive holds another folder of these files too. NekoServer leaves it alone and does not back it up.',
+    'media': (
+        'The media drive holds another folder of these files too. NekoServer leaves it alone and does not back it up.'
+    ),
+}
 # The roles by the names a place has ("ssd", "media").
 WINDOW_ROLES = {'data_ssd': 'ssd', 'media_hdd': 'media'}
 
 
-def taken_place(context, words, place):
-    """The place chosen for a kind of files, as "locations" names it: "ssd", "media", or
-    the name of a drive of their own, which is then listed under "storage"."""
+def taken_place(context, what, place):
+    """The place chosen for a kind of files (`what`), as "locations" names it: "ssd",
+    "media", or the name of a drive of their own, which is then listed under "storage"."""
+    files = files_named(context.config, what).heading
     if isinstance(place, dict):
-        context.log(f'{words.capitalize()}: on {drive_table_said(place)}, a drive of their own')
+        context.log(filled('{files}: on {drive}, a separate drive', files=files, drive=drive_table_said(place)))
         return placed_on(context.config, place)
-    context.log(f'{words.capitalize()}: on {DRIVE_WORDS[place]}')
+    context.log(filled('{files}: on {drive}', files=files, drive=DRIVE_WORDS[place]))
     return place
 
 
@@ -2790,13 +3199,13 @@ def place_of(context, kind, asking):
     the drives beyond the two). Returns True when the settings changed."""
     import setup_progress
 
-    what, words, threshold = kind
+    what, threshold = kind
     asks, drives, others = asking
     config = context.config
     chosen = config['locations']
     kept = kept_location(config, what)
     if chosen.get(what) in DRIVE_WORDS:
-        same_place(context, what, words, chosen[what], kept)
+        same_place(context, what, files_named(config, what).in_sentence, chosen[what], kept)
         return False
     if chosen.get(what) in extra_drives(config):
         return False  # on a drive of its own, as chosen before
@@ -2808,13 +3217,13 @@ def place_of(context, kind, asking):
         setup_progress.page_answer(what)
         return False
     if kept:
-        chosen[what] = where_kept(context, what, words, kept)
+        chosen[what] = where_kept(context, what, files_named(config, what).in_sentence, kept)
         setup_progress.page_answer(what)  # not a choice here: the files are where they are
         return True
     place = wish
     if place is None:
-        place = new_place(context, what, (words, threshold), drives, asks, key=what, others=others)
-    chosen[what] = taken_place(context, words, place)
+        place = new_place(context, what, threshold, drives, asks, others=others)
+    chosen[what] = taken_place(context, what, place)
     return True
 
 
@@ -2833,10 +3242,10 @@ def choose_locations(context, input_fn=None, interactive=None, inventory=None):
     asking = (interactive and (input_fn or input), (room, on_nas), others)
     # A kind whose app is not part of this server is asked about if it is added later.
     changed = False
-    for what, words, threshold in WHERE:
+    for what, threshold in WHERE:
         if asked_where(config, what):
             # Every kind is settled, whatever an earlier one did: place_of before the "or".
-            changed = place_of(context, (what, words, threshold), asking) or changed
+            changed = place_of(context, (what, threshold), asking) or changed
     if chosen.get('photos') == 'media' and asked_where(config, 'photos'):
         context.log(photos_on_media(config))
     if chosen.get('music') == 'media' and 'music' in backed_up_beside(config) and asked_where(config, 'music'):
@@ -2848,9 +3257,21 @@ def choose_locations(context, input_fn=None, interactive=None, inventory=None):
 # Said when the photos are on the media drive: its weekly photo archive is on that drive
 # too (backup.rs), so only the USB copy is on another drive.
 PHOTOS_ON_MEDIA = (
-    "Immich's photos are on the media and backups drive, and so is their weekly archive copy: it keeps older versions, "
-    'but does not survive losing that drive. Your only copy on another drive is the weekly offline backup, so '
-    'set it up (setup asks for the offline backup drive next).'
+    "Immich's photos are on the media drive, and so is their weekly archive copy. The archive keeps older "
+    'versions, but losing that drive loses both.'
+)
+PHOTOS_ON_ONE_DRIVE = (
+    "Immich's photos are on the one drive of this server, and so is their weekly archive copy. The archive keeps older "
+    'versions, but losing that drive loses both.'
+)
+# ... and what follows, by whether the server has an offline backup.
+OFFLINE_IS_THE_COPY = 'The weekly USB copy is the copy on another drive.'
+OFFLINE_LEFT_OUT = (
+    'The weekly USB copy, on another drive, is not set up. To add it, connect a drive you can unplug and run  '
+    'sudo bash install.sh  again.'
+)
+OFFLINE_WAITING = (
+    'For a copy on another drive, set up the weekly USB copy: choose a USB backup drive when setup asks for it.'
 )
 
 
@@ -2858,19 +3279,11 @@ def photos_on_media(config):
     """What the photos' place means for their copies, as it is on this server: never
     "the weekly USB backup" when none is chosen, nor "another drive" on a one-drive server."""
     photos = config.get('photos', {})
-    where = 'the one drive of this server' if one_place(config) else DRIVE_WORDS['media']
-    said = (
-        f"Immich's photos are on {where}, and so is their weekly archive copy: it keeps older versions, "
-        'but does not survive losing that drive.'
-    )
     if photos.get('external_backup_uuid'):
-        return said + ' Your only copy on another drive is the weekly offline backup.'
-    if photos.get(OFFLINE_WANTED) is False:
-        return said + (
-            ' No copy is on another drive: to add one, connect a drive you can unplug and run  '
-            'sudo bash install.sh  again.'
-        )
-    return PHOTOS_ON_MEDIA if where == DRIVE_WORDS['media'] else said + ' Set up the offline backup (asked next).'
+        offline = OFFLINE_IS_THE_COPY
+    else:
+        offline = OFFLINE_LEFT_OUT if photos.get(OFFLINE_WANTED) is False else OFFLINE_WAITING
+    return ' '.join([PHOTOS_ON_ONE_DRIVE if one_place(config) else PHOTOS_ON_MEDIA, offline])
 
 
 def one_place(config):
@@ -2889,8 +3302,8 @@ def backed_up_beside(config):
 
 
 MUSIC_ON_MEDIA = (
-    'The music is on the media and backups drive, and so is its backup: that protects against a mistake, not against '
-    'losing that drive.'
+    'The music is on the media drive, and so is its backup. The backup protects against a mistake, not '
+    'against losing that drive.'
 )
 
 
@@ -2949,30 +3362,38 @@ def drive_table_said(row):
     return drive_table.brief(row)
 
 
-def new_place(context, what, asked, drives, input_fn, key=None, others=()):
+def new_place(context, what, threshold, drives, input_fn, others=()):
     """The drive for `what`, which has no files yet. Asked (`input_fn`, False when no one is
     at the keyboard): the better drive is offered first. Not asked: the better one on a new
     server, and on an older server the layout it had, so nothing moves without being asked."""
     from neko_common import LOCATIONS
 
-    words, threshold = asked
     room, on_nas = drives
     best = recommended(room['ssd'], threshold)
     if not input_fn:
         return LOCATIONS[what][0] if set_up_before(context.config) else best
-    return asked_location(context, words, best, room, on_nas, input_fn, key=key, others=others)
+    return asked_location(context, what, best, room, on_nas, input_fn, others=others)
 
 
 def where_kept(context, what, words, kept):
-    """The drive that already holds `what`'s files; with files on both, setup stops."""
+    """The drive that already holds `what`'s files (`words`: their name in a sentence); with
+    files on both, setup stops."""
     if len(kept) > 1:
         raise RuntimeError(
-            f'{words.capitalize()} have files on both the apps drive and the media and backups drive, and setup can\'t tell '
-            'which ones the app uses. Look in both folders, then say which one it is: put '
-            f'"locations": {{"{what}": "ssd"}} (or "media") in my-config.json and run setup again. '
-            'The other folder is left as it is. Nothing was changed.'
+            filled(
+                "Setup found {files} on both the apps drive and the media drive, and can't tell which ones "
+                'the app uses, so it stops here. Look in both folders, then say which one it is: put '
+                '{setting} (or "media") in my-config.json and run setup again. The other folder is left as it is. '
+                '{promise}',
+                files=words,
+                promise=step_promise(context),
+                setting=technical(f'"locations": {{"{what}": "ssd"}}'),
+            )
         )
-    context.log(f'{words.capitalize()}: kept where they already are, on {DRIVE_WORDS[kept[0]]}')
+    files = files_named(context.config, what).heading
+    context.log(
+        filled('{files}: kept on {drive}, where the files already are', files=files, drive=DRIVE_WORDS[kept[0]])
+    )
     return kept[0]
 
 
@@ -2986,51 +3407,76 @@ def set_up_before(config):
 
 
 def same_place(context, what, words, chosen, kept):
-    """A saved choice must be where the files are: the app would start on an empty folder."""
+    """A saved choice must be where the files are (`words`: their name in a sentence): the app
+    would start on an empty folder."""
     if kept and chosen not in kept:
         raise RuntimeError(
-            f'The settings put {words} on {DRIVE_WORDS[chosen]}, but they are on {DRIVE_WORDS[kept[0]]}: the app '
-            f'would start with an empty folder. Put "locations": {{"{what}": "{kept[0]}"}} back in my-config.json '
-            '(moving them is a task of its own, with the apps stopped), then run setup again. Nothing was changed.'
+            filled(
+                'my-config.json puts {files} on {chosen}, but the files are on {found}, so setup stops here: the app '
+                'would start with an empty folder. Put {setting} back in my-config.json and run setup again. To move '
+                "the files, use the dashboard's Drives page. {promise}",
+                files=words,
+                chosen=DRIVE_WORDS[chosen],
+                found=DRIVE_WORDS[kept[0]],
+                setting=technical(f'"locations": {{"{what}": "{kept[0]}"}}'),
+                promise=step_promise(context),
+            )
         )
     if len(kept) > 1:
-        other = DRIVE_WORDS['media' if chosen == 'ssd' else 'ssd']
         context.log(
-            f'{words.capitalize()}: used from {DRIVE_WORDS[chosen]}, as your settings say. {other[0].upper()}{other[1:]} '
-            'holds another folder of them too; NekoServer leaves it alone and does not back it up.'
+            filled(
+                '{files}: used from {drive}, as your settings say. {other}',
+                files=files_named(context.config, what).heading,
+                drive=DRIVE_WORDS[chosen],
+                other=OTHER_DRIVE_TOO['media' if chosen == 'ssd' else 'ssd'],
+            )
         )
 
 
-def asked_location(context, words, best, room, on_nas, input_fn=None, key=None, others=(), taken=None):
-    """The drive for `words`, asked: the better one first, Enter takes it. `others`: the
+# The media drive as a choice in the terminal's list: {on the NAS: {whether it has the most room: words}}.
+MEDIA_CHOICE = {
+    False: {
+        'most': 'the media drive: {free} GB free, the most room',
+        'some': 'the media drive: {free} GB free',
+    },
+    True: {
+        'most': 'the media drive (on the NAS): {free} GB free, the most room',
+        'some': 'the media drive (on the NAS): {free} GB free',
+    },
+}
+
+
+def asked_location(context, what, best, room, on_nas, input_fn=None, others=(), taken=None):
+    """The drive for a kind of files, asked: the better one first, Enter takes it. `others`: the
     drives beyond the two that it may be kept on (data_drives), offered after them; one
-    chosen is returned as its row. `key`: its line on the storage page, where the window
+    chosen is returned as its row. `what`: also its line on the storage page, where the window
     names the drive itself ("ssd", "media", "drive:4" for row 4 of the list) or leaves it
     to setup. `taken`: {row number: "ssd" or "media"} for the drives that are the two."""
     import drive_table
 
+    files = files_named(context.config, what)
     # "The most room" only when it has it: a media drive can have less free than the SSD.
-    most = ', the most room' if room['media'] > room['ssd'] else ''
+    most = 'most' if room['media'] > room['ssd'] else 'some'
     said = {
-        'media': f'the media and backups drive{" (on the NAS)" if on_nas else ""}: {room["media"]} GB free{most}',
-        'ssd': f'the apps drive: {room["ssd"]} GB free, faster',
+        'media': filled(MEDIA_CHOICE[on_nas][most], free=room['media']),
+        'ssd': filled('the apps drive: {free} GB free, faster', free=room['ssd']),
     }
     options = [best, 'ssd' if best == 'media' else 'media']
     if one_place(context.config):
         # One drive holds both roles: it is offered once, not twice under two names, and
         # not asked about with no other drive.
         if not others:
-            context.log(f'{words[0].upper() + words[1:]}: kept on the one drive of this server.')
+            context.log(filled('{files}: kept on the one drive of this server.', files=files.heading))
             return best
         options = [best]
         said[best] = f'the drive of this server, with the apps: {room[best]} GB free'
-    context.log(f'Where should {words} be kept? (The backups follow wherever you choose.)')
+    context.log(f'Where should {files.in_sentence} be kept? (The backups follow wherever you choose.)')
     for n, drive in enumerate(options, 1):
         context.log(f'  {n}) {said[drive]}' + ('  (recommended)' if drive == best else ''))
     first = len(options) + 1
     for n, row in enumerate(others, first):
-        context.log(f'  {n}) a drive of their own: {drive_table.brief(row)}')
-    return place_asked(context, (options, others), input_fn, key, taken)
+        context.log(f'  {n}) a separate drive: {drive_table.brief(row)}')
+    return place_asked(context, (options, others), input_fn, what, taken)
 
 
 def look_again_if_asked(answer):
@@ -3054,7 +3500,7 @@ def place_asked(context, offered, input_fn, key, taken=None):
         # Chosen on this page before Back was pressed on the review: Enter takes it.
         prompt = f'Number (Enter for {before[0]}, as you chose before): '
     for _ in range(3):
-        answer = drive_table.field(key or 'place', input_fn or input, prompt)
+        answer = drive_table.field(key, input_fn or input, prompt)
         look_again_if_asked(answer)
         if not answer and before is not None:
             return before[1]
@@ -3127,14 +3573,14 @@ def choose_usb(context):
     try:
         chosen = select_external(context.config, inventory, out_fn=context.log)
     except RuntimeError as exc:
-        context.log(f'No offline backup drive yet. {exc}. Setup asks again at the weekly backup step.')
+        context.log(f'No USB backup drive yet. {without_stop(exc)}. Setup asks again at the weekly USB copy\'s step.')
         return
     if chosen is None:
         # "None for now" is an answer: the weekly copy is left out, and nothing asks again.
         photos[OFFLINE_WANTED] = False
         context.log(
-            'Offline backup: none, as you chose. The weekly copy to a removable drive is left out. To add one '
-            'later, connect it and run  sudo bash install.sh  again: setup offers it before anything changes.'
+            'USB backup drive: none, as you chose, so there is no weekly USB copy. To add one later, '
+            'connect the drive and run  sudo bash install.sh  again: setup asks for it before it changes anything.'
         )
     if hasattr(context, 'persist_config'):
         context.persist_config()

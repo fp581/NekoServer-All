@@ -148,7 +148,7 @@ class CommandsTests(unittest.TestCase):
         self.assertIn('sudo bash install.sh --recover', ran.out)
         ran = Ran(self)
         ran('reattach', '--help')
-        self.assertIn('With --apply: the UUID of the app SSD', ' '.join(ran.out.split()))
+        self.assertIn('With --apply: the UUID of the apps drive', ' '.join(ran.out.split()))
         ran = Ran(self)
         ran('restore-test', '--help')
         self.assertIn('With --apply: the word RESTORE-ISOLATED', ' '.join(ran.out.split()))
@@ -171,7 +171,7 @@ class ResultsTests(unittest.TestCase):
                 recover.check(SETTINGS, Path('/b')),
                 {
                     'status': 'pass',
-                    'reason': 'Storage identities and preserved installer verified; this is not restore acceptance',
+                    'reason': recover.CHECKED,
                     'bundle_version': '1.0.0',
                 },
             )
@@ -196,7 +196,7 @@ class ResultsTests(unittest.TestCase):
                 {
                     'status': 'pass',
                     'docker_root': '/srv/nekoserver/docker',
-                    'reason': 'Saved on the SSD as installer/host-checkpoint.json. Keep a copy off this PC too '
+                    'reason': 'Saved on the apps drive as installer/host-checkpoint.json. Keep a copy off this server too '
                     '(RECOVERY.md, "Prepare while the current server works").',
                 },
             )

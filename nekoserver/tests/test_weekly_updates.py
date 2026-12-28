@@ -290,7 +290,7 @@ class SignInTests(unittest.TestCase):
             mock.patch.object(account_setup.store, 'get', return_value={'username': 'a', 'password': 'p'}),
             mock.patch.object(account_setup, 'verify_project', return_value=8080),
             mock.patch.object(account_setup, 'wait'),
-            mock.patch.object(account_setup, 'nextcloud', return_value=account_setup.NEXTCLOUD_TWO_FACTOR),
+            mock.patch.object(account_setup, 'nextcloud', return_value=account_setup.NOT_TRIED_TWO_FACTOR),
         ):
             self.assertIsNone(
                 account_setup.signs_in({}, 'nextcloud', client_factory=lambda app, port=None: mock.Mock())

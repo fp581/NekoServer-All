@@ -20,6 +20,7 @@ use crate::cardset::store::Store;
 use crate::cardset::volume::{Expect, Volume};
 use crate::cardset::{rebuild, recheck};
 use crate::common::{self, Result};
+use crate::words::{counted, filled, listed, listed_first, sentences, Forms, How, Technical};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -79,7 +80,7 @@ pub fn not_as_shown(olders: &[Older], request: &Value) -> Option<&'static str> {
     shown.sort_unstable();
     let set = olders.first().map(|o| o.identity.backup_set_id.as_str());
     (set.is_none() || request["set"].as_str() != set || shown != numbers).then_some(
-        "The cards plugged in now are not the ones this page showed. Look at the list again, then press Use these cards again.",
+        "The cards plugged in now are not the ones this page showed. Press Refresh card list, then press Use these cards again.",
     )
 }
 
@@ -135,21 +136,30 @@ pub fn made_at(identity: &Identity) -> Option<i64> {
 
 /// What a take-back says of the copies it found damaged.
 fn damaged_words(n: u64) -> String {
-    if n == 1 {
-        " 1 file on the cards is damaged. Your server copies it onto a card again.".to_string()
-    } else {
-        format!(" {n} files on the cards are damaged. Your server copies them onto a card again.")
-    }
+    counted(
+        n,
+        &Forms::new(
+            "{count} file on the cards is damaged. The next copy writes it onto a card again.",
+            "{count} files on the cards are damaged. The next copy writes them onto a card again.",
+        ),
+        &[],
+    )
 }
 
-/// "Card 2", "Cards 1 and 2", "Cards 1, 2 and 3".
-fn cards_words(numbers: &[u64]) -> String {
-    let n: Vec<String> = numbers.iter().map(u64::to_string).collect();
-    match n.as_slice() {
-        [one] => format!("Card {one}"),
-        [rest @ .., last] => format!("Cards {} and {last}", rest.join(", ")),
-        [] => "No card".to_string(),
-    }
+/// What a take-back says of the cards in use again and the files on them.
+fn in_use_again(numbers: &[u64], files: usize) -> String {
+    let forms = if numbers.len() == 1 {
+        Forms::new(
+            "Card {cards} is in use again, and your server knows the {count} file on it. The next copy is tonight, or you can write to the card now on the Backup cards page.",
+            "Card {cards} is in use again, and your server knows the {count} files on it. The next copy is tonight, or you can write to the card now on the Backup cards page.",
+        )
+    } else {
+        Forms::new(
+            "Cards {cards} are in use again, and your server knows the {count} file on them. The next copy is tonight, or you can write to a card now on the Backup cards page.",
+            "Cards {cards} are in use again, and your server knows the {count} files on them. The next copy is tonight, or you can write to a card now on the Backup cards page.",
+        )
+    };
+    counted(files, &forms, &[("cards", &listed(numbers, How::And))])
 }
 
 /// The task as the page shows it: what runs or ran last, how far it got and how it ended.
@@ -194,7 +204,7 @@ pub fn shown(place: &Place) -> Value {
     if v["running"] == true && !service_running() {
         v["running"] = json!(false);
         v["ok"] = json!(false);
-        v["message"] = json!("This stopped half way, because your server restarted or something went wrong. Nothing was lost. Press the button again.");
+        v["message"] = json!("This stopped half way, perhaps because your server restarted. The files already on the cards are not affected. Press the button again.");
     }
     v
 }
@@ -203,7 +213,7 @@ pub fn shown(place: &Place) -> Value {
 pub fn start(place: &Place, request: Value, started: &str) -> Result<Value> {
     if service_running() {
         return Ok(refuse(
-            "Your server is writing to or checking the backup cards right now. Wait until it is done, then press the button again. The Backups page shows when it ends.",
+            "Your server is writing to the backup cards or checking them right now. Wait until it is done, then press the button again. The Backups page shows when it ends.",
         ));
     }
     common::directory(&place.folder, 0o700)?;
@@ -226,8 +236,8 @@ pub fn start(place: &Place, request: Value, started: &str) -> Result<Value> {
         (0, _) => Ok(json!({"ok": true, "message": started})),
         _ => {
             let _ = std::fs::remove_file(request_path(place));
-            task.save(false, 0, 0, false, "This could not start.");
-            Ok(refuse("This could not start. A backup or an update may be running. The Backups page shows which one."))
+            task.save(false, 0, 0, false, "This couldn't start.");
+            Ok(refuse("This couldn't start. A backup or an update may be running. The Backups page shows which one."))
         }
     }
 }
@@ -285,16 +295,15 @@ pub fn from_page(
 }
 
 /// Why a card could not be read to the end, in words for the person.
-fn read_failed(n: u64, e: &CardError, what: &str) -> String {
+fn read_failed(n: u64, e: &CardError) -> String {
     let gone = matches!(e.kind, Kind::NotMounted | Kind::MountChanged)
         || matches!(e.errno, Some(libc::EIO | libc::ENODEV | libc::ENXIO));
-    if gone {
-        return format!("Card {n} was unplugged or stopped answering during the {what}. Nothing was changed. Plug it in again and press the button again.");
-    }
-    format!(
-        "Your server could not read all of card {n}, so nothing was changed. Check the card on another computer, then try again. (Use fsck for ext4, chkdsk for exFAT. The error: {}.)",
-        e.what
-    )
+    let sentence = if gone {
+        "Card {n} was unplugged or stopped responding while your server was reading it. Nothing on it was changed. Plug it in again, then press the button again."
+    } else {
+        "Your server couldn't read all of card {n}. Nothing on it was changed. Check the card on another computer (with fsck for ext4, chkdsk for exFAT), then try again. The error: {error}."
+    };
+    filled(sentence, &[("n", &n), ("error", &Technical(&e.what))])
 }
 
 /// Take the older set's cards plugged in back: the catalogue rebuilt from them, in place
@@ -307,11 +316,11 @@ fn take_back(
 ) -> std::result::Result<String, String> {
     let plugged = drives::plugged_in().map_err(|e| e.to_string())?;
     if own_set_has_cards(place) {
-        return Err("Your server already has backup cards of its own. It never takes other cards in with them.".into());
+        return Err("Your server already has backup cards of its own, so it can't use other cards together with them.".into());
     }
     let olders = older_cards(place, &plugged, cfg);
     let Some(first) = olders.first() else {
-        return Err("No earlier backup card is plugged in, or your server cannot open it. Plug the cards in, then press Use these cards again.".into());
+        return Err("No earlier backup card is plugged in, or your server can't open it. Plug the cards in, then press Use these cards again.".into());
     };
     let set_id = first.identity.backup_set_id.clone();
     if olders.iter().any(|o| o.identity.backup_set_id != set_id) {
@@ -322,29 +331,29 @@ fn take_back(
         return Err(why.into());
     }
     let numbers: Vec<u64> = olders.iter().map(|o| o.identity.sequence_number).collect();
-    let _set = SetLock::take(&place.folder, &set_id).map_err(|e| e.what)?;
+    let _set =
+        SetLock::take(&place.folder, &set_id).map_err(|e| super::card_error(e).to_string())?;
     let mut vols = vec![];
     for o in &olders {
         let n = o.identity.sequence_number;
-        vols.push(Volume::attach(&o.mount, &o.expect).map_err(|e| read_failed(n, &e, "reading"))?);
+        vols.push(Volume::attach(&o.mount, &o.expect).map_err(|e| read_failed(n, &e))?);
     }
     task.progress(
         0,
         olders.len() as u64,
-        "Reading the cards so you can use them again…",
+        "Reading the cards so that your server can use them again…",
     );
     // Rebuilt apart, and put in place only once every card was read: a card taken out
     // half-way leaves the server as it was.
-    let mut store = Store::in_memory().map_err(|e| e.what)?;
+    let mut store = Store::in_memory().map_err(|e| super::card_error(e).to_string())?;
     store
         .take_set(&set_id, &first.identity.set_display_name)
-        .map_err(|e| e.what)?;
+        .map_err(|e| super::card_error(e).to_string())?;
     let refs: Vec<&Volume> = vols.iter().collect();
-    let report =
-        rebuild::rebuild(&mut store, &refs).map_err(|e| read_failed(numbers[0], &e, "reading"))?;
+    let report = rebuild::rebuild(&mut store, &refs).map_err(|e| read_failed(numbers[0], &e))?;
     for v in &vols {
         v.confirm()
-            .map_err(|e| read_failed(v.identity.sequence_number, &e, "reading"))?;
+            .map_err(|e| read_failed(v.identity.sequence_number, &e))?;
     }
     put_in_place(place, &store).map_err(|e| e.to_string())?;
     let store = place.open().map_err(|e| e.to_string())?;
@@ -357,21 +366,14 @@ fn take_back(
         },
     );
     let files: usize = report.imported.values().sum();
-    let mut words = format!(
-        "{} {} in use again. Your server knows the {} on {} {} again. It goes on writing tonight, or now with Write to the card now.",
-        cards_words(&numbers),
-        if numbers.len() == 1 { "is" } else { "are" },
-        common::plural(files as u64, "file", "files"),
-        if numbers.len() == 1 { "it" } else { "them" },
-        if files == 1 { "is" } else { "are" }
-    );
+    let mut words = vec![in_use_again(&numbers, files)];
     if !report.damaged.is_empty() {
-        words.push_str(&damaged_words(report.damaged.len() as u64));
+        words.push(damaged_words(report.damaged.len() as u64));
     }
     if !report.unobserved_volumes.is_empty() {
-        words.push_str(" Some of your other backup cards are not plugged in. Plug each one in once, so its files count again.");
+        words.push("Some of your other backup cards are not plugged in. Plug each one in once, so that your server counts its files again.".to_string());
     }
-    Ok(words)
+    Ok(sentences(words))
 }
 
 /// The rebuilt catalogue in place of the empty one (and its journal files). Under the lock
@@ -387,7 +389,7 @@ fn put_in_place(place: &Place, store: &Store) -> Result<()> {
     let _own = SetLock::take(&place.folder, &own).map_err(super::card_error)?;
     if own_set_has_cards(place) {
         return Err(common::Error::new(
-            "Someone set up a new backup card on the page while these cards were read, so your server did not use these cards again. They are as they were",
+            "A new backup card was set up on the page while these cards were read, so your server doesn't use these cards. Nothing on them was changed",
         ));
     }
     let target = place.catalogue();
@@ -412,12 +414,18 @@ fn check(
     task: &Task,
 ) -> std::result::Result<String, String> {
     let not_in = || {
-        format!("Card {number} is not plugged in, or your server cannot open it. Plug it in, then press Check this card again.")
+        filled(
+            "Card {number} is not plugged in, or your server can't open it. Plug it in, then press Check this card again.",
+            &[("number", &number)],
+        )
     };
     let Some(mut store) = place.existing().map_err(|e| e.to_string())? else {
         return Err(not_in());
     };
-    let Some((set_id, _)) = store.backup_set().map_err(|e| e.what)? else {
+    let Some((set_id, _)) = store
+        .backup_set()
+        .map_err(|e| super::card_error(e).to_string())?
+    else {
         return Err(not_in());
     };
     let plugged = drives::plugged_in().map_err(|e| e.to_string())?;
@@ -425,18 +433,22 @@ fn check(
     let Some(card) = cards.iter().find(|c| c.row.sequence_number == number) else {
         return Err(not_in());
     };
-    let _set = SetLock::take(&place.folder, &set_id).map_err(|e| e.what)?;
-    let vol =
-        Volume::attach(&card.mount, &card.expect).map_err(|e| read_failed(number, &e, "check"))?;
+    let _set =
+        SetLock::take(&place.folder, &set_id).map_err(|e| super::card_error(e).to_string())?;
+    let vol = Volume::attach(&card.mount, &card.expect).map_err(|e| read_failed(number, &e))?;
     let mut last = 0u64;
     let checked = recheck::check(&mut store, &vol, &mut |done, total| {
         // About once a second's worth of files: the page polls every two seconds.
         if done == 0 || done == total || done >= last + 20 {
             last = done;
-            task.progress(done, total, &format!("Checking card {number}…"));
+            task.progress(
+                done,
+                total,
+                &filled("Checking card {number}…", &[("number", &number)]),
+            );
         }
     })
-    .map_err(|e| read_failed(number, &e, "check"))?;
+    .map_err(|e| read_failed(number, &e))?;
     // The dashboard's counts at once: a damaged file now waits for a card.
     let counts = super::wanted(cfg, data)
         .and_then(|w| super::sources(&mut store, &w))
@@ -452,29 +464,66 @@ fn check(
             ..Seen::default()
         },
     );
-    let fine = common::plural(checked.fine, "copy", "copies");
+    Ok(checked_said(number, &checked))
+}
+
+/// What a check of card `number` found, in words.
+fn checked_said(number: u64, checked: &recheck::Checked) -> String {
+    let card: &crate::words::Named = &[("card", &number)];
+    if checked.damaged.is_empty() && checked.fine == 0 {
+        return filled("Card {card} was checked. There is no copy on it yet.", card);
+    }
     if checked.damaged.is_empty() {
-        return Ok(format!("Card {number} is checked. All {fine} are fine."));
+        let forms = Forms::new(
+            "Card {card} was checked. The {count} copy on it passed the file check.",
+            "Card {card} was checked. All {count} copies on it passed the file check.",
+        );
+        return counted(checked.fine, &forms, card);
     }
-    let mut words = format!(
-        "Card {number} is checked. {fine} fine, {} damaged ({}).",
-        checked.damaged.len(),
-        common::first_few(&checked.damaged, 3)
+    let found = filled(
+        "Card {card} was checked. Passed: {fine}. Damaged: {damaged} ({files}).",
+        &[
+            ("card", &number),
+            ("fine", &checked.fine),
+            ("damaged", &checked.damaged.len()),
+            ("files", &listed_first(&checked.damaged, 3)),
+        ],
     );
-    if checked.waiting.is_empty() {
-        words.push_str(" Each of those files has a good copy on the cards already.");
+    let next = if checked.waiting.is_empty() {
+        "Each damaged file already has a good copy on the cards.".to_string()
     } else {
-        words.push_str(&format!(
-            " The next run copies {} again onto the card plugged in then (tonight, or now with Write to the card now). Keep this card: its other copies are fine.",
-            if checked.waiting.len() == 1 { "that file".to_string() } else { format!("those {} files", checked.waiting.len()) }
-        ));
-    }
-    Ok(words)
+        counted(
+            checked.waiting.len(),
+            &Forms::new(
+                "The next copy writes that file again, onto the card that is plugged in then. That is tonight, or now if you write to the card from the Backup cards page. Keep this card: its other copies passed.",
+                "The next copy writes those {count} files again, onto the card that is plugged in then. That is tonight, or now if you write to the card from the Backup cards page. Keep this card: its other copies passed.",
+            ),
+            &[],
+        )
+    };
+    filled("{found} {next}", &[("found", &found), ("next", &next)])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A card with one copy, all fine, is said with "is" (it said "All 1 copy are fine").
+    #[test]
+    fn a_check_of_one_fine_copy_is_said_in_good_english() {
+        let fine = |n: u64| recheck::Checked {
+            fine: n,
+            ..Default::default()
+        };
+        assert_eq!(
+            checked_said(2, &fine(1)),
+            "Card 2 was checked. The 1 copy on it passed the file check."
+        );
+        assert_eq!(
+            checked_said(2, &fine(3)),
+            "Card 2 was checked. All 3 copies on it passed the file check."
+        );
+    }
 
     #[test]
     fn a_oneshot_that_is_activating_is_running() {
@@ -488,9 +537,12 @@ mod tests {
 
     #[test]
     fn cards_are_named_in_plain_words() {
-        assert_eq!(cards_words(&[2]), "Card 2");
-        assert_eq!(cards_words(&[1, 2]), "Cards 1 and 2");
-        assert_eq!(cards_words(&[1, 2, 3]), "Cards 1, 2 and 3");
+        assert!(in_use_again(&[2], 1)
+            .starts_with("Card 2 is in use again, and your server knows the 1 file on it."));
+        assert!(in_use_again(&[1, 2], 5).starts_with(
+            "Cards 1 and 2 are in use again, and your server knows the 5 files on them."
+        ));
+        assert!(in_use_again(&[1, 2, 3], 0).starts_with("Cards 1, 2 and 3 are in use again,"));
     }
 
     #[test]
@@ -498,25 +550,25 @@ mod tests {
         // One copy takes the singular ("1 copy ... matches its checksum"), not the plural.
         assert_eq!(
             damaged_words(1),
-            " 1 file on the cards is damaged. Your server copies it onto a card again."
+            "1 file on the cards is damaged. The next copy writes it onto a card again."
         );
         assert_eq!(
             damaged_words(3),
-            " 3 files on the cards are damaged. Your server copies them onto a card again."
+            "3 files on the cards are damaged. The next copy writes them onto a card again."
         );
     }
 
     #[test]
     fn a_card_taken_out_is_said_so_and_nothing_is_changed() {
-        let e = CardError::new(Kind::MountChanged, "the card's folder is gone");
-        let w = read_failed(2, &e, "check");
+        let e = CardError::new(Kind::MountChanged, "The card's folder is gone");
+        let w = read_failed(2, &e);
         assert!(w.starts_with("Card 2 was unplugged"), "{w}");
-        assert!(w.contains("Nothing was changed"), "{w}");
+        assert!(w.contains("Nothing on it was changed"), "{w}");
         let io = CardError {
             errno: Some(libc::EIO),
             ..CardError::new(Kind::Io, "read")
         };
-        assert!(read_failed(1, &io, "reading").contains("unplugged"));
+        assert!(read_failed(1, &io).contains("unplugged"));
     }
 
     /// A card set up on the page while the older cards were read: the catalogue that

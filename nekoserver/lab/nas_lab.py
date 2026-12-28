@@ -298,6 +298,8 @@ lines, current = [], {}
 # Chosen by label (setup lists each drive's): sdX names change from one start to the next.
 WANT = {'SSD': 'neko-ssd', 'HDD': 'neko-media', 'USB': 'neko-backup'}
 def answer(prompt=''):
+    # Setup's questions as its terminal shows them (modules/network_storage.py, drive_table.py,
+    # questions.py): changed there, changed here too.
     if "NAS's address" in prompt:
         return '10.0.2.2'
     if 'Numbers of the ones' in prompt:

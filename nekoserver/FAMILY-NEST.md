@@ -2,7 +2,7 @@
 
 Family Nest backs up the folders you choose to a family member's NekoServer in another
 house. In return, you give them room on your server for their backups. If a fire, a flood
-or a burglary takes your server, a copy is still safe across town.
+or a burglary takes your server, there is still a copy in the other house.
 
 - **No router settings.** Both servers talk over Tailscale, which works behind any home
   router, also behind a provider's shared address (CGNAT). No port is opened.
@@ -13,7 +13,7 @@ or a burglary takes your server, a copy is still safe across town.
 - **You can see what they can see.** Your backup card has **What <their name> can see**.
   They see how big your space is, how much of it is used, when your last backup came in,
   and the time of each backup. If your backups stop for 3 days, their dashboard (and their
-  phone alerts) tell them, so they can ask you.
+  phone alerts, when those are on) tell them, so they can ask you.
 - **Backups can't be erased from your side.** Your server can only add backups. The server
   that stores them deletes old ones, on its own schedule, so a virus on your computers
   can't delete them. If a space holds a backup dated more than a day in the future, the
@@ -26,16 +26,16 @@ or a burglary takes your server, a copy is still safe across town.
   grow past on its own, so one family can't fill the other's drive. The nest's owner can
   make a space bigger later.
 
-Family Nest is new in 2.0.0 and is a **beta**. Try it with folders you also store
-elsewhere before you rely on it.
+Family Nest is new in 2.0.0. Try it with folders you also store elsewhere before you rely
+on it.
 
 ## Words used here
 
 | Word | What it is |
 | --- | --- |
 | **Nest** | The server that stores a family member's backups. |
-| **Space** | The room one family has on a nest: a size in GB, a login and one backup repository. |
-| **Invite** | One line starting with `NEST1-` that the nest makes for a space. Your server pastes it to connect. |
+| **Space** | The room one family has on a nest: a size in GB, a login and one backup repository. In commands and file names it is called a *slot*. |
+| **Invite** | One line starting with `NEST1-` that the nest makes for a space. You paste it on your own server to connect. |
 | **Recovery Kit** | The same line, stored safely away from your server, so a new server can get your files back. |
 
 ## What you need
@@ -118,7 +118,7 @@ then in their **Machines** list, among the machines shared with them. Their dash
 says this under **Reaching *name* over Tailscale** on the backup card, with an **Open
 Machines** link to check.
 
-### 3. The family member pairs
+### 3. The family member connects
 
 1. On the family member's dashboard, open **Family Nest**. Under **Back up this home to a
    family nest**, paste the invite into the box (**Invite or Recovery Kit**) and press
@@ -136,9 +136,10 @@ Machines** link to check.
    - **The nest is offline.** The nest is switched off, not on the internet, or not
      connected to Tailscale (even while Tailscale still lists it as online for a while).
      Backups wait and try again by themselves.
-   - **The nest refused your server's login** (or the backup key in the invite is wrong).
-     The invite was mistyped, or the space was deleted.
-   - **The nest cannot find your space right now.** The space was deleted, or the drive
+   - **The nest refused your server's login.** The space was deleted, or the invite is an old one.
+   - **The nest accepted the login, but the backup key in the invite is wrong.** Paste the
+     invite again, exactly as you were given it.
+   - **The nest can't find your space right now.** The space was deleted, or the drive
      it is stored on is not connected at the nest. Ask the nest's owner whether their
      Family Nest page says **Its drive is not connected** for your space. If it does, the
      drive needs connecting (or the server a restart), and your backups are still there.
@@ -155,23 +156,23 @@ off or lost, the other still has your backups. Once the first nest is connected,
 **Back up to one more nest**, paste their invite and press **Connect to this nest too**.
 You can have up to 4 nests in all.
 
-Each nest has its own cards under **Also backing up to <their name>**: its folders and
+Each nest has its own cards under **Also backing up to *name***: its folders and
 time, its backups, and its own **Recovery Kit**. Save each kit: a kit opens the backups at
 its own nest only. The backups to each nest run on their own, so a slow or offline nest
-never holds up the others. **Needs attention** and your phone tell you when the backups to
+does not hold up the others. The **Alerts** page and your phone tell you when the backups to
 any nest failed, or have not worked for 3 days. (Not when its time is set to **Only when I
 press Back up now**: then only **Back up now** backs up, and the card shows the last
 backup.) They also tell you when no up-to-date Recovery Kit is saved for a nest.
 
 **Never connect two servers to one space.** A second server connected with the same
-invite or kit (a rehearsal of a disaster on a spare PC, say) adds its backups to the same
+invite or kit (a rehearsal of a disaster on a spare computer, say) adds its backups to the same
 space. The clean-up of old backups at the nest then counts them with the real ones, and
 can push the real ones out. A server connected anew to a space that already holds backups
 from before waits before it backs up there (see [On a new server](#on-a-new-server-after-the-old-one-is-lost)).
 But once you choose **Start new backups**, both servers' backups mix. To rehearse, use a
 space of its own, made for the rehearsal, and delete it afterwards.
 
-**Stop backing up to <their name>** ends the backups to a nest you added later. Your
+**Stop sending backups to *name*** ends the backups to a nest you added later. Your
 backups there stay until its owner deletes your space. The first nest has no such button: it is
 changed by pairing with another invite. The backups at the old nest are not deleted: they
 stay there until its owner deletes your space, and your old Recovery Kit opens only them.
@@ -220,9 +221,9 @@ Each family member's card says all this in their own names, and what they see:
 
 | Which films and shows | What they see | On their card |
 | --- | --- | --- |
-| Only the ones I pick (the default) | Nothing until you pick titles on their card | "12 titles chosen" |
-| Everything except the ones I untick | The ticked libraries, without the titles you untick | "Films, except 3" |
-| Everything | The ticked libraries, also what is added later | "Everything in Films" |
+| **Only the films and shows I pick** (the default) | Nothing until you pick titles on their card | "12 titles chosen" |
+| **Everything in the ticked libraries, except the ones I untick** | The ticked libraries, without the titles you untick | "Films, except 3 hidden titles" |
+| **Everything in the ticked libraries, also what is added later** | The ticked libraries, also what is added later | "Everything in Films" |
 
 To pick or untick titles, open **Choose their films and shows** (or **Hide films or
 shows from them**) on their card. Filter by name, genre, years or rating and press **Show**.
@@ -238,7 +239,7 @@ most the number of devices you chose. Everyone shares a **Family picks** playlis
 any of them can add to. In Seerr they can only ask. Nothing is downloaded until you
 approve.
 
-**Remove <name>** on their card deletes their Jellyfin login first, so they lose access at
+**Remove *name*** on their card deletes their Jellyfin login first, so they lose access at
 once. Then it deletes the tags on your titles, their Seerr user and their Navidrome login.
 If an app does not answer, the card stays with what is left and says so. Press the button
 again once the app answers. Also stop sharing the machine with them in Tailscale. If the
@@ -260,7 +261,7 @@ devices are not affected. Until that is in place, their card says "(not active y
 If your server is ever lost, a new server needs the kit to get your backups back.
 Without it, no new server can open them. Store it **away from your server**.
 
-**Needs attention** and your phone remind you a day after pairing if no Recovery Kit is
+The **Alerts** page and your phone remind you a day after you connect if no Recovery Kit is
 saved for a nest. They also remind you when the kit you saved is from before your server
 connected again to another space (that kit opens only the old space). A kit saved on a USB
 key counts by itself, and so does the kit setup was given to rebuild this server. A kit
@@ -300,14 +301,14 @@ Every 10 minutes, your server looks whether a backup is due. A backup:
 - shows **Preparing** (connecting to the nest, then looking at the files), then
   **Uploading** with how much is done;
 - saves a backup (a restic snapshot) on the nest;
-- shows **Backed up** once the nest confirms the backup is there (your server asks it
-  back). **Last successful backup** changes only then;
-- shows **Backed up, some files skipped** when some files could not be read (open in
+- shows **Completed** once the nest confirms the backup is there (your server asks it
+  back). The time of the last completed backup changes only then;
+- shows **Completed, some files skipped** when some files could not be read (open in
   another program, no permission). The backup holds everything else, and the page lists
   the files skipped. When a thousand files or more, or a tenth of them, could not be read
   (a drive gone half way, changed permissions), the backup still reaches the nest but does
-  **not** count as a backup. The page says it failed and names what was skipped.
-  **Last successful backup** stays as it was, so Needs attention says so at once.
+  **not** count as a backup. The page says it failed and names what was skipped, and the
+  time of the last completed backup stays as it was.
 
 **Always included.** Besides your folders, every backup takes what the apps need to come
 back on a new server, from the media drive, as far as this server has them: the list of app
@@ -324,8 +325,7 @@ those folders (Immich's library, Nextcloud's files folder).
 **When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40, 60, 60 and
 60 minutes, 9 tries in all, also across a restart of the server. That is about four hours,
 or up to about seven when the nest does not answer at all, because restic itself waits
-up to 15 minutes for it on each try. Each try runs the same backup again. It never runs
-twice at once. The page says **Waiting to try again** and when the next try is.
+up to 15 minutes for it on each try. Each try runs the same backup again, one at a time. The page says **Waiting to try again** and when the next try is.
 
 An upload that is cut off loses little. Every 10 minutes, restic saves the list of what
 has reached the nest (its index), and the next try sends only what is not on that list. At
@@ -335,33 +335,35 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 
 | The page says | What to do |
 | --- | --- |
-| **The nest is full: this backup did not fit in the … GB space *name* gives you. Your earlier backups are safe …** | Ask the nest's owner for a bigger space (see [Making a slot bigger, or removing it](#making-a-slot-bigger-or-removing-it)), or back up fewer folders. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
-| **The nest refused your server's login or key.** | The space was deleted or the invite changed. Ask the nest's owner for a new invite. |
-| **The nest cannot find your space right now** | The space was deleted, or its drive is not connected at the nest. Before anything else, ask the nest's owner whether their page says **Its drive is not connected** for your space: a space made again is empty. |
+| **The nest is full: this backup didn't fit in the … GB of space *name* gives you. Your earlier backups are not affected …** | Ask the nest's owner for a bigger space (see [Making a space bigger, or deleting it](#making-a-space-bigger-or-deleting-it)), or back up fewer folders. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
+| **The nest refused your server's login or key** | The space was deleted or the invite changed. Ask the nest's owner for a new invite. |
+| **The nest can't find your space right now** | The space was deleted, or its drive is not connected at the nest. Before anything else, ask the nest's owner whether their page says **Its drive is not connected** for your space: a space made again is empty. |
 
 The nest measures its space's whole disk, and says **Nearly full** at 95%. Your server can
 measure only what its backups use, a little less than the nest's disk shows. So it says the
 space is **at least** that full, and **Nearly full** from 90%. After a backup that did not
-fit, it measures again, so the page never shows an old figure beside "Your space is full".
+fit, it measures again, so the page does not show an old figure beside a space that is full.
 
-## Making a slot bigger, or removing it
+<a id="making-a-slot-bigger-or-removing-it"></a>
+
+## Making a space bigger, or deleting it
 
 On the nest, under the space, open **Change size or delete**:
 
 - **Make it bigger**: type the new size and press the button. The space stays in use
   while it grows, and the new room is set aside on the media drive at once (the drive
-  needs that room plus 2 GB free). A space can never be made smaller. Then tell the family
+  needs that room plus 2 GB free). A space can't be made smaller. Then tell the family
   member the new size. On their dashboard, under **What is backed up, and when**, they
   enter it as **Size of your space at the nest (GB)**, so their page measures against it.
-- **Delete the space**: type the family member's name and press **Delete <name>'s space and backups** (the button shows their name). The space's login
+- **Delete the space**: type the family member's name and press **Delete *name*’s space and backups** (the button shows their name). **You can't undo this.** The space's login
   stops working at once, and the space is deleted with every backup in it, for good. This is
   refused while the daily clean-up of old backups is at work, and while a backup is at work
   in the space (its login is removed then too, so the backup stops). Try again a few minutes
   later. The space is that family's **off-site copy**, the one that survives a fire or theft at
   their home. **Tell them before you delete it**: NekoServer tells them only when their
   next backup fails, and until they connect to another nest they have no copy away from home.
-  Deleting a space is never the way to fix a space whose badge says **Its drive is not connected**.
-  Nor is it the way to a new invite when the family has lost theirs: it deletes their backups,
+  Never delete a space to fix one whose badge says **Its drive is not connected**.
+  Never delete it to make a new invite when the family has lost theirs: it deletes their backups,
   which may be the only copy they have left. A new invite for an existing space is planned
   for a later release. Until then, see "No Recovery Kit" in RECOVERY.md.
 - **Switching Family Nest off** on setup's first page (or only its storing of family
@@ -369,7 +371,7 @@ On the nest, under the space, open **Change size or delete**:
   longer back up or restore from here, until it is switched on again. Their backups stay on
   the media drive. Setup names those spaces and asks you to type `switch off` (in the setup
   window or the terminal). Anything else keeps Family Nest on. A run with nobody at the
-  keyboard (an upgrade from the dashboard) never switches it off while it stores someone's
+  keyboard (an upgrade from the dashboard) does not switch it off while it stores someone's
   backups, and says so. **Tell them first.**
 - A space on a Btrfs media drive made by an older NekoServer says so on its card. Its room
   is set to copy-on-write, so its backups can fail once other files fill the drive. Make a
@@ -389,7 +391,7 @@ The nest deletes old backups, not the family member's server. The family member'
   that old. So a folder on a drive that is plugged in only now and then keeps its last copy.
 - **Show what the next clean-up deletes** (a dry run) lists exactly the backups the next
   clean-up deletes. The clean-up deletes those and nothing else. A backup that arrives
-  after that look is never deleted by it. Once the numbers to keep are changed, or the look
+  after that look is not deleted by it. Once the numbers to keep are changed, or the look
   is more than 6 hours old, the page says the list is out of date instead of showing it.
   (The clean-up then looks again for itself.)
 - The clean-up runs once a day at the time set under **When old backups are deleted** (13:00 by default, because family backups
@@ -401,7 +403,7 @@ The nest deletes old backups, not the family member's server. The family member'
   each backup's own date. So backups dated ahead (made by a server whose clock is wrong, or
   added by someone with the family's key) would take every place the rules keep. When a
   space holds one dated more than a day ahead, the clean-up deletes nothing from it, and
-  Needs attention says so on both servers. The dry run lists them under **Dated in the
+  the **Alerts** page says so on both servers. The dry run lists them under **Dated in the
   future**. Once both households know which they are (their dates and IDs are on the
   space's card), the nest's owner deletes them by hand, in a terminal on the nest, with the
   space's ID and the backups' IDs:
@@ -420,7 +422,7 @@ The nest deletes old backups, not the family member's server. The family member'
   for 2 TB, and at most a year. The check runs at the lowest priority, never beside the
   clean-up or while a backup or restore is at work in the space, and stops after six hours
   (that section is read again the next day). The space's card shows the last check. When it
-  finds damage, Needs attention (critical) asks the nest's owner to tell the family to make a
+  finds damage, an urgent alert asks the nest's owner to tell the family to make a
   fresh backup to another place, and to check the media drive. The same section is read
   again the next week. The family's server cannot see this check: it reaches only its own
   backups at the nest.
@@ -460,14 +462,15 @@ You need **the Recovery Kit** (the USB key and its passphrase, or the `NEST1-` l
 the nest must be reachable (shared with your new server's Tailscale account, step 2 above).
 
 1. Install NekoServer and switch on **Family Nest** on the first page.
-2. Right after Tailscale and the drives, before the apps, setup asks **Restore your
-   folders from a Family Nest?** Choose **Restore from a Family Nest**. Sign in to
+2. Right after Tailscale and the drives, before the apps, setup asks `Is this server
+   replacing one backed up to Family Nest?` Choose **Restore from Family Nest** (in the
+   terminal, type `yes`; Enter alone goes on without restoring). Sign in to
    Tailscale when setup asks, because the restore needs it. If you leave it for later, the
    apps are set up first, and the question comes when you run setup again. A file an app has
    made by then stays, and is not replaced from the backup. So on a server that replaces a
    lost one, sign in first.
-3. **Where is your Recovery Kit?** Plug in the USB key and choose it from the list (press
-   **Look again** if you plugged it in just now), then type its passphrase. Or choose
+3. At `Where is your Recovery Kit?`, plug in the USB key and choose it from the list (choose
+   **Refresh USB keys** if you plugged it in just now), then type its passphrase. Or choose
    **I will type the kit** and paste the `NEST1-` line.
 4. Setup connects to your space on the nest, tests the connection, and lists the backups,
    newest first, each with every folder it puts back and how many files and GB it holds.
@@ -476,15 +479,14 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    (asleep, offline for the night), the apps start with empty folders, and the
    next `sudo bash install.sh` asks again. Meanwhile, no backup goes to that nest while it
    holds backups from before this server was connected to it. Once the nest is reached, the
-   page shows **Waiting for you**, and Needs attention says **Backups to <name> wait,
-   because it has backups from before**. They wait until setup's restore into the folders'
+   **Family Nest** page and the **Alerts** page say that the backups wait. They wait until setup's restore into the folders'
    own places has completed (with no folder left out). Or they wait until you choose
    **Start new backups** on the Family Nest page. Do that only when you do not need the old
    backups (or have restored what you need into new folders from the page). New backups
    then push the old ones out at the nest's clean-up of old backups, over the coming weeks
    and months.
 5. The restore starts. Every folder is restored in its place. A file already there stays,
-   and is never overwritten. So a folder on a drive that survived only gets back what it
+   and is not overwritten. So a folder on a drive that survived only gets back what it
    is missing, not a second copy. Before restic starts, each folder's size is compared with
    the room on its drive, with 2 GB to spare (minus what is in the folder already, so a try
    after a cut-off one asks only for the rest). A folder that does not fit is left out and
@@ -504,12 +506,12 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    again, to restore into the same places. What was restored so far stays. In a folder that
    was missing or held no files (only empty folders or lost+found) before the first try, a
    file the cut-off try had half written is written again. A folder that held files keeps them.
-   A file you put into such a folder after the cut-off try is never written over. That
+   A file you put into such a folder after the cut-off try is not written over. That
    folder is then restored like one that held files, and setup says a file there may be
    half written, so you can restore it into a new folder too and compare.
 6. Backups go on to the same space, with the same folders, once the restore has completed.
    Until then they wait, and **Back up now** waits too. The Family Nest page and the alerts say
-   so. Run `sudo bash install.sh` to finish the restore, or answer No to it there. A
+   so. Run `sudo bash install.sh` to finish the restore, or choose **Continue without restoring** there. A
    folder left out (no room, or its drive not here) keeps the backups waiting too, so they
    cannot push out its only copy. Restore it from the Family Nest page into a folder on a
    drive with room, then choose **Start new backups**.
@@ -527,8 +529,8 @@ Linux. It asks on that new Linux only, until you answer it. A folder renamed or 
 unplugged later, on a server that kept its Linux, does not bring the question back.
 
 When the nest did not answer, or the restore did not finish, the next `sudo bash
-install.sh` asks again. If you answered No, or skipped the choice of backup, setup does not
-ask again. The dashboard can also connect with the kit (**Invite or Recovery Kit**) and
+install.sh` asks again. If you chose **Continue without restoring**, or **Skip the restore** at the list of backups,
+setup does not ask again. The dashboard can also connect with the kit (**Invite or Recovery Kit**) and
 restore, but only **into a new folder** of your choice, never into the folders' own places.
 Copy the files back yourself afterwards, then choose **Start new backups**.
 
@@ -557,7 +559,7 @@ Copy the files back yourself afterwards, then choose **Start new backups**.
   each backup, so choose one whose folders you know.
 - The backup service is published on Tailscale addresses only: the nest's own machine,
   and this server's own Tailscale address, kept for spaces made before the nest had a
-  machine of its own (2.0.0-rc.3) or while it was not signed in (before 2.0.0-rc.12).
+  machine of its own or while it was not signed in.
   The home network has no route to them. But a device there that is set up by hand to
   route this server's Tailscale address through it can still reach the service's login,
   where each space's own login is needed.

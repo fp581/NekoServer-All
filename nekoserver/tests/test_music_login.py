@@ -85,7 +85,7 @@ class MusicLoginTests(unittest.TestCase):
         self.addCleanup(outside.cleanup)
         Path(self.tmp.name, 'appdata').mkdir()
         Path(self.tmp.name, 'appdata', 'navidrome').symlink_to(outside.name)
-        with self.assertRaisesRegex(RuntimeError, 'must lie on the app SSD'):
+        with self.assertRaisesRegex(RuntimeError, 'must be on the apps drive'):
             account_credentials.navidrome_is_new(self.config)
 
     def test_the_music_check_still_signs_in_as_a_non_administrator(self):

@@ -67,7 +67,7 @@ class RefreshTests(unittest.TestCase):
         text = self.unit.read_text()
         self.assertIn('--cloud ' + str(Path(self.config['media_mount']) / 'cloud/files'), text)
         self.assertIn('ExecStart=' + BIN + ' weekly ', text)  # the installed program stays
-        self.assertIn('Nextcloud files', self.logged[-1])
+        self.assertIn("Nextcloud's files", self.logged[-1])
         self.assertFalse(self.refresh())  # nothing changes a second time
 
     def test_immich_switched_off_leaves_only_nextcloud(self):
@@ -111,7 +111,12 @@ class RefreshTests(unittest.TestCase):
         # It failing is said, and setup goes on (the USB copy reports itself incomplete).
         self.calls.return_value = mock.Mock(returncode=1, stdout='', stderr='Drive check failed')
         self.refresh()
-        self.assertTrue(any('Password list: not made (Drive check failed)' in line for line in self.logged))
+        self.assertTrue(
+            any(
+                'could not make the encrypted password list' in line and 'Drive check failed' in line
+                for line in self.logged
+            )
+        )
 
     def test_a_switched_off_timer_is_switched_on_again(self):
         """With the copy itself unchanged, a refresh switches the timer on again (one
@@ -146,9 +151,7 @@ class RefreshTests(unittest.TestCase):
         self.assertIn('ExecStart=' + BIN + ' weekly ', text)
         self.assertNotIn('--source', text)
         self.assertNotIn('--cloud', text)
-        self.assertEqual(
-            self.logged[-1], 'USB backup: the weekly copy now takes the password list and the app settings'
-        )
+        self.assertEqual(self.logged[-1], 'Weekly USB copy: it now takes the password list and the app settings.')
 
     def test_the_step_asks_for_a_drive_with_neither_immich_nor_nextcloud(self):
         self.config['photos']['deploy_immich'] = False

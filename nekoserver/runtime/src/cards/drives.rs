@@ -8,6 +8,7 @@ use crate::cardset::fsat::Dir;
 use crate::cardset::store::{Store, VolumeRow};
 use crate::cardset::volume::{Expect, MountRule};
 use crate::common::{self, Error, Result};
+use crate::words::{filled, Technical};
 use serde_json::Value;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -99,10 +100,10 @@ const LSBLK: &str = "PATH,UUID,FSTYPE,LABEL,SIZE,MOUNTPOINT,RM,HOTPLUG,MAJ:MIN";
 pub fn plugged_in() -> Result<Vec<Drive>> {
     let (code, said) = common::command(&["lsblk", "-J", "-b", "-o", LSBLK], 20)?;
     if code != 0 {
-        return Err(Error::new("Your server could not read its list of drives. Try again in a minute. (The command is lsblk.)"));
+        return Err(Error::new("NekoServer couldn't read the list of drives connected to your server. Try again in a minute. If it comes back, a helper needs what this command says: lsblk"));
     }
     let listed: Value = serde_json::from_str(&said)
-        .map_err(|_| Error::new("Your server could not read its list of drives. Try again in a minute. (The command is lsblk.)"))?;
+        .map_err(|_| Error::new("NekoServer couldn't read the list of drives connected to your server. Try again in a minute. If it comes back, a helper needs what this command says: lsblk"))?;
     Ok(parse(&listed))
 }
 
@@ -125,29 +126,29 @@ pub fn own_uuids(cfg: &Value) -> Vec<String> {
 /// Why `drive` is never a backup card, in words for the person; None when it may be one.
 pub fn refused(drive: &Drive, cfg: &Value) -> Option<String> {
     if drive.system {
-        return Some("This is your server's system drive. It can never be a backup card.".into());
+        return Some("This is your server's system drive, so it can't be a backup card.".into());
     }
     if own_uuids(cfg).contains(&drive.uuid) {
         return Some(
-            "This is one of NekoServer's own drives. It holds your apps, your files or their backups, so it can never be a backup card."
+            "This is one of NekoServer's own drives. It holds your apps, your files or their backups, so it can't be a backup card."
                 .into(),
         );
     }
     if !drive.removable {
         return Some(
-            "This drive is built into your server and cannot be removed. Backup cards are SD cards or USB sticks that you can take somewhere else."
+            "This drive is built into your server. Backup cards are SD cards or USB sticks that you can take somewhere else."
                 .into(),
         );
     }
     let kinds = common::shared_list(&["cards", "filesystems"]);
     if !kinds.contains(&drive.fstype.as_str()) {
-        return Some(format!(
-            "This card is formatted as {}. Backup cards must be ext4 or exFAT. NekoServer never formats a card. Format it on a computer first. That erases everything on it.",
-            drive.fstype
+        return Some(filled(
+            "This card is formatted as {format}. A backup card must be formatted as ext4 or exFAT. NekoServer never formats a card, so format it on a computer first. That erases everything on it.",
+            &[("format", &Technical(&drive.fstype))],
         ));
     }
     if drive.uuid.is_empty() {
-        return Some("This card has no ID, so NekoServer cannot tell it apart from other cards. (The ID is the filesystem UUID.)".into());
+        return Some("This card has no ID (filesystem UUID), so NekoServer can't tell it apart from other cards.".into());
     }
     None
 }
@@ -298,7 +299,9 @@ mod tests {
             removable: false,
             ..found.iter().find(|d| d.path == "/dev/sdd").unwrap().clone()
         };
-        assert!(refused(&fixed, &cfg).unwrap().contains("cannot be removed"));
+        assert!(refused(&fixed, &cfg)
+            .unwrap()
+            .contains("built into your server"));
         assert_eq!(
             refused(&found[3], &json!({})),
             None,

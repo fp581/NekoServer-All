@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migrate  # noqa: E402
 import storage_jobs  # noqa: E402
 from tests.foreign_files import PowerCut, tree_listing  # noqa: E402
-from tests.test_storage_jobs import ID, last_result, saved_journal  # noqa: E402
+from tests.test_storage_jobs import ID, last_result, promises_nothing_changed, saved_journal  # noqa: E402
 from tests.test_storage_real_rsync import ID2, ID3, ID4, RealRsync  # noqa: E402
 
 UP = {'library/movies/Up (2009)/Up.mkv': 'up, a film longer than ten bytes'}
@@ -111,7 +111,7 @@ class SameContentsNotSameTime(Review4):
         code, result = self.refused(before_setup=edit)
         self.assertEqual(code, 1, result)
         self.assertTrue(self.found_in_listed('ORIGINAL-RATING=5'), result['message'])
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
     def test_the_same_nanosecond(self):
         self.edited(True)
@@ -132,6 +132,7 @@ class DeletingNameTaken(Review4):
         self.assertEqual(code, 1)
         self.assertIn('already has the name NekoServer gives a folder it deletes', last_result(self.root)['message'])
         self.assertIn('Nothing was deleted', last_result(self.root)['message'])
+        self.assertEqual(last_result(self.root)['promise'], 'nothing_deleted', 'by its code too')
         self.assertIsNone(saved_journal(self.root))
         self.resume()
         self.assertEqual((foreign / 'family/only-copy.jpg').read_text(), 'a photo kept nowhere else')
@@ -238,7 +239,7 @@ class ReturnedDrive(Review4):
         self.job('retry', ID3)
         old = self.d3 / f'nekoserver-old-movies-{ID2}/library/movies/Recorded (2026)/rec.mkv'
         self.assertEqual(old.read_text(), 'only on d3')
-        self.assertNotIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
 
 
 class UnswitchWords(Review4):
@@ -279,7 +280,7 @@ class UnswitchWords(Review4):
         message = last_result(self.root)['message']
         self.assertIn('could not all be copied back', message)
         self.assertIn('gateway step failed', message)
-        self.assertNotIn('Nothing was changed', message)
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertTrue(self.found_in_listed(recorded))
 
 
@@ -292,7 +293,7 @@ class BackRefusedWords(Review4):
         (self.d3 / 'library/movies/Old Film/o.mkv').unlink()
         code, result = self.refused(job='back', to='media', copy=ID)
         self.assertEqual(code, 1)
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertIn('old copy', result['message'])
 
     def test_what_the_apps_wrote_during_setup_flags_the_old_copy(self):
@@ -303,7 +304,7 @@ class BackRefusedWords(Review4):
                 job='back', to='media', copy=ID, written={'library/movies/Party (2026)/party.mkv': party}
             )
         self.assertEqual(code, 1)
-        self.assertNotIn('Nothing was changed', result['message'])
+        self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertTrue(self.found_in_listed(party))
         self.config = self.saved()
         [copy] = self.look_rows()[0]
@@ -329,6 +330,7 @@ class OnlyCopyFlagged(Review4):
         self.assertNotEqual(now['id'], copy['id'], 'the id changes with what it holds')
         self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS), 1)
         self.assertIn('Nothing was deleted', last_result(self.root)['message'])
+        self.assertEqual(last_result(self.root)['promise'], 'nothing_deleted', 'by its code too')
         self.assertEqual(self.job('delete_old', ID3, kind='movies', copy=now['id'], confirm=FILMS_WORDS), 1)
         self.assertTrue(old.is_dir())
         self.assertEqual(
@@ -377,6 +379,7 @@ class ReadOnlyDelete(Review4):
             self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS), 1)
         result = last_result(self.root)
         self.assertIn('Nothing was deleted', result['message'])
+        self.assertEqual(result['promise'], 'nothing_deleted', 'by its code too')
         self.assertIn('read-only', result['message'] + ' ' + (result['advice'] or ''))
         self.assertIsNone(saved_journal(self.root))
         self.assertTrue(Path(copy['path']).is_dir())
@@ -422,6 +425,7 @@ class BackRenameRefused(Review4):
         message = last_result(self.root)['message']
         self.assertNotIn('brought up to date', message)
         self.assertIn('Nothing was changed', message)
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
 
 
 class NeverStops(Review4):
@@ -453,7 +457,7 @@ class NeverStops(Review4):
         self.files(self.root / 'media', **UP)
         self.cut_in_setup()
         self.assertEqual(self.job('give_up', ID3), 1)
-        self.assertIn('Try again', last_result(self.root)['message'])
+        self.assertIn('press Retry', last_result(self.root)['message'])
         self.assertTrue(saved_journal(self.root))
 
 
@@ -476,6 +480,7 @@ class BackRace(Review4):
             self.assertEqual(self.job('back', ID2, kind='movies', copy=ID), 1)
         self.assertEqual((old / 'Only Here (2026)/rescued.mkv').read_text(), 'the owner copied this here by hand')
         self.assertIn('Nothing was changed', last_result(self.root)['message'])
+        self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
 
     def test_finish_without_the_new_drive_says_it_is_not_connected(self):
         self.files(self.root / 'media', **UP)

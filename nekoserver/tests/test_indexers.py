@@ -124,7 +124,7 @@ class ChoosingTests(unittest.TestCase):
         self.assertEqual(pages[0]['title'], 'Looking for a download source by name?')  # the filter
         page = pages[1]
         self.assertEqual((page['form'], page['multiple'], page['asking']), ('pick', True, 'choice'))
-        self.assertEqual(page['what'], 'Download sources (indexers) to add')
+        self.assertEqual((page['what'], page['skip_label']), ('Choose download sources', 'Continue without sources'))
         self.assertEqual(len(page['items']), 5)
         self.assertEqual(page['items'][1], {'label': 'Beta', 'note': 'private: needs an account, en-US, torrent'})
         self.assertEqual(page['recommended'], [])
@@ -136,7 +136,7 @@ class ChoosingTests(unittest.TestCase):
         self.assertEqual(pages[1]['recommended'], [1, 3])
         self.assertIn('Recommended (r): Alpha, Gamma', said)
         self.assertIn(
-            'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the ticked ones): ',
+            'Numbers to add, such as 1 4 7 or 1-5, or r for the recommended ones (Enter alone takes the selected ones): ',
             said,
         )
         # Without a list there is no such choice.
@@ -226,7 +226,7 @@ class AddingTests(unittest.TestCase):
         self.assertEqual([entry['name'] for entry in prowlarr.posted], ['Alpha', 'Gamma', 'Epsilon'])
         self.assertTrue(all(entry['enable'] and entry['appProfileId'] == 1 for entry in prowlarr.posted))
         self.assertEqual(pages, [])  # nothing was asked
-        self.assertIn('Added 3: Alpha, Gamma, Epsilon', said)
+        self.assertIn('Added 3 download sources: Alpha, Gamma and Epsilon.', said)
         self.assertEqual(self.remembered(), 'Alpha, Gamma, Epsilon')
 
     def test_one_that_needs_a_login_gets_its_own_small_form(self):
@@ -236,7 +236,9 @@ class AddingTests(unittest.TestCase):
         self.assertIsNone(error)
         # Beta's two values, as one page in the window: its address plain, its key hidden.
         page = pages[0]
-        self.assertEqual((page['form'], page['what']), ('fields', 'Beta needs these'))
+        self.assertEqual(
+            (page['form'], page['what'], page['skip_label']), ('fields', 'Beta needs these details', 'Skip Beta')
+        )
         self.assertEqual(
             page['rows'],
             [
@@ -261,7 +263,7 @@ class AddingTests(unittest.TestCase):
     def test_one_prowlarr_refuses_is_said_and_the_rest_still_go_in(self):
         prowlarr = Prowlarr(refuses={'Gamma': 9})
         error, said, _, by_hand = self.add(['Alpha', 'Gamma', 'Epsilon'], prowlarr, retry=['no'])
-        self.assertEqual(error, 'Prowlarr refused Gamma; the others were added')
+        self.assertEqual(error, 'Prowlarr refused Gamma. The others were added.')
         self.assertEqual([row['name'] for row in prowlarr.configured], ['Alpha', 'Epsilon'])
         row = next(line for line in said if isinstance(line, dict))
         self.assertEqual(row['title'], 'Gamma')
@@ -286,7 +288,7 @@ class AddingTests(unittest.TestCase):
         prowlarr = Prowlarr(refuses={'Gamma': 9})
         error, _, _, by_hand = self.add(['Gamma'], prowlarr, retry=['yes', 'yes', 'yes'])
         self.assertEqual(len(prowlarr.posted), 4)  # the first try and three retries
-        self.assertEqual(error, 'Prowlarr refused Gamma; the others were added')
+        self.assertEqual(error, 'Prowlarr refused Gamma. The others were added.')
         # Finished by hand in Prowlarr afterwards: it counts as added.
         prowlarr = Prowlarr(refuses={'Gamma': 9})
         error, _, _, _ = self.add(['Gamma'], prowlarr, retry=['no'], finished=True)
@@ -387,7 +389,7 @@ class AfterTheInstallTests(unittest.TestCase):
         names, pages, said = self.chosen(['', ''], names=['alpha', 'gamma', 'not in the catalogue'])
         self.assertEqual(names, ['Alpha', 'Gamma'])
         self.assertEqual(pages[1]['ticked'], [1, 3])
-        self.assertIn('Ticked already (Enter alone takes them): Alpha, Gamma', said)
+        self.assertIn('Selected already (Enter alone takes them): Alpha, Gamma', said)
 
     def test_sources_prowlarr_has_are_shown_ticked(self):
         existing = [{'name': CATALOGUE[1]['name'], 'implementation': CATALOGUE[1].get('implementation')}]
@@ -607,3 +609,43 @@ class RealAppsTorrentioTests(unittest.TestCase):
         why, said = self.silent([limited, None])
         self.assertIsNone(why)
         self.assertNotIn('NOT JUDGED', said)
+
+
+class RealAppsPluginListTests(unittest.TestCase):
+    """lab/real_sources.py: when setup could not get P2P Stream, streaming is judged only once
+    the plugin's list on GitHub answers this machine directly."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('real_sources', ROOT / 'lab' / 'real_sources.py')
+        self.lab = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, 'path', list(sys.path)):
+            spec.loader.exec_module(self.lab)
+
+    def set_up(self, outcomes, why):
+        with (
+            mock.patch.object(self.lab.p2p_stream, 'connect', side_effect=outcomes) as connect,
+            mock.patch.object(self.lab, 'silent', return_value=why) as asked,
+            mock.patch('builtins.print'),
+        ):
+            try:
+                return self.lab.streaming_set_up(None, '/srv'), connect.call_count, asked.call_count
+            finally:
+                self.asked = asked.call_args
+
+    def not_installed(self):
+        return self.lab.PluginNotInstalled('no list')
+
+    def test_a_list_that_does_not_answer_is_not_judged(self):
+        self.assertEqual(self.set_up([self.not_installed()], 'HTTP Error 503'), (None, 1, 1))
+        self.assertIn(self.lab.p2p_stream.REPOSITORY, self.asked.args)
+
+    def test_a_list_that_answers_again_has_setup_try_once_more(self):
+        self.assertEqual(self.set_up([self.not_installed(), ['row']], None), (['row'], 2, 1))
+
+    def test_a_list_that_answers_without_a_build_counts_as_a_failure(self):
+        outcomes = [self.not_installed(), self.not_installed()]
+        with self.assertRaises(self.lab.PluginNotInstalled):
+            self.set_up(outcomes, None)
+
+    def test_a_setup_that_works_asks_nothing_more(self):
+        self.assertEqual(self.set_up([['row']], None), (['row'], 1, 0))

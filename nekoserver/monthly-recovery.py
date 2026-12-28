@@ -235,7 +235,10 @@ def load_images(snapshot, manifest):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        '--snapshot', required=True, type=Path, help='The monthly snapshot folder (backups/monthly/RUN on the HDD)'
+        '--snapshot',
+        required=True,
+        type=Path,
+        help='The monthly snapshot folder (backups/monthly/RUN on the media drive)',
     )
     parser.add_argument(
         '--stage', type=Path, help='Unpack the checked snapshot into this new folder (nothing live is replaced)'
@@ -292,7 +295,7 @@ def reason(exc):
         program = Path(str(exc.cmd[0])).name if exc.cmd else 'a program'
         return (
             f'{program} stopped with code {exc.returncode} while working on the snapshot (a read error on the '
-            'backup drive, or no room left where it goes). Nothing live was changed.'
+            'drive it is on, or no room left where it goes). Nothing live was changed.'
         )
     return failure_reason(exc)
 

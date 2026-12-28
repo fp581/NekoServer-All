@@ -42,3 +42,30 @@ pub fn slow_acks(stream: &TcpStream) {
         );
     }
 }
+
+/// The lock at `path`, taken for a test, waiting a few seconds for it. A lock the code under
+/// test has just let go of can still be held for a moment by another test's child process:
+/// forked while the lock was held, it keeps a copy of its descriptor until it starts its
+/// program (O_CLOEXEC closes it only then), and flock's lock belongs to that open file.
+/// Taken at once, the test would fail whenever another test forks at that moment.
+pub fn lock_now(path: &Path) -> std::fs::File {
+    crate::common::lock_wait(path, Duration::from_secs(10)).expect("the lock is free")
+}
+
+/// Waits up to ten seconds until nobody holds the lock at `path`, looking only: taking it, as
+/// `lock_now` does, gives another test's child the chance to copy it at that very moment, and
+/// a job that must find it free then finds it held. This process took the lock, so the kernel
+/// lists it for as long as such a copy lives.
+pub fn until_free(path: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(file) = std::fs::metadata(path) else {
+        return; // no lock file yet: nobody holds it
+    };
+    let of_this_file = format!(":{} ", file.ino());
+    let held =
+        || std::fs::read_to_string("/proc/locks").is_ok_and(|all| all.contains(&of_this_file));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while held() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

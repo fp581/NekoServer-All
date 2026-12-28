@@ -16,7 +16,7 @@ NekoServer keeps a note of how far the move got, so a power cut at any point is 
 2. Copies everything while your apps keep running. This is the long part. Owners,
    permissions, hard links, ACLs and extended attributes are copied too.
 3. Stops the apps, Docker, Samba and NekoServer's tasks, and copies what changed meanwhile.
-4. Compares every file on both drives by its fingerprint (checksum). Any difference stops
+4. Compares every file on both drives by its checksum. Any difference stops
    the move, and your apps start again on the old drive, as before.
 5. Switches: your server opens the new drive where the old one was (the old line in
    /etc/fstab is saved beside it), the settings name the new drive, and setup runs again,
@@ -40,8 +40,9 @@ import sys
 import time
 from pathlib import Path
 
+from translatable import counted, filled, listed, number, technical
+
 from neko_common import (
-    file_count,
     SETTINGS_HELP,
     read_settings,
     MAINTENANCE_JOURNAL,
@@ -63,9 +64,14 @@ from neko_common import (
     nest_slots,
     read_journal,
     settings_path,
+    without_stop,
 )
 
 JOURNAL = Path('/etc/nekoserver-backups/migrate.json')
+# The words a move says when it changed nothing, or left a drive as it was: one place each, so what
+# checks that a move says them only of drives left as they were (tests/foreign_files.py) follows them.
+NOTHING_CHANGED = 'Nothing was changed'
+UNCHANGED = 'unchanged'
 UPGRADE_JOURNAL = RECOVERY['upgrade'][0]
 FORMAT = 'neko-migrate-v1'
 DRIVES = {'data_ssd': ('data_mount', 'apps drive'), 'media_hdd': ('media_mount', 'media drive')}
@@ -259,7 +265,11 @@ def why_not(row, need):
     """Why a filesystem on a disk of its own still can't take the drive, or None."""
     if any(row.get('mountpoints') or []):
         places = [m for m in row['mountpoints'] if m]
-        return f'it is open at {", ".join(places)}, so close it first (sudo umount {" ".join(places)})'
+        return filled(
+            'it is open at {places}, so close it first ({command})',
+            places=listed(places),
+            command=technical('sudo umount ' + ' '.join(places)),
+        )
     if int(row.get('size') or 0) < need:
         return f'it is {int(row.get("size") or 0) / 1e9:.0f} GB, but {need / 1e9:.0f} GB is needed'
     return None
@@ -283,8 +293,8 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
         return (
             f'This copy of migrate.py comes with NekoServer {VERSION}, but your server runs another version '
             f'({behind[0]} shows it). Update this folder first: run git pull, or download the version the '
-            'dashboard shows. To move the media drive, you can also run the copy saved in installer/releases '
-            'on the apps drive'
+            'dashboard shows. To move the media drive, you can also run the copy saved on the apps drive:  '
+            'sudo python3 <apps drive>/installer/releases/v<version the dashboard shows>/migrate.py'
         )
     return held_lock_reason(
         [
@@ -468,12 +478,28 @@ def excluded(skip):
     return [f'--exclude=/{name}' for name in skip]
 
 
-# What differences gives when its comparison fails: never an empty list, which would mean "the same".
+# The one line differences gives when its comparison fails, for people to read: never an empty
+# list, which would mean "the same". Code knows that answer by its `stopped`, never by these words.
 COMPARISON_STOPPED = 'the comparison of every file did not finish'
 
 
+class Differences(list):
+    """differences' answer: rsync's line for each entry that differs. `stopped` is rsync's exit
+    code when the comparison did not finish (then the list holds the one line that says so)."""
+
+    def __init__(self, lines=(), stopped=None):
+        super().__init__(lines)
+        self.stopped = stopped
+
+
+def comparison_stopped(differ):
+    """Whether differences' answer `differ` is of a comparison that did not finish (a plain list,
+    as a test gives, never is)."""
+    return getattr(differ, 'stopped', None) is not None
+
+
 def differences(source, target, skip=()):
-    """Every file compared by checksum: what differs (empty when the copy is exact)."""
+    """Every file compared by checksum: what differs (empty when the copy is exact), as Differences."""
     shown = run(
         [
             *RSYNC,
@@ -488,8 +514,8 @@ def differences(source, target, skip=()):
         check=False,
     )
     if shown.returncode != 0:
-        return [f'{COMPARISON_STOPPED} (rsync exit code {shown.returncode})']
-    return [line for line in shown.stdout.splitlines() if line.strip()]
+        return Differences([f'{COMPARISON_STOPPED} (rsync exit code {shown.returncode})'], stopped=shown.returncode)
+    return Differences(line for line in shown.stdout.splitlines() if line.strip())
 
 
 BOOT_ID = Path('/proc/sys/kernel/random/boot_id')
@@ -595,7 +621,7 @@ def not_empty(name, staging, cut=None):
     `cut`: the old drive's folder, when the note says a copy of this same move onto it was cut off."""
     names = sorted(p.name for p in Path(staging).iterdir() if p.name != 'lost+found')
     shown = names[:5] + ([f'{len(names) - 5} more'] if len(names) > 5 else [])
-    held = shown[0] if len(shown) == 1 else ', '.join(shown[:-1]) + ' and ' + shown[-1]
+    held = listed(shown)
     if cut:
         return (
             f'{name} is not empty. It holds {held}. NekoServer noted that an earlier try of this same move began '
@@ -668,6 +694,8 @@ QUIET = frozenset(
         'nekoserver-system-check.service',
         # It only asks Jellyfin to scan its streaming libraries.
         'nekoserver-streaming-sync.service',
+        # It runs nothing: it only stops Bazarr when an older release is put back.
+        'nekoserver-subtitles-guard.service',
     }
 )
 
@@ -686,7 +714,7 @@ def jobs_at_work(out=print, sleep=time.sleep, wait=SHORT_JOBS_WAIT, own=()):
         if not busy or waited >= wait:
             return busy
         if waited == 0:
-            out('Waiting up to a few minutes for ' + ', '.join(busy) + ' to finish...')
+            out(filled('Waiting up to a few minutes for {tasks} to finish...', tasks=listed(busy)))
         sleep(5)
         waited += 5
 
@@ -714,11 +742,18 @@ def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()
     # so a stop that fails is never passed over.
     ticking = [u for u in nekoserver_units(UP_OR_AT_WORK) if u in timers]
     if ticking:
-        raise RuntimeError('These services did not stop: ' + ', '.join(ticking))
+        raise RuntimeError(filled('These services did not stop: {units}', units=listed(ticking, 'plain')))
     busy = jobs_at_work(out, sleep, own=own)
     if busy:
         raise RuntimeError(
-            ', '.join(busy) + ' is still running (a backup or another task). Try again once it has finished'
+            counted(
+                len(busy),
+                {
+                    'one': '{tasks} is still running (a backup or another task). Try again once it has finished',
+                    'other': '{tasks} are still running (backups or other tasks). Try again once they have finished',
+                },
+                tasks=listed(busy),
+            )
         )
     # What is left at work is QUIET (the check above): stopped too, and started again after.
     running = [u for u in nekoserver_units(UP_OR_AT_WORK) if not u.endswith(STARTERS) and u not in own]
@@ -729,7 +764,7 @@ def stop_writers(journal=JOURNAL, out=print, sleep=time.sleep, note=None, own=()
         run(['systemctl', 'stop', unit], 600, check=False)
     still = active(WRITERS) + [u for u in nekoserver_units(UP_OR_AT_WORK) if not u.endswith(STARTERS) and u not in own]
     if still:
-        raise RuntimeError('These services did not stop: ' + ', '.join(still))
+        raise RuntimeError(filled('These services did not stop: {units}', units=listed(still, 'plain')))
     return stopped
 
 
@@ -833,7 +868,7 @@ def system_folder(drive, record):
     if folder and storage.on_one_drive(folder):
         raise RuntimeError(
             f'The {DRIVES[drive][1]} and the {DRIVES["media_hdd" if drive == "data_ssd" else "data_ssd"][1]} are '
-            'both folders on one drive, and this move cannot separate them yet. Nothing was changed'
+            f'both folders on one drive, and this move cannot separate them yet. {NOTHING_CHANGED}'
         )
     return folder
 
@@ -871,12 +906,12 @@ def fstab_problem(mountpoint, drive, record, fstab=FSTAB):
         if len(found) == 1 and mounts_record(lines[found[0]], drive, record):
             return None
     except OSError as exc:
-        return f'NekoServer cannot read {fstab} ({exc.strerror}). Nothing was changed'
+        return f'NekoServer cannot read {fstab} ({exc.strerror}). {NOTHING_CHANGED}'
     except RuntimeError as exc:
         return str(exc)
     return (
         f'The move needs exactly one line in {fstab} that opens {mountpoint} and starts with UUID={record["uuid"]}, '
-        'so it can switch that line. Nothing was changed. Fix that file, then try again. Setup says what to change '
+        f'so it can switch that line. {NOTHING_CHANGED}. Fix that file, then try again. Setup says what to change '
         'when you run it again: sudo bash install.sh'
     )
 
@@ -906,6 +941,11 @@ def set_drive(settings, config, drive, record_, previous=None):
     atomic_json(settings, config)
 
 
+# How setup run again for a drive is named in what it says when it did not work (an upgrade
+# names a release's: upgrade.ITS_SETUP).
+SETUP = 'setup'
+
+
 def setup_again(config, settings, log_file, out=print, said=None, strict=False):
     """This release's setup, without questions and without a system update, so every
     service and backup learns the new drive (upgrade.py runs it the same way). `said` is
@@ -919,9 +959,10 @@ def setup_again(config, settings, log_file, out=print, said=None, strict=False):
     bundle = upgrade.kept_release(config, mount_path(config['data_mount']) / 'installer/releases' / ('v' + VERSION))
     unfinished = [] if strict else {*upgrade.steps_unfinished(config), *upgrade.steps_failed(config)}
     out(said or 'Running setup again so every service knows the new drive. This takes a while...')
-    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, upgrade.owner(config), log_file, unfinished)
+    owner = upgrade.owner(config)
+    problem = upgrade.setup_problem(upgrade.run_setup, bundle, settings, owner, log_file, unfinished, SETUP)
     if problem:
-        raise RuntimeError(problem.replace('its setup', 'setup', 1))
+        raise RuntimeError(problem)
 
 
 def steps_working(config):
@@ -940,7 +981,7 @@ def server_check(config, before):
     return upgrade.verify(config, 'v' + VERSION, before)
 
 
-TRY_LATER = '. Nothing was changed. Try again later.'
+TRY_LATER = f'. {NOTHING_CHANGED}. Try again later.'
 
 
 def with_operation(out, work, wait=False):
@@ -967,7 +1008,7 @@ def other_subvolume(old, mounted, label):
         return None
     shown = f'with the Btrfs subvolume {mounted}' if mounted else 'at its top level'
     return (
-        f'The {label} is open {shown}, but the settings name {named} (a Btrfs subvolume). Nothing was changed. '
+        f'The {label} is open {shown}, but the settings name {named} (a Btrfs subvolume). {NOTHING_CHANGED}. '
         'Open the drive with the subvolume the settings name, then start the move again. '
         'Setup does that when you run it again: sudo bash install.sh'
     )
@@ -992,7 +1033,7 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
         # A folder the NAS shares is no drive this can unmount, copy as a whole and swap.
         out(
             f"The {label} is a folder your NAS shares over NFS ({old['network'].get('export')}). This move only "
-            'moves a drive to another drive, so it cannot move this folder. Nothing was changed. To go back to a '
+            f'moves a drive to another drive, so it cannot move this folder. {NOTHING_CHANGED}. To go back to a '
             'drive, read "Folders a NAS shares over NFS" in STORAGE.md.'
         )
         return 2
@@ -1000,7 +1041,7 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
     # name it): the move checks it is still that one before each step, and `back` needs it.
     mounted = mounted_identity(mountpoint)
     if not mounted or mounted[:2] != (old.get('uuid'), old.get('fstype')):
-        out(f'The {label} your settings name is not the drive open at {mountpoint}. Nothing was changed')
+        out(f'The {label} your settings name is not the drive open at {mountpoint}. {NOTHING_CHANGED}')
         return 2
     other = other_subvolume(old, mounted[2], label)
     if other:
@@ -1008,7 +1049,7 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
         return 2
     problem = other_nas_disk(mountpoint, old)
     if problem:
-        out(f'The {label} open at {mountpoint} {problem}. Nothing was changed')
+        out(f'The {label} open at {mountpoint} {problem}. {NOTHING_CHANGED}')
         return 2
     if mounted[2]:
         old['subvolume'] = mounted[2]
@@ -1046,12 +1087,12 @@ def move_target(config, drive, new_uuid, label, out):
     target = next((t for t in found if t[0] == new_uuid), None)
     if target is None:
         why = (
-            'Drives not offered: ' + '; '.join(left_out)
+            filled('Drives not offered: {drives}', drives=listed(left_out, 'plain'))
             if left_out
             else 'NekoServer did not find it among the drives the move can use'
         )
         out(
-            f'The {label} cannot move to the drive {new_uuid}. {why}. Nothing was changed. '
+            f'The {label} cannot move to the drive {new_uuid}. {why}. {NOTHING_CHANGED}. '
             'To see the drives you can move to, run: sudo python3 migrate.py list'
         )
     return target
@@ -1084,19 +1125,26 @@ def copy_to_new(journal, drive, old, new, places, out):
     same_drives(mountpoint, old, staging, new)
     copy(mountpoint, staging, final=True, out=out)
     record(journal, phase='verifying')
-    out('Comparing every file on both drives by its fingerprint (checksum). This reads both drives once more...')
+    out('Comparing every file on both drives by its checksum. This reads both drives once more...')
     # Mounted again first, so the comparison reads the new drive, not Linux's memory of
     # what was just copied onto it: a new drive that kept other bytes would otherwise pass.
     run(['umount', str(staging)], 300)
     mount_staging(new['uuid'], new['fstype'], staging)
     same_drives(mountpoint, old, staging, new)
     differ = differences(mountpoint, staging)
-    if differ and differ[0].startswith(COMPARISON_STOPPED):
+    if comparison_stopped(differ):
         raise RuntimeError(f'{differ[0]}, so the copy on the new drive could not be checked')
     if differ:
-        differs = 'is' if len(differ) == 1 else 'are'
         raise RuntimeError(
-            f'after the copy, {file_count(len(differ))} {differs} not the same on both drives (the first: {differ[0]})'
+            counted(
+                len(differ),
+                {
+                    'one': 'after the copy, {count} file is not the same on both drives ({first})',
+                    'other': 'after the copy, {count} files are not the same on both drives (the first: {first})',
+                },
+                count=number(len(differ)),
+                first=differ[0],
+            )
         )
     same_drives(mountpoint, old, staging, new)
     # A switch that stops (the old drive busy, or the apps run again on it first) is followed
@@ -1164,20 +1212,25 @@ def stopped_safely(exc, label, journal, staging, out=print):
     missing = drive_not_back(saved)
     if missing:
         record(journal, phase='restart_failed')
-        out(f'{stop}: {exc}. But {missing}')
+        out(f'{stop}: {without_stop(exc)}. But {missing}')
         return 2
     failed = start_again(saved.get('stopped'), out)
     if failed:
         record(journal, phase='restart_failed', stopped=failed)
         out(
-            f'{stop}: {exc}. {unchanged}, unchanged. But these did not start again: '
-            + ', '.join(failed)
-            + '. Start each one, then finish with these commands: sudo systemctl start <name>  then  '
-            'sudo python3 migrate.py resume'
+            filled(
+                '{stop}: {exc}. {unchanged}, {as_before}. But these did not start again: {units}. Start each one, '
+                'then finish with these commands: sudo systemctl start <name>  then  sudo python3 migrate.py resume',
+                stop=stop,
+                exc=without_stop(exc),
+                unchanged=unchanged,
+                as_before=UNCHANGED,
+                units=listed(failed),
+            )
         )
         return 2
     journal.unlink(missing_ok=True)
-    out(f'{stop}: {exc}. {unchanged}, unchanged, and your apps run as before.')
+    out(f'{stop}: {without_stop(exc)}. {unchanged}, {UNCHANGED}, and your apps run as before.')
     return 1
 
 
@@ -1258,9 +1311,18 @@ def unmounted_and_switched(mountpoint, drive, old, new, fstab):
         stuck = [target for target in inside if os.path.ismount(target)]
         mount_inside_again(mountpoint, inside)
         raise RuntimeError(
-            f'your server could not close the drive at {mountpoint}, so nothing was switched ('
-            + (', '.join(stuck) + ' could not be closed' if stuck else 'a program still uses it')
-            + '). Try the move again once nothing else uses the drive'
+            filled(
+                'your server could not close the drive at {mountpoint}, so nothing was switched ({folders} could not '
+                'be closed). Try the move again once nothing else uses the drive',
+                mountpoint=mountpoint,
+                folders=listed(stuck),
+            )
+            if stuck
+            else filled(
+                'your server could not close the drive at {mountpoint}, so nothing was switched (a program still uses '
+                'it). Try the move again once nothing else uses the drive',
+                mountpoint=mountpoint,
+            )
         )
     if not fstab_names_new(mountpoint, new, fstab, drive):
         switch_fstab(mountpoint, drive, old, new, fstab)
@@ -1339,7 +1401,9 @@ def switched(settings, config, drive, journal, staging, fstab, out):
     try:
         setup_again(config, settings, log_file, out)
     except RuntimeError as exc:
-        out(f'The new drive is in place, but {exc}. Fix that, then finish with: sudo python3 migrate.py resume')
+        out(
+            f'The new drive is in place, but {without_stop(exc)}. Fix that, then finish with: sudo python3 migrate.py resume'
+        )
         return 2
     return started_and_checked(config, drive, journal, out)
 
@@ -1353,10 +1417,11 @@ def started_and_checked(config, drive, journal, out=print):
     if failed:
         record(journal, phase='started_partly', stopped=failed)
         out(
-            'The switch to the other drive is done, but these did not start again: '
-            + ', '.join(failed)
-            + '. Start each one, then finish with these commands: sudo systemctl start <name>  then  '
-            'sudo python3 migrate.py resume'
+            filled(
+                'The switch to the other drive is done, but these did not start again: {units}. Start each one, then '
+                'finish with these commands: sudo systemctl start <name>  then  sudo python3 migrate.py resume',
+                units=listed(failed),
+            )
         )
         return 2
     record(journal, phase='checking_server', stopped=[])
@@ -1404,6 +1469,10 @@ def back(settings, out=print, journal=JOURNAL, staging=STAGING, fstab=FSTAB, dri
 NOT_MOVED = 'No drive was moved, so there is nothing to go back to. Your settings name no earlier drive'
 
 
+class NothingMoved(str):
+    """which_back's why when no drive was moved at all: nothing to do, which is no failure."""
+
+
 def which_back(config, drive):
     """The drive `back` takes back, or (None, why not)."""
     moved = [d for d in DRIVES if config['storage'].get(d, {}).get('previous_drive')]
@@ -1422,7 +1491,7 @@ def which_back(config, drive):
             'or --drive media_hdd for the media drive'
         )
     if not moved:
-        return None, NOT_MOVED
+        return None, NothingMoved(NOT_MOVED)
     return moved[0], None
 
 
@@ -1447,7 +1516,7 @@ def back_problem(config, path, drive, previous, current, fstab=FSTAB):
         or previous.get('fstype') not in FILESYSTEMS
         or not SUBVOLUME.fullmatch(str(previous.get('subvolume') or ''))
     ):
-        return f'What your settings say about the {label} is not valid. Nothing was changed'
+        return f'What your settings say about the {label} is not valid. {NOTHING_CHANGED}'
     if on_the_moved_drive(path, mount_path(config[mount_key])):
         return FROM_THE_DOWNLOAD.format(label=label)
     if previous['uuid'] not in connected_uuids():
@@ -1460,7 +1529,7 @@ def back_held(settings, out, journal, staging, fstab, wanted=None):
     drive, why = which_back(config, wanted)
     if drive is None:
         out(why)
-        return 1 if why == NOT_MOVED else 2
+        return 1 if isinstance(why, NothingMoved) else 2
     mount_key, label = DRIVES[drive]
     previous = config['storage'][drive]['previous_drive']
     current = {k: v for k, v in config['storage'][drive].items() if k != 'previous_drive'}
@@ -1540,7 +1609,7 @@ def resume_held(settings, out, journal, staging, fstab):
             # A record that can't be read is not "nothing to do": it still keeps upgrades
             # and setup waiting, so resume must not say it is done.
             out(
-                'NekoServer cannot read its note of the drive move. Nothing was changed. Look at the note and at '
+                f'NekoServer cannot read its note of the drive move. {NOTHING_CHANGED}. Look at the note and at '
                 'your drives, then delete the note once the drive is where it should be. '
                 f'The note is {journal}, and this shows your drives: sudo findmnt'
             )

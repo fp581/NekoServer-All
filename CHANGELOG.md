@@ -4,6 +4,122 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.14
+
+Every text a person sees is rewritten in plain, exact English, subtitles arrive by themselves, and the faults found on a slow computer, on a real second network and by the owner's outside review of rc.13 are fixed. Upgrading changes no file of yours. Many buttons and pages have new names; the guides use the new ones.
+
+### New: automatic subtitles
+
+- **Bazarr finds subtitles for your films and shows by itself**, in your server's language and English (Hebrew and English on a server in Israel). It comes with Sonarr and Radarr on servers that have Jellyfin, on new installs and on upgrades, with no question asked. See SUBTITLES.md.
+- The languages can be changed with "languages" under "subtitles" in the settings file.
+- If you added a subtitle plugin to Jellyfin, setup switches off its downloads for the Movies and TV Shows libraries, which Bazarr looks after. An upgrade from the dashboard leaves them on; that does no harm, because each looks only for a subtitle that is missing. Your own folders are left as they are.
+- When an upgrade fails and the server goes back to the release it had, Bazarr is stopped with it.
+
+### Every text rewritten
+
+- Setup, the dashboard, alerts, phone notifications, the recovery menu, upgrades, removal and the guides say what happened, how it affects you and what to do next, in the same words everywhere.
+- One name for each thing: **Alerts** (was Needs attention), **Apps** (was Your apps), **App updates**, **NekoServer upgrade** and **Linux updates** (was System updates), **media drive**, **apps drive**, **USB backup drive**, **weekly USB copy**, **Server settings backup**, **Outage warnings**.
+- Buttons say what they do: **Scan for drives**, **Refresh backups**, **Save schedule**, **Delete old copy**, **Continue without sources**. "Skip for now" is gone.
+- Statements NekoServer could not keep are gone or corrected, such as "Nothing was lost" after a failed upgrade and "Your files are never deleted" for media folders.
+- Alerts no longer guess a cause that was not detected, such as a power cut or an internet problem.
+- A failed monthly check no longer says that a previous version could not be put back; that check installs nothing.
+
+### The dashboard shows what is true
+
+- **Each backup has one name** in setup, on its finishing page, in the server check, on the dashboard and in phone alerts: Immich database backup, Photo copy to the media drive, Nightly app backup, Server settings backup, Weekly USB copy, Music backup. The finishing page no longer calls the Immich database backup "Weekly photo copy to the media drive".
+- A failed backup is never hidden behind a running one: "1 backup failed · 1 running". Home and the Backups page always give the same answer.
+- The Backups page gives three separate answers: **Latest backup**, **File check** and **Restore test**. With two or more Family Nests, each nest counts by its own last restore, and the nests that did not work or are not tested yet are named.
+- The Backups page no longer shows the music backup as off while it copies music from an Extra drive or from a folder you chose to back up.
+- The Backups page's weekly USB copy card says that photos and files added since the last good backup are not on the USB backup drive yet.
+- A different drive in a drive's place is "Different drive detected", and a drive that does not answer is "Drive not responding"; neither is called "not connected" any more.
+- Alert counts are exact and the same everywhere. Free space is shown for a named drive.
+- A wrong PIN's waiting time stands on the right sentence.
+- A long label on the Backups page wraps inside its tile or card. Before, it could be hidden behind the next tile, or push the page wider than a phone's screen.
+- An alert's Open button always brings its card into view, also on a page you visited before.
+- On the Processes page, the refresh every five seconds no longer moves the keyboard focus to another program with the same name.
+- On the Apps page with Favourites on, a search that matches none of your favourites says so, instead of "No favourites yet".
+
+### Your server's address on your home network
+
+- **After your server gets another address on your home network (a new router, another Wi-Fi, or a power cut after which the router hands out new addresses), NekoServer keeps trying until the apps' home addresses work again**: after one hour, then two, then every four, and at once after a restart or an upgrade. Before, one failed try was the last, and the home addresses stayed off until someone ran setup by hand.
+- While that lasts, one alert says that the address changed, that the home addresses do not work yet, when the next try is and how to do it now. The Tailscale addresses keep working.
+- The log of the task that follows a new address says that some apps may restart briefly while setup runs, instead of that they keep running.
+- One app that is not ready no longer takes away the other apps' home and Tailscale addresses: each app gets its address when it is ready.
+
+### Slow and busy computers
+
+- A slow answer from Docker or an app is no longer reported as a failure. Setup, the server check, the hourly app check and the dashboard wait longer before they say "not running", "not responding" or "An app failed its check".
+- Setup no longer leaves Sonarr stopping and starting without end after it saves Sonarr's login: it restarts the app's container instead of asking the app to restart itself. Radarr, Lidarr and Prowlarr are restarted the same way.
+- **The nightly app backup and the monthly check no longer fail because an app started very slowly.** Most media apps cannot be stopped cleanly after a start of more than about five minutes, for example after a power cut on a slow computer. NekoServer now starts such an app once more, stops it cleanly and carries on. Nothing is ever copied from an app that did not stop cleanly.
+- The nightly app backup is no longer thrown away because one of NekoServer's own jobs ran for the first time while the copy was made (Python then writes its compiled files into the release folder).
+- The media apps are stopped side by side for these backups, so they are away for a shorter time.
+- When the nightly app backup fails, the alert names the part that failed, tells "ended by force" from "ran out of memory", and says whether the apps are running again.
+- The dashboard and setup no longer make Docker add up the size of every app's files each time they ask how the apps are. On a busy computer that took about 19 seconds, and the dashboard then showed "Docker is not answering" while everything was running.
+- Byparr's health check no longer opens a browser every 30 seconds.
+- The server check no longer reports two working jobs as "Action required".
+- The battery alert tells a charger that is unplugged from one that is too weak for the server.
+- GitHub's limit on requests is said as that, with the time it ends, and no longer as a possible internet problem.
+- A fan that NekoServer can read but not control no longer brings advice about drivers.
+- A command that did not finish in time gets the advice for a cut-off download only when it was downloading. Any other gets advice that fits: the server was busy or short of memory.
+- An app on this server that does not answer yet no longer gets the advice for a cut-off download. Setup names the app and says to wait until it opens, or to see the alert about it, and then to run setup again.
+
+### Drives and backups
+
+- **A drive has the same size everywhere, the one printed on its box.** A 2 TB drive no longer reads "1.8 TB" in setup and the recovery menu. The smallest drives setup accepts are the same as before, now named in those sizes: 23 GB for the apps, 58 GB for media, 18 GB for the USB backup drive.
+- **With an SSD and a hard disk, setup recommends the SSD for the apps whatever the sizes.** Before, an SSD as big as the hard disk or bigger got the media, and the apps ran from the hard disk.
+- **A disk that changed since the page showed it is never erased.** The server looks again first.
+- An erase that was refused after it had begun no longer says that nothing was erased.
+- When several drives are missing, setup asks about all of them before it gives any of them up, and puts your earlier settings back when a later choice fails.
+- Setup recommends a drive inside the server before a USB drive for media and apps.
+- After Nextcloud is brought back from its backup, setup asks for the login it had then, and offers the one from a restored list of app passwords first. It no longer advises making an account that the restored Nextcloud does not know.
+- **A server rebuilt after everything was lost passes its monthly check again.** The new setup had made up a Nextcloud administrator that the restored Nextcloud does not have, so every monthly check stopped before its snapshot and the Linux updates, and blamed the drive. NekoServer now tests Nextcloud with an administrator it really has, and setup puts the real name in its settings. Servers already in this state are put right without running setup.
+- When Nextcloud's test fails, the reason given is the one that was found.
+- Backup cards: after a check found damage, the card's inventory was refused and written again on every run. It is read again, and older ones are put right.
+- A Nextcloud user whose name has many non-English letters no longer makes card records nothing can read.
+
+### After a drive was replaced
+
+- **A backup result counts only for the drive in use now.** After the media drive was replaced by a new one, the Backups page went on showing "Passed" and "All files match" for the backups and the file check of the old drive. It now says that there is no backup on this drive yet and when the last one was made on the drive before, and a file check counts only for the copy it read.
+- One alert says that the drive was replaced, that the backups and files of the old drive are not on the new one, and how to restore.
+- **After you replace the media drive, the photo copy's file check says "Not checked yet" until a full check has run on the new drive.** A full check now records which drive it read.
+- A restore test you made on the old drive no longer counts as passed for the new one. Test again once the new drive has its first backup.
+- **Backups made by 2.0.0-rc.12 or earlier are kept after you replace the apps drive or install Linux again**, as the recovery guide says. The ready-built program that releases carry could not tell how old a drive's files are, so the normal clean-up could delete those backups. The automatic tests now also run on that build.
+- A missing apps or media drive is named on the Drives page, and its alert comes before the alerts for what stopped with it.
+- The Drives page works while the media drive is missing: the program behind it no longer waits for that drive.
+- Setup says what is true after a drive was replaced by a new one: its review no longer says that your files stay as they are, and its last page no longer says that Immich is still starting or that the first backups are made.
+- The recovery menu does not offer an empty photo backup.
+
+### Removing NekoServer
+
+- **The removal no longer says "Removal complete." when a drive with files you chose to delete was not connected.** It names the drive, says that NekoServer's files are still on it, and says what to do: connect it and run the removal again, or erase it before you give it away. The plan says so too, instead of "nothing of this is on this server".
+- The end names the folders the recovery menu made, such as the restored list of app passwords in /root, so you can delete them when you no longer need them.
+
+### New: fans of Intel Macs
+
+- The Fans & lights page can now set the fans of Intel MacBooks and Macs, between the lowest and highest speed the Mac allows, shown in percent and RPM. "Mac's own control" leaves the fan to the Mac, which also takes it back whenever NekoServer stops.
+- When mbpfan or macfanctld controls a Mac's fan, its card says so. "Let NekoServer control this fan" (with the PIN) stops that program and keeps it from starting; it is put back as it was when you choose "Mac's own control" for every fan again, or remove NekoServer.
+- NekoServer never sets a fan nobody chose a setting for, on a Mac or any other computer.
+
+### Setup and upgrades
+
+- **If an upgrade to this release fails, the release before comes back with all your logins.** The automatic tests now make an upgrade from 1.2.10 and one from 2.0.0-rc.13 fail near the end, and check that each comes back.
+- **An upgrade no longer fails because a nightly backup had been cut off before it.** Setup waited 5 or 20 minutes for a job that was itself waiting for the upgrade.
+- After a failed upgrade, the message gives a command you can paste as it is. The alert goes away as soon as setup has put things right, not at the next restart.
+- Setup waits for a busy Jellyfin to finish adding its libraries, and asks again when GitHub does not give a plugin's list. Streaming could be left not set up before.
+- After an upgrade, setup says that an app this release adds is new, no longer that it "was set up before, but is not running now".
+- On a Linux without OpenRGB, the Fans & lights page says so, no longer that lighting is switched off in setup.
+- When Linux needs a restart, setup says so plainly, and that its own installs can be the reason.
+- An upgrade refused until setup runs in a terminal (new Arch packages) is no longer tried again every night.
+- Setup's finishing page: an answer you give to a test shows at once and stays when you reload the page. Test later no longer hides a test that did not work, and Restore test shows as done only when every restore test worked.
+- Setup's finishing page, seen on another computer through the SSH tunnel, no longer links to 127.0.0.1 addresses that would open that computer: it gives the Tailscale address where there is one, else the extra ssh -L command to run. It says to type the Show login command in a terminal on your server.
+- When an app's home or Tailscale address, or the app menu at home, does not answer in setup's last checks, the finishing page lists it as still to do and no longer says the installation is complete.
+- Setup, the recovery menu and the setup window no longer depend on the English words of their own messages, so a reworded text can never change what NekoServer does. New tests hold this.
+
+### Ready for translation
+
+- Whole sentences with plural forms, a layout that also works from right to left, and commands that stay left to right. No other language yet.
+- WRITING.md and WRITING-GLOSSARY.md say how NekoServer's texts are written.
+
 ## v2.0.0-rc.13
 
 Fixes for what an outside review, two audits, review rounds and the soak test found after rc.12. No new features. What changes for an owner: the backups made before a drive change (a new apps drive, or Linux installed again) are kept until you restore from them or let them go; Family Nest always includes what the apps need to come back, and holds a rebuilt server's backups until the ones from before are restored; and several dashboard buttons say more clearly what they do.

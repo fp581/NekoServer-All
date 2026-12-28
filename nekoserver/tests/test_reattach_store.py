@@ -121,7 +121,7 @@ class ReattachDefaultStoreTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as owners:
             recovery_tools.reattach(uid, Path('/bundle'))
         self.assertIn(
-            'media account 1001:1001, but the apps\' files on this SSD belong to 1000:1000', str(owners.exception)
+            'media account 1001:1001, but the apps\' files on this drive belong to 1000:1000', str(owners.exception)
         )
         self.assertIn('--config ' + kept, str(owners.exception))
         # The settings kept with NekoServer's copy on the SSD, compared by verify_bundle.
@@ -182,7 +182,9 @@ class ReattachDefaultStoreTests(unittest.TestCase):
     def test_without_the_ssds_uuid_nothing_is_reattached(self):
         """`reattach --apply` without --confirm: refused, with the command to run."""
         with mock.patch.object(recovery_tools, 'require_root'):
-            with self.assertRaisesRegex(RuntimeError, "Nothing was changed: reattaching needs your SSD's UUID"):
+            with self.assertRaisesRegex(
+                RuntimeError, 'Nothing was changed: reattaching needs the UUID of your apps drive'
+            ):
                 recovery_tools.reattach(self.config, Path('/bundle'), True)
 
 

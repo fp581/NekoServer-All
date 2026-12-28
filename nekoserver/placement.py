@@ -21,6 +21,7 @@ folders belong to a row, and which rows share a drive; it changes nothing by its
 """
 
 from neko_common import (
+    JOB_NAMES,
     nextcloud_enabled,
     APP_GROUPS,
     DOWNLOADS,
@@ -30,6 +31,7 @@ from neko_common import (
     extra_drives,
     media_group,
 )
+from translatable import filled
 
 # The two drives every server before 0.50.0 has, by the names the table uses for them,
 # and where each is in the settings ("storage") and mounted.
@@ -44,11 +46,11 @@ CORE, CLOUD, BACKUP, OFFLINE = 'core', 'cloud', 'backup', 'offline'
 ROWS = (
     (CORE, 'NekoServer itself and everything else', True, None),
     ('photos', 'Photos (Immich)', True, 'its photos'),
-    ('movies', 'Movies and shows (Jellyfin, Seerr and the download apps)', True, 'its films and shows'),
+    ('movies', 'Films and shows (Jellyfin, Seerr and the download apps)', True, 'its films and shows'),
     ('music', 'Music (Navidrome)', True, 'its music'),
     (CLOUD, 'Nextcloud', True, 'its files'),
     (BACKUP, 'Backup', False, 'the backup copies'),
-    (OFFLINE, 'Offline backup (optional)', False, 'a copy on a removable drive'),
+    (OFFLINE, filled('{backup} (optional)', backup=JOB_NAMES['external']), False, 'a copy on a drive you can unplug'),
 )
 INSTALL, DATA = 'install', 'data'
 
@@ -95,7 +97,7 @@ def install_of(config, row):
     if row not in placeable or not isinstance(drive, str) or drive not in extra_drives(config):
         raise RuntimeError(
             f'"{row}" under "{INSTALL_SECTION}" in my-config.json names {drive!r}: it must be "ssd" or a drive listed '
-            'under "storage", for Photos, Movies and shows, Music or Nextcloud. Take the line out and run setup again.'
+            'under "storage", for Photos, Films and shows, Music or Nextcloud. Take the line out and run setup again.'
         )
     return drive
 
@@ -194,6 +196,9 @@ def table(config):
     return checked(saved, drives(config))
 
 
+FROM_A_COPY = 'Undo the change made to that file, then run setup again.'
+
+
 def drives(config):
     """The drives the table may name: the ones in the settings ("drives"), else those of
     a server set up before 0.50.0."""
@@ -201,7 +206,7 @@ def drives(config):
     if saved is None:
         return derived_drives(config)
     if not isinstance(saved, dict) or not all(isinstance(value, dict) for value in saved.values()):
-        raise RuntimeError('"drives" in my-config.json must be an object of drives, each an object')
+        raise RuntimeError('"drives" in my-config.json is not written as setup writes it. ' + FROM_A_COPY)
     return saved
 
 
@@ -209,11 +214,11 @@ def checked(saved, known):
     """A table from the settings file, as far as it can be trusted: every row an object,
     every choice a drive that is listed (or none, for the offline backup alone)."""
     if not isinstance(saved, dict):
-        raise RuntimeError('"placement" in my-config.json must be an object')
+        raise RuntimeError('"placement" in my-config.json is not written as setup writes it. ' + FROM_A_COPY)
     for row, _name, installs, data in ROWS:
         entry = saved.get(row)
         if not isinstance(entry, dict):
-            raise RuntimeError(f'"placement" in my-config.json has no row "{row}" (or it is not an object)')
+            raise RuntimeError(f'"placement" in my-config.json has no usable entry "{row}". {FROM_A_COPY}')
         for choice in [c for c, wanted in ((INSTALL, installs), (DATA, data is not None)) if wanted]:
             drive_known(row, choice, entry.get(choice), known)
     return saved
@@ -225,8 +230,8 @@ def drive_known(row, choice, drive, known):
         return
     if drive not in known:
         raise RuntimeError(
-            f'"{choice}" of "{row}" under "placement" names the drive {drive!r}, which is not under "drives" '
-            'in my-config.json'
+            f'"{choice}" of "{row}" under "placement" in my-config.json names the drive {drive!r}, which is not '
+            f'under "drives" there. {FROM_A_COPY}'
         )
 
 

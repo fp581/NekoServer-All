@@ -57,7 +57,7 @@ class ConnectionTests(unittest.TestCase):
     def test_the_targets_the_nas_offers_are_listed(self):
         shown = f'{PORTAL},1 {IQN}\n{PORTAL},1 {BACKUP}\nnot a line\n{PORTAL},1 bad name\n'
         self.assertEqual(nas.discovered(PORTAL, run=lambda *a, **k: done(out=shown)), [(IQN, PORTAL), (BACKUP, PORTAL)])
-        with self.assertRaisesRegex(RuntimeError, 'listed no iSCSI disks .*connection refused'):
+        with self.assertRaisesRegex(RuntimeError, 'listed no iSCSI disks.*connection refused'):
             nas.discovered(PORTAL, run=lambda *a, **k: done(4, err='iscsiadm: connection refused'))
 
     def test_the_login_is_for_good_and_a_session_already_there_is_fine(self):
@@ -146,7 +146,9 @@ class ConnectionTests(unittest.TestCase):
     def test_a_target_the_nas_no_longer_offers_is_never_forgotten(self):
         """A saved target the NAS does not offer now stops setup instead of being dropped from the
         list."""
-        with self.assertRaisesRegex(RuntimeError, f'does not offer {BACKUP} now.*Nothing was changed'):
+        with self.assertRaisesRegex(
+            RuntimeError, f'does not offer {BACKUP} now.*Setup changed no drive and none of your files'
+        ):
             nas.chosen_targets([(IQN, PORTAL)], [IQN, BACKUP], None, print)
         self.assertEqual(
             nas.chosen_targets([(IQN, PORTAL), (BACKUP, PORTAL)], [IQN, BACKUP], None, print), [IQN, BACKUP]
@@ -156,7 +158,7 @@ class ConnectionTests(unittest.TestCase):
         """Each saved setting is checked after it is written: a login that works must not hide one
         that was not saved."""
         failing = lambda argv, **k: done(13 if '-o' in argv else 0, err='iscsiadm: could not write record')  # noqa: E731
-        with self.assertRaisesRegex(RuntimeError, 'could not be saved'):
+        with self.assertRaisesRegex(RuntimeError, 'could not save the setting'):
             nas.log_in(IQN, PORTAL, failing)
         stale = RECORD.replace('= 600', '= 120')
         quiet = lambda argv, **k: done(0, stale if node_shown(argv) else '')  # noqa: E731
@@ -170,7 +172,7 @@ class ConnectionTests(unittest.TestCase):
             mock.patch.object(nas, 'wait_online_unit', return_value='systemd-networkd-wait-online.service'),
             mock.patch.object(nas, 'run_tool', side_effect=lambda argv, *a: done(1 if argv[1] == 'enable' else 0)),
         ):
-            with self.assertRaisesRegex(RuntimeError, 'could not be switched on'):
+            with self.assertRaisesRegex(RuntimeError, 'could not switch .* on, so this server would not wait'):
                 nas.wait_for_network(print)
         said = []
         with (
@@ -240,7 +242,7 @@ class ConnectionTests(unittest.TestCase):
             folder.rmdir()
             folder.write_text('node.name = x\n')
             self.assertEqual(nas.node_record(IQN, PORTAL, (Path(d),)), folder)
-            with self.assertRaisesRegex(RuntimeError, 'were not found'):
+            with self.assertRaisesRegex(RuntimeError, 'its iSCSI settings were not saved'):
                 nas.set_chap(BACKUP, PORTAL, 'neko', 'a-long-secret-1', roots=(Path(d),))
         self.assertTrue(nas.chap_ok('neko', 'twelve-chars'))
         for user, password in (
@@ -278,15 +280,18 @@ class ConnectionTests(unittest.TestCase):
     def test_a_lun_is_described_by_size_filesystem_and_identity(self):
         disk = {'lun': 1, 'path': 'x', 'device': '/dev/sdc'}
         row = {'name': 'sdc', 'size': '1.8T', 'wwn': '0x6001405abc', 'children': [{'fstype': 'ext4', 'uuid': 'u-1'}]}
-        self.assertEqual(nas.described(disk, row), 'LUN 1: /dev/sdc, 1.8T, ext4 (UUID u-1); identity 0x6001405abc')
+        self.assertEqual(nas.described(disk, row), 'LUN 1: /dev/sdc, 2.0 TB, ext4 (UUID u-1); identity 0x6001405abc')
         self.assertIn('empty: no filesystem yet', nas.described(disk, {'name': 'sdc', 'size': '1.8T'}))
 
     def test_a_lun_that_cannot_be_inspected_stops_setup_instead_of_passing_as_empty(self):
         # lsblk failing, an unreadable answer or no row must never make the LUN look "empty: no
         # filesystem yet", with the command that formats it.
         for shape, words in (
-            (done(32, '', 'lsblk: /dev/sdc: not a block device'), 'lsblk failed on /dev/sdc: lsblk: /dev/sdc: not a'),
-            (done(32, '', ''), 'lsblk failed on /dev/sdc: exit status 32'),
+            (
+                done(32, '', 'lsblk: /dev/sdc: not a block device'),
+                'lsblk could not read /dev/sdc: lsblk: /dev/sdc: not a',
+            ),
+            (done(32, '', ''), 'lsblk could not read /dev/sdc: exit status 32'),
             (done(0, 'not json'), 'lsblk gave no readable answer for /dev/sdc'),
             (done(0, '[]'), 'lsblk gave no readable answer for /dev/sdc'),
             (done(0, '{"blockdevices": []}'), 'lsblk listed no disk at /dev/sdc'),
@@ -299,7 +304,7 @@ class ConnectionTests(unittest.TestCase):
         # Through the step's listing: the LUN is neither described nor counted as empty.
         logs = []
         disks = [{'lun': 1, 'device': '/dev/sdc', 'path': 'p'}]
-        failed = RuntimeError('lsblk failed on /dev/sdc: exit status 32')
+        failed = RuntimeError('lsblk could not read /dev/sdc: exit status 32')
         ctx = mock.Mock(log=logs.append)
         with (
             mock.patch.object(nas, 'wait_for_disks', return_value=disks),
@@ -309,8 +314,9 @@ class ConnectionTests(unittest.TestCase):
                 nas.listed_disks(ctx, PORTAL, [IQN])
         self.assertEqual(
             str(caught.exception),
-            'LUN 1 could not be inspected (lsblk failed on /dev/sdc: exit status 32). Nothing was changed. '
-            'Run setup again.',
+            'Setup could not read LUN 1, a disk of the NAS, so it cannot tell what is on it and stops here. Setup '
+            'changed no drive and none of your files. Run setup again. The error: lsblk could not read /dev/sdc: exit '
+            'status 32',
         )
         self.assertFalse(any('empty' in line for line in logs))
         # A row short of its name or size is still said without a "?" in it.
@@ -350,7 +356,7 @@ class ConnectionTests(unittest.TestCase):
                 )
             self.assertEqual(path.read_text(), 'InitiatorName=iqn.2004-10.com.ubuntu:01:laptop\n')
             self.assertIn(['systemctl', 'restart', 'iscsid'], ran)
-            self.assertIn('replaced by the saved one the NAS allows', said[-1])
+            self.assertIn('iSCSI name is the saved one again, which the NAS allows', said[-1])
         from modules import host_backup
 
         self.assertIn('/etc/iscsi/initiatorname.iscsi', host_backup.HOST_FILES)
@@ -505,7 +511,9 @@ class StepTests(unittest.TestCase):
             mock.patch.object(nas, 'wait_online_unit', return_value=None),
             mock.patch.object(nas, 'connected') as connected,
         ):
-            with self.assertRaisesRegex(RuntimeError, 'cannot wait for the network.*Nothing was opened'):
+            with self.assertRaisesRegex(
+                RuntimeError, 'cannot wait for the network.*did not open the drives on the NAS'
+            ):
                 nas.run(ctx)
         connected.assert_not_called()
 
@@ -539,7 +547,7 @@ class StepTests(unittest.TestCase):
         self.assertGreaterEqual(ctx.saved, 1)
         said = '\n'.join(ctx.lines)
         self.assertIn('iqn.2004-10.com.ubuntu:01:laptop', said)  # to allow on the NAS
-        self.assertIn('LUN 1: /dev/sdc, 1.8T, ext4 (UUID u-1)', said)
+        self.assertIn('LUN 1: /dev/sdc, 2.0 TB, ext4 (UUID u-1)', said)
         self.assertIn('one box', said)
         self.assertNotIn('a-long-secret-1', said)
         tool.assert_any_call(['systemctl', 'enable', 'NetworkManager-wait-online.service'], 60)
@@ -566,7 +574,7 @@ class StepTests(unittest.TestCase):
             mock.patch.object(nas, 'answers', return_value=False),
             mock.patch.object(nas, 'wait_for_network'),
         ):
-            with self.assertRaisesRegex(RuntimeError, 'Nothing answers on 192.168.1.20:3260: check that the NAS is on'):
+            with self.assertRaisesRegex(RuntimeError, 'Nothing answers at 192.168.1.20:3260. Check that the NAS is on'):
                 nas.run(ctx)
 
 
@@ -600,7 +608,7 @@ class DriveStepTests(unittest.TestCase):
 
         table = drive_table.rows(self.INVENTORY, {}, list(found.values()))
         row = next(row for row in table if row['uuid'] == 'nas-1')
-        self.assertEqual(drive_table.words(row), '1.8 TB network disk (iSCSI)')
+        self.assertEqual(drive_table.words(row), '2.0 TB network disk (iSCSI)')
         self.assertIn('the NAS disk 0x6001405abc', drive_table.inside(row))
         record = {}
         storage.new_drive(record, found['nas-1'])
@@ -611,7 +619,7 @@ class DriveStepTests(unittest.TestCase):
 
     def test_the_apps_ssd_is_never_a_nas_disk(self):
         nas_disk = {'name': 'sdc', 'network': True}
-        with self.assertRaisesRegex(RuntimeError, 'apps drive must be connected to this PC'):
+        with self.assertRaisesRegex(RuntimeError, 'apps drive must be connected to this server'):
             storage.local_ssd('data_ssd', nas_disk)
         self.assertIs(storage.local_ssd('media_hdd', nas_disk), nas_disk)
 
@@ -628,7 +636,7 @@ class DriveStepTests(unittest.TestCase):
 
         self.assertEqual((can_be('data_ssd'), can_be('media_hdd')), (['ssd-1'], ['ssd-1', 'nas-1']))
         nas = next(row for row in table if row['uuid'] == 'nas-1')
-        self.assertIn('the apps drive must be connected to this PC', drive_table.verdict(nas, 'data_ssd', config))
+        self.assertIn('the apps drive must be connected to this server', drive_table.verdict(nas, 'data_ssd', config))
         # With the only local drive taken, nothing is left for the SSD: said, not asked.
         taken = {**config, 'storage': {'media_hdd': {'uuid': 'ssd-1'}}}
         with self.assertRaisesRegex(RuntimeError, 'it is on the NAS, and the apps drive must be'):
@@ -637,12 +645,12 @@ class DriveStepTests(unittest.TestCase):
     def test_a_saved_nas_disk_must_be_the_same_one(self):
         record = {'uuid': 'nas-1', 'network': {'transport': 'iscsi', 'wwn': '0xaaa'}}
         with self.assertRaisesRegex(RuntimeError, 'another NAS disk than before'):
-            storage.same_nas_disk(record, {'network': True, 'wwn': '0xbbb'}, 'the media and backups drive')
-        storage.same_nas_disk(record, {'network': True, 'wwn': '0xaaa'}, 'the media and backups drive')
+            storage.same_nas_disk(record, {'network': True, 'wwn': '0xbbb'}, 'the media drive')
+        storage.same_nas_disk(record, {'network': True, 'wwn': '0xaaa'}, 'the media drive')
         old = {'uuid': 'nas-1'}  # a record from an older setup, with no network part
-        storage.same_nas_disk(old, {'network': True, 'wwn': '0xaaa'}, 'the media and backups drive')
+        storage.same_nas_disk(old, {'network': True, 'wwn': '0xaaa'}, 'the media drive')
         self.assertEqual(old['network'], {'transport': 'iscsi', 'wwn': '0xaaa'})
-        storage.same_nas_disk(old, {'network': False}, 'the media and backups drive')
+        storage.same_nas_disk(old, {'network': False}, 'the media drive')
         self.assertNotIn('network', old)
 
     def test_the_nas_check_is_never_killed_by_a_limit_of_its_own(self):
@@ -658,11 +666,11 @@ class DriveStepTests(unittest.TestCase):
 
         for record in ({'uuid': 'nas-1', 'network': {'transport': 'iscsi', 'wwn': '0xaaa'}}, {'uuid': 'nas-1'}):
             with self.assertRaisesRegex(
-                RuntimeError, 'The media and backups drive is on a NAS disk that Linux shows no WWN for'
+                RuntimeError, 'The media drive is on a NAS disk without an identifier of its own'
             ):
-                storage.same_nas_disk(record, {'network': True, 'wwn': ''}, 'the media and backups drive')
+                storage.same_nas_disk(record, {'network': True, 'wwn': ''}, 'the media drive')
         for photos in ({'external_backup_network': {'wwn': '0x6001'}}, {}):
-            with self.assertRaisesRegex(RuntimeError, 'shows no WWN for'):
+            with self.assertRaisesRegex(RuntimeError, 'without an identifier of its own'):
                 photo_backup.same_nas_disk(photos, '')
 
     def test_a_nas_disk_is_mounted_once_the_network_and_the_login_are_up(self):
@@ -917,7 +925,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
             'the media drive',
             '/dev/sdb1 (identity nas-0001)',
             '/mnt/nekoserver-media (formatted as ext4)',
-            'movies, shows and music',
+            'films, shows and music',
             'does NOT take new files',
             'Linux counted 3 errors on it',
             'EVERY app is stopped',
@@ -949,7 +957,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
                     self.check([], action=action)
                     self.assertEqual(self.order(), ['findmnt'])
                     said = '\n'.join(self.said)
-                    self.assertIn('never checks or repairs a shared folder from this PC', said)
+                    self.assertIn('never checks or repairs a shared folder from this server', said)
                     self.assertIn('Nothing was changed', self.said[-1])
 
     def test_a_check_that_finds_damage_changes_nothing_and_keeps_the_apps_stopped(self):
@@ -978,7 +986,9 @@ class ReadOnlyCheckTests(unittest.TestCase):
                 self.calls.clear()
                 with self.assertRaisesRegex(RuntimeError, 'sudo ' + command):
                     self.check([typed], action=action)
-                self.assertIn('only drives formatted as ext4 itself. This one is xfs.', '\n'.join(self.said))
+                self.assertIn(
+                    'only drives formatted as ext4 itself. This one is formatted as xfs.', '\n'.join(self.said)
+                )
                 self.assertEqual(self.order(), ['findmnt', 'systemctl stop', 'umount', 'findmnt'])
 
     def test_a_repair_cut_off_or_on_another_drive_is_never_called_a_success(self):
@@ -1027,10 +1037,10 @@ class ReadOnlyCheckTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertIn('a drive move or an upgrade)', self.said[-1])
         self.lock = contextlib.nullcontext()
-        self.busy = 'nekoserver-photo-backup.service is at work'
+        self.busy = 'A NekoServer task is running (nekoserver-photo-backup.service)'
         self.check(['y'])
         self.assertEqual(self.order(), ['findmnt'])
-        self.assertIn('photo-backup.service is at work: choose this again once it has finished', self.said[-1])
+        self.assertIn('photo-backup.service). Choose this again once it has finished', self.said[-1])
 
     def test_a_job_at_work_or_an_unfinished_update_blocks_the_repair(self):
         listed = 'nekoserver-photo-backup.service loaded activating start\nnekoserver-nas-watch.service loaded activating x\n'
@@ -1038,7 +1048,10 @@ class ReadOnlyCheckTests(unittest.TestCase):
         # An SSD that is not there, never the real /srv/nekoserver of the PC the tests run on.
         self.config = {**self.config, 'data_mount': '/nonexistent/srv'}
         with mock.patch('upgrade.nothing_at_work', return_value=None):
-            self.assertEqual(self.wizard.repair_blocked(self.config, run), 'nekoserver-photo-backup.service is at work')
+            self.assertEqual(
+                self.wizard.repair_blocked(self.config, run),
+                'A NekoServer task is running (nekoserver-photo-backup.service)',
+            )
             quiet = lambda argv, **k: mock.Mock(
                 returncode=0, stdout='nekoserver-nas-watch.service loaded activating x\n'
             )  # noqa: E731
@@ -1203,7 +1216,7 @@ class LocationTests(unittest.TestCase):
             self.config['locations'], {'photos': 'media', 'movies': 'media', 'music': 'ssd', 'cloud': 'media'}
         )
         said = '\n'.join(ctx.lines)
-        self.assertIn('the media and backups drive: 1800 GB free, the most room  (recommended)', said)
+        self.assertIn('the media drive: 1800 GB free, the most room  (recommended)', said)
         self.assertIn('The backups follow wherever you choose', said)
         # Photos on the media drive have their archive copy there too.
         self.assertIn('so is their weekly archive copy', said)
@@ -1220,7 +1233,7 @@ class LocationTests(unittest.TestCase):
         with mock.patch.object(storage, 'free_gb', lambda f: 26 if f.endswith('srv') else 24):
             storage.choose_locations(ctx, lambda prompt='': '', True)
         said = '\n'.join(ctx.lines)
-        self.assertIn('the media and backups drive: 24 GB free  (recommended)', said)
+        self.assertIn('the media drive: 24 GB free  (recommended)', said)
         self.assertNotIn('the most room', said)
 
     def test_a_server_set_up_before_keeps_its_layout_when_no_one_is_asked(self):
@@ -1251,7 +1264,7 @@ class LocationTests(unittest.TestCase):
         config = {**self.config, 'photos': {'external_backup_uuid': 'usb-1111'}}
         table = drive_table.rows(inventory, config)
         self.assertEqual([row['uuid'] for row in drive_table.usable(table, 'media_hdd', config)], ['hdd-1111'])
-        self.assertEqual(drive_table.verdict(table[1], 'media_hdd', config), 'it is already the offline backup drive')
+        self.assertEqual(drive_table.verdict(table[1], 'media_hdd', config), 'it is already the USB backup drive')
 
     def test_files_already_on_a_drive_stay_there_and_a_wrong_setting_stops_setup(self):
         library = self.root / 'srv/photos/immich-library'
@@ -1267,14 +1280,14 @@ class LocationTests(unittest.TestCase):
         """With photos on both drives, setup stops instead of choosing one without a word."""
         for drive in ('srv', 'mnt'):
             (self.root / drive / 'photos/immich-library/upload').mkdir(parents=True)
-        with self.assertRaisesRegex(RuntimeError, 'files on both the apps drive and the media and backups drive'):
+        with self.assertRaisesRegex(RuntimeError, 'on both the apps drive and the media drive, and can.t tell which'):
             self.ask(['', ''])
         self.assertNotIn('photos', self.config.get('locations', {}))
         # Once the settings say which one, it is used, and the other is named as left alone.
         self.config['locations'] = {'photos': 'media'}
         ctx = self.ask(['', '', ''])
         self.assertEqual(self.config['locations']['photos'], 'media')
-        self.assertIn('The apps drive holds another folder of them too', '\n'.join(ctx.lines))
+        self.assertIn('The apps drive holds another folder of these files too', '\n'.join(ctx.lines))
 
     def test_every_path_follows_the_choice(self):
         import neko_common

@@ -821,7 +821,9 @@ class WhereTests(Base):
             ]
         )
         self.assertEqual(self.run_tool('where', 'beach'), 0)
-        self.assertIn('2003/beach.jpg (5 bytes): Example set - 002 (in_use): committed', said_text(self))
+        self.assertIn(
+            '2003/beach.jpg (5 bytes), on these cards:\n  Example set - 002 (in_use): committed', said_text(self)
+        )
         self.assertIn('a card written later may know more', said_text(self))
 
     def test_a_search_finds_accented_names_however_they_are_written(self):

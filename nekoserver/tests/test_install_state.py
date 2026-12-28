@@ -1,4 +1,4 @@
-"""The first page ("NekoServer was found on this PC"): install_state tells apart, from
+"""The first page ("NekoServer was found on this server"): install_state tells apart, from
 what is really on the PC, a PC with nothing, a settings file alone, a setup that was cut
 off (and where), a working server (and its release) and an earlier release's folder, and
 returns only the choices that apply: a fresh PC is asked nothing about an existing server,

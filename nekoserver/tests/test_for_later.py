@@ -98,7 +98,8 @@ class FirstPageTests(unittest.TestCase):
         self.assertIn("el('details', { class: 'more-options', id: 'more-options' }, moreSummary, more)", page)
         self.assertIn("const target = extra.part && extra.part !== first ? more : box;", page)
         # Its heading counts what is switched on inside, so nothing chosen is hidden.
-        self.assertIn("(on ? ' (' + on + ' switched on)' : ' (none switched on)')", page)
+        self.assertIn("filled('More options: {options} (none switched on)', { options })", page)
+        self.assertIn("one: 'More options: {options} ({count} switched on)'", page)
         # An open group of steps has its own class: "running" alone is the page's layout.
         self.assertIn("{ class: 'group group-' + kind }", page)
 

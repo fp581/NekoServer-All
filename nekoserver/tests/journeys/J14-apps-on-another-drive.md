@@ -3,11 +3,11 @@
 ```
 ID: J14
 Purpose: The apps of a group keep their settings and databases on a spare drive, and every
-  part that trusts the app drive still holds: the nightly backup, the monthly snapshot, the
+  part that trusts the apps drive still holds: the nightly backup, the monthly snapshot, the
   update's rollback, the start with the drive away, the uninstaller
-Preconditions: NekoDebian VM at clean-debian13-desktop with the app drive, the backups' drive
+Preconditions: NekoDebian VM at clean-debian13-desktop with the apps drive, the backups' drive
   and one more local drive (ext4, 20 GB or more)
-Actions: sudo bash install.sh; the default first page; on the storage page, Movies and shows
+Actions: sudo bash install.sh; the default first page; on the storage page, Films and shows
   "Installed on": the spare drive; Install; fire the nightly app backup; fire the monthly
   update with Jellyfin's new image made to fail its health check; detach the spare drive and
   restart; run setup; attach it again; sudo bash uninstall.sh with the drive mounts chosen
@@ -21,7 +21,7 @@ Cleanup: restore the snapshot
 ## Expected results
 
 - The page offers the list only where there is a drive for it, the review names the drive,
-  and the choice is written once the app drive is mounted
+  and the choice is written once the apps drive is mounted
   (`test_enter_keeps_the_apps_drive_and_a_number_or_the_windows_answer_takes_another`,
   `test_nothing_is_asked_without_a_drive_for_it_or_for_a_group_already_placed`,
   `test_the_choice_is_written_once_the_apps_drive_is_open_and_never_moves_an_app`,
@@ -39,13 +39,13 @@ Cleanup: restore the snapshot
   provable in a unit test).
 - A failed update is rolled back on the app's own drive, and a rollback cut off goes on
   (`a_rollback_puts_an_app_on_another_drive_back_on_that_drive`, runtime/src/maintenance.rs).
-- A server with everything on the app drive runs the rollback it always ran, and has the
+- A server with everything on the apps drive runs the rollback it always ran, and has the
   units and settings files it always had (the same test; the golden files).
 - The drive has a card on the dashboard (`a_drive_something_is_placed_on_has_its_own_card`,
   runtime/src/collect.rs); the space check counts it
   (`test_the_space_check_counts_the_drive_the_apps_are_installed_on`, tests/test_install_drive.py).
 - With the drive away: setup stops with what to do; a group given up with the drive gone is
-  set up anew on the app drive; one still on its drive is not moved back
+  set up anew on the apps drive; one still on its drive is not moved back
   (`test_a_lost_drive_stops_setup_with_what_to_do`,
   `test_with_the_drive_gone_the_closed_folder_is_opened_for_the_app_to_start_anew`,
   `test_an_app_still_on_its_drive_is_not_moved_back_and_setup_says_why`,
@@ -60,11 +60,11 @@ Cleanup: restore the snapshot
 
 | # | Do | Pass |
 |---|---|---|
-| E1 | Install with Movies and shows on the spare drive | `findmnt /srv/nekoserver/appdata/jellyfin` shows the spare drive's folder; the apps run |
+| E1 | Install with Films and shows on the spare drive | `findmnt /srv/nekoserver/appdata/jellyfin` shows the spare drive's folder; the apps run |
 | E2 | Fire `nekoserver-app-backup` | the manifest lists `appdata/jellyfin/...` with files; `skipped` has no "nested filesystem" for it |
 | E3 | Fire the monthly snapshot | `tar -t` of data.tar lists files under `appdata/jellyfin/` |
-| E4 | Monthly update with Jellyfin's image failing its health check | rolled back; Jellyfin's settings as before; `appdata/jellyfin.neko-failed-<run>` is on the spare drive; the mount shows the folder put back |
-| E5 | Detach the spare drive, restart | the PC starts; Docker runs; Jellyfin has written nothing under `/srv/nekoserver/appdata/jellyfin`; the photo apps run; each backup job stops naming the app |
+| E4 | **Update now** with Jellyfin's new image failing its health check | rolled back; Jellyfin's settings as before; `appdata/jellyfin.neko-failed-<run>` is on the spare drive; the mount shows the folder put back |
+| E5 | Detach the spare drive, restart | the server starts; Docker runs; Jellyfin has written nothing under `/srv/nekoserver/appdata/jellyfin`; the photo apps run; each backup job stops naming the app |
 | E6 | Run setup with the drive detached | it stops with "is not connected" and the steps; nothing changed |
 | E7 | Uninstall with the drive mounts chosen | no line of the block in `/etc/fstab`; the spare drive unmounted; its files untouched unless the apps were chosen |
 

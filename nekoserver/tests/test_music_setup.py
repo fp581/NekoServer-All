@@ -73,8 +73,8 @@ class ListenerReasonTests(unittest.TestCase):
             self.configure_said(refused),
             (
                 2,
-                'Listener verification failed: Create a non-administrator listener account for clients and '
-                'checks. No credential was saved.',
+                "The listener login didn't work: Create a non-administrator listener account for clients and "
+                'checks. Nothing was saved.',
             ),
         )
 
@@ -100,6 +100,6 @@ class ListenerReasonTests(unittest.TestCase):
             result,
             {
                 'status': 'fail',
-                'reason': 'Authenticated music catalogue check failed: Navidrome has no configured music library',
+                'reason': 'The music check did not work. Navidrome has no configured music library',
             },
         )

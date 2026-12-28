@@ -183,7 +183,9 @@ class Md(unittest.TestCase):
             stand = Stand(md_sys(self.root / said), self.dev, answers=mounted, away=[said])
             result = mirror_add.run_job(REQUEST, stand.ctx)
             self.assertEqual(result['state'], 'failed', result)
-            self.assertIn('Plug it in (the same drive)', result['message'])
+            plug = {'missing': 'Plug it in (the same drive)', 'other': 'Plug in the drive that was set up'}[said]
+            self.assertIn(plug, result['message'])
+            self.assertEqual(result['promise'], 'nothing_erased', 'nothing was erased, by its code')
             self.assertIn('/mnt/nekoserver-media', result['message'])
             self.assertEqual((stand.erased, stand.journals), ([], []))
             self.assertEqual(stand.looked, ['/mnt/nekoserver-media'])
@@ -193,7 +195,7 @@ class Md(unittest.TestCase):
         stand = Stand(md_sys(self.root / 'sys'), self.dev, answers=mounted, away=[None, 'missing'])
         result = mirror_add.run_job(REQUEST, stand.ctx)
         self.assertEqual(result['state'], 'failed', result)
-        self.assertIn('nothing was changed in the mirror', result['message'])
+        self.assertIn('the mirror itself was not changed', result['message'])
         self.assertIn('Plug it in (the same drive)', result['message'])
         self.assertEqual(len(stand.erased), 1)
         self.assertFalse([a for a in stand.asked if '--add' in a])
@@ -237,7 +239,7 @@ class Md(unittest.TestCase):
         )
         result = mirror_add.run_job(REQUEST, stand.ctx)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('nothing was changed in it', result['message'])
+        self.assertIn('itself was not changed', result['message'])
         self.assertIn('add new device failed', result['advice'])
         self.assertEqual(stand.cleared, 1)
 
@@ -292,7 +294,7 @@ class Md(unittest.TestCase):
         stand = Stand(md_sys(self.root / 'sys'), self.dev)
         result = mirror_add.run_job(REQUEST, stand.ctx)
         self.assertEqual(result['state'], 'failed')
-        self.assertIn('nothing was changed in it', result['message'])
+        self.assertIn('itself was not changed', result['message'])
         self.assertFalse(any(a.startswith('mdadm /dev/md0 --add') for a in stand.asked))
         self.assertEqual(stand.phases, [('erase', False)])
         self.assertEqual(stand.cleared, 1)
@@ -323,7 +325,7 @@ class Md(unittest.TestCase):
         before = mirror_add.resume({'phase': 'erase', 'request': REQUEST, 'undo': {'disk': REQUEST['disk']}}, stand.ctx)
         self.assertEqual(before['state'], 'undone')
         self.assertTrue(before['power_cut'])
-        self.assertIn('nothing was changed in the mirror', before['message'])
+        self.assertIn('the mirror itself was not changed', before['message'])
         cut = {'phase': 'add', 'request': REQUEST, 'undo': {'member': 'ata-NEW_S9-part1'}}
         self.assertEqual(mirror_add.resume(cut, stand.ctx)['state'], 'undone')
         self.assertIn('was erased', mirror_add.resume(cut, stand.ctx)['message'])
@@ -525,7 +527,7 @@ class Btrfs(unittest.TestCase):
         cut = {'phase': 'rebuild', 'request': POOL, 'undo': {'array': f'btrfs-{UUID}', 'member': 'ata-NEW_S9'}}
         for runs in range(1, mirror_add.HOLD_RUNS + 1):
             result = mirror_add.finish(cut, stand.ctx)
-            self.assertIn('Press "Try again" on the Drives page', result['message'])
+            self.assertIn('Press Retry on the Drives page', result['message'])
             self.assertEqual(stand.cleared, 0)
             self.assertEqual(stand.journals[-1], ('rebuild', True, {**cut['undo'], 'runs': runs}))
             cut = {**cut, 'undo': stand.journals[-1][2]}

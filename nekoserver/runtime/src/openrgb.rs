@@ -242,9 +242,15 @@ pub fn parse_device(index: u32, body: &[u8]) -> Option<Device> {
     })
 }
 
+/// The words and marks of a device's lasting name (`identities`), which is the key its
+/// lighting is saved under (lights.json). A format, never reworded or translated: other
+/// words would lose every lighting choice saved before.
+const KEY_JOIN: &str = " · ";
+const KEY_SERIAL: &str = "serial ";
+const KEY_NUMBER: &str = "#";
 /// A device's name and description: the start of its lasting name (`identities`).
 fn name_and_description(d: &Device) -> String {
-    format!("{} · {}", d.name, d.description)
+    format!("{}{KEY_JOIN}{}", d.name, d.description)
 }
 /// A serial number that really tells devices apart: not empty, not a placeholder
 /// ("0000", "Default string"…), and not shared with another device of the same name.
@@ -297,7 +303,7 @@ fn numbered(base: Vec<String>) -> Vec<String> {
             let before = base[..i].iter().filter(|x| *x == b).count();
             let total = base.iter().filter(|x| *x == b).count();
             if total > 1 {
-                format!("{b} · #{}", before + 1)
+                format!("{b}{KEY_JOIN}{KEY_NUMBER}{}", before + 1)
             } else {
                 b.clone()
             }
@@ -313,10 +319,10 @@ pub fn identities(devices: &[Device]) -> Vec<String> {
             .iter()
             .map(|d| {
                 match serial_checked(d, devices)
-                    .map(|s| format!("serial {s}"))
+                    .map(|s| format!("{KEY_SERIAL}{s}"))
                     .or_else(|| stable_location(d))
                 {
-                    Some(p) => format!("{} · {p}", name_and_description(d)),
+                    Some(p) => format!("{}{KEY_JOIN}{p}", name_and_description(d)),
                     None => name_and_description(d),
                 }
             })
@@ -611,6 +617,8 @@ pub mod tests {
         let packet = mode_packet(&dev, 0, Some([1, 2, 3])).unwrap();
         assert!(packet.len() < 300_000, "{}", packet.len());
     }
+    /// The lasting names are the keys of the saved lighting (lights.json): their bytes,
+    /// pinned here, never change.
     #[test]
     fn identical_devices_get_their_own_lasting_names() {
         let modes = [("Direct", 0)];

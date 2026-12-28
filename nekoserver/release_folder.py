@@ -29,6 +29,8 @@ import pwd
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -45,6 +47,7 @@ from neko_common import (
     release_rank,
     tag_rank,
 )
+from translatable import filled
 
 ROOT = Path(__file__).resolve().parent
 # The list the dashboard's daily check reads (runtime/src/updates.rs RELEASES).
@@ -118,16 +121,44 @@ def channel(root=ROOT):
     return 'beta' if wanted == 'beta' else 'stable'
 
 
+# Why GitHub's list could not be read (releases); each is followed by GOES_ON.
+NO_REPLY = 'Setup could not look up the newest NekoServer: GitHub did not answer. Check the internet connection.'
+REFUSED = 'Setup could not look up the newest NekoServer: GitHub answered with an error (HTTP {code}).'
+UNREADABLE = 'Setup could not look up the newest NekoServer: GitHub gave an answer setup cannot read.'
+LIMITED = (
+    'Setup could not look up the newest NekoServer: GitHub allows only so many requests an hour from one internet '
+    'connection, and that number is reached.'
+)
+LIMITED_UNTIL = LIMITED + ' It takes requests again at {time}.'
+GOES_ON = 'Setup goes on with the NekoServer in this folder, and looks again the next time you run it.'
+
+
+def refused(exc):
+    """What to say about GitHub's HTTP error: its request limit when it says so (429, or a
+    403 with no requests left), with the time it ends when GitHub gives it."""
+    if exc.code != 429 and not (exc.code == 403 and exc.headers.get('x-ratelimit-remaining') == '0'):
+        return filled(REFUSED, code=exc.code)
+    ends = exc.headers.get('x-ratelimit-reset') or ''
+    if not re.fullmatch(r'\d{1,11}', ends, re.ASCII):
+        return LIMITED
+    return filled(LIMITED_UNTIL, time=time.strftime('%H:%M', time.localtime(int(ends))))
+
+
 def releases(opener=urllib.request.urlopen):
-    """GitHub's list of releases, or None when it could not be read."""
+    """(GitHub's list of releases, None), or (None, why it could not be read)."""
     request = urllib.request.Request(
         RELEASES, headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'NekoServer-setup'}
     )
     try:
         with opener(request, timeout=TIME_LIMIT) as answer:
-            return json.loads(answer.read(2_000_000))
-    except (OSError, ValueError):
-        return None
+            return json.loads(answer.read(2_000_000)), None
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return None, refused(exc)
+    except OSError:
+        return None, NO_REPLY
+    except ValueError:
+        return None, UNREADABLE
 
 
 def owner(root=ROOT):
@@ -196,9 +227,9 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     to finish a way back, and the newer release it would offer may be the one that failed."""
     if (root / BUNDLE_MANIFEST).is_file():
         return 0
-    found = releases(opener)
-    if found is None:
-        print('Could not look up the newest NekoServer release (no internet?); going on with this folder.')
+    found, why = releases(opener)
+    if why:
+        print(f'{why} {GOES_ON}')
         return 0
     tag = newest(found, channel(root), VERSION)
     if tag is None:
@@ -206,7 +237,9 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     print(f'\nNekoServer {tag} is out; this folder holds {VERSION}.')
     failed = put_back(root, tag)
     if failed:
-        print(f'{tag} was tried on this server and put back: {failed}')
+        print(
+            f'{tag} was tried on this server and did not pass, so the server went back to its release. What it said: {failed}'
+        )
     choices = '[y/N]' if failed else '[Y/n]'
     if not (root.parent / '.git').exists():  # a clone keeps .git beside the nekoserver folder
         print(
@@ -217,9 +250,13 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     try:
         # Asked while install.sh holds setup's lock.
         with setup_progress.waiting_at_most_an_hour(print):
-            answer = (
-                ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? {choices} ').strip().lower()
-            )
+            question = f'Get {tag} now and update with it (git checkout {tag} in this folder)?'
+            with setup_progress.asked_as('yesno', question):
+                answer = (
+                    ask(f'Get {tag} now and update with it (git checkout {tag} in this folder)? {choices} ')
+                    .strip()
+                    .lower()
+                )
     except EOFError:
         if setup_progress.unanswered:
             print('Nothing was changed. Run  sudo bash install.sh  when you are ready.')
@@ -243,10 +280,9 @@ def server_newer(root=ROOT, units=SYSTEMD_UNITS):
         return 0
     newer = release_name(running)
     print(
-        f'This PC already runs NekoServer {newer}, and this folder holds the older {VERSION}: setup from here '
+        f'This server already runs NekoServer {newer}, and this folder holds the older {VERSION}: setup from here '
         f'would put {VERSION} back. Get {newer} (git fetch --tags && git checkout v{newer} in this folder, or '
-        f'download it from {PAGE}) or use the copy kept on the app SSD (installer/releases/v{newer}), then run  '
-        'sudo bash install.sh  there.',
+        f'download it from {PAGE}), then run  sudo bash install.sh  there.',
         file=sys.stderr,
     )
     return 1

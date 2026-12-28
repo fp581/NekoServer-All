@@ -11,6 +11,7 @@ a drive you keep is left exactly as it is, and the packages NekoServer installed
 (Docker, Samba, Caddy, Tailscale, Rust, OpenRGB, ...) are left for you to keep or remove.
 """
 
+import collections
 import errno
 import fcntl
 import grp
@@ -27,8 +28,11 @@ from pathlib import Path
 
 import custom_indexers
 import host
+import nfs_exports
 import selinux_policy
-from neko_common import SETUP_LOCK, SHARED, answered_within
+import setup_progress
+from neko_common import OWN_FILE_MARK, SETUP_LOCK, SHARED, answered_within
+from translatable import counted, filled, listed, technical
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = 'my-config.json'
@@ -48,7 +52,9 @@ SAMBA_BEFORE = (
     '/etc/samba/nekoserver-samba-before.json'  # was Samba on before NekoServer switched it on (modules/samba.py)
 )
 SAMBA_UNITS = ('smbd.service', 'smb.service')  # its name on Debian and Ubuntu, then on Arch and Fedora
-MANAGED = '# Managed by NekoServer'
+MANAGED = OWN_FILE_MARK
+# Every desktop shortcut NekoServer wrote names it near its start (a format: never reworded).
+SHORTCUT_MARK = b'NekoServer'
 DAEMON_JSON = '/etc/docker/daemon.json'
 DOCKER_GUARD = '/etc/systemd/system/docker.service.d/10-nekoserver-storage.conf'  # modules/docker.py
 FSTAB = '/etc/fstab'
@@ -64,7 +70,9 @@ OS_DROPINS = (
     '/etc/systemd/logind.conf.d/90-nekoserver.conf',
     '/etc/systemd/journald.conf.d/90-nekoserver.conf',
 )
-OS_MARKER = '# Managed by NekoServer server_os'
+# A format (how NekoServer knows its own file, in every release): never reworded or
+# translated (tests/test_ownership_marks.py pins it).
+OS_MARKER = OWN_FILE_MARK + ' server_os'
 SLEEP_TARGETS = (
     'sleep.target',
     'suspend.target',
@@ -159,6 +167,31 @@ PACKAGES_LEFT = (
     'added it, are packages of your Linux: they stay installed, with the package repositories NekoServer added for '
     "them (Docker's and Tailscale's own, on Debian and Ubuntu). Remove any you do not want with your package manager."
 )
+# The plan's line for NekoServer's own services and timers.
+UNITS_REMOVED = {
+    'one': 'Stop and remove {count} service or timer: {units}',
+    'other': 'Stop and remove {count} services and timers: {units}',
+}
+
+# What the plan says about sleep, Samba and the drives' folders (Plan._server_group, _mounts_group).
+SLEEP_AGAIN = "This server may sleep again: NekoServer's no-sleep and log-size settings go (sleep settings you had before NekoServer stay)"
+SLEEP_AND_UNMASK = (
+    "This server may sleep again: NekoServer's no-sleep and log-size settings go, and these are unmasked: {units} (sleep "
+    'settings you had before NekoServer stay)'
+)
+SAMBA_OFF = 'Samba ({unit}) is switched off: {why}'
+SAMBA_STAYS_ON = 'Samba ({unit}) stays on: {why}'
+SAMBA_ACCOUNTS_GO = {
+    'one': 'Samba: the shares NekoServer defined go, with the account {accounts} it created.',
+    'other': 'Samba: the shares NekoServer defined go, with the accounts {accounts} it created.',
+}
+SAMBA_ACCOUNTS_STAY = {
+    'one': 'The account {accounts} was there before NekoServer and stays.',
+    'other': 'The accounts {accounts} were there before NekoServer and stay.',
+}
+OWN_SMB_CONF_STAYS = 'Your own smb.conf stays: take out its "{line}" line yourself.'
+UNMOUNT_OWN_DRIVE = 'Unmount {folder} (a drive of its own) and remove the empty folder'
+UNMOUNT_UNNAMED = 'Unmount {folder} (a drive the settings do not name) and remove the empty folder'
 
 # The choices. 'server' is always on; the rest is yours. (key, default on, title, personal data)
 CHOICES = (
@@ -181,9 +214,9 @@ CHOICES = (
         'Your photos and videos (Immich: the library on the apps drive and the archive on the media drive)',
         True,
     ),
-    ('media', False, 'Your movies, shows and music (the library on the media drive)', True),
+    ('media', False, 'Your films, shows and music (the library on the media drive)', True),
     ('cloud', False, 'Your Nextcloud files (on the media drive)', True),
-    ('backups', False, 'The backups: on the media drive and on the USB drive', True),
+    ('backups', False, 'The backups: on the media drive and on the USB backup drive', True),
     (
         'mounts',
         False,
@@ -212,12 +245,28 @@ OLD_NUMBER = next(number for number, (key, *_) in enumerate(CHOICES, 1) if key =
 # were in nekoserver-old-<kind>-<id> on the drive they left; one being deleted from the
 # dashboard is renamed nekoserver-deleting-... first.
 OLD_COPY = re.compile(r'nekoserver-(old|deleting)-(backups|photos|movies|music|cloud)-[0-9a-f]{16}')
+# The plan's line for each kind of old copy (Plan.old_lines), whole.
 OLD_WORDS = {
-    'backups': 'your backups',
-    'photos': 'your photos',
-    'movies': 'your movies and shows',
-    'music': 'your music',
-    'cloud': 'your Nextcloud files',
+    'backups': (
+        '       {path} ({size}): the old copy of your backups from a move on the Drives page. It stays unless '
+        'you choose {number}'
+    ),
+    'photos': (
+        '       {path} ({size}): the old copy of your photos from a move on the Drives page. It stays unless '
+        'you choose {number}'
+    ),
+    'movies': (
+        '       {path} ({size}): the old copy of your films and shows from a move on the Drives page. It stays unless '
+        'you choose {number}'
+    ),
+    'music': (
+        '       {path} ({size}): the old copy of your music from a move on the Drives page. It stays unless '
+        'you choose {number}'
+    ),
+    'cloud': (
+        '       {path} ({size}): the old copy of your Nextcloud files from a move on the Drives page. It stays unless '
+        'you choose {number}'
+    ),
 }
 # The checklist's number of the apps' data.
 DATA_NUMBER = next(number for number, (key, *_) in enumerate(CHOICES, 1) if key == 'data')
@@ -277,14 +326,48 @@ GROUP_DRIVE_OWN = 'nekoserver'  # <drive>/nekoserver/appdata/<app> (modules/stor
 INSTALL = 'install'  # in a drive's "holds": a group's apps are installed there
 # The kinds of files (shared.json "locations") each choice covers.
 CHOICE_HOLDS = {'photos': ('photos',), 'media': ('music', 'movies'), 'cloud': ('cloud',)}
-GROUP_NAMES = {'photos': 'Photos', 'movies': 'Movies and shows', 'music': 'Music', 'cloud': 'Nextcloud'}
 # The backups moved to a drive of its own (placement.DATA_FOLDERS): its folder
 # 'backups', and the photo archive in 'photos' (photos/archive), which goes with the
 # photos as on the HDD.
 BACKUPS = 'backups'
+# What a group's own drive holds of each kind of files, in the plan's words (held_words).
+GROUP_FILES = {
+    'photos': 'the photos',
+    'movies': 'the films and shows',
+    'music': 'the music',
+    'cloud': "Nextcloud's files",
+    BACKUPS: 'the backups',
+}
 BACKUP_TOPS = {'backups': ('backups',), 'photos': ('photos',)}
 DRIVE_NAME = re.compile(r'[a-z][a-z0-9]{0,15}')  # neko_common.DRIVE_NAME
 NOT_GROUP_DRIVES = ('data_ssd', 'media_hdd', 'ssd', 'media', 'one')  # the two, and the one drive of both
+
+# ---- a drive the removal could not look at: NekoServer's files on it stay ------------------------
+BY_UUID = '/dev/disk/by-uuid'  # each connected filesystem, by its UUID
+# Why nothing on it is deleted: not connected; connected, but not open as the settings say; or
+# a drive is open at its folder and the settings do not say which one it should be.
+AWAY, CLOSED, UNNAMED = 'away', 'closed', 'unnamed'
+# Where a role's files are when it has no drive of its own: a folder of the one drive of both
+# roles, or of the drive Linux runs from (modules/storage.SYSTEM_FOLDERS).
+SHARED_DRIVE, SYSTEM_DRIVE = 'shared', 'system'
+ROLE_ON_SYSTEM = {'data': '/var/lib/nekoserver/apps', 'media': '/var/lib/nekoserver/media'}
+LOCATION_DRIVES = {'ssd': 'data', 'media': 'media'}  # the settings' "locations", as the plan names drives
+DRIVE_LABELS = {
+    'data': 'Apps drive ({folder})',
+    'media': 'Media drive ({folder})',
+    'external': 'USB backup drive ({folder})',
+    EXTRA: 'Extra drive {name} ({folder})',
+    SHARED_DRIVE: 'Drive for both the apps and the media ({folder})',
+    SYSTEM_DRIVE: 'System drive ({folder})',
+}
+# The plan's line for each, under the choice it matters to.
+PLAN_FILES_STAY = {
+    AWAY: '   - {drive}: not connected, so its files stay',
+    CLOSED: '   - {drive}: connected but not open, so its files stay',
+    UNNAMED: '   - {drive}: the settings do not say which drive this is, so its files stay',
+}
+# drive: the plan's name for it; kind: its place in DRIVE_LABELS; label: how it is shown.
+FilesStay = collections.namedtuple('FilesStay', 'drive kind state label')
 
 
 def _section(settings, name):
@@ -321,19 +404,52 @@ def group_drives(settings):
     return found
 
 
-WHAT_WORDS = {'movies': 'your movies', 'tv': 'your shows', 'music': 'your music'}
+# The plan's lines for the person's own folders (Plan.places, Plan.made_lines), whole for each kind.
+OWN_FOLDER = {
+    'movies': '   - {path} (your films): your own folder, which stays and is never deleted',
+    'tv': '   - {path} (your shows): your own folder, which stays and is never deleted',
+    'music': '   - {path} (your music): your own folder, which stays and is never deleted',
+}
+OWN_FOLDER_SHARED = {
+    'movies': '   - {path} (your films, on the shared folder {share}): your own folder, which stays and is never deleted',
+    'tv': '   - {path} (your shows, on the shared folder {share}): your own folder, which stays and is never deleted',
+    'music': '   - {path} (your music, on the shared folder {share}): your own folder, which stays and is never deleted',
+}
+OWN_FOLDER_OTHER = '   - {path} ({what}): your own folder, which stays and is never deleted'
+OWN_FOLDER_OTHER_SHARED = (
+    '   - {path} ({what}, on the shared folder {share}): your own folder, which stays and is never deleted'
+)
+MADE_WORDS = {
+    'movies': '       {path}: made by the Media folders page for your films, your own folder, which stays and is never deleted',
+    'tv': '       {path}: made by the Media folders page for your shows, your own folder, which stays and is never deleted',
+    'music': '       {path}: made by the Media folders page for your music, your own folder, which stays and is never deleted',
+}
+MADE_OTHER = (
+    '       {path}: made by the Media folders page for {what}, your own folder, which stays and is never deleted'
+)
+UNNAMED_DRIVE = (
+    '   - {folder} (a drive the settings do not name: nothing on it is removed; it is unmounted with the mounts)'
+)
+OWN_SHARE = '   - {share} at {folder} (your own shared folder, which stays, with its /etc/fstab line)'
+
+
+def own_folder_line(folder):
+    """The plan's line for one of the person's own folders, shown where it is."""
+    shared = ':' in folder['share'] or folder['share'].startswith('//')
+    what = folder['what']
+    if shared:
+        words = OWN_FOLDER_SHARED.get(what, OWN_FOLDER_OTHER_SHARED)
+    else:
+        words = OWN_FOLDER.get(what, OWN_FOLDER_OTHER)
+    return filled(words, path=technical(folder['path']), what=what, share=technical(folder['share']))
 
 
 def held_words(holds):
     """What is on a group's own drive, in words: "the settings of the apps installed there,
     Music's files"."""
     words = ["the settings and databases of the apps installed there"] if INSTALL in holds else []
-    words += [
-        'the backups' if what == BACKUPS else GROUP_NAMES.get(what, what) + "'s files"
-        for what in holds
-        if what != INSTALL
-    ]
-    return ', '.join(words) or "nothing of NekoServer's is placed there; what is on it stays"
+    words += [GROUP_FILES.get(what, what) for what in holds if what != INSTALL]
+    return listed(words) or "nothing of NekoServer's is placed there; what is on it stays"
 
 
 def extra_records(settings):
@@ -463,12 +579,16 @@ def find_settings(root=ROOT, system='/'):
     Drives page last wrote (neko_common.current_places, read before anything is removed): a
     my-config.json from before a move never wins silently."""
     settings, source = _found_settings(root, system)
-    if not settings or source.startswith('the template'):
+    if not settings or isinstance(source, FromTemplate):
         return settings, source  # nothing on the drives is removed: no places to take
     from neko_common import current_places
 
     settings, line = current_places(settings, Path(system) / PLACES)
     return settings, source + ('. ' + line if line else '')
+
+
+class FromTemplate(str):
+    """Where _found_settings took the settings from when only the template was there (in words)."""
 
 
 def _found_settings(root, system):
@@ -478,21 +598,21 @@ def _found_settings(root, system):
     template = _json_object(Path(root) / TEMPLATE) or {}
     record, name = newest_drive_record(system)
     if record is not None:
-        return {**template, **record}, (
-            name
-            + " (the drives setup recorded: this folder has no "
-            + SETTINGS
-            + "; the USB backup drive is not in that record)"
+        return {**template, **record}, filled(
+            '{record} (the drives setup recorded: this folder has no {settings}; the USB backup drive is not in that '
+            'record)',
+            record=technical(name),
+            settings=technical(SETTINGS),
         )
     if template:
-        return template, (
-            'the template '
-            + str(Path(root) / TEMPLATE)
-            + ' (no '
-            + SETTINGS
-            + ' here and no record of the drives in '
-            + ' or '.join(DRIVE_RECORDS)
-            + '), so nothing on the drives is removed'
+        return template, FromTemplate(
+            filled(
+                'the template {template} (there is no {settings} here and no record of the drives in {records}), so '
+                'nothing on the drives is removed',
+                template=technical(str(Path(root) / TEMPLATE)),
+                settings=technical(SETTINGS),
+                records=listed([technical(record) for record in DRIVE_RECORDS], 'or'),
+            )
         )
     return {}, 'no settings found, so nothing on the drives is removed'
 
@@ -523,7 +643,7 @@ def call(argv, timeout=300):
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return None, 'did not finish within ' + str(timeout) + ' seconds'
+        return None, filled('did not finish within {seconds} seconds', seconds=timeout)
     except OSError as exc:
         return None, str(exc)
     return done.returncode, (done.stderr or done.stdout or '').strip()
@@ -537,6 +657,14 @@ CONTROL_UNIT = 'nekoserver-control.service'
 # Fans the control service took over and has not handed back to the motherboard yet;
 # the service removes each record as it hands the fan back (modules/dashboard.py).
 FAN_RECORDS = ('/run/nekoserver-control/originals.json', '/run/nekoserver-control/originals-detect.json')
+# The programs that set a Mac's fans, and how each was before the control service switched
+# it off (runtime/src/fan_programs.rs writes the record).
+FAN_PROGRAMS = SHARED['fan_programs']
+FAN_PROGRAMS_BEFORE = '/etc/nekoserver-control/' + FAN_PROGRAMS['record']
+FAN_PROGRAMS_BACK = {
+    'one': "{programs}, which controlled this Mac's fans before NekoServer, is put back as it was",
+    'other': "{programs}, which controlled this Mac's fans before NekoServer, are put back as they were",
+}
 CONTROL_STOP_SECONDS = 660  # it lets an app restart finish, then hands the fans back (dashboard.CONTROL_WAIT)
 
 
@@ -559,11 +687,15 @@ def unchanged_routes(owned, current):
 NOT_MOUNTED = 'not mounted'
 
 
+class NotMounted(str):
+    """mismatch's answer when no drive is mounted at the folder (said in NOT_MOUNTED's words)."""
+
+
 def mismatch(found, record):
     """How the drive mounted at a folder (neko_common.mounted_identity) differs from the
     one its settings record names, in words."""
     if found is None:
-        return NOT_MOUNTED
+        return NotMounted(NOT_MOUNTED)
     uuid, fstype, tree = found
     if uuid != record.get('uuid'):
         return other_drive('UUID', uuid, record.get('uuid'))
@@ -636,6 +768,7 @@ class Plan:
 
     def __init__(self, settings, root='/', run=run, group_exists=None, identity=None):
         self.root = Path(root)
+        self.settings = settings
         self.run = run
         self.identity = identity  # reads (UUID, filesystem, subvolume) at a folder: neko_common.mounted_identity
         self.group_exists = group_exists or self._group_exists
@@ -645,8 +778,13 @@ class Plan:
             folders[key] = mount_folder(settings.get(key, default), default)
             if folders[key] != settings.get(key, default):
                 self.warnings.append(
-                    'The settings name ' + repr(settings.get(key)) + ' as ' + key + ', which cannot be a drive of '
-                    "NekoServer's; " + default + ' is used instead'
+                    filled(
+                        "The settings name {value} as {key}, which cannot be a drive of NekoServer's; {default} is "
+                        'used instead',
+                        value=technical(repr(settings.get(key))),
+                        key=technical(key),
+                        default=technical(default),
+                    )
                 )
         self.data, self.media, self.external = (
             folders['data_mount'],
@@ -754,9 +892,9 @@ class Plan:
 
     def could_not_look(self, folder):
         """Said once in the plan: a folder this account may not read (a dry run without sudo)."""
-        said = (
-            'Could not look in ' + str(folder) + ' without sudo, so what is in it is not listed '
-            '(run with sudo for the whole plan)'
+        said = filled(
+            'Could not look in {folder} without sudo, so what is in it is not listed (run with sudo for the whole plan)',
+            folder=technical(str(folder)),
         )
         if said not in self.warnings:
             self.warnings.append(said)
@@ -779,10 +917,11 @@ class Plan:
         if not there:
             return []
         return [
-            'Kept: '
-            + FSTAB_BEFORE
-            + ', your /etc/fstab as it was before NekoServer first changed it. It stays, as your '
-            'own copy of how this PC mounted its drives before; delete it yourself once you no longer need it'
+            filled(
+                'Kept: {file}, your /etc/fstab as it was before NekoServer first changed it. It stays, as your own copy '
+                'of how this server opened its drives before; delete it yourself once you no longer need it',
+                file=technical(FSTAB_BEFORE),
+            )
         ]
 
     @staticmethod
@@ -813,7 +952,7 @@ class Plan:
         """A shortcut NekoServer wrote: a plain file (never followed through a link) that
         names it. The desktop folders are each person's own: a pipe named like a shortcut
         would keep the plan waiting for good, and a link to /dev/zero would fill the memory."""
-        return b'NekoServer' in (start_of(path, follow=False) or b'')
+        return SHORTCUT_MARK in (start_of(path, follow=False) or b'')
 
     def samba(self):
         """(share file, smb.conf to remove or None, accounts NekoServer created). An account
@@ -910,6 +1049,23 @@ class Plan:
             if name not in before and (units / name).is_symlink() and os.readlink(units / name) == '/dev/null'
         ]
 
+    def fan_programs_off(self):
+        """The commands that put back the programs the control service switched off when it was
+        let control a Mac's fans, by the program's name."""
+        try:
+            programs = json.loads(self.at(FAN_PROGRAMS_BEFORE).read_text())['programs']
+            return {
+                p['name']: [
+                    ['systemctl', verb, p['unit']]
+                    for key, verb in (('enabled', 'enable'), ('active', 'start'))
+                    if programs[p['unit']].get(key) is True
+                ]
+                for p in FAN_PROGRAMS['programs']
+                if p['unit'] in programs
+            }
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}  # none was switched off (or the record can't be read)
+
     def tailnet_routes(self):
         """The Tailscale Serve ports NekoServer set up (its ownership ledger on the SSD) that
         are still exactly as it set them: only these are switched off. Routes of your own,
@@ -978,11 +1134,19 @@ class Plan:
             return False
         uuid = self.records[drive].get('uuid')
         if not isinstance(uuid, str) or not uuid:
-            self.warnings.append('The settings name no drive for ' + folder + ', so nothing on it is removed')
+            self.warnings.append(
+                filled('The settings name no drive for {folder}, so nothing on it is removed', folder=technical(folder))
+            )
             return False
         problem = self.identity_problem(drive)
         if problem:
-            self.warnings.append('The drive at ' + folder + ' is ' + problem + ', so nothing on it is removed')
+            self.warnings.append(
+                filled(
+                    'The drive at {folder} is {problem}, so nothing on it is removed',
+                    folder=technical(folder),
+                    problem=problem,
+                )
+            )
         return problem is None
 
     def identity_problem(self, drive):
@@ -1007,7 +1171,86 @@ class Plan:
         found = lines[-1] if lines else ''  # stacked mounts: the last is the one in use
         if found.lower() == uuid.lower():
             return None
-        return NOT_MOUNTED if not found else other_drive('UUID', found, uuid)
+        return NotMounted(NOT_MOUNTED) if not found else other_drive('UUID', found, uuid)
+
+    def drive_kind(self, drive):
+        """What holds a role's files (a key of DRIVE_LABELS)."""
+        if drive.startswith(EXTRA):
+            return EXTRA
+        folder = self.records[drive].get('folder')
+        if folder is None:
+            return drive
+        return SHARED_DRIVE if str(folder).startswith(ONE_DRIVE + '/') else SYSTEM_DRIVE
+
+    def why_not_looked_at(self, drive):
+        """AWAY, CLOSED or UNNAMED for a drive nothing is removed from; None for one that is
+        looked at, or that this server does not have."""
+        if self.identified[drive]:
+            return None
+        if self.drive_kind(drive) == SYSTEM_DRIVE:
+            return CLOSED if self.at(ROLE_ON_SYSTEM[drive]).is_dir() else None
+        uuid = self.records[drive].get('uuid')
+        if not isinstance(uuid, str) or not uuid:
+            return UNNAMED if self.mounted(self.mount_of(drive)) else None
+        return CLOSED if self.at(BY_UUID + '/' + os.path.basename(uuid)).exists() else AWAY
+
+    def drive_label(self, drive):
+        kind = self.drive_kind(drive)
+        places = {SHARED_DRIVE: ONE_DRIVE, SYSTEM_DRIVE: ROLE_ON_SYSTEM.get(drive)}
+        return filled(
+            DRIVE_LABELS[kind],
+            folder=technical(places.get(kind) or self.mount_of(drive)),
+            name=technical(drive.removeprefix(EXTRA)),
+        )
+
+    def choices_on(self, drive):
+        """The choices that delete something on a drive, from the settings alone (the drive
+        may not be there). A move can have left old copies on any drive but the USB drive."""
+        if drive == 'external':
+            return {BACKUPS}
+        if drive.startswith(EXTRA):
+            name = drive.removeprefix(EXTRA)
+            return {'old'} | {key for key, *_ in CHOICES if self.group_drive_names(name, key)}
+        found = {'old', 'data'} if drive == 'data' else {'old'}
+        if drive == 'media' and not self.backups_elsewhere():
+            found |= {BACKUPS, 'photos'}  # the photo archive is beside the backups
+        return found | {
+            key for key, holds in CHOICE_HOLDS.items() if any(self.located(what) == drive for what in holds)
+        }
+
+    def located(self, what):
+        """The plan's name for the drive a kind of files is on, as the settings place it."""
+        place = _section(self.settings, 'locations').get(what, SHARED['locations'][what]['default'])
+        return LOCATION_DRIVES.get(place) if isinstance(place, str) else None
+
+    def files_stay(self, chosen):
+        """[FilesStay] for each drive that holds something chosen, but that the removal cannot
+        look at. The one drive of both roles is named once."""
+        found = {}
+        for drive in self.drives:
+            state = self.why_not_looked_at(drive) if self.choices_on(drive) & set(chosen) else None
+            if state:
+                label = self.drive_label(drive)
+                found.setdefault(label, FilesStay(drive, self.drive_kind(drive), state, label))
+        return list(found.values())
+
+    def opens_at_start(self, drive):
+        """Whether /etc/fstab (still) opens this drive at its folder when the server starts."""
+        return any(line.split()[1] == self.mount_of(drive) for line in self.fstab_lines())
+
+    def recovery_leftovers(self):
+        """The lines naming what the recovery menu restored into folders of its own, which stay."""
+        found = []
+        for home, pattern, words in RECOVERY_FOLDERS:
+            place = self.media if home is None else home
+            if home is None and not self.identified['media']:
+                continue
+            try:
+                folders = sorted(p for p in self.at(place).glob(pattern) if p.is_dir() and not p.is_symlink())
+            except OSError:
+                continue
+            found += [filled(words, folder=technical(place + '/' + p.name)) for p in folders]
+        return found
 
     def owned(self, drive, names):
         """These top-level entries of a drive, when they exist and the drive is identified."""
@@ -1154,8 +1397,7 @@ class Plan:
         notes = []
         units = self.units()
         if units:
-            what = 'service or timer' if len(units) == 1 else 'services and timers'
-            notes.append('Stop and remove ' + str(len(units)) + ' ' + what + ': ' + ', '.join(units))
+            notes.append(counted(len(units), UNITS_REMOVED, units=listed([technical(u) for u in units], 'plain')))
         paths = self.system_paths() + self.shortcuts() + self.os_dropins() + self.setup_state()
         notes.extend(self.kept())
         if self.unfinished_packages():
@@ -1163,14 +1405,20 @@ class Plan:
                 'A package installation setup left unfinished is finished first, as setup would, so no '
                 'service stays masked or kept from starting'
             )
+        self.fan_programs = self.fan_programs_off()  # read now: the record goes with the files
+        if self.fan_programs:
+            names = listed([technical(name) for name in self.fan_programs])
+            notes.append(counted(len(self.fan_programs), FAN_PROGRAMS_BACK, programs=names))
         self._sleep_part(notes)
         self._samba_part(paths, notes)
         self.served = self.tailnet_routes()
         if self.served:
             notes.append(
-                'Tailscale: the addresses NekoServer made on your tailnet are switched off (ports '
-                + ', '.join(self.served)
-                + '); any of your own stay, and this PC stays logged in to Tailscale'
+                filled(
+                    'Tailscale: the addresses NekoServer made on your tailnet are switched off (ports {ports}); any of '
+                    'your own stay, and this server stays logged in to Tailscale',
+                    ports=listed(self.served),
+                )
             )
         self.selinux = selinux_policy.read_record(self.at(selinux_policy.RECORD))  # read now: the file goes
         if selinux_policy.removal(self.selinux):
@@ -1179,14 +1427,16 @@ class Plan:
                 'turned on); SELinux itself stays as it is'
             )
         if self.group_exists(CONTROL_GROUP):
-            notes.append('The ' + CONTROL_GROUP + ' group goes')
+            notes.append(filled('The {group} group goes', group=technical(CONTROL_GROUP)))
         if self.docker_root():
             notes.append(
-                'Docker goes on storing its data on the apps drive ('
-                + self.docker_root()
-                + ') unless the apps\' data or the drive lines go. '
-                'While it does, its start guard stays too (' + str(self.docker_guard()) + '), so Docker never starts '
-                'on the system drive while the apps drive is missing'
+                filled(
+                    "Docker goes on storing its data on the apps drive ({root}) unless the apps' data or the drive "
+                    'lines go. While it does, its start guard stays too ({guard}), so Docker never starts on the system '
+                    'drive while the apps drive is missing',
+                    root=technical(self.docker_root()),
+                    guard=technical(str(self.docker_guard())),
+                )
             )
         return {'paths': paths, 'notes': notes}
 
@@ -1209,12 +1459,28 @@ class Plan:
     def _sleep_part(self, notes):
         """The sleep targets to unmask (self.unmask) and what the plan says about them."""
         self.unmask = self.sleep_masks()
-        if self.os_dropins() or self.unmask:
-            notes.append(
-                'The PC may sleep again: NekoServer\'s no-sleep and log-size settings go'
-                + (' and these are unmasked: ' + ', '.join(self.unmask) if self.unmask else '')
-                + ' (sleep settings you had before NekoServer stay)'
-            )
+        if self.unmask:
+            notes.append(filled(SLEEP_AND_UNMASK, units=listed([technical(u) for u in self.unmask])))
+        elif self.os_dropins():
+            notes.append(SLEEP_AGAIN)
+
+    def _samba_words(self, accounts, own):
+        """The plan's sentences about Samba's shares, accounts and smb.conf."""
+        said = [
+            counted(len(accounts), SAMBA_ACCOUNTS_GO, accounts=listed([technical(a) for a in accounts]))
+            if accounts
+            else 'Samba: the shares NekoServer defined go.'
+        ]
+        reused = self.reused_accounts()
+        if reused:
+            said.append(counted(len(reused), SAMBA_ACCOUNTS_STAY, accounts=listed([technical(a) for a in reused])))
+        if own:
+            said.append('smb.conf (only the include NekoServer wrote) goes too.')
+            if self.at(PACKAGED_SMB_CONF).is_file():
+                said.append("The package's example smb.conf, set aside by setup, comes back.")
+        else:
+            said.append(filled(OWN_SMB_CONF_STAYS, line=technical('include = ' + SAMBA_SHARES)))
+        return ' '.join(said)
 
     def _samba_part(self, paths, notes):
         """The Samba files NekoServer wrote (added to `paths`) and what the plan says."""
@@ -1227,26 +1493,11 @@ class Plan:
         unit, off, why = self.samba_service(own)
         if unit:
             self.samba_off = unit if off else None
-            notes.append('Samba (' + unit + ') ' + ('is switched off: ' if off else 'stays on: ') + why)
+            notes.append(filled(SAMBA_OFF if off else SAMBA_STAYS_ON, unit=technical(unit), why=why))
         paths.append(shares)
         if self.at(SAMBA_CREATED).is_file():
             paths.append(self.at(SAMBA_CREATED))
-        reused = self.reused_accounts()
-        notes.append(
-            'Samba: the shares NekoServer defined go'
-            + (', with the account ' + ', '.join(accounts) + ' it created' if accounts else '')
-            + ('; the account ' + ', '.join(reused) + ' was there before NekoServer and stays' if reused else '')
-            + (
-                '; smb.conf (only the include NekoServer wrote) goes too'
-                if own
-                else '; your own smb.conf stays (take out its "include = ' + SAMBA_SHARES + '" line yourself)'
-            )
-            + (
-                "; the package's example smb.conf, set aside by setup, comes back"
-                if own and self.at(PACKAGED_SMB_CONF).is_file()
-                else ''
-            )
-        )
+        notes.append(self._samba_words(accounts, own))
         if own:
             paths.append(own)
 
@@ -1254,9 +1505,13 @@ class Plan:
         projects, networks = self.compose_projects(), self.docker_networks()
         notes = []
         if projects:
-            notes.append('Remove the containers of ' + ', '.join(projects))
+            notes.append(
+                filled('Remove the containers of {projects}', projects=listed([technical(p) for p in projects]))
+            )
         if networks:
-            notes.append('Remove the Docker networks ' + ', '.join(networks))
+            notes.append(
+                filled('Remove the Docker networks {networks}', networks=listed([technical(n) for n in networks]))
+            )
         if not projects and not networks:
             why = (
                 'Docker cannot start now (docker.service failed: often a drive it keeps its data on is missing), so '
@@ -1264,7 +1519,7 @@ class Plan:
                 if shutil.which('docker') and self.docker_down()
                 else no_containers_why()
             )
-            notes.append('No app containers found (' + why + ')')
+            notes.append(filled('No app containers found ({why})', why=why))
         for path in custom_indexers.installed(self.at(self.data)) if self.identified.get('data') else ():
             notes.append(f"Take NekoServer's download source {path.stem} out of Prowlarr's catalogue ({path})")
         return {'paths': [], 'notes': notes}
@@ -1273,15 +1528,15 @@ class Plan:
         notes = []
         lines = self.fstab_lines()
         if lines:
-            notes.append('Take out of /etc/fstab: ' + ' | '.join(lines))
+            notes.append(filled('Take out of /etc/fstab: {lines}', lines=technical(' | '.join(lines))))
         for folder in (self.data, self.media, self.external):
             if self.mounted(folder):
                 notes.append(unmount_note(folder))
         for name in sorted(self.placed):
             if self.at(self.mount_of(EXTRA + name)).is_dir():
-                notes.append(unmount_note(self.mount_of(EXTRA + name), ' (a drive of its own)'))
+                notes.append(unmount_note(self.mount_of(EXTRA + name), UNMOUNT_OWN_DRIVE))
         for folder in self.unnamed_extra():
-            notes.append(unmount_note(folder, ' (a drive the settings do not name)'))
+            notes.append(unmount_note(folder, UNMOUNT_UNNAMED))
         if self.own_folders:
             notes.append(
                 'Your own folders used where they are are unmounted from the library; the folders, and the '
@@ -1289,11 +1544,11 @@ class Plan:
             )
         if self.docker_root():
             notes.append(
-                "Docker's data-root setting ("
-                + self.docker_root()
-                + ') is taken out of '
-                + DAEMON_JSON
-                + ': Docker goes back to its default place'
+                filled(
+                    "Docker's data-root setting ({root}) is taken out of {file}: Docker goes back to its default place",
+                    root=technical(self.docker_root()),
+                    file=technical(DAEMON_JSON),
+                )
             )
         return {'paths': [], 'notes': notes}
 
@@ -1301,33 +1556,37 @@ class Plan:
         notes = []
         if key == 'backups' and not self.mounted(self.external):
             notes.append(
-                'The USB drive is not open at '
-                + self.external
-                + ' right now (NekoServer opens it for each weekly copy). '
-                'Plug it in and open it there first, or delete its folders yourself'
+                filled(
+                    'The USB backup drive is not open at {folder} right now (NekoServer opens it for each weekly USB copy). Plug '
+                    'it in and open it there first, or delete its folders yourself',
+                    folder=technical(self.external),
+                )
             )
         if key == 'backups' and any(self.owned(drive, (NEST['images'],)) for drive in ('media', 'data')):
             notes.append(
-                NEST['images'] + ' holds the Family Nest spaces: the backups your family members store on '
-                'this server. They go too, so tell them first. They can then pair with another server'
+                filled(
+                    '{folder} holds the Family Nest spaces: the backups your family members store on this server. '
+                    'They go too, so tell them first. They can then pair with another server',
+                    folder=technical(NEST['images']),
+                )
             )
         if key == 'backups':
             notes.extend(
-                'The photo archive in '
-                + self.mount_of(EXTRA + name)
-                + '/photos/archive goes with your photos (choice '
-                + str(PHOTOS_NUMBER)
-                + '), as on the HDD'
+                filled(
+                    'The photo archive in {folder} goes with your photos (choice {number}), as on the media drive',
+                    folder=technical(self.mount_of(EXTRA + name) + '/photos/archive'),
+                    number=PHOTOS_NUMBER,
+                )
                 for name, (_record, holds) in sorted(self.placed.items())
                 if BACKUPS in holds and self.owned(EXTRA + name, ('photos/archive',))
             )
         if key == 'data' and self.docker_root():
             notes.append(
-                "Docker's data-root setting ("
-                + self.docker_root()
-                + ') is taken out of '
-                + DAEMON_JSON
-                + ' and Docker is stopped first'
+                filled(
+                    "Docker's data-root setting ({root}) is taken out of {file}, and Docker is stopped first",
+                    root=technical(self.docker_root()),
+                    file=technical(DAEMON_JSON),
+                )
             )
         return {'paths': self.drive_paths(key), 'notes': notes}
 
@@ -1354,51 +1613,39 @@ class Plan:
         only what the choices below list; the person's own folders and shares never do."""
         lines = ['== The drives and folders NekoServer uses:']
         for drive, words in (
-            ('data', 'the apps drive: the apps'),
-            ('media', 'the media drive: media files and backups'),
+            ('data', '   - {folder} (the apps drive: the apps)'),
+            ('media', '   - {folder} (the media drive: media files and backups)'),
         ):
-            lines.append('   - ' + self.mount_of(drive) + ' (' + words + ')')
+            lines.append(filled(words, folder=technical(self.mount_of(drive))))
             lines.extend(self.old_lines(drive))
         if self.records['external'].get('uuid'):
-            lines.append('   - ' + self.external + ' (the USB drive: the weekly copy, when it is plugged in)')
+            lines.append(
+                filled(
+                    '   - {folder} (the USB backup drive: the weekly USB copy, when it is plugged in)',
+                    folder=technical(self.external),
+                )
+            )
         for name, (_record, holds) in sorted(self.placed.items()):
-            lines.append('   - ' + self.mount_of(EXTRA + name) + ' (a drive of its own: ' + held_words(holds) + ')')
+            folder = technical(self.mount_of(EXTRA + name))
+            lines.append(filled('   - {folder} (a drive of its own: {holds})', folder=folder, holds=held_words(holds)))
             lines.extend(self.held_on(EXTRA + name) + self.made_lines(name) + self.old_lines(EXTRA + name))
-        for folder in self.unnamed_extra():
-            lines.append(
-                '   - '
-                + folder
-                + " (a drive the settings do not name: nothing on it is removed; it is unmounted with the mounts)"
-            )
+        lines.extend(filled(UNNAMED_DRIVE, folder=technical(folder)) for folder in self.unnamed_extra())
         for folder in self.own_folders:
-            if self.made_on(folder):
-                continue  # named under its drive, above
-            shared = ':' in folder['share'] or folder['share'].startswith('//')
-            lines.append(
-                '   - '
-                + folder['path']
-                + ' ('
-                + WHAT_WORDS.get(folder['what'], folder['what'])
-                + (', on the shared folder ' + folder['share'] if shared else '')
-                + '): your own folder, which stays and is never deleted'
-            )
+            if not self.made_on(folder):  # one that is named under its drive, above
+                lines.append(own_folder_line(folder))
         for share, mount in sorted({(f['share'], f['mount']) for f in self.own_folders if ':' in f['share']}):
-            lines.append(
-                '   - ' + share + ' at ' + mount + ' (your own shared folder, which stays, with its /etc/fstab line)'
-            )
+            lines.append(filled(OWN_SHARE, share=technical(share), folder=technical(mount)))
         return lines
 
     def old_lines(self, drive):
         """The old copies on a drive, each with its size: kept unless they are chosen."""
         return [
-            '       '
-            + str(p)
-            + ' ('
-            + self.size(p)
-            + '): the old copy of '
-            + OLD_WORDS[OLD_COPY.fullmatch(p.name).group(2)]
-            + ' from a move on the Drives page. It stays unless you choose '
-            + str(OLD_NUMBER)
+            filled(
+                OLD_WORDS[OLD_COPY.fullmatch(p.name).group(2)],
+                path=technical(str(p)),
+                size=self.size(p),
+                number=OLD_NUMBER,
+            )
             for p in self.old_copies(drive)
         ]
 
@@ -1415,11 +1662,7 @@ class Plan:
         """The folders the Media folders page made on drive `name` for the person's films,
         shows or music: theirs, so kept whatever is chosen."""
         return [
-            '       '
-            + folder['path']
-            + ': made by the Media folders page for '
-            + WHAT_WORDS.get(folder['what'], folder['what'])
-            + ', your own folder, which stays and is never deleted'
+            filled(MADE_WORDS.get(folder['what'], MADE_OTHER), path=technical(folder['path']), what=folder['what'])
             for folder in self.own_folders
             if self.made_on(folder) == name
         ]
@@ -1431,7 +1674,14 @@ class Plan:
         lines = []
         for number, (key, *_) in enumerate(CHOICES, 1):
             for p in self.owned(drive, self.group_drive_names(name, key)):
-                lines.append('       ' + str(p) + ' (' + self.size(p) + '): stays unless you choose ' + str(number))
+                lines.append(
+                    filled(
+                        '       {path} ({size}): stays unless you choose {number}',
+                        path=technical(str(p)),
+                        size=self.size(p),
+                        number=number,
+                    )
+                )
         return lines
 
     def unnamed_extra(self):
@@ -1448,7 +1698,7 @@ class Plan:
         """', on Extra drive d3' for a path on a drive of its own, else nothing."""
         for name in self.placed:
             if Path(path).parent == self.folder_of(EXTRA + name):
-                return ', on Extra drive ' + name
+                return filled(', on Extra drive {name}', name=technical(name))
         return ''
 
     def kept_without_database(self, chosen):
@@ -1459,7 +1709,10 @@ class Plan:
             return []
         return [
             KEPT_WITHOUT_DATABASE.format(
-                what=what, app=app, number=DATA_NUMBER, places=', '.join(str(p) for p in self.groups[key]['paths'])
+                what=what,
+                app=app,
+                number=DATA_NUMBER,
+                places=listed([technical(str(p)) for p in self.groups[key]['paths']]),
             )
             for key, what, app in FILES_WITH_A_DATABASE
             if key not in chosen and self.groups.get(key, {}).get('paths')
@@ -1476,29 +1729,53 @@ class Plan:
         for key, _, title, _ in CHOICES:
             if key not in chosen:
                 continue
-            group = self.groups[key]
             lines.append('== ' + title)
-            lines.extend('   - ' + note for note in group['notes'])
-            keep = self.kept_for_docker(chosen)
-            lines.extend(
-                '   - remove '
-                + str(p)
-                + ('  (' + self.size(p) + self.drive_words(p) + ')' if p.is_dir() and key != 'server' else '')
-                for p in group['paths']
-                if p not in keep
-            )
-            if not group['notes'] and not group['paths']:
-                lines.append('   - nothing of this is on this PC')
+            lines.extend(self.choice_lines(key, chosen) or ['   - nothing of this is on this server'])
+        staying = [title for key, _, title, _ in CHOICES if key not in chosen]
+        if staying:
+            lines.append('== Not chosen, so these stay:')
+            lines.extend('   - ' + title for title in staying)
         return '\n'.join(lines)
 
+    def choice_lines(self, key, chosen):
+        """The plan's lines for one choice: its notes, the drives whose files stay because they
+        are not there (the USB drive's has a note of its own), and what goes."""
+        group, keep = self.groups[key], self.kept_for_docker(chosen)
+        lines = ['   - ' + note for note in group['notes']]
+        lines += [
+            filled(PLAN_FILES_STAY[found.state], drive=found.label)
+            for found in self.files_stay({key})
+            if found.drive != 'external'
+        ]
+        return lines + [self.removed_line(p, key) for p in group['paths'] if p not in keep]
+
+    def removed_line(self, path, key):
+        """The plan's line for one path that goes, with its size and drive for a folder."""
+        if path.is_dir() and key != 'server':
+            return filled(
+                '   - remove {path}  ({size}{drive})',
+                path=technical(str(path)),
+                size=self.size(path),
+                drive=self.drive_words(path),
+            )
+        return filled('   - remove {path}', path=technical(str(path)))
+
     def phrase(self, chosen):
+        """The typed confirmation: a format the person types exactly, never reworded or
+        translated (it is checked word for word), so it is joined here as it always was."""
         personal = [PERSONAL[k] for k, *_ in CHOICES if k in chosen and k in PERSONAL]
         return 'remove NekoServer' + (' and delete my ' + ', '.join(personal) if personal else '')
 
 
-def unmount_note(folder, what=''):
-    """The plan's line for a drive the mounts choice unmounts: `what` says which kind it is."""
-    return 'Unmount ' + folder + what + ' and remove the empty folder'
+def unmount_note(folder, words='Unmount {folder} and remove the empty folder'):
+    """The plan's line for a drive the mounts choice unmounts: `words` say which kind it is."""
+    return filled(words, folder=technical(folder))
+
+
+# The checklist's and the plan's questions, in the setup window's words (the terminal says
+# after them how to answer there).
+SWITCH_ASKED = 'Numbers to switch, "all" for everything'
+REMOVE_ASKED = 'Remove everything listed above?'
 
 
 def choose(ask=input, out=print):
@@ -1509,7 +1786,8 @@ def choose(ask=input, out=print):
         out('What should go? NekoServer itself always does. Type numbers to switch the others on or off.')
         for number, (key, _, title, _) in enumerate(CHOICES, 1):
             out(' [' + ('x' if key in chosen else ' ') + '] ' + str(number) + '. ' + title)
-        answer = ask('Numbers to switch, "all" for everything, or Enter to go on: ').strip().lower()
+        with setup_progress.asked_as('text', SWITCH_ASKED):
+            answer = ask('Numbers to switch, "all" for everything, or Enter to go on: ').strip().lower()
         if answer == '':
             return chosen
         if answer == 'all':
@@ -1532,17 +1810,28 @@ def _toggle(chosen, token, out):
         chosen.add(key)
 
 
+# Said before the typed phrase: what cannot be undone, and what stays.
+LAST_CHECK = (
+    'Last check: what the plan above says goes is deleted for good and cannot be brought back. What it says stays '
+    'is not deleted, and no drive is formatted.'
+)
+
+
 def confirm(plan, chosen, ask=input, out=print):
     """Two confirmations: yes to the plan as shown, then the phrase naming what goes."""
     out('')
     out(plan.describe(chosen))
     out('')
-    if ask('Remove everything listed above? Type yes to go on, anything else to stop: ').strip().lower() != 'yes':
+    with setup_progress.asked_as('text', REMOVE_ASKED):
+        typed = ask('Remove everything listed above? Type yes to go on, anything else to stop: ')
+    if typed.strip().lower() != 'yes':
         return False
     phrase = plan.phrase(chosen)
     out('')
-    out('Last check: nothing listed can be brought back afterwards.')
-    return ask('Type exactly  ' + phrase + '  to go on: ').strip() == phrase
+    out(LAST_CHECK)
+    # The window says the phrase with single spaces, as the terminal's words read there.
+    with setup_progress.asked_as('text', f'Type exactly {phrase} to go on'):
+        return ask(f'Type exactly  {technical(phrase)}  to go on: ').strip() == phrase
 
 
 def system_file(root, path):
@@ -1649,18 +1938,23 @@ def _destroy(plan, chosen, out, tools, accounts, drives, jobs):
     rmtree, call, reconcile = tools
     left = []
     for port in plan.served:
-        out('Switching off the Tailscale address on port ' + port)
+        out(filled('Switching off the Tailscale address on port {port}', port=port))
         _tried(
             call,
             out,
             ['tailscale', 'serve', '--bg', '--https=' + port, 'off'],
             left,
-            'the Tailscale address on port ' + port,
+            filled('the Tailscale address on port {port}', port=port),
         )
     _remove_samba_accounts(plan, accounts, call, out, left)
     if plan.unmask:
-        out('Unmasking ' + ', '.join(plan.unmask))
-        _tried(call, out, ['systemctl', 'unmask', *plan.unmask], left, 'the masks on ' + ', '.join(plan.unmask))
+        units = listed([technical(unit) for unit in plan.unmask])
+        out(filled('Unmasking {units}', units=units))
+        _tried(call, out, ['systemctl', 'unmask', *plan.unmask], left, filled('the masks on {units}', units=units))
+    for name, commands in plan.fan_programs.items():
+        out(filled("Putting {program} back, which controlled this Mac's fans before", program=technical(name)))
+        for command in commands:
+            _tried(call, out, command, left, technical(name))
     _finish_packages(plan, call, out, reconcile)
     journal_limits = any('journald' in str(p) for p in plan.os_dropins())
     # The person's own folders bound into a library: unmounted before anything around them
@@ -1722,13 +2016,19 @@ def unchecked_folders(plan, out):
         why = not_checked(plan, folder['path'])
         if why:
             out(
-                '  your own folder ' + folder['path'] + ' ' + why + ', so it stays and nothing around it (or '
-                'around the folders it is shown in) is deleted'
+                filled(
+                    '  your own folder {folder} {why}, so it stays and nothing around it (or around the folders it is '
+                    'shown in) is deleted',
+                    folder=technical(folder['path']),
+                    why=why,
+                )
             )
             held.append(folder['path'])
     return held + own_bind_targets(plan) if held else []
 
 
+# How unmounted() names one of the person's folders shown inside a path that goes.
+OWN_FOLDER_SHOWN = ' (your own folder, shown there: it stays where it is)'
 # How long one of the person's folders (on a shared folder, perhaps) may take to answer.
 LOOK_SECONDS = 10
 NO_ANSWER = f'did not answer within {LOOK_SECONDS} seconds (its shared folder is off or not connected)'
@@ -1792,12 +2092,18 @@ def _unbind_own_folders(plan, chosen, call, out, left):
             continue
         if not answers(place):
             # Shown from a shared folder that is away: left mounted, and the paths around it kept.
-            out('  your own folder shown at ' + target + ' ' + NO_ANSWER + ', so it is kept as it is')
+            out(
+                filled(
+                    '  your own folder shown at {folder} {why}, so it is kept as it is',
+                    folder=technical(target),
+                    why=NO_ANSWER,
+                )
+            )
             stuck.append(target)
             continue
         if not os.path.ismount(str(place)):
             continue
-        if not unmounted(target, call, out, left, ' (your own folder, shown there: it stays where it is)'):
+        if not unmounted(target, call, out, left, OWN_FOLDER_SHOWN):
             stuck.append(target)
     return stuck
 
@@ -1827,12 +2133,12 @@ def _finish_packages(plan, call, out, reconcile=None):
         (reconcile or _reconcile_here)()
         return
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:  # host.Unsupported is a RuntimeError
-        out('  could not finish it (' + str(exc) + '); lifting the protection it kept instead')
+        out(filled('  could not finish it ({why}); lifting the protection it kept instead', why=str(exc)))
     record = plan.at(host.Debian.journal)
     # A mask the package set itself (Debian's record of those) stays.
     units = [unit for unit in _recorded_units(record) if not plan.at(host.PACKAGE_MASKS + '/' + unit).exists()]
     if units:
-        out('Unmasking ' + ', '.join(units))
+        out(filled('Unmasking {units}', units=listed([technical(unit) for unit in units])))
         _tried(call, out, ['systemctl', 'unmask', *units])
     policy = plan.at(host.POLICY)
     if _our_policy(policy):
@@ -1871,9 +2177,10 @@ def _tried(call, out, argv, left=None, what='', timeout=60):
     `what` to the list of what was left, when given). True when it worked."""
     code, said = call(argv, timeout)
     if code != 0:
-        out('  could not (' + (said or EXIT_STATUS + str(code)) + '): sudo ' + ' '.join(argv))
+        command = technical('sudo ' + ' '.join(argv))
+        out(filled('  could not ({why}): {command}', why=said or EXIT_STATUS + str(code), command=command))
         if left is not None and what:
-            left.append(what + ' (sudo ' + ' '.join(argv) + ')')
+            left.append(filled('{what} ({command})', what=what, command=command))
     return code == 0
 
 
@@ -1885,14 +2192,19 @@ def _stop_samba(plan, call, out):
     unit = getattr(plan, 'samba_off', None)
     if not unit:
         return
-    out('Switching off Samba (' + unit + '), which NekoServer switched on')
+    out(filled('Switching off Samba ({unit}), which NekoServer switched on', unit=technical(unit)))
     code, said = call(['systemctl', 'disable', '--now', unit], 120)
     state = _unit_state(unit, call)
     if code != 0 or state not in STOPPED:
         why = (said or EXIT_STATUS + str(code)) if code != 0 else 'systemd says it is ' + state
         raise Stopped(
-            'Samba (' + unit + ') did not switch off (' + why + '), so its accounts, its shares and the files it '
-            'serves stay as they are.' + NOTHING_DELETED
+            filled(
+                'Samba ({unit}) did not switch off ({why}), so its accounts, its shares and the files it serves stay '
+                'as they are.',
+                unit=technical(unit),
+                why=why,
+            )
+            + NOTHING_DELETED
         )
 
 
@@ -1919,7 +2231,7 @@ def _admitted(plan, call):
 # would then only fail again, and NekoServer could not be removed at all.
 DOCKER_DOWN = (
     ' That service needs Docker, and Docker cannot start now (docker.service: {state}). Often a drive Docker stores '
-    'its data on is missing. So it cannot finish yet. Connect the missing drive and restart the computer.'
+    'its data on is missing. So it cannot finish yet. Connect the missing drive and restart this server.'
 )
 JOB_FAILED = (
     ' Its service already tried and failed (see  sudo journalctl -u {unit} ). Starting it again only helps once '
@@ -1946,7 +2258,7 @@ def _no_cut_off_job(plan, call):
     import storage_jobs
 
     for record, finish in (
-        (storage_jobs.STATE / storage_jobs.JOURNAL, 'restart the computer, or press "Try again" on the Drives page'),
+        (storage_jobs.STATE / storage_jobs.JOURNAL, 'restart this server, or press "Retry" on the Drives page'),
         (migrate.JOURNAL, 'run  sudo python3 migrate.py resume'),
     ):
         if plan.at(str(record)).exists():
@@ -1967,10 +2279,12 @@ def _job_not_finished(record, unit, call):
     down = docker in STOPPED
     failed = not down and _unit_state(unit, call) == 'failed'
     return (
-        'A NekoServer task stopped half way. Its note ' + record + ' is still there, and '
-        'removing NekoServer now would delete what finishes it. Run  sudo systemctl start '
-        + unit
-        + '  (or restart the computer) and let it finish.'
+        filled(
+            'A NekoServer task stopped half way. Its note {record} is still there, and removing NekoServer now would '
+            'delete what finishes it. Run  sudo systemctl start {unit}  (or restart this server) and let it finish.',
+            record=technical(record),
+            unit=technical(unit),
+        )
         + (DOCKER_DOWN.format(state=docker) if down else '')
         + (JOB_FAILED.format(unit=unit) if failed else '')
         + (SET_ASIDE.format(record=record) if down or failed else '')
@@ -2006,9 +2320,11 @@ def _maintenance_idle(call, raises=True):
         return True
     if raises:
         raise Stopped(
-            'An app update is running right now. Let it finish ('
-            + neko_common.MAINTENANCE_SHOWN
-            + '  lists no running one once it has), then run  sudo bash uninstall.sh  again.'
+            filled(
+                'An app update is running right now. Let it finish ({command}  lists no running one once it has), '
+                'then run  sudo bash uninstall.sh  again.',
+                command=technical(neko_common.MAINTENANCE_SHOWN),
+            )
             + NOTHING_DELETED
         )
     return False
@@ -2038,7 +2354,7 @@ EXIT_STATUS = 'exit status '  # what a failed command said when it said nothing
 STILL_RUNNING = ('active', 'activating', 'deactivating', 'reloading', 'refreshing')
 STOPPED = ('inactive', 'failed')  # what systemctl is-active says of a service that has stopped
 NOTHING_DELETED = (
-    ' Nothing has been deleted yet. Fix that (or restart the computer), then run  sudo bash uninstall.sh  again.'
+    ' Nothing has been deleted yet. Fix that (or restart this server), then run  sudo bash uninstall.sh  again.'
 )
 
 
@@ -2068,10 +2384,9 @@ def _restore_units(before, call, out):
             if wanted and call(argv, 120)[0] != 0:
                 failed.append(unit)
     if failed:
-        return (
-            ' These could not be switched back on: '
-            + ', '.join(dict.fromkeys(failed))
-            + '; running  sudo bash install.sh  switches everything on again.'
+        return ' ' + filled(
+            'These could not be switched back on: {units}. Running  sudo bash install.sh  switches everything on again.',
+            units=listed([technical(unit) for unit in dict.fromkeys(failed)]),
         )
     out("NekoServer's services and timers were switched back on as they were")
     return " NekoServer's services and timers were switched back on as they were."
@@ -2109,11 +2424,13 @@ def _stop_units(plan, units, call, out, sleep=None, check=None):
         if said.split()[:1] and said.split()[0] in STILL_RUNNING:
             failed.append(unit + ' is still ' + said.split()[0])
     if failed:
-        raise Stopped('These did not stop: ' + '; '.join(dict.fromkeys(failed)) + '.' + NOTHING_DELETED)
+        raise Stopped(
+            filled('These did not stop: {units}.', units=listed(list(dict.fromkeys(failed)))) + NOTHING_DELETED
+        )
     if CONTROL_UNIT in units and not _fans_handed_back(plan, sleep):
         raise Stopped(
             'The fan control stopped, but some fans were not handed back to the motherboard (their records are still in '
-            '/run/nekoserver-control). Check the fans: restarting the computer hands every fan back.' + NOTHING_DELETED
+            '/run/nekoserver-control). Check the fans: restarting this server hands every fan back.' + NOTHING_DELETED
         )
 
 
@@ -2149,18 +2466,18 @@ def _remove_definitions(plan, chosen, out):
 def _remove_containers(plan, call, out):
     """Each app's containers removed, and checked gone, before its data can be deleted."""
     for project in plan.compose_projects():
-        out('Removing the containers of ' + project)
+        out(filled('Removing the containers of {project}', project=technical(project)))
         label = 'label=com.docker.compose.project=' + project
         ids = plan.run(['docker', 'ps', '-aq', '--filter', label], 60).split()
         if ids:
             code, said = call(['docker', 'rm', '-f', *ids], 300)
             if code != 0 or plan.run(['docker', 'ps', '-aq', '--filter', label], 60).split():
                 raise Stopped(
-                    'The containers of '
-                    + project
-                    + ' could not be removed ('
-                    + (said or 'they are still there')
-                    + ').'
+                    filled(
+                        'The containers of {project} could not be removed ({why}).',
+                        project=technical(project),
+                        why=said or 'they are still there',
+                    )
                     + NOTHING_DELETED
                 )
     for network in plan.docker_networks():
@@ -2170,7 +2487,7 @@ def _remove_containers(plan, call, out):
 def _reset_docker_root(path, call, out):
     """Docker stopped (and checked stopped) before its data-root setting changes, so it
     never writes into a folder that is about to go."""
-    out('Stopping Docker and taking its data-root setting out of ' + DAEMON_JSON)
+    out(filled('Stopping Docker and taking its data-root setting out of {file}', file=technical(DAEMON_JSON)))
     # The socket first: stopped together, a Docker that fails to start (a drive missing) is
     # started again by its socket, and the stop ends "Job for docker.service canceled".
     # A Docker that is not running afterwards (stopped or failed) is what matters.
@@ -2180,9 +2497,7 @@ def _reset_docker_root(path, call, out):
     stopped = (state.split() or [''])[0] in STOPPED
     if code != 0 and not stopped or (state.split()[:1] and state.split()[0] in STILL_RUNNING):
         raise Stopped(
-            'Docker did not stop ('
-            + (said or state or 'still running')
-            + '), so its data stays where it is.'
+            filled('Docker did not stop ({why}), so its data stays where it is.', why=said or state or 'still running')
             + NOTHING_DELETED
         )
     content = json.loads(path.read_text())
@@ -2194,12 +2509,19 @@ def _remove_samba_accounts(plan, accounts, call, out, left=None):
     """Only accounts NekoServer created (its record of them); a failure is said, not hidden."""
     for account in accounts:
         if plan.run(['pdbedit', '-L', '-u', account], 30).strip():
-            out('Removing the Samba account ' + account + ' (NekoServer created it)')
+            out(filled('Removing the Samba account {account} (NekoServer created it)', account=technical(account)))
             code, said = call(['smbpasswd', '-x', account], 30)
             if code != 0:
-                out('  could not remove it (' + (said or EXIT_STATUS + str(code)) + '): sudo smbpasswd -x ' + account)
+                command = technical('sudo smbpasswd -x ' + account)
+                out(
+                    filled(
+                        '  could not remove it ({why}): {command}', why=said or EXIT_STATUS + str(code), command=command
+                    )
+                )
                 if left is not None:
-                    left.append('the Samba account ' + account + ' (sudo smbpasswd -x ' + account + ')')
+                    left.append(
+                        filled('the Samba account {account} ({command})', account=technical(account), command=command)
+                    )
 
 
 def _drive_of(plan, path):
@@ -2229,7 +2551,13 @@ def _remove_files(plan, chosen, out, rmtree, drives=None, keep_inodes=(), held=(
     for path in _chosen_paths(plan, chosen):
         inside = [folder for folder in held if holds(path, folder, plan)]
         if inside:
-            out('  kept ' + str(path) + ': your own folder ' + inside[0] + ' is in it, so it was not removed')
+            out(
+                filled(
+                    '  kept {path}: your own folder {folder} is in it, so it was not removed',
+                    path=technical(str(path)),
+                    folder=technical(inside[0]),
+                )
+            )
             left.append(str(path))
             continue
         drive = _drive_of(plan, path)
@@ -2254,9 +2582,9 @@ SHOWN_FAILURES = 5  # of the files inside one folder that could not be deleted, 
 
 def _say_failed(failed, path, out):
     for line in failed[:SHOWN_FAILURES]:
-        out('  could not delete ' + line)
+        out(filled('  could not delete {line}', line=line))
     if len(failed) > SHOWN_FAILURES:
-        out('  ... and ' + str(len(failed) - SHOWN_FAILURES) + ' more in ' + str(path))
+        out(filled('  ... and {count} more in {path}', count=len(failed) - SHOWN_FAILURES, path=technical(str(path))))
 
 
 def _removed(path, rmtree, out=print):
@@ -2319,8 +2647,8 @@ def open_drive(plan, drive):
 
 
 def _now_there(problem):
-    """What is at a drive's folder now, from identity_problem's words."""
-    return 'no drive is open there now' if problem == NOT_MOUNTED else 'the drive there now is ' + problem
+    """What is at a drive's folder now, from identity_problem's answer."""
+    return 'no drive is open there now' if isinstance(problem, NotMounted) else 'the drive there now is ' + problem
 
 
 def open_drives(plan, out):
@@ -2333,7 +2661,7 @@ def open_drives(plan, out):
             continue
         handle, why = open_drive(plan, drive)
         if handle is None:
-            out('Nothing on ' + str(plan.folder_of(drive)) + ' is removed: ' + why + '.')
+            out(filled('Nothing on {folder} is removed: {why}.', folder=technical(str(plan.folder_of(drive))), why=why))
         else:
             drives[drive] = handle
     return drives
@@ -2353,7 +2681,7 @@ def _removed_on(drive, path, out, keep_inodes=()):
     _say_failed(failed, path, out)
     for where in held:
         if not where.endswith('/' + '/'.join(JobsLock.PATH)):
-            out('  kept ' + where + ': your own folder, never removed')
+            out(filled('  kept {folder}: your own folder, never removed', folder=technical(where)))
     if held:  # only the jobs' lock or the person's folders are left in it (JobsLock.tidy)
         return not failed
     try:
@@ -2493,9 +2821,11 @@ class JobsLock:
                     self.sleep(self.PAUSE)
         self.release()
         raise Stopped(
-            'A NekoServer task is still working (it holds '
-            + str(self.drive.folder / '/'.join(self.PATH))
-            + '). Let it finish, then run  sudo bash uninstall.sh  again.'
+            filled(
+                'A NekoServer task is still working (it holds {lock}). Let it finish, then run  sudo bash uninstall.sh  '
+                'again.',
+                lock=technical(str(self.drive.folder / '/'.join(self.PATH))),
+            )
             + NOTHING_DELETED
         )
 
@@ -2612,12 +2942,17 @@ def _remove_closed_folder(place, call):
 
 def unmounted(folder, call, out, left, why=''):
     """Unmount one folder, said as it is done. False, with what to type, when it is busy."""
-    out('Unmounting ' + folder + why)
+    out(filled('Unmounting {folder}', folder=technical(folder)) + why)
     code, said = call(['umount', folder], 120)
     if code == 0:
         return True
-    out('  could not unmount (busy' + (': ' + said if said else '') + '): sudo umount ' + folder)
-    left.append(folder + ' (still mounted)')
+    command = technical('sudo umount ' + folder)
+    out(
+        filled('  could not unmount (busy: {why}): {command}', why=said, command=command)
+        if said
+        else filled('  could not unmount (busy): {command}', command=command)
+    )
+    left.append(filled('{folder} (still mounted)', folder=technical(folder)))
     return False
 
 
@@ -2653,15 +2988,7 @@ def _remove_mounts(plan, path, call, out):
     if lines:
         kept = [line for line in path.read_text().splitlines() if line not in lines]
         backup = replace_system_file(path, '\n'.join(kept) + '\n')
-        out(
-            'Took '
-            + str(len(lines))
-            + ' line(s) out of '
-            + FSTAB
-            + ' (the file as it was is kept as '
-            + backup.name
-            + ')'
-        )
+        out(counted(len(lines), LINES_TAKEN_OUT, file=technical(FSTAB), kept=technical(backup.name)))
     _unmount_inside(plan, inside, call, out, left)
     for folder in (plan.external, plan.media, plan.data):
         if plan.mounted(folder) and unmounted(folder, call, out, left):
@@ -2669,6 +2996,13 @@ def _remove_mounts(plan, path, call, out):
     # Last: the drives under EXTRA_MOUNTS, one of which may hold the two roles as folders.
     _unmount_extra(plan, call, out, left)
     return left
+
+
+# The lines taken out of /etc/fstab, with the copy of the file as it was.
+LINES_TAKEN_OUT = {
+    'one': 'Took {count} line out of {file} (the file as it was is kept as {kept})',
+    'other': 'Took {count} lines out of {file} (the file as it was is kept as {kept})',
+}
 
 
 def _unmount_nest_slots(plan, call, out, left):
@@ -2695,12 +3029,16 @@ def _remove_mount_folder(plan, folder, out, left):
     try:
         plan.at(folder).rmdir()
     except OSError as exc:
+        shown = technical(folder)
         if exc.errno == errno.ENOTEMPTY:
-            out('  (' + folder + ' is not empty, so the folder stays: look inside before you delete it)')
-            left.append(folder + ' (the folder a drive opens at: there are files in it)')
+            out(
+                filled('  ({folder} is not empty, so the folder stays: look inside before you delete it)', folder=shown)
+            )
+            left.append(filled('{folder} (the folder a drive opens at: there are files in it)', folder=shown))
         else:
-            out('  could not remove the folder ' + folder + ' (' + (exc.strerror or str(exc)) + ')')
-            left.append(folder + ' (the folder a drive opens at: ' + (exc.strerror or str(exc)) + ')')
+            why = exc.strerror or str(exc)
+            out(filled('  could not remove the folder {folder} ({why})', folder=shown, why=why))
+            left.append(filled('{folder} (the folder a drive opens at: {why})', folder=shown, why=why))
 
 
 def not_removed(left):
@@ -2797,7 +3135,7 @@ def busy(locks=SETUP_LOCKS, journal=None):
     return None, held
 
 
-USAGE = '''Remove NekoServer from this PC: what you choose, after two confirmations.
+USAGE = '''Remove NekoServer from this server: what you choose, after two confirmations.
   sudo bash uninstall.sh             choose what goes, see the plan, confirm twice
   sudo bash uninstall.sh --dry-run   see what each choice would remove; nothing changes
 Nothing is ever formatted; what you keep stays as it is.'''
@@ -2824,14 +3162,20 @@ def main(argv):
     if dry:
         return dry_run(settings, source)
     # Said first: looking (Docker's containers, the drives) can take a while.
-    print('Looking at what NekoServer installed on this PC...', flush=True)
+    print('Looking at what NekoServer installed on this server...', flush=True)
     plan = Plan(settings)
     print('Settings: ' + source)
-    print('This removes NekoServer from this PC. Nothing is formatted; what you keep stays as it is.')
+    print(INTRO)
     # With a desktop, the setup window asks the same questions and either place answers.
     with window_session(settings):
         return removal(plan)
 
+
+# Said before the checklist.
+INTRO = (
+    'This removes NekoServer from this server. You choose what else goes. Before anything is deleted, you see the whole '
+    'plan: what goes, what stays, and what cannot be undone. No drive is formatted.'
+)
 
 NEEDS_SUDO = (
     'This account may not look at {where}, which NekoServer keeps private. '
@@ -2877,31 +3221,151 @@ def window_session(settings):
         return contextlib.nullcontext()
 
 
+# How the removal ends: not confirmed, stopped with Ctrl+C before or during it, finished.
+NOT_CONFIRMED = 'Removal cancelled. Nothing was removed.'
+STOPPED_BEFORE_REMOVING = 'Removal cancelled. Nothing was removed.'
+STOPPED_WHILE_REMOVING = (
+    "Removal stopped part way. What was already removed is gone, the rest is still there, and NekoServer's "
+    'services may be stopped. Run  sudo bash uninstall.sh  again to see what is left and remove it.'
+)
+REMOVAL_INCOMPLETE = 'Removal incomplete. Review the items listed above.'
+REMOVAL_COMPLETE = 'Removal complete.'
+REMOVAL_FILES_LEFT = 'NekoServer is removed from this server, but not everything you chose was deleted.'
+# The drives whose files stay although they were chosen, by why (Plan.files_stay).
+FILES_NOT_DELETED = {
+    AWAY: {
+        'one': (
+            "This drive was not connected during the removal. NekoServer's files on it were not deleted, so they are "
+            'still on that drive:'
+        ),
+        'other': (
+            "These drives were not connected during the removal. NekoServer's files on them were not deleted, so they "
+            'are still on those drives:'
+        ),
+    },
+    CLOSED: {
+        'one': (
+            "This drive was connected, but not open where NekoServer uses it. NekoServer's files on it were not "
+            'deleted, so they are still on that drive:'
+        ),
+        'other': (
+            "These drives were connected, but not open where NekoServer uses them. NekoServer's files on them were not "
+            'deleted, so they are still on those drives:'
+        ),
+    },
+    UNNAMED: {
+        'one': "NekoServer's settings do not say which drive this is, so nothing on it was deleted:",
+        'other': "NekoServer's settings do not say which drives these are, so nothing on them was deleted:",
+    },
+}
+# What to do when those files should go too.
+CONNECT_AND_RUN_AGAIN = {
+    'one': (
+        'If they should go too, connect the drive, restart this server and run  sudo bash uninstall.sh  again in this '
+        'folder. Keep this folder until then.'
+    ),
+    'other': (
+        'If they should go too, connect the drives, restart this server and run  sudo bash uninstall.sh  again in this '
+        'folder. Keep this folder until then.'
+    ),
+}
+ERASE_DRIVE = {
+    'one': (
+        'Before you give the drive away, erase it with the disk tool of your Linux (GNOME Disks, for example). That '
+        'deletes everything on it, so first copy what you want to keep.'
+    ),
+    'other': (
+        'Before you give one of the drives away, erase it with the disk tool of your Linux (GNOME Disks, for example). '
+        'That deletes everything on it, so first copy what you want to keep.'
+    ),
+}
+DELETE_ON_NAS = 'If the files in {share} should go too, delete them on the NAS.'
+DELETE_ON_SYSTEM_DRIVE = (
+    'If the files in {folder} should go too, delete that folder yourself. It is on the system drive.'
+)
+# The settings that say where NekoServer's files are.
+DRIVE_SETTINGS = (*DEFAULT_MOUNTS, 'storage', 'locations', INSTALL)
+# What the recovery menu restores into a folder of its own and never removes: (the folder it is
+# in, None for the top of the media drive; its name there; the line that names it).
+RECOVERY_FOLDERS = (
+    (ROOT_HOME, 'nekoserver-passwords-*', '   - {folder}: a list of your app passwords, restored from a backup'),
+    (None, 'restored', '   - {folder}, on the media drive: files restored from a backup'),
+)
+RECOVERY_LEFT = 'The recovery menu made what is listed here, and it stays. Delete it when you no longer need it:'
+
+
+def finds_drives_again(plan):
+    """Whether the uninstaller, run again now, would find the same drives in its settings: what
+    setup and the Drives page recorded in /etc went with NekoServer."""
+    settings, _source = find_settings()
+    return all(settings.get(key) == plan.settings.get(key) for key in DRIVE_SETTINGS)
+
+
+def what_to_do(plan, stays):
+    """What to do about the drives whose files stay (asked once the removal is done)."""
+    lines, drives = [], []
+    for found in stays:
+        share = nfs_exports.export_of(plan.records[found.drive])
+        if found.kind == SYSTEM_DRIVE:
+            lines.append(filled(DELETE_ON_SYSTEM_DRIVE, folder=technical(ROLE_ON_SYSTEM[found.drive])))
+        elif share:
+            lines.append(filled(DELETE_ON_NAS, share=technical(share)))
+        else:
+            drives.append(found)
+    if drives:
+        again = all(d.state == AWAY and plan.opens_at_start(d.drive) for d in drives) and finds_drives_again(plan)
+        lines.append(counted(len(drives), CONNECT_AND_RUN_AGAIN if again else ERASE_DRIVE))
+    return lines
+
+
+def files_left(plan, stays):
+    """The lines naming each drive whose files stay although they were chosen, and what to do."""
+    lines = []
+    for state, words in FILES_NOT_DELETED.items():
+        labels = [found.label for found in stays if found.state == state]
+        if labels:
+            lines += [counted(len(labels), words)] + ['   - ' + label for label in labels]
+    return lines + what_to_do(plan, stays)
+
+
+def closing(plan, left, stays):
+    """The words the removal ends with: complete only when everything chosen is gone."""
+    if not stays:
+        return [(REMOVAL_INCOMPLETE if left else REMOVAL_COMPLETE) + ' ' + PACKAGES_LEFT]
+    return [REMOVAL_INCOMPLETE if left else REMOVAL_FILES_LEFT, *files_left(plan, stays), PACKAGES_LEFT]
+
+
 def removal(plan):
     """The questions, the removal itself and what is left to say (main)."""
+    removing = False
     try:
         _before_the_questions(plan, call)
         chosen = choose(input, print)
         if not confirm(plan, chosen, input, print):
-            print('Stopped. Nothing was changed.')
+            print(NOT_CONFIRMED)
             return 2
+        # Looked at now: the drives may be closed by the end.
+        stays, restored = plan.files_stay(chosen), plan.recovery_leftovers()
+        removing = True
         left = remove(plan, chosen, out=print)
     except Stopped as exc:
         print('\nStopped: ' + str(exc))
         return 1
     except (KeyboardInterrupt, EOFError):
-        print('\nStopped.')
+        print('\n' + (STOPPED_WHILE_REMOVING if removing else STOPPED_BEFORE_REMOVING))
         return 130
     print('')
     print(*not_removed(left), sep='\n', end='\n' if left else '')
-    print(('Finished, but not everything went (see the list above). ' if left else 'Done. ') + PACKAGES_LEFT)
+    print(*closing(plan, left, stays), sep='\n')
     for line in plan.kept():
         print(line + '.')
+    if restored:
+        print(RECOVERY_LEFT, *restored, sep='\n')
     if 'mounts' not in chosen:
         print(
             'The drives still open at start as before. Take their lines out of /etc/fstab when you no longer want that.'
         )
-    print('This folder (' + str(ROOT) + ') is yours to delete.')
+    print(filled('This folder ({folder}) is yours to delete.', folder=technical(str(ROOT))))
     return 0
 
 

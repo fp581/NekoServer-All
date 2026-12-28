@@ -58,7 +58,7 @@ class CatalogueTests(unittest.TestCase):
         config['media_apps'] = {'movies': False, 'music': True, 'music_downloads': False, 'photos': True}
         listed = {i['id']: i for i in add_apps.catalogue(config, {'tv': 'No desktop on this PC'})['items']}
         self.assertEqual(listed['media_movies']['apps'], ['jellyfin'])
-        self.assertEqual(listed['movies_downloads']['apps'], ['seerr', 'sonarr', 'radarr'])
+        self.assertEqual(listed['movies_downloads']['apps'], ['seerr', 'sonarr', 'radarr', 'bazarr'])
         self.assertEqual(listed['music_downloads']['apps'], ['lidarr'])
         self.assertEqual(listed['nextcloud']['apps'], ['nextcloud'])
         self.assertEqual(listed['tv']['apps'], [])
@@ -78,7 +78,7 @@ class CatalogueTests(unittest.TestCase):
         self.assertIsNone(listed['nextcloud']['choice'])
         self.assertEqual(listed['tv']['not_here'], 'No desktop on this PC')
         self.assertEqual(listed['movies_downloads']['under'], 'media_movies')
-        # Finding films waits for Movies and shows; the VPN for finding anything.
+        # Finding films waits for Films and shows; the VPN for finding anything.
         self.assertTrue(listed['movies_downloads']['needs'])
         self.assertTrue(listed['download_vpn']['needs'])
         self.assertEqual(listed['download_vpn']['way'], 'card')
@@ -147,7 +147,7 @@ class CatalogueTests(unittest.TestCase):
                 host, 'current', return_value=arch(everything - {'steam'}, unoffered={'steam', 'lib32-vulkan-intel'})
             ):
                 reason = add_apps.tv_not_here({})
-                self.assertIn('To get steam, enable the multilib repository', reason)
+                self.assertIn('To get steam: Switch on the multilib repository', reason)
                 self.assertIn('sudo bash install.sh', reason)
             # Steam from Flathub is Steam: the TV step uses it.
             with (
@@ -378,9 +378,15 @@ class StepsTests(unittest.TestCase):
         status, said, links = add_apps.outcome('family_nest', plan, signed_out, config, True)
         self.assertEqual(status, 'needs_you')
         self.assertTrue(any('sudo tailscale up' in line for line in said))
-        # An added part has no Add button, so the way to finish it is setup in a terminal.
-        self.assertFalse(any('add it again' in line for line in said))
-        self.assertTrue(any('sudo bash install.sh' in line for line in said))
+        # Its card has a Retry while its add waits: that is the way on, not a terminal.
+        self.assertIn(add_apps.RETRY_HERE, said)
+        self.assertFalse(any('sudo bash install.sh' in line for line in said))
+        # Added, and only Tailscale is left: the card has no Retry then, so setup is the way.
+        apart = {**signed_out, 'gateway_tailnet': {'status': 'success'}}
+        status, said, _ = add_apps.outcome('nextcloud', plan, apart, config, True)
+        self.assertEqual(status, 'pass')
+        self.assertNotIn(add_apps.RETRY_HERE, said)
+        self.assertIn(add_apps.TAILSCALE_THEN_SETUP, said)
         self.assertEqual(links[0]['url'], add_apps.TAILSCALE)
         # Family Nest's own step never ran (blocked behind Tailscale): it was not added.
         blocked = {
@@ -406,6 +412,16 @@ class StepsTests(unittest.TestCase):
         self.assertEqual(add_apps.outcome('nextcloud', plan, seerr, config, True, seerr)[0], 'pass')
         more = {**done, 'accounts': {'status': 'needs_setup', 'reason': 'Account setup pending for: nextcloud'}}
         self.assertEqual(add_apps.outcome('nextcloud', plan, more, config, True, seerr)[0], 'needs_you')
+
+        # Told by the apps the step waits for, whatever its words say (a newer release's words
+        # after an upgrade); a record of an older release, without the list, by its words.
+        def waits_for(apps, words):
+            return {**done, 'accounts': {'status': 'needs_setup', 'reason': words, 'apps_waiting': apps}}
+
+        before, now = waits_for(['seerr'], 'Seerr waits.'), waits_for(['seerr'], 'Seerr is still waiting.')
+        self.assertEqual(add_apps.outcome('nextcloud', plan, now, config, True, before)[0], 'pass')
+        later = waits_for(['nextcloud', 'seerr'], 'Seerr waits.')
+        self.assertEqual(add_apps.outcome('nextcloud', plan, later, config, True, before)[0], 'needs_you')
         # No USB drive chosen for the weekly photo copy: left for later, not waiting for you.
         (Path(folder) / 'compose/immich').mkdir()
         (Path(folder) / 'compose/immich/compose.yaml').write_text('services: {}\n')
@@ -415,6 +431,13 @@ class StepsTests(unittest.TestCase):
         status, said, _ = add_apps.outcome('tv', plan, done, config, 'Another NekoServer installation is active')
         self.assertEqual(status, 'fail')
         self.assertIn('Another NekoServer installation is active', said[0])
+
+    def test_the_step_record_keeps_the_apps_the_accounts_step_waits_for(self):
+        import installer
+
+        waits = {'status': 'needs_setup', 'reason': 'r', 'apps_waiting': ['seerr']}
+        self.assertEqual(installer.outcome(waits, 'success')['apps_waiting'], ['seerr'])
+        self.assertNotIn('apps_waiting', installer.outcome({**waits, 'apps_waiting': ['seerr', 5]}, 'success'))
 
     def test_an_extra_is_added_only_with_its_dashboard_page_and_on_this_pc(self):
         _, plan = add_apps.profile_for(shipped(), 'tv', self.modules)
@@ -470,8 +493,17 @@ class OwnAppListTests(unittest.TestCase):
         config['media']['services'] = ['jellyfin']
         add_apps.switch_on(config, 'movies_downloads')
         self.assertEqual(
-            config['media']['services'], ['jellyfin', 'sonarr', 'radarr', 'prowlarr', 'seerr', 'qbittorrent']
+            config['media']['services'], ['jellyfin', 'sonarr', 'radarr', 'bazarr', 'prowlarr', 'seerr', 'qbittorrent']
         )
+
+    def test_a_list_from_before_bazarr_still_has_finding_and_downloading_on(self):
+        # 1.2.10 and the 2.0 release candidates listed no Bazarr: it comes with Sonarr and
+        # Radarr all the same, so the page never offers to add what the server has.
+        config = shipped()
+        config['media']['services'] = [app for app in config['media']['services'] if app != 'bazarr']
+        extra = add_apps.explanations.EXTRA_BY_ID['movies_downloads']
+        self.assertIs(add_apps.switched_on(config, extra), True)
+        self.assertIn('bazarr', media_services(config))
 
     def test_settings_without_a_list_get_none(self):
         config = shipped()
@@ -775,7 +807,7 @@ class AddRunTests(unittest.TestCase):
         row = add_apps.add('tv', False, self.settings, out=lambda _: None, setup=setup)
         self.assertEqual(row['status'], 'fail')
         self.assertIn('more than six hours', row['said'][0])
-        self.assertIn('Steam on your TV: it did not finish', row['said'])
+        self.assertIn('Steam on your TV: It did not finish.', row['said'])
         self.assertFalse(any('did not get to the steps' in line for line in row['said']))
 
     def test_setup_that_never_reaches_its_steps_is_a_failure_with_its_words(self):
@@ -888,7 +920,7 @@ class WithoutAKeyboardTests(unittest.TestCase):
         for previous in ({}, {'dashboard': {'status': 'failed'}}):
             result, made = run(previous)
             self.assertEqual(result['status'], 'needs_setup')
-            self.assertIn('in a terminal window', result['reason'])
+            self.assertIn('in a terminal on the server', result['reason'])
             made.assert_not_called()
 
     def test_the_vpn_without_its_file_stays_off_and_says_where_to_add_it(self):
@@ -901,7 +933,7 @@ class WithoutAKeyboardTests(unittest.TestCase):
             found = download_vpn.for_setup({'data_mount': '/srv/nekoserver'}, said.append, interactive=False)
         self.assertIsNone(found)
         choose.assert_called_once_with('/srv/nekoserver', False)
-        self.assertIn('Downloads through a VPN card', said[0])
+        self.assertIn('on the card Downloads through a VPN', said[0])
 
     def test_alerts_and_outage_warnings_wait_for_setup_in_a_terminal(self):
         ctx = SimpleNamespace(apply=True, config={'notifications': {'wanted': True}}, log=print)
