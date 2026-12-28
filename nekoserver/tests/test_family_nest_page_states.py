@@ -217,6 +217,13 @@ class PointsAndUsageTests(unittest.TestCase):
         self.assertIn('dated in the future, check your server’s clock', said)
         self.assertLess(said.index('from before your server was connected'), said.index('dated in the future'))
 
+    def test_a_completed_restore_says_where_in_the_new_folder_the_files_are(self):
+        where = 'each file is under its full old path'
+        done = {'state': 'completed', 'target': '/srv/Restored', 'message': 'Restore completed.'}
+        self.assertIn(where, flow('nestRestoreCard', nest(restore=done))['page'])
+        for other in ({**done, 'original': True}, {'state': 'running'}, {'state': 'failed'}, {}):
+            self.assertNotIn(where, flow('nestRestoreCard', nest(restore=other))['page'], other)
+
     def test_the_slot_use_says_at_least_and_full_never_a_bare_percentage(self):
         at_least = {'bytes': 45e9, 'quota_gb': 100, 'percent': 45.0, 'nearly_full': False, 'at_least': True}
         said = flow('nestBackupCard', nest(status={'usage': at_least}))['page']

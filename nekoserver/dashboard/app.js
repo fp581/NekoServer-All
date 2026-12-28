@@ -4797,6 +4797,10 @@ function restoreNumber(path, name) {
 function nestAskingForPoints(listed) {
   return numeric(listed.asking_at) && nowSeconds() - listed.asking_at < 900;
 }
+const RESTORED_UNDER_FULL_PATH = filled(
+  'Inside that folder, each file is under its full old path. For example, a file from {old} is in {now} there.',
+  { old: technical('/srv/photos'), now: technical('srv/photos') }
+);
 /* The restore card's heading, the last restore's words and how the list of restore points
    was asked for. */
 function nestRestoreHead(card, c, restore, listed) {
@@ -4816,6 +4820,10 @@ function nestRestoreHead(card, c, restore, listed) {
   card.append(cardHeading('Restore files', marked(badge(level, heading), 'restore:' + done)));
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
+  }
+  // Setup's own restore ("original") puts each folder back in its place instead.
+  if (restore.state === 'completed' && restore.original !== true) {
+    card.append(hint(RESTORED_UNDER_FULL_PATH));
   }
   // The list job's own words, so a failed look (the nest offline) is said on the page.
   if (nestAskingForPoints(listed)) {
