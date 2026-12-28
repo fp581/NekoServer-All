@@ -8,9 +8,13 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import shutil
 import time
 import unittest
+from pathlib import Path
 
 from test_dashboard_page import page
 
+import add_apps
+
+ROOT = Path(__file__).resolve().parents[1]
 NOW = int(time.time())
 FOUND = {'count': 4, 'newest': '2026-11-02T03:00:00Z', 'id': 'ab' * 32}
 
@@ -137,6 +141,15 @@ class PageUnlockTests(unittest.TestCase):
     def test_a_page_that_showed_the_nest_says_the_unlock_ran_out(self):
         opened = {'ok': True, 'client': None, 'host': None}
         self.assertIn('Your unlock has run out', self.look((False, opened), (True, self.LOCKED)))
+
+
+class ShortGuideTests(unittest.TestCase):
+    def test_the_page_links_the_short_guide_which_is_there(self):
+        page_top = (
+            (ROOT / 'dashboard/index.html').read_text().split('<!-- FAMILY NEST -->')[1].split('id="nest-page"')[0]
+        )
+        self.assertIn(f'href="{add_apps.GUIDES}FAMILY-NEST.md#the-short-guide"', page_top)
+        self.assertIn('\n## The short guide\n', (ROOT / 'FAMILY-NEST.md').read_text())
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
