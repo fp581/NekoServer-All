@@ -4107,10 +4107,13 @@ async function lookAtNest(quiet = false) {
     );
   } else if (answer.error === 'E43') {
     // The unlock ran out while the page looked again by itself: what it showed goes, so a
-    // last state ("Uploading 40%") is not left up for good, and the page says why.
+    // last state ("Uploading 40%") is not left up for good, and the page says why. A page
+    // that showed nothing yet was never unlocked here, or was locked again.
+    const ranOut = NEST.answer !== null;
     forgetNest();
-    NEST.refused =
-      'Your unlock has run out, so this page no longer shows your Family Nest. Press Refresh Family Nest and enter your PIN.';
+    NEST.refused = ranOut
+      ? 'Your unlock has run out, so this page no longer shows your Family Nest. Press Refresh Family Nest and enter your PIN.'
+      : 'This page needs your PIN. Press Refresh Family Nest and enter it.';
   } else if (quiet !== true) {
     NEST.refused = controlMessage(answer);
   }

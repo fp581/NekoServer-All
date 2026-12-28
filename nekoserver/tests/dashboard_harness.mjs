@@ -194,6 +194,7 @@ const DETAILED = new Set([
   // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
   'backupsFlow',
   'nestFlow',
+  'nestPage',
   // A drive array member's row: its badge.
   'memberBadge',
   // A row of the Processes table: its cells.
@@ -1726,6 +1727,19 @@ SPECIAL.nestFlow = ({ card, c, steps = [], reply = { ok: true, message: 'Done.' 
     held,
     routes: routes.map(r => '/api/control/' + r)
   }).then(said => ({ ...said, picked: app.NEST.restorePick }));
+};
+/* The Family Nest page after `looks` ([quiet, the server's answer] each) one after the other:
+   its words and its links. */
+SPECIAL.nestPage = async ({ status, control = null, looks = [] }) => {
+  const byId = keptPage();
+  Object.assign(app.state, { route: 'nest', status, control });
+  Object.assign(app.NEST, { asked: true, answer: null, refused: null, drawn: '', library: null, libraryAsked: true });
+  await inTurn(looks, ([quiet, answer]) => {
+    server(() => answer);
+    return app.lookAtNest(quiet);
+  });
+  app.renderNest();
+  return helpShown(byId('nest-page'));
 };
 /* The Backups page (its old backups) from `status`, then `steps` (flow above). */
 SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They may go.' }, held = false }) => {

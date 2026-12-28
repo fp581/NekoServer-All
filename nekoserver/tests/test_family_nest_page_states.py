@@ -121,6 +121,25 @@ class HeldBackupsTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
+class PageUnlockTests(unittest.TestCase):
+    STATUS = {'nest': {'enabled': True}}
+    LOCKED = {'ok': False, 'error': 'E43', 'message': 'Enter your dashboard PIN'}
+
+    def look(self, *looks):
+        [said] = page(('nestPage', {'status': self.STATUS, 'looks': [list(each) for each in looks]}))
+        return said['words']
+
+    def test_a_page_never_unlocked_asks_for_the_pin_and_says_nothing_ran_out(self):
+        said = self.look((False, self.LOCKED))
+        self.assertIn('This page needs your PIN', said)
+        self.assertNotIn('run out', said)
+
+    def test_a_page_that_showed_the_nest_says_the_unlock_ran_out(self):
+        opened = {'ok': True, 'client': None, 'host': None}
+        self.assertIn('Your unlock has run out', self.look((False, opened), (True, self.LOCKED)))
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
 class KitTests(unittest.TestCase):
     def test_each_way_of_keeping_the_kit_is_said_with_its_day(self):
         cases = {
