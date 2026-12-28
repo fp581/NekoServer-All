@@ -111,6 +111,7 @@ const CALLS = new Set([
   'speedText',
   // Family Nest: the folder a file brought back goes into, and a restore folder's number.
   'restoreNumber',
+  'newSpaceSize', // the size offered for a new space
   'withoutTrailingSlashes',
   // The Updates page's System tab: which system updates NekoServer installs by itself.
   'systemUpdatesNote',

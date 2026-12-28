@@ -363,6 +363,12 @@ class LabelTests(unittest.TestCase):
         self.assertIn(['Delete old backups now', False], keeper['buttons'])
         self.assertIn('Deletes the backups beyond the numbers to keep, in every space.', keeper['page'])
 
+    def test_a_new_space_is_offered_a_modest_size_and_said_never_to_shrink(self):
+        rooms = {None: 100, 1000: 100, 149: 74, 1: 1, 0: 1}
+        self.assertEqual(page(*(('newSpaceSize', room) for room in rooms)), list(rooms.values()))
+        for host in ({'slots': []}, {'slots': [], 'room_gb': 149}):
+            self.assertIn('bigger later, but not smaller', flow('nestNewSlotCard', host)['page'])
+
     def test_pairing_says_connect_and_use_the_new_invite(self):
         [first, again] = page(
             ('nestPair', {'c': {}, 'invite': 'NEST1-x'}), ('nestPair', {'c': nest(), 'invite': 'NEST1-x'})

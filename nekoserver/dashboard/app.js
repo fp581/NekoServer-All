@@ -5295,6 +5295,12 @@ function nestKitCard(c) {
 }
 
 /* ---- the slots this server keeps ---- */
+/* The size offered for a new space: a space can grow but never shrink (nest/host.rs grow), so
+   it starts modest and leaves at least half of the drive's room (room_gb) free. */
+const NEW_SPACE_GB = 100;
+function newSpaceSize(room) {
+  return room === null ? NEW_SPACE_GB : Math.max(1, Math.min(NEW_SPACE_GB, Math.floor(room / 2)));
+}
 function nestNewSlotCard(h) {
   const card = el('article', 'card');
   card.append(el('h3', '', 'Store a family member’s backups here'));
@@ -5305,13 +5311,9 @@ function nestNewSlotCard(h) {
     card.append(el('p', 'reason', text(result.message, 'The space could not be made or changed.')));
   }
   const name = inputOf('text', '', { maxLength: 40, placeholder: 'Amy' });
-  // A size that fits: the nest refuses one bigger than the media drive's room (room_gb).
+  // The nest refuses a size bigger than the media drive's room (room_gb).
   const room = numeric(h.room_gb) ? h.room_gb : null;
-  const size = inputOf('number', room === null ? 200 : Math.max(1, Math.min(200, room)), {
-    min: 1,
-    max: 100000,
-    step: 1
-  });
+  const size = inputOf('number', newSpaceSize(room), { min: 1, max: 100000, step: 1 });
   const login = inputOf('email', '', { placeholder: 'amy@gmail.com' });
   const household = inputOf('text', text(h.household), { maxLength: 60, placeholder: 'Grandma’s house' });
   card.append(
@@ -5320,9 +5322,9 @@ function nestNewSlotCard(h) {
       'Size (GB)',
       size,
       room === null
-        ? 'This much room on the media drive is set aside for them now. You can make their space bigger later.'
+        ? 'This much room on the media drive is set aside for them now. You can make their space bigger later, but not smaller.'
         : filled(
-            'This much room on the media drive is set aside for them now. You can make their space bigger later. Up to {room} GB fits now.',
+            'This much room on the media drive is set aside for them now. You can make their space bigger later, but not smaller. Up to {room} GB fits now.',
             { room }
           )
     ),
