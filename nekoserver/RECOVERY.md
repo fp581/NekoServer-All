@@ -326,6 +326,8 @@ New backups go on being made beside the old ones. The old ones stay until:
 - you restore that kind of backup from one of them with the recovery menu (or setup brings Nextcloud back from one): the old backups of that kind then go the usual way, oldest first; or
 - you delete them: **Delete old backups** on the dashboard's Backups page (it asks for the PIN), or `sudo python3 backup_origin.py --release` in the NekoServer folder (it says how many and how big, and asks).
 
+The recovery menu does not restore Immich's and Nextcloud's weekly database copies. When you [restore one by hand](#rebuild-immich-from-the-usb-drive), NekoServer can't tell, so the old copies stay until you delete them.
+
 Nothing else deletes them. They take room on the backup drives. The dashboard says how many there are and how big. When a backup does not fit, the reason it gives says that they take part of the room and that NekoServer is saving them on purpose.
 
 ### Data on an Extra drive
