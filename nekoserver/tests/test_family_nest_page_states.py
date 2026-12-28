@@ -413,6 +413,11 @@ class SpaceAndStopWordsTests(unittest.TestCase):
         self.assertNotIn('they read back exactly', said)
         self.assertIn('all of them are read every 12 weeks', said)
 
+    def test_the_upload_limit_says_when_a_change_applies_and_whom_it_spares(self):
+        said = flow('nestSettingsCard', nest())['page']
+        self.assertIn('A changed limit applies from the next backup', said)
+        self.assertIn('easier on a small or old computer that stores your backups', said)
+
     def test_stopping_a_nest_says_what_stays_what_goes_and_what_continues(self):
         more = nest(id='n2', nest={'from': 'Aunt May', 'quota_gb': 50})
         card = flow('nestForgetCard', more)

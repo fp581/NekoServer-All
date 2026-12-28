@@ -4727,7 +4727,7 @@ function nestSettingsCard(c) {
     field(
       'Upload speed limit (Mbps)',
       limit,
-      '0 means no limit. Home uploads are often 20 to 50 Mbps, so 10 leaves room for the rest of the house.'
+      '0 means no limit. Home uploads are often 20 to 50 Mbps, so 10 leaves room for the rest of the house. A lower limit is also easier on a small or old computer that stores your backups. A changed limit applies from the next backup.'
     ),
     ...nestAlwaysIncluded(object(c.status).always_included),
     field(
