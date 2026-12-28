@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -289,6 +290,10 @@ class ConnectTests(unittest.TestCase):
         self.assertEqual(
             [v for n, v in sent if n == 'settings-general-enabled_providers'], list(bazarr_setup.PROVIDERS)
         )
+        # Bazarr answers only under the names its page is opened by, also for setup itself.
+        names = [v for n, v in sent if n == 'settings-general-allowed_hosts']
+        self.assertEqual(names, ['127.0.0.1', 'localhost'])
+        self.assertIn(urlsplit(account_setup.Client('bazarr').base).hostname, names)
         self.assertEqual([v for n, v in sent if n == 'languages-enabled'], ['he', 'en'])
         self.assertEqual(form['settings-backup-frequency'], 'Manually')  # NekoServer's backup covers it (D8)
         (profile,) = bazarr.profiles
@@ -313,6 +318,7 @@ class ConnectTests(unittest.TestCase):
             any(name.startswith(('languages-', 'settings-general-enabled')) for name, _ in bazarr.sent[-1])
         )
         self.assertEqual(len(bazarr.profiles[0]['items']), 3)
+        self.assertNotIn('settings-general-allowed_hosts', later)  # a name the person added stays
 
     def test_languages_changed_in_the_settings_are_sent_again_beside_the_persons_profiles(self):
         mine = {'profileId': 1, 'name': 'Mine', 'items': [{'id': 1, 'language': 'ja'}], 'cutoff': None}
