@@ -261,6 +261,19 @@ class AResultAtEveryEntry(Review5):
         self.assertFalse(promises_nothing_changed(last_result(self.root)))
         self.assertTrue(message.endswith('Technical detail: [Errno 5] Input/output error'), message)
 
+    def test_the_advice_for_a_change_that_waits_names_no_button_that_is_off(self):
+        """The control service refuses a scan while a change waits, so the page greys it out."""
+        self.files(self.root / 'media', **UP)
+        self.cut_in_setup()
+        with mock.patch.object(storage_jobs, 'resumed', side_effect=OSError(errno.EIO, 'Input/output error')):
+            for stopped in (lambda: self.job('retry', ID2), self.resume):
+                self.assertEqual(stopped(), 1)
+                self.assertTrue(saved_journal(self.root))
+                advice = last_result(self.root)['advice']
+                self.assertNotIn('Scan for drives', advice)
+                self.assertIn('restart your server', advice)
+                self.assertIn('press Retry', advice)
+
     def test_a_read_only_drive_is_said_in_plain_words(self):
         self.moved()
         [copy] = self.look_rows()[0]

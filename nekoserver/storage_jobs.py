@@ -5107,6 +5107,21 @@ STUCK_NO_DRIVE_ADVICE = STUCK_HERE_ADVICE + (
 )
 
 
+# Said before those when a system error stopped it. Never "Scan for drives": the page and the control
+# service take no scan while a change waits to be finished (storage.rs start).
+STUCK_DRIVE_ADVICE = (
+    'A drive that suddenly cannot be written to is often read-only after a disk error. Check the drive (its cable, '
+    'and its health on this page). If it was unplugged and is connected again now, restart your server, so it can '
+    'use the drive again. '
+)
+
+
+def stuck_drive_advice(error):
+    """What to do about the drive when `error` is a system error (its file could not be read or
+    written), else nothing."""
+    return STUCK_DRIVE_ADVICE if isinstance(error, OSError) else ''
+
+
 def stuck_advice(config, saved):
     """What the page says of a change waiting to be finished, naming only the buttons the page shows
     for it: "Finish without that drive" while a drive of it is away, "Cancel this change" for one that
@@ -5146,8 +5161,7 @@ def retry(job):
             job.result(
                 'failed',
                 f'Trying again stopped, and the change is still not finished. {trouble_words(error, job.config)}',
-                (READ_ONLY_ADVICE.format(drive='the drive') + ' ' if isinstance(error, OSError) else '')
-                + STUCK_TRIED_ADVICE,
+                stuck_drive_advice(error) + STUCK_TRIED_ADVICE,
             )
             return 1
 
@@ -5561,8 +5575,7 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
         job.result(
             'failed',
             f'Finishing the change at the start stopped, and it is not finished yet. {trouble_words(error, config)}',
-            (READ_ONLY_ADVICE.format(drive='the drive') + ' ' if isinstance(error, OSError) else '')
-            + stuck_advice(config, saved),
+            stuck_drive_advice(error) + stuck_advice(config, saved),
         )
         return 1
 
