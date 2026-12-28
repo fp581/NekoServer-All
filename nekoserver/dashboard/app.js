@@ -5623,6 +5623,13 @@ function nestSlotCard(h, slot) {
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
 }
+/* Whether key expiry is known to be switched off for one of the nest's Tailscale machines, by
+   its suffix: signed in, with no day its sign-in ends (collect.rs login_state). */
+function keyExpiryOff(suffix) {
+  const machine = list(object(state.status?.nest).machines).find(m => m.suffix === suffix);
+  const login = object(machine?.login);
+  return login.state === TAILSCALE_RUNNING && login.days_left === null;
+}
 /* A Tailscale machine of the server's own (docs/family-sharing-design.md, ideas 1 and 6): signed
    in once by the owner, it is what family members are given. Shared with them, it lets
    them reach what it offers and nothing else of this server, with no access rule. `w`:
@@ -5638,7 +5645,9 @@ function machineCard(m, w) {
         ? [hint(filled('Its Tailscale address is {address}.', { address: technical(text(m.address)) }))]
         : []),
       hint(
-        'In the Tailscale admin console, under Machines, open its menu and choose Disable key expiry, so it stays signed in.'
+        keyExpiryOff(w.suffix)
+          ? 'Its key expiry is switched off, so it stays signed in.'
+          : 'In the Tailscale admin console, under Machines, open its menu and choose Disable key expiry, so it stays signed in.'
       )
     );
     return card;
@@ -5659,6 +5668,7 @@ function machineCard(m, w) {
   return card;
 }
 const NEST_MACHINE = {
+  suffix: 'nest',
   title: 'The nest on Tailscale',
   signIn: 'Sign the nest in to Tailscale',
   op: 'nest-machine-sign-in',
@@ -5932,6 +5942,7 @@ function libraryMachineCard(lib) {
   const offered = list(lib.apps).map(a => LIBRARY_APPS[a.app] || text(a.app));
   const names = listed(offered);
   return machineCard(object(lib.machine), {
+    suffix: 'library',
     title: 'The library on Tailscale',
     signIn: 'Sign the library in to Tailscale',
     op: 'nest-library-sign-in',
@@ -6464,6 +6475,7 @@ function renderNest() {
   }
   const drawn = JSON.stringify([
     NEST.answer,
+    object(state.status.nest).machines,
     NEST.refused,
     NEST.invite,
     NEST.kit,

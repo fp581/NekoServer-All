@@ -1000,9 +1000,11 @@ SPECIAL.nestRestore = c => {
   return shown(app.nestRestoreCard(c));
 };
 
-// The nest machine's card: the host part of the page's state.
-SPECIAL.nestMachine = host => {
+// The nest machine's card: the host part of the page's state, with what the status says of
+// the nest's machines, when given.
+SPECIAL.nestMachine = ({ machines, ...host }) => {
   keptPage();
+  app.state.status = { nest: { enabled: true, machines } };
   return helpShown(app.nestMachineCard(host));
 };
 
