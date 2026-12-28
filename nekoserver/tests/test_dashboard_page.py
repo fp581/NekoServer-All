@@ -1138,6 +1138,18 @@ class PhoneLayoutTests(unittest.TestCase):
         phone = css[css.index('@media (max-width: 700px)') :]
         self.assertNotIn('.chips { flex-wrap: nowrap', phone)
 
+    def test_the_vpn_cards_fields_fit_a_phone(self):
+        # In one column of the two on a phone, its file and login fields were cut off.
+        css = (ROOT / 'dashboard/style.css').read_text()
+
+        def rule(selector):
+            return css.split('\n' + selector + ' {')[1].split('}')[0]
+
+        cards = ':is(.streaming-key, .download-vpn)'
+        self.assertIn('grid-column: 1 / -1;', rule('.app-grid ' + cards))
+        self.assertIn('min-width: 0;', rule(cards + ' .field'))
+        self.assertIn('max-width: 100%;', rule(cards + ' .field input'))
+
     def test_a_greyed_out_menu_items_note_stays_readable(self):
         # Every disabled button is half see-through, which leaves a note under it too faint to
         # read (2.3:1 in Lamplight). The note says what to do, so only the item's label is dimmed.
