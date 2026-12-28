@@ -879,6 +879,22 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn(['data-retry', True], said['controls'], 'Try again waits for the drive')
         self.assertTrue(said['window'].startswith('Do this only if you have lost that drive for good.'))
 
+    def test_a_change_the_server_is_finishing_itself_is_said_so_without_a_retry(self):
+        finishing = {
+            'working': False,
+            'unfinished': True,
+            'result': {'state': 'working', 'message': storage_jobs.FINISHING},
+            'stuck': {'job': 'move', 'needs': [{'place': 'd3', 'words': 'Extra drive d3', 'away': None}]},
+        }
+        answer = {'ok': True, 'looked_at': NOW, 'look': {'disks': [], 'away': []}, 'storage_job': finishing}
+        flow = {'status': {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []}, 'answer': answer,
+                'steps': []}  # fmt: skip
+        [said] = page(('drivesFlow', flow))
+        self.assertIn('Finishing now', said['page'])
+        self.assertIn('NekoServer is finishing or undoing it now', said['page'])
+        self.assertNotIn('when your server next starts', said['page'])
+        self.assertNotIn('data-retry', [key for key, _ in said['controls']])
+
     def test_cancel_this_change_comes_once_a_try_again_failed_with_every_drive_here(self):
         """The fourth review (903): a change that fails the same way every time (an app that never
         stops) has a way out while every drive is there, once Try again could not finish it."""

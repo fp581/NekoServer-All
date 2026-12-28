@@ -5595,11 +5595,20 @@ def resumed(config, settings_files, state=None, folder=None, out=print, hand_off
     return 0
 
 
+# Said from the start's hand-over until the finish after Docker ends, when its result replaces it.
+FINISHING = (
+    'A change to your drives stopped half way, and NekoServer is finishing or undoing it now. You do not need to do '
+    'anything. If it has stopped any apps for this, it starts them again at the end. This page then says how it '
+    'went.'
+)
+
+
 def committed_finished(job, saved, settings_files, hand_off):
     """A committed job finished once what must come before Docker is done: one that copies or
     mounts handed to the finish after Docker (`hand_off`), the others finished here."""
     if job.action in ('move', 'back', 'use', 'release', 'mirror_add'):
         if hand_off:
+            job.result('working', FINISHING)
             hand_to_finish(settings_files)
         return
     finish_cut_off(job, saved, by=AT_START if hand_off else BY_TRY_AGAIN)

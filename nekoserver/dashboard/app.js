@@ -12368,12 +12368,22 @@ function powerCutSaid(r) {
 /* What a result says when the job was cut off and its own words do not say so (power_cut_said):
  * the cause is not known, so never "the power went off". */
 const DRIVE_CUT_OFF = ' It stopped half way, perhaps because your server restarted.';
+/* Whether the server is finishing a change that stopped half way, by itself after a start: its
+ * result then says so (storage_jobs.py FINISHING). Retry would only be refused meanwhile. */
+function finishingChange(job) {
+  const j = object(job),
+    r = object(j.result);
+  return j.unfinished === true && j.working !== true && r.state === 'working' && text(r.message) !== '';
+}
 /* What the last job's end says, as the page shows it: [badge state, title, words] or null. */
 function driveOutcome(job) {
   const j = object(job),
     r = object(j.result);
   if (j.working) {
     return ['starting', 'Working on it…', text(j.step_words)];
+  }
+  if (finishingChange(j)) {
+    return ['starting', 'Finishing now', text(r.message)];
   }
   if (j.unfinished && r.state === 'failed') {
     return ['fail', 'Stopped half way', text(r.message)];
@@ -13464,7 +13474,7 @@ function mirrorCard(a, look, busy) {
 /* A change that could not be finished: "Retry" and "Finish without that drive". */
 function stuckActions(job) {
   const j = object(job);
-  return j.unfinished === true && j.working !== true;
+  return j.unfinished === true && j.working !== true && !finishingChange(j);
 }
 function drivesOutcomeBox(job) {
   const said = driveOutcome(job);
