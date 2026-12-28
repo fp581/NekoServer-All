@@ -198,6 +198,7 @@ const DETAILED = new Set([
   'nestFlow',
   'nestPage',
   'cardsPageOff',
+  'guideShown',
   // A drive array member's row: its badge.
   'memberBadge',
   // A row of the Processes table: its cells.
@@ -287,6 +288,7 @@ const ASK_PAGE = [
   'nestHostCard',
   'nestNewSlotCard',
   'nestForgetCard',
+  'showGuide',
   'memberRow',
   // Home drawn (homeSays below).
   'renderHome',
@@ -1745,6 +1747,12 @@ SPECIAL.nestPage = async ({ status, control = null, looks = [] }) => {
   });
   app.renderNest();
   return helpShown(byId('nest-page'));
+};
+/* The guide `id` opened: its words and its links. */
+SPECIAL.guideShown = id => {
+  const byId = keptPage();
+  app.showGuide(id);
+  return helpShown(byId('dialog-content'));
 };
 /* The Backup cards page of a server with them switched off: its words and its links. */
 SPECIAL.cardsPageOff = status => {

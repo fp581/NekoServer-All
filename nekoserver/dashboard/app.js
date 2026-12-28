@@ -874,6 +874,7 @@ const ALERT_GUIDES = [
   [id => id.startsWith('integrity:'), 'integrity'],
   [id => id.startsWith('smart:'), 'health'],
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
+  [id => id === 'backups:old-kept', 'old_backups'],
   [id => id.startsWith('job:') || ['backup-key', 'backups:not-on-drive'].includes(id), 'backup'],
   [id => id.startsWith('startup:'), 'startup'],
   [id => id.startsWith('download-vpn:'), 'vpn'],
@@ -10360,6 +10361,8 @@ function installer(recover = false) {
   }
   return 'sudo bash ' + shellQuote(script) + (recover ? ' --recover' : '');
 }
+/* Where the longer guides are read: the same place the Add apps cards link to (add_apps.py). */
+const GUIDE_PAGES = 'https://github.com/fp581/NekoServer-All/blob/main/nekoserver/';
 const GUIDES = {
   general: {
     title: 'Find out what needs attention',
@@ -10451,6 +10454,19 @@ const GUIDES = {
       'Fix the cause, then wait for the next scheduled run, or run setup again.'
     ],
     unit: null
+  },
+  /* The backups held from before a drive change (collect.rs backups:old-kept). */
+  old_backups: {
+    title: 'Backups from before the drive change',
+    intro:
+      'New backups are saved beside these old ones. The old ones stay, because they may be the only copy of what was on the drive before.',
+    steps: [
+      'Check that your apps have everything they had before the drive change.',
+      'If something is missing, start the recovery menu with the command below. Its lists mark these backups as from before the drive change.',
+      'When you no longer need them, open Backups and select Delete old backups. Each new backup then deletes the oldest of them.'
+    ],
+    recover: true,
+    page: 'RECOVERY.md#backups-from-before-a-new-drive'
   },
   recovery: {
     title: 'Get your files back',
@@ -10737,6 +10753,7 @@ function showGuide(id, requestedUnit) {
     el('p', '', guide.intro),
     steps,
     ...guideCommands(guide, unit),
+    ...(guide.page ? [outsideLink(READ_GUIDE, GUIDE_PAGES + guide.page)] : []),
     note(
       'These commands run only when you paste them into a terminal on the server. Opening this guide changes nothing.'
     )
