@@ -3937,11 +3937,14 @@ function renderCards() {
     return;
   }
   if (!cardsOn(s)) {
-    put('cards-set', [
-      empty(
+    put(
+      'cards-set',
+      switchedOff(
+        'backup_cards',
+        'Backup cards are switched off. You can add them on the Add apps page.',
         'Backup cards are switched off. To switch them on, run setup again on your server and choose them on its first page, under Storage.'
       )
-    ]);
+    );
     put('cards-drives', []);
     return;
   }
@@ -6470,11 +6473,14 @@ function nestClientNodes(c) {
 }
 function renderNest() {
   if (!nestOn()) {
-    put('nest-page', [
-      empty(
+    put(
+      'nest-page',
+      switchedOff(
+        'family_nest',
+        'Family Nest is switched off. You can add it on the Add apps page.',
         'Family Nest is switched off. To switch it on, run setup again on your server and choose it on its first page, under Optional extras.'
       )
-    ]);
+    );
     return;
   }
   if (!NEST.asked) {
@@ -13889,6 +13895,17 @@ function addOffer(item, state, busy) {
     action = add(false);
   }
   return { lines, action };
+}
+/* What the page of a part that is switched off shows: where to add it. That is the Add apps
+ * page while it has a button for the part (`onAddApps`), and otherwise setup (`inSetup`). */
+function switchedOff(id, onAddApps, inSetup) {
+  const item = list(object(state.status?.add_apps).items).find(i => i.id === id);
+  if (!item || addOffer(item, text(item.state), false).action?.kind !== 'add') {
+    return [empty(inSetup)];
+  }
+  const open = el('a', 'button small secondary', 'Open Add apps');
+  open.href = '#add';
+  return [empty(onAddApps), open];
 }
 /* The tick an Add or Try again comes with, for a part that has one; null otherwise. A Try
  * again starts with the tick the last add of it was started with (the server's record,

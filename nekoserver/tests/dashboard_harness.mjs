@@ -197,6 +197,7 @@ const DETAILED = new Set([
   'backupsFlow',
   'nestFlow',
   'nestPage',
+  'cardsPageOff',
   // A drive array member's row: its badge.
   'memberBadge',
   // A row of the Processes table: its cells.
@@ -1744,6 +1745,13 @@ SPECIAL.nestPage = async ({ status, control = null, looks = [] }) => {
   });
   app.renderNest();
   return helpShown(byId('nest-page'));
+};
+/* The Backup cards page of a server with them switched off: its words and its links. */
+SPECIAL.cardsPageOff = status => {
+  const byId = keptPage();
+  Object.assign(app.state, { route: 'cards', status });
+  app.renderCards();
+  return helpShown(byId('cards-set'));
 };
 /* The Backups page (its old backups) from `status`, then `steps` (flow above). */
 SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They may go.' }, held = false }) => {
