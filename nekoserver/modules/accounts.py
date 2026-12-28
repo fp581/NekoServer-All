@@ -21,6 +21,17 @@ NOT_SET_UP = {
 }
 
 
+def why_waiting(config, pending):
+    """Why the apps of `pending` have no checked login yet. Immich that cannot start before
+    its photos are restored has an account all the same: its own reason is said."""
+    without_photos = 'immich' in pending and account_setup.immich_waits_for_its_photos(config)
+    others = [app for app in pending if app != 'immich' or not without_photos]
+    said = [account_setup.PHOTOS_FIRST_SAID] if without_photos else []
+    if others:
+        said.append(counted(len(others), NOT_SET_UP, apps=listed([technical(app) for app in others])))
+    return ' '.join(said)
+
+
 def run(ctx):
     if not account_store.enabled(ctx.config):
         return
@@ -43,7 +54,7 @@ def run(ctx):
     if pending:
         return {
             'status': 'needs_setup',
-            'reason': counted(len(pending), NOT_SET_UP, apps=listed([technical(app) for app in pending])),
+            'reason': why_waiting(ctx.config, pending),
             'apps_waiting': sorted(pending),
         }
     ctx.log('Your logins for the apps work and are saved.')

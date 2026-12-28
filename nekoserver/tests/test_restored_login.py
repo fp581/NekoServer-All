@@ -293,6 +293,7 @@ class RealAdministratorTests(unittest.TestCase):
                 ),
                 mock.patch.object(account_store, 'selected', return_value=['immich', 'nextcloud']),
                 mock.patch.object(account_setup, 'provision', return_value=pending),
+                mock.patch.object(account_setup, 'immich_waits_for_its_photos', return_value=False),
                 mock.patch.object(nextcloud, 'take_real_administrator') as take,
             ):
                 accounts.run(self.ctx)
