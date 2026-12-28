@@ -8,6 +8,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **Your apps come back after a power cut during a move, also when your server cannot reach the package sources**: finishing the move no longer refreshes the package lists when there is nothing to install, and any refresh during setup stops after 20 minutes and goes on with the lists from before.
 - **The Drives page says when your server is finishing a change by itself**: after a restart it shows "Finishing now" instead of offering a Retry that was refused.
 - **The advice after a Retry that failed can be followed**: it no longer sends you to "Scan for drives", which is off while a change waits to be finished. It says when to restart your server instead.
+- **The recovery menu dates your last backup correctly** when that backup found nothing new to save. It used to show the date of an earlier one.
 
 ## v2.0.0-rc.14
 
