@@ -61,6 +61,7 @@ const CALLS = new Set([
   'sensorBadge',
   'temperatureName',
   'blockedNext',
+  'lastCompleted',
   'mediaOutcome',
   'appMenu',
   'cardsOn',

@@ -3329,13 +3329,13 @@ function lastElsewhere(earlier) {
     { when: ago(at) }
   );
 }
-/* When this job last completed: a backup, or a task that copies nothing (the checks). */
+/* When this job last completed: a backup, or a run of a task that is none (the monthly check, the updates). */
 function lastCompleted(job) {
   if (backupElsewhere(job)) {
     return lastElsewhere(job.earlier);
   }
   const when = { when: ago(job.last_success) },
-    run = COPIES_NOTHING.has(job.id);
+    run = NOT_BACKUPS.has(job.id);
   if (!numeric(job.last_success) || job.last_success <= 0) {
     return run ? 'No run has completed yet.' : 'No backup has completed yet.';
   }

@@ -1973,6 +1973,17 @@ class WhatShouldIDoTests(unittest.TestCase):
         answers = page(*(('guideFor', i) for i in ids))
         self.assertEqual(dict(zip(ids, answers)), ids)
 
+    def test_the_monthly_check_is_never_called_a_backup(self):
+        done = time.time() - 3600
+        check, never, backup = page(
+            ('lastCompleted', {'id': 'maintenance', 'last_success': done}),
+            ('lastCompleted', {'id': 'maintenance'}),
+            ('lastCompleted', {'id': 'archive', 'last_success': done}),
+        )
+        self.assertTrue(check.startswith('Last completed run: '), check)
+        self.assertEqual(never, 'No run has completed yet.')
+        self.assertTrue(backup.startswith('Last completed backup: '), backup)
+
     def test_an_overdue_app_check_is_one_item(self):
         """The server's "media-stale" alert and the page's own item for the same overdue
         check are listed once."""
