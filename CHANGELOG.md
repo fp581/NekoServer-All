@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **The Family Nest guide starts with a short guide for both homes**: what the home that stores the backups does, one message to send, and what the home that backs up does. The details follow below it.
+
 ## v2.0.0-rc.14
 
 Every text a person sees is rewritten in plain, exact English, subtitles arrive by themselves, and the faults found on a slow computer, on a real second network and by the owner's outside review of rc.13 are fixed. Upgrading changes no file of yours. Many buttons and pages have new names; the guides use the new ones.

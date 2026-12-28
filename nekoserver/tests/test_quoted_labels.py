@@ -81,6 +81,8 @@ ELSEWHERE = {
     'Install app': "a phone browser's menu",
     'Share': "Safari's button",
     'Share…': "Tailscale's menu of a machine",
+    'Copy invite link': "Tailscale's tab for sharing a machine",
+    'Copy share link': "Tailscale's button for sharing a machine",
     'Disable key expiry': "Tailscale's menu of a machine",
     'Approve': "Tailscale's page of a machine",
     'Enable HTTPS': "Tailscale's DNS page",

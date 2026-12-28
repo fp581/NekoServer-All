@@ -1,5 +1,98 @@
 # Family Nest
 
+**New here?** Follow the short guide first. Everything below it explains the details.
+
+## The short guide
+
+Family Nest keeps a second copy of the folders you choose at another home. If you lose your
+server, you can restore your files from that copy with your Recovery Kit.
+
+**Who goes first?** If you are backing up your files to your parents' server, your parents start
+with **Home A**. You follow **Home B** once you receive their message.
+
+**Both homes** need NekoServer 2.0.0 or later, signed in to their own Tailscale account. On each
+server, open **Add apps** on the dashboard and add **Family Nest - backups with family**, or switch it
+on under **Optional extras** in setup.
+
+**Choose someone you trust.** Your files are encrypted, but Home A's server holds a key that can
+open them.
+
+### Home A: I'm providing storage
+
+**1. Make room for backups**
+
+1. Open **Family Nest** and select **Sign the nest in to Tailscale**. Open the link, use the account
+   your server already uses and select **Connect**. You only do this once.
+2. Under **Store a family member's backups here**, enter their name and a size, such as 100 GB.
+3. Select **Make room for their backups**. After a few seconds, select **Show the invite**.
+4. Copy the invite into line 2 of the message below. It is shown only once, so copy it right away.
+   Don't send the message yet.
+
+**2. Create a one-time sharing link**
+
+1. Open [Tailscale's Machines page](https://login.tailscale.com/admin/machines) and find the machine
+   whose name ends in **`-nest`**.
+2. Open its **⋯** menu, select **Share…**, then the **Copy invite link** tab.
+3. Leave **Reusable link** off. Select **Copy share link** and paste the link into line 1 of the message
+   below.
+4. Open the same **⋯** menu again and select **Disable key expiry**. Otherwise Tailscale asks for a new
+   sign-in after about 6 months, and the backups stop until then.
+   [How key expiry works](https://tailscale.com/docs/features/access-control/key-expiry)
+
+**3. Send one private message**
+
+Fill in both lines and send the message in a private chat, not by email. Anyone who has the invite can
+open the backups.
+
+> I've made room for your backups. Please follow these steps in order.
+>
+> 1. Open this link and accept it with your server's Tailscale account: [Tailscale link]
+> 2. Open Family Nest on your server and paste this invite: [Family Nest invite]
+>
+> Then select **Connect to this nest** and **Test the connection**.
+
+**Home A is done.** Keep your server on and connected to the internet, so it can receive backups.
+
+### Home B: I'm backing up my files
+
+**1. Open the link in line 1**
+
+Before you accept, check that you are signed in with **the same Tailscale account your NekoServer uses**.
+Then accept the share.
+
+**2. Paste the invite from line 2**
+
+1. Open **Family Nest** on your server.
+2. Paste only the invite. It starts with `NEST1-`.
+3. Select **Connect to this nest**, then **Test the connection**.
+4. When you see **Connected**, continue.
+
+**3. Set up daily backups**
+
+1. Enter the folders you want to back up, one per line, and choose a time.
+2. Select **Save settings**.
+3. Select **Show the Recovery Kit** and save it somewhere you can reach even if you lose your server,
+   such as a password manager. Then select **I keep it in a password manager**, so the dashboard stops
+   reminding you.
+
+> **Without the Recovery Kit, you can't restore your files if you lose your server.**
+
+The first backup starts by itself. After that, backups run every day at the time you chose.
+
+**Want to store each other's backups?** Follow the guide again with the homes swapped.
+
+### If something doesn't work
+
+| What you see | What to do |
+| --- | --- |
+| **Failed to accept invite** (Tailscale) | You may be signed in to another Tailscale account. Switch to the one your server uses and open the link again. |
+| **Step 1 is missing** | The Tailscale share isn't accepted yet. Open the link in line 1, accept it, then select **Test the connection** again. |
+| The Tailscale link has expired or was already used | Ask Home A for a new link for the same **`-nest`** machine. Unused links stop working after 30 days. [Tailscale's help on sharing](https://tailscale.com/docs/features/sharing) |
+| **The nest is offline** | Ask Home A to check that their server is on and connected to the internet. Backups try again by themselves. |
+| **You can't add it on this server** (Add apps) | Follow the steps on that card. You may have to run setup in a terminal and restart the server. |
+
+## How it works
+
 Family Nest backs up the folders you choose to a family member's NekoServer in another
 house. In return, you give them room on your server for their backups. If a fire, a flood
 or a burglary takes your server, there is still a copy in the other house.
@@ -52,7 +145,7 @@ The family's computers (Windows, Mac, phones) are not set up directly. Your Neko
 backs up the folders on it: the shared folders your computers save to, Immich's photos,
 Nextcloud's files, or any folder you name.
 
-## Setting it up on two servers
+## Setting it up on two servers, in detail
 
 Two servers take part: **the nest**, which stores the backups, and **the family member's
 server**, which backs up to it. The nest's owner does steps 1 and 2, and the family member
