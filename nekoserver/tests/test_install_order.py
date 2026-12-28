@@ -1522,7 +1522,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
         self.assertLess(text.index('maintenance-resume.json'), text.index('pacman -Syu'))
         # Too old a Debian/Ubuntu is refused before apt runs; free space is measured in
         # MB (df rounds GB up); dpkg never asks about an edited settings file.
-        self.assertLess(text.index('needs Debian 12 or newer'), text.index('apt-get "${apt_wait[@]}" update'))
+        self.assertLess(text.index('needs Debian 12 or newer'), text.index('|| refresh_lists'))
         self.assertIn('df -BM --output=avail', text)
         self.assertIn('system_free < 5120', text)
         self.assertIn('Dpkg::Options::=--force-confold', text)
