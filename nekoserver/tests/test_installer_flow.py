@@ -266,7 +266,7 @@ class InstallerFlowTests(unittest.TestCase):
         import upgrade
 
         self.assertEqual((installer.WAITING, installer.STEP_FAILED, upgrade.NEEDS_TERMINAL), (1, 5, 4))
-        self.assertIn('\n      exit 4\n', (ROOT / 'install.sh').read_text())  # install.sh's NEEDS_TERMINAL
+        self.assertIn('\n    exit 4\n', (ROOT / 'install.sh').read_text())  # install.sh's NEEDS_TERMINAL
         self.assertEqual(host.ARCH_NEW_PACKAGES, upgrade.OLD_ARCH_NEW_PACKAGES)
         # A run as this installer logs it is read by the upgrade.
         (self.root / 'modules' / 'breaker.py').write_text(

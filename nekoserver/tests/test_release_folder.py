@@ -259,7 +259,7 @@ class InstallScriptTests(unittest.TestCase):
         script = (ROOT / 'install.sh').read_text()
         # Only with a Python that can run it: an older one means no NekoServer runs yet.
         self.assertIn(
-            "(3, 11))' 2>/dev/null &&\n    ! python3 \"$ROOT/release_folder.py\" server-newer; then\n    exit 1", script
+            "python_new_enough &&\n    ! python3 \"$ROOT/release_folder.py\" server-newer; then\n    exit 1", script
         )
 
     def test_the_same_list_as_the_dashboard(self):

@@ -108,8 +108,10 @@ class RecoveryMenuTests(unittest.TestCase):
         menu.run = mock.Mock(side_effect=OpenedMenu)
         fake_wizard = types.ModuleType('wizard')
         fake_wizard.run = mock.Mock(return_value=0)
+        check = types.ModuleType('readiness_page')  # --readiness looks at the real computer
+        check.main = mock.Mock(return_value=0)
         with (
-            mock.patch.dict(sys.modules, {'recovery_wizard': menu, 'wizard': fake_wizard}),
+            mock.patch.dict(sys.modules, {'recovery_wizard': menu, 'wizard': fake_wizard, 'readiness_page': check}),
             mock.patch.object(installer, 'execute', return_value=0),
             mock.patch.object(installer, 'settings_for', return_value=None),
             mock.patch.object(installer, 'finish_update', return_value=0),

@@ -1342,6 +1342,11 @@ def main(argv=None):
     )
     mode.add_argument('--recover', action='store_true', help='Guided recovery from your backups')
     mode.add_argument(
+        '--readiness',
+        action='store_true',
+        help='Only look: say whether this computer is ready and what setup would change; changes nothing',
+    )
+    mode.add_argument(
         '--finish-update',
         action='store_true',
         help='Finish a monthly update an earlier release left unfinished, with this release (sudo bash install.sh --finish-update)',
@@ -1371,6 +1376,10 @@ def main(argv=None):
         import help_report
 
         return help_report.main()
+    if args.readiness:
+        import readiness_page
+
+        return readiness_page.main(['show'])
     if not (args.wizard or args.recover):
         args.config = settings_for(args, parser)
     if args.config:

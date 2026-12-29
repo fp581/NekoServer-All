@@ -26,13 +26,20 @@ def _row(release, rows):
     return None
 
 
+def level(release):
+    """How well this system is supported, as linux-support.json says ("Tested",
+    "Experimental"); None for one the table does not name."""
+    row = _row(release, json.loads(TABLE.read_text(encoding='utf-8'))['linux'])
+    return row['level'] if row else None
+
+
 def said(release=None):
     """The line for this system (`release`: its /etc/os-release values)."""
     release = host.os_release() if release is None else release
     table = json.loads(TABLE.read_text(encoding='utf-8'))
     name = release.get('PRETTY_NAME') or release.get('ID') or 'a Linux that does not say its name'
-    row = _row(release, table['linux'])
-    if row is None:
+    known = level(release)
+    if known is None:
         # Setup only gets here on a Linux it can install on (install.sh refuses the
         # others), but one the table does not name was never tried: never called tested.
         return (
@@ -40,5 +47,4 @@ def said(release=None):
             'treat it as experimental. Before it holds the only copy of anything, keep a backup elsewhere and test '
             'restoring from it.'
         )
-    level = row['level']
-    return f'This server runs {name}. How well NekoServer supports it: {level}, which means {table["meaning"][level]}.'
+    return f'This server runs {name}. How well NekoServer supports it: {known}, which means {table["meaning"][known]}.'

@@ -2,7 +2,7 @@
 
 This page says how well each way of setting up NekoServer has been tested. The latest stable release is the one the [releases page](https://github.com/fp581/NekoServer-All/releases/latest) shows; 2.0 is being tested as release candidates (`v2.0.0-rc.N`), and this page is about 2.0. Even a **tested** setup hasn't run on many real servers yet. So try a full round on your own server (play a video, upload a photo, bring back a file) before you trust it.
 
-Setup follows the same list. Its first page says how well your Linux is supported (from `linux-support.json`, which a test keeps the same as the Linux table below). It says so when you pick something experimental, and it refuses what this page calls not supported.
+Setup follows the same list. The check of the computer and its first page say how well your Linux is supported (from `linux-support.json`, which a test keeps the same as the Linux table below). It says so when you pick something experimental, and it refuses what this page calls not supported.
 
 | Level | What it means for you |
 |---|---|

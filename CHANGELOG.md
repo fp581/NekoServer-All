@@ -20,6 +20,8 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **The alerts about the internet and name lookup have guides of their own**: what still works, what to try first, and a link to the repair by hand. Before, they opened a general guide about missing drives.
 - **The server check covers the internet check**: it says when the check that runs every 10 minutes is off or can't start. Before, the dashboard said nothing about the internet then.
 
+- **Setup checks the computer before it changes anything**: it shows what must be fixed first, what is good to know and what it is about to change, and waits for your yes. The full update on Arch and the repair of Debian's package sources now come after that yes. `sudo bash install.sh --readiness` runs only the check.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.

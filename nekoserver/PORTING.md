@@ -78,7 +78,7 @@ Shared code must never call a package manager itself. `tests/test_host.py` fails
 
 ## Status
 
-How well each Linux is tested is in [SUPPORT.md](SUPPORT.md#linux), which setup's first page follows. What is particular to each family's adapter:
+How well each Linux is tested is in [SUPPORT.md](SUPPORT.md#linux), which setup's check of the computer (`readiness.py`) and its first page follow. A new family needs its package server in `readiness.PACKAGE_SITES`; what setup is about to install is listed from the adapter itself. What is particular to each family's adapter:
 
 | Family | Notes |
 | --- | --- |

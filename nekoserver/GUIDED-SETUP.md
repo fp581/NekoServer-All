@@ -43,13 +43,30 @@ How to answer:
 
 ## What setup asks, screen by screen
 
-### 1. Getting the server ready (no questions, 5 to 15 minutes)
+### 1. The check of the computer, then getting the server ready
+
+Before it changes anything, setup looks at the computer and shows you what it found:
+
+- **Must be fixed first:** setup cannot go on until this is fixed. Each line says what to do. Fix it, then press **Check again** (in the terminal: type `again`).
+- **Good to know before you go on:** setup can go on, but you should know this first. An example is a computer with little memory.
+- **What we found:** facts about the computer, such as its Linux, its drives and its graphics chip.
+
+Below that, setup lists what it is about to change on the computer, and what it never does. To test the internet connection, it asks GitHub, Docker and your Linux's package servers whether they answer. It sends nothing about you.
+
+Press **Go on to setup**, or type `yes` in the terminal. If you stop here, nothing on the computer has been changed.
+
+- The check is written in Python. If your Linux does not have Python yet, setup asks before it installs it. On Arch, that means a full update of the system first.
+- On a server that already runs NekoServer, you see a short form: only what must be fixed, what is good to know, and what changes this time.
+- To run only the check, use `sudo bash install.sh --readiness`. You can do that as often as you like.
+- An upgrade from the dashboard never asks this question.
+
+**Then setup gets the server ready.** This takes 5 to 15 minutes and asks no questions.
 
 Setup installs its **setup tools** (the programs it needs itself), and looks for a ready-made NekoServer background program that matches this release. If there is none, or it fails its check, setup builds the program on the server.
 
 - The terminal shows a lot of text. You don't need to read it.
 - On Arch, the whole system is updated first, each time you run setup. If that installs a new Linux kernel, setup stops and asks you to restart the server. Restart it, then run `sudo bash install.sh` again. This can also happen when you run setup only to add an extra.
-- There is no setup window yet during this part.
+- The setup window waits during this part. Leave it open: it goes on by itself.
 
 If it stops with an error here, it says what went wrong. Most often it is the internet connection, or a website your network blocks. Fix that, then run `sudo bash install.sh` again.
 
@@ -57,7 +74,7 @@ If it stops with an error here, it says what went wrong. Most often it is the in
 
 When the server is ready, the terminal shows a short welcome and setup's first page, **What would you like this server to do?**
 
-On a server with a desktop, a small **setup window** opens in your web browser at the same time. It shows the same questions as the terminal, with buttons. You can answer in either place.
+On a server with a desktop, the small **setup window** in your web browser shows the same page. It opened with the check. It shows the same questions as the terminal, with buttons. You can answer in either place.
 
 ![The setup window](../docs/media/setup-window.webp)
 
@@ -362,7 +379,7 @@ The rest of this page is the technical reference for the guided steps.
 
 ### The setup window, in detail
 
-Beside the terminal, `sudo bash install.sh` opens a **setup window** in the server's own browser once the packages are installed and the background program is there, with setup's first page. It is served by setup itself, on the server only (`127.0.0.1`, a port chosen at random, behind an address nobody can guess) and only while setup runs. Every question setup asks is asked in both places, and either can answer it. Only the account that runs setup (or root) can open it: another account on the server that sees its address gets a page saying so.
+Beside the terminal, `sudo bash install.sh` opens a **setup window** in the server's own browser, with the check of the computer. After your yes to the check, the same window waits while the packages are installed and the background program is made, then goes on with setup's first page. It is served by setup itself, on the server only (`127.0.0.1`, a port chosen at random, behind an address nobody can guess) and only while setup runs. Every question setup asks is asked in both places, and either can answer it. Only the account that runs setup (or root) can open it: another account on the server that sees its address gets a page saying so.
 
 - **Before setup starts** it shows the first page as cards under headings, each with its switch and, where it adds packages, what it installs. A switch you press is saved to `my-config.json` at once. **Continue** goes on to the storage page and then the review; **Install selected apps** there answers the terminal's question, and typing `yes` in the terminal works the same. Every switch is then saved as it stands, so a step that finds its answer does not ask. Once setup has started (from either place) the choices are fixed for this run: a switch pressed later, or a second press of the button, is refused (`409`) and the settings file is left as setup is writing it.
 - **While it runs** it shows the step under way with a one-line explanation, the packages that step installs with what each one is for, the step's own messages, and the list of all steps with their state. **When setup asks something**, the window asks it too, in plain words: what setup said before the question (the instructions for a phone step, say) without the terminal's own typing hints ("press Enter", `[yes/no]`, the numbered lines that the window shows as buttons), then the question with a text box, Yes/No buttons for a yes/no question, or a password box for a hidden entry (a password or PIN, which the window never shows and the terminal does not echo). A step you confirm yourself (it asks in its own words, such as "Is this server connected to Tailscale?") also has **Finish this step later**, which leaves the step pending and lets setup go on, as Ctrl+D in the terminal does. The answer can be given in the window or typed in the terminal, whichever comes first; the other side is told. An answer from the window travels only over the server's loopback, to setup's own process.

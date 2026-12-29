@@ -281,12 +281,23 @@ class InstallScriptTests(unittest.TestCase):
             ('openssl', 'exit 0'),  # a prerequisite a minimal system lacks (AlmaLinux)
             ('systemctl', 'exit 0'),
             ('uname', 'if [ "$1" = -m ]; then echo x86_64; else /bin/uname "$@"; fi'),
+            # The check of this computer (test_readiness checks it): logged, CHECK_CODE its answer.
+            # SAYS_YES=1: a yes to it starts install.sh again, as readiness_page.py does.
+            (
+                'readiness-page',
+                'echo "CHECK $*" >> "$LOG"\n[ "$1$SAYS_YES" = ask1 ] || exit "${CHECK_CODE:-0}"\n'
+                'while [ "$1" != -- ]; do shift; done\nshift\n'
+                'NEKOSERVER_AGREED=1 exec bash "$(dirname "$0")/../install.sh" "$@"',
+            ),
         ):
             path = root / 'bin' / name
             path.write_text('#!/bin/sh\n' + body + '\n')
             path.chmod(0o755)
 
-    def run_script(self, system_path, extra_path=None, args=(), replace=()):
+    def run_script(self, system_path, extra_path=None, args=(), replace=(), agreed=True, typed=None):
+        """install.sh, as it runs once the person has seen the check of this computer and
+        said yes to it; not `agreed`: from the start (the check is then this test's own,
+        bin/readiness-page). `typed`: what stands on its input (nothing at all without it)."""
         text = (ROOT / 'install.sh').read_text()
         for old, new in replace:
             self.assertIn(old, text)
@@ -302,6 +313,7 @@ class InstallScriptTests(unittest.TestCase):
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" bootstrap$', r'\1echo BOOTSTRAP >> "$LOG"', text)
         # The system check reads this machine; logged instead (capabilities' own tests check it).
         text = text.replace('python3 "$ROOT/capabilities.py" preflight || exit 1', 'echo PREFLIGHT >> "$LOG"')
+        text = text.replace('python3 -B "$ROOT/readiness_page.py"', '"$ROOT/bin/readiness-page"')
         # The newer-release check reads this machine's units too (test_release_folder checks it).
         text = text.replace('! python3 "$ROOT/release_folder.py" server-newer', '! true')
         text = text.replace('/run/reboot-required', str(self.root / 'reboot-required'))
@@ -347,8 +359,13 @@ class InstallScriptTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=60,
-            stdin=subprocess.DEVNULL,
-            env={**os.environ, 'PATH': path, 'LOG': str(self.log)},
+            input=typed or '',
+            env={
+                **os.environ,
+                'PATH': path,
+                'LOG': str(self.log),
+                'NEKOSERVER_AGREED': '1' if agreed else '',
+            },
         )
         return result, self.log.read_text()
 
@@ -377,6 +394,163 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('PACMAN -Syu --noconfirm', log)
         self.assertLess(log.index('PACMAN -Syu --noconfirm'), log.index('BOOTSTRAP'))
         self.assertIn('START --wizard', log)
+
+    # Each family's own system, and what its first change runs.
+    FAMILIES = (
+        ('arch', 'ID=arch\n', 'pacman'),
+        ('debian', 'ID=ubuntu\nID_LIKE=debian\nVERSION_ID="24.04"\n', 'apt-get'),
+        ('fedora', 'ID=fedora\nVERSION_ID=44\n', 'dnf'),
+        ('suse', 'ID=opensuse-leap\nID_LIKE="suse opensuse"\nVERSION_ID="16.0"\n', 'zypper'),
+    )
+
+    def every_manager(self):
+        for _, _, name in self.FAMILIES:
+            path = self.root / 'bin' / name
+            path.write_text(
+                f'#!/bin/sh\necho "{name.upper()} $*" >> "$LOG"\ncase "$*" in *python*) touch "$HAS_PYTHON";; esac\n'
+            )
+            path.chmod(0o755)
+
+    def use(self, release):
+        (self.root / 'etc/os-release').write_text(release)
+
+    def test_nothing_is_changed_before_the_person_agrees(self):
+        self.every_manager()
+        os.environ['NEEDS_BUILD'] = '1'
+        self.addCleanup(os.environ.pop, 'NEEDS_BUILD', None)
+        for family, release, _ in self.FAMILIES:
+            with self.subTest(family):
+                self.use(release)
+                result, log = self.run_script(self.root, agreed=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                # Everything this script can change with is logged: the check is all there is.
+                [line] = log.splitlines()
+                self.assertTrue(line.startswith('CHECK ask '), line)
+                self.assertTrue(line.endswith(' -- --wizard'), line)
+                self.assertNotIn('--unattended', line)
+                # The check's own answer (nobody agreed) is the script's.
+                with mock.patch.dict(os.environ, {'CHECK_CODE': '1'}):
+                    self.assertEqual(self.run_script(self.root, agreed=False)[0].returncode, 1)
+
+    def test_after_a_yes_the_stops_are_looked_at_again_and_then_setup_runs(self):
+        self.every_manager()
+        for family, release, manager in self.FAMILIES:
+            with self.subTest(family), mock.patch.dict(os.environ, {'SAYS_YES': '1'}):
+                self.use(release)
+                result, log = self.run_script(self.root, agreed=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                words = [line.split(' -')[0] for line in log.splitlines()]
+                self.assertEqual(words[:3], ['CHECK ask', 'CHECK stops', 'PREFLIGHT'])
+                self.assertEqual(words[3:4] == ['REPAIR'], family == 'debian')
+                self.assertGreater(log.index(manager.upper()), log.index('PREFLIGHT'))
+                self.assertEqual(words[-1], 'START')
+
+    def test_what_stops_setup_after_the_check_stops_it_before_the_first_change(self):
+        self.every_manager()
+        with mock.patch.dict(os.environ, {'CHECK_CODE': '1'}):
+            result, log = self.run_script(self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual([line.split(' -')[0] for line in log.splitlines()], ['CHECK stops'])
+
+    def test_a_run_from_the_dashboard_and_recovery_are_never_asked(self):
+        self.use_debian()
+        with mock.patch.dict(os.environ, {'NEKOSERVER_KEEP_SYSTEM': '1'}):
+            result, log = self.run_script(self.root, args=['--profile', 'full', '--apply'], agreed=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('CHECK', log)
+        self.assertIn('START --profile full --apply', log)
+        result, log = self.run_script(self.root, args=['--recover'], agreed=False)
+        self.assertNotIn('CHECK', log)
+        self.assertIn('START --recover', log)
+
+    def test_a_run_that_says_what_to_do_with_nobody_there_is_not_asked(self):
+        # (The check still stops it: readiness_page.py --unattended.)
+        _, log = self.run_script(self.root, args=['--module', 'system', '--apply'], agreed=False)
+        self.assertIn(' --unattended -- --module system --apply', log)
+
+    def without_python(self, typed=None, args=()):
+        """The start of setup on a Linux without Python, which its package manager brings."""
+        has = self.root / 'has-python'
+        has.unlink(missing_ok=True)
+        os.environ['HAS_PYTHON'] = str(has)
+        self.addCleanup(os.environ.pop, 'HAS_PYTHON', None)
+        there = f'[[ -e "{has}" ]]'
+        stands_for = [
+            ("command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'", there),
+            ('[[ "$family" == suse ]] && command -v python3 >/dev/null', f'[[ "$family" == suse && -e "{has}" ]]'),
+            ('! command -v python3 >/dev/null', '! ' + there),
+        ]
+        return self.run_script(self.root, replace=stands_for, agreed=False, typed=typed, args=args)
+
+    def test_python_is_installed_first_only_after_a_yes(self):
+        self.every_manager()
+        for family, release, manager in self.FAMILIES:
+            with self.subTest(family):
+                self.use(release)
+                for typed in ('no\n', None):  # (nobody there to answer is a no)
+                    result, log = self.without_python(typed)
+                    self.assertEqual((result.returncode, log), (0, ''), result.stderr)
+                    self.assertIn('Nothing on this computer has been changed.', result.stdout)
+                result, log = self.without_python('what?\nyes\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('needs Python 3, which this Linux does not have yet', result.stdout)
+                self.assertEqual('brought up to date first' in result.stdout, family == 'arch')
+                *installs, check = log.splitlines()
+                self.assertTrue(all(line.startswith(manager.upper()) for line in installs), log)
+                self.assertIn('python', installs[-1])
+                self.assertTrue(check.startswith('CHECK ask '), check)
+                self.assertIn(' --python-added -- ', check)
+
+    def test_nobody_is_asked_for_python_in_an_unattended_run(self):
+        self.every_manager()
+        self.use(self.FAMILIES[1][1])
+        result, log = self.without_python(args=['--profile', 'full', '--apply'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('install -y --no-install-recommends -- python3', log)
+        self.assertIn('CHECK ask', log)
+
+    def test_a_full_disk_stops_before_python_is_installed(self):
+        self.every_manager()
+        fake = self.root / 'bin/df'
+        fake.write_text('#!/bin/sh\necho Avail\necho 3500M\n')
+        fake.chmod(0o755)
+        self.use(self.FAMILIES[1][1])
+        result, log = self.without_python('yes\n')
+        self.assertEqual((result.returncode, log), (1, ''))
+        self.assertIn('only 3 GB free', result.stderr)
+
+    def test_a_python_too_old_stops_before_any_change(self):
+        # Linux Mint 21, built on Ubuntu 22.04: no newer Python comes from its packages.
+        self.use_debian('ID=linuxmint\nID_LIKE="ubuntu debian"\nVERSION_ID="21.3"\n')
+        old = self.root / 'bin/python3'
+        old.write_text('#!/bin/sh\ncase "$*" in *version_info*) exit 1;; *python_version*) echo 3.10.12;; esac\n')
+        old.chmod(0o755)
+        result, log = self.run_script(self.root, agreed=False)
+        old.unlink()
+        self.assertEqual((result.returncode, log), (1, ''))
+        self.assertIn('Linux Mint 21, based on Ubuntu 22.04', result.stderr)
+
+    def test_readiness_alone_looks_and_changes_nothing(self):
+        # It takes no lock either, so it can be run while setup runs.
+        with mock.patch.dict(os.environ, {'SUDO_USER': ''}):
+            result, log = self.run_script(self.root, args=['--readiness'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [line] = log.splitlines()
+        self.assertTrue(line.startswith(f'CHECK show --packages-at {self.root} --least-free 5120 --clean-hint '), line)
+        self.assertFalse((self.root / 'setup.lock').exists())
+        self.assertNotIn('Started as root', result.stdout)
+        with mock.patch.dict(os.environ, {'CHECK_CODE': '1'}):
+            self.assertEqual(self.run_script(self.root, args=['--readiness'])[0].returncode, 1)
+
+    def test_readiness_without_python_says_what_to_do_and_installs_nothing(self):
+        result, log = self.run_script(
+            self.root,
+            args=['--readiness'],
+            replace=[('command -v python3 >/dev/null && python3 -c', 'false && python3 -c')],
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Nothing on this computer has been changed', result.stderr)
+        self.assertEqual(log, '')
 
     def use_debian(self, release='ID=ubuntu\nID_LIKE=debian\n'):
         (self.root / 'etc/os-release').write_text(release)
@@ -719,10 +893,10 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn('START', log)
         # As root without an account named, a first run says how to name one; with one, it does not.
         with mock.patch.dict(os.environ, {'SUDO_USER': ''}):
-            result, _ = self.run_script(self.root)
+            result, _ = self.run_script(self.root, agreed=False)
         self.assertIn('Started as root, not with sudo', result.stdout)
         with mock.patch.dict(os.environ, {'SUDO_USER': 'neko'}):
-            result, _ = self.run_script(self.root)
+            result, _ = self.run_script(self.root, agreed=False)
         self.assertNotIn('Started as root', result.stdout)
 
     def test_another_processor_is_named_in_words(self):
@@ -873,7 +1047,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('pacman is still locked', result.stderr)
         self.assertIn('sudo rm ' + str(lock), result.stderr)
         self.assertTrue(lock.exists())
-        self.assertEqual(log, 'PREFLIGHT\n')  # the system check only: pacman never ran
+        self.assertIn('PREFLIGHT', log)
+        self.assertNotIn('PACMAN', log)
 
     def processes(self, *targets):
         """Stand-ins for /proc/<pid>/fd: one process with these files open."""
@@ -904,7 +1079,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertTrue(lock.exists())
         self.assertIn('waiting for it to finish (up to 10 minutes)', result.stdout)
         self.assertIn('pacman is still locked', result.stderr)
-        self.assertEqual(log, 'PREFLIGHT\n')  # the system check only: pacman never ran
+        self.assertIn('PREFLIGHT', log)
+        self.assertNotIn('PACMAN', log)
 
     def test_a_source_apt_only_warned_about_is_tried_again(self):
         # apt-get update exits 0 when a source did not answer; its lists from before are used.

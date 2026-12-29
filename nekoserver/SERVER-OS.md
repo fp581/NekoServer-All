@@ -17,6 +17,16 @@ To change one of these (keep the drive spinning, a bigger log), see the sections
 
 The rest of this page is the technical reference.
 
+### The check before installing
+
+`install.sh` runs `readiness_page.py` before its first change. It only reads: it takes no lock, mounts nothing and writes no file. It runs again, for what stops setup, right before the first change.
+
+- **Stops setup:** another processor than x86-64, systemd older than 247, a restart that is waiting, SELinux enforcing on a Linux setup has no rules for, less than 5 GB free on the system drive, a Docker with containers, images or data of its own (or a snap or your Linux's own container packages), no internet on a first install, and a clock that is more than a day wrong. `install.sh` itself refuses a Linux it does not support.
+- **Is only said:** an experimental Linux, little memory, a port another program uses, a download site that does not answer, a graphics chip NekoServer cannot use for video, snapshots of the system drive, a drive in a disk array, a clock the network does not keep right, and control groups v1.
+- **Who is asked:** everyone at a terminal. A run with `--apply` and no terminal prints the check, stops when something stops setup, and goes on otherwise. A run from the dashboard (`NEKOSERVER_KEEP_SYSTEM`) and `--recover` skip the page.
+
+The words are in `readiness.py` and `readiness_changes.py`.
+
 The `server_os` module adds safeguards for the whole OS on top of the GNOME TV power settings. New sample profiles include it. When you update, setup adds the steps a newer release brought to the profiles in your `my-config.json`, and says so in its log. A step you took out of a profile yourself stays out.
 
 ```bash

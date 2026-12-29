@@ -235,6 +235,20 @@ def store_in_use(default):
     )
 
 
+def container_names(default):
+    """The names of the containers in the store of a Docker that is not running, from Docker's
+    own record of each; one whose record can't be read is left out."""
+    names = []
+    for record in sorted(Path(default).glob('containers/*/config.v2.json')):
+        try:
+            name = json.loads(record.read_text(encoding='utf-8')).get('Name')
+        except (OSError, ValueError, AttributeError):
+            continue
+        if name:
+            names.append(str(name).lstrip('/'))
+    return sorted(names)
+
+
 def active_store_in_use(call=None):
     """The same for a running Docker: anything in it, by its own count."""
     call = call or globals()['call']
