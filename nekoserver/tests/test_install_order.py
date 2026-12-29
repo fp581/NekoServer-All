@@ -1524,7 +1524,8 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
         # MB (df rounds GB up); dpkg never asks about an edited settings file.
         self.assertLess(text.index('needs Debian 12 or newer'), text.index('|| refresh_lists'))
         self.assertIn('df -BM --output=avail', text)
-        self.assertIn('system_free < 5120', text)
+        self.assertIn('system_free < least_free', text)
+        self.assertIn('\nleast_free=5120\n', text)
         self.assertIn('Dpkg::Options::=--force-confold', text)
 
     def test_install_sh_release_floor(self):

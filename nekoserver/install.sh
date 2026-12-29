@@ -28,6 +28,8 @@ worth_retrying() {
     grep -qE "$stale_pattern" "$log"
   fi
 }
+# The room the Linux update and the packages need on the system disk, in MB.
+least_free=5120
 # The longest one refresh of the package lists may take, in seconds (host.py allows its own
 # as long): without name lookup, apt-get can wait for ever for an answer.
 lists_limit=1200
@@ -161,6 +163,74 @@ refresh_lists() {
       ;;
   esac
 }
+# What setup itself needs before Python takes over, and which of it is missing: the packages
+# to install, in `packages`. Only looks. (Reads family; the check of what was installed
+# reads prerequisites again.)
+find_missing_packages() {
+  local entry package command_name certificates certificate_bundle common_tools
+  packages=()
+  # Check commands as well as packages: an installed but incomplete package
+  # must not be mistaken for a usable prerequisite.
+  # package:commands it provides, in each family's package names. These are named the
+  # same everywhere; the others differ by family.
+  common_tools=(
+    'coreutils:sha256sum du id install stat cp chmod chown df timeout'
+    'tar:tar' 'curl:curl' 'openssl:openssl' 'pciutils:lspci' 'rsync:rsync')
+  if [[ "$family" == debian ]]; then
+    prerequisites=(
+      'python3:python3'
+      'util-linux:lsblk findmnt blkid flock runuser' 'mount:mount umount'
+      "${common_tools[@]}" 'iproute2:ip')
+    certificates=(ca-certificates)
+    certificate_bundle=/etc/ssl/certs/ca-certificates.crt
+  elif [[ "$family" == fedora || "$family" == rhel ]]; then
+    prerequisites=(
+      'python3:python3'
+      'util-linux:lsblk findmnt blkid mount umount flock runuser'
+      "${common_tools[@]}" 'iproute:ip')
+    certificates=(ca-certificates)
+    certificate_bundle=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+  elif [[ "$family" == suse ]]; then
+    # openSUSE keeps lsblk and findmnt in a package of their own.
+    prerequisites=(
+      'python3:python3'
+      'util-linux-systemd:lsblk findmnt' 'util-linux:blkid mount umount flock runuser'
+      "${common_tools[@]}" 'iproute2:ip')
+    certificates=(ca-certificates ca-certificates-mozilla)
+    certificate_bundle=/etc/ssl/ca-bundle.pem
+  else
+    prerequisites=(
+      'python:python3'
+      'util-linux:lsblk findmnt blkid mount umount flock runuser'
+      "${common_tools[@]}" 'iproute2:ip')
+    certificates=(ca-certificates ca-certificates-utils)
+    certificate_bundle=/etc/ssl/certs/ca-certificates.crt
+  fi
+  for entry in "${prerequisites[@]}"; do
+    package="${entry%%:*}"
+    for command_name in ${entry#*:}; do
+      if ! command -v "$command_name" >/dev/null; then
+        packages+=("$package")
+        break
+      fi
+    done
+  done
+  if [[ ! -s "$certificate_bundle" ]]; then
+    packages+=("${certificates[@]}")
+  fi
+}
+# There is a Python that can run NekoServer.
+python_new_enough() {
+  command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
+}
+# The check of this computer (readiness_page.py), with what is known here of this Linux:
+# where its packages go, the room they need, and the small tools it lacks. It changes
+# nothing, so Python leaves no compiled files behind either (-B).
+readiness_page() {
+  local action=$1
+  find_missing_packages
+  python3 -B "$ROOT/readiness_page.py" "$action" --packages-at "$system_path" --least-free "$least_free" --clean-hint "$clean_hint" --missing "${packages[*]}"
+}
 # Nothing has pacman's lock open: libalpm, which pacman and the graphical updaters use,
 # keeps it open while it works, so a lock no program has open was left by a pacman that
 # was cut off (killed, or the PC lost power) and nothing would ever remove it.
@@ -211,6 +281,7 @@ readonly_mode=false
 recover=false
 finish=false
 full=false
+look=false
 help=false
 previous=''
 for arg in "$@"; do
@@ -227,6 +298,10 @@ for arg in "$@"; do
     --finish-update)
       apply=true
       finish=true
+      ;;
+    --readiness)
+      apply=true
+      look=true
       ;;
     --check | --dry-run) readonly_mode=true ;;
     --help | -h)
@@ -281,7 +356,7 @@ if "$apply"; then
     fi
     exit 1
   fi
-  if [[ -z "${SUDO_USER:-}" || "$SUDO_USER" == root ]] && [[ ! -e "$ROOT/my-config.json" ]]; then
+  if ! "$look" && [[ -z "${SUDO_USER:-}" || "$SUDO_USER" == root ]] && [[ ! -e "$ROOT/my-config.json" ]]; then
     # Started as root, not with sudo from someone's account: setup cannot tell whose
     # account the server is for (the apps' files, the shared folder, the build).
     echo 'Started as root, not with sudo from your own account. To set the server up for your account, stop now (Ctrl+C) and run  SUDO_USER=<your account name> bash install.sh  instead (or  sudo bash install.sh  from your account).'
@@ -293,11 +368,14 @@ if "$apply"; then
     fi
   fi
   # One setup at a time, held until setup ends (the installer inherits it). A second
-  # one stops here, before it touches packages, their records or any service.
-  exec 9>>/run/nekoserver-setup.lock
-  if ! flock -n 9; then
-    echo 'Another NekoServer setup is running. Let it finish, then run  sudo bash install.sh  again.' >&2
-    exit 1
+  # one stops here, before it touches packages, their records or any service. (A look
+  # alone takes no lock: it changes nothing, and can be taken while setup runs.)
+  if ! "$look"; then
+    exec 9>>/run/nekoserver-setup.lock
+    if ! flock -n 9; then
+      echo 'Another NekoServer setup is running. Let it finish, then run  sudo bash install.sh  again.' >&2
+      exit 1
+    fi
   fi
   # Never use a package manager on an unsupported distribution, and never a partial
   # upgrade on Arch.
@@ -392,6 +470,15 @@ if "$apply"; then
     echo 'Under WSL, turn systemd on in /etc/wsl.conf ([boot] systemd=true), restart WSL, then run  sudo bash install.sh  again.' >&2
     exit 1
   fi
+  if "$look"; then
+    # Only the check of this computer (--readiness): it says what it found and ends here.
+    if ! python_new_enough; then
+      echo 'To show you what it found, setup first needs Python 3.11 or newer, which this Linux does not have yet. Nothing on this computer has been changed. Run  sudo bash install.sh : it asks before it installs Python, then shows you the check.' >&2
+      exit 1
+    fi
+    readiness_page show
+    exit
+  fi
   if [[ "$family" == debian && -e /run/reboot-required ]]; then
     # A system update is only finished after a restart; change no service before it. It can
     # be one setup itself installed on an earlier run (capabilities.py RESTART_FIRST).
@@ -458,7 +545,7 @@ if "$apply"; then
   # (release_folder.py). Asked at a terminal only: never in a dashboard upgrade
   # (NEKOSERVER_KEEP_SYSTEM), nor again after the folder was just updated.
   if ! "$recover" && ! "$finish" && [[ -t 0 && -z "${NEKOSERVER_KEEP_SYSTEM:-}${NEKOSERVER_RELEASE_CHECKED:-}" ]] &&
-    command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    python_new_enough; then
     code=0
     python3 "$ROOT/release_folder.py" || code=$?
     if ((code == 10)); then
@@ -474,7 +561,7 @@ if "$apply"; then
   # is then the way on or back, from whichever release the record says. A Python older
   # than 3.11 cannot run it, and no NekoServer runs there yet: setup installs a newer one.
   if ! "$recover" && [[ -z "${NEKOSERVER_KEEP_SYSTEM:-}" && ! -e /etc/nekoserver-backups/upgrade.json ]] &&
-    command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null &&
+    python_new_enough &&
     ! python3 "$ROOT/release_folder.py" server-newer; then
     exit 1
   fi
@@ -492,14 +579,14 @@ if "$apply"; then
     if [[ -z "$system_free" ]]; then
       echo "Could not measure the free space on the system drive ($system_path); going on." >&2
       echo 'Make sure at least 5 GB is free there before the update.' >&2
-    elif ((system_free < 5120)); then
+    elif ((system_free < least_free)); then
       echo "The system drive has only $((system_free / 1024)) GB free. The Linux update and the packages" >&2
       echo 'need at least 5 GB there (your apps and files go on the apps drive and the media drive instead).' >&2
       echo "Free some space (for example: $clean_hint), then run  sudo bash install.sh  again." >&2
       exit 1
     fi
     # Recovery skips this so restoring never depends on the network.
-    if ! "$recover" && command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    if python_new_enough; then
       # What setup cannot run without (an older systemd, a pending restart, SELinux
       # enforcing outside Fedora, RHEL and openSUSE), said before the system update when Python is already here; with
       # no Python yet, it is said as soon as it is installed (below).
@@ -564,56 +651,7 @@ if "$apply"; then
       fi
     fi
   fi
-  packages=()
-  # Check commands as well as packages: an installed but incomplete package
-  # must not be mistaken for a usable prerequisite.
-  # package:commands it provides, in each family's package names. These are named the
-  # same everywhere; the others differ by family.
-  common_tools=(
-    'coreutils:sha256sum du id install stat cp chmod chown df timeout'
-    'tar:tar' 'curl:curl' 'openssl:openssl' 'pciutils:lspci' 'rsync:rsync')
-  if [[ "$family" == debian ]]; then
-    prerequisites=(
-      'python3:python3'
-      'util-linux:lsblk findmnt blkid flock runuser' 'mount:mount umount'
-      "${common_tools[@]}" 'iproute2:ip')
-    certificates=(ca-certificates)
-    certificate_bundle=/etc/ssl/certs/ca-certificates.crt
-  elif [[ "$family" == fedora || "$family" == rhel ]]; then
-    prerequisites=(
-      'python3:python3'
-      'util-linux:lsblk findmnt blkid mount umount flock runuser'
-      "${common_tools[@]}" 'iproute:ip')
-    certificates=(ca-certificates)
-    certificate_bundle=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
-  elif [[ "$family" == suse ]]; then
-    # openSUSE keeps lsblk and findmnt in a package of their own.
-    prerequisites=(
-      'python3:python3'
-      'util-linux-systemd:lsblk findmnt' 'util-linux:blkid mount umount flock runuser'
-      "${common_tools[@]}" 'iproute2:ip')
-    certificates=(ca-certificates ca-certificates-mozilla)
-    certificate_bundle=/etc/ssl/ca-bundle.pem
-  else
-    prerequisites=(
-      'python:python3'
-      'util-linux:lsblk findmnt blkid mount umount flock runuser'
-      "${common_tools[@]}" 'iproute2:ip')
-    certificates=(ca-certificates ca-certificates-utils)
-    certificate_bundle=/etc/ssl/certs/ca-certificates.crt
-  fi
-  for entry in "${prerequisites[@]}"; do
-    package="${entry%%:*}"
-    for command_name in ${entry#*:}; do
-      if ! command -v "$command_name" >/dev/null; then
-        packages+=("$package")
-        break
-      fi
-    done
-  done
-  if [[ ! -s "$certificate_bundle" ]]; then
-    packages+=("${certificates[@]}")
-  fi
+  find_missing_packages
   if ((${#packages[@]})); then
     [[ -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]] || refresh_lists
     printf 'Checking repository availability for missing prerequisites: %s\n' "${packages[*]}"

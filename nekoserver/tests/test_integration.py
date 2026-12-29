@@ -281,6 +281,8 @@ class InstallScriptTests(unittest.TestCase):
             ('openssl', 'exit 0'),  # a prerequisite a minimal system lacks (AlmaLinux)
             ('systemctl', 'exit 0'),
             ('uname', 'if [ "$1" = -m ]; then echo x86_64; else /bin/uname "$@"; fi'),
+            # The check of this computer (test_readiness checks it): logged, CHECK_CODE its answer.
+            ('readiness-page', 'echo "CHECK $*" >> "$LOG"\nexit "${CHECK_CODE:-0}"'),
         ):
             path = root / 'bin' / name
             path.write_text('#!/bin/sh\n' + body + '\n')
@@ -302,6 +304,7 @@ class InstallScriptTests(unittest.TestCase):
         text = re.sub(r'(?m)^(\s*)python3 "\$ROOT/host.py" bootstrap$', r'\1echo BOOTSTRAP >> "$LOG"', text)
         # The system check reads this machine; logged instead (capabilities' own tests check it).
         text = text.replace('python3 "$ROOT/capabilities.py" preflight || exit 1', 'echo PREFLIGHT >> "$LOG"')
+        text = text.replace('python3 -B "$ROOT/readiness_page.py"', '"$ROOT/bin/readiness-page"')
         # The newer-release check reads this machine's units too (test_release_folder checks it).
         text = text.replace('! python3 "$ROOT/release_folder.py" server-newer', '! true')
         text = text.replace('/run/reboot-required', str(self.root / 'reboot-required'))
@@ -377,6 +380,28 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('PACMAN -Syu --noconfirm', log)
         self.assertLess(log.index('PACMAN -Syu --noconfirm'), log.index('BOOTSTRAP'))
         self.assertIn('START --wizard', log)
+
+    def test_readiness_alone_looks_and_changes_nothing(self):
+        # It takes no lock either, so it can be run while setup runs.
+        with mock.patch.dict(os.environ, {'SUDO_USER': ''}):
+            result, log = self.run_script(self.root, args=['--readiness'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [line] = log.splitlines()
+        self.assertTrue(line.startswith(f'CHECK show --packages-at {self.root} --least-free 5120 --clean-hint '), line)
+        self.assertFalse((self.root / 'setup.lock').exists())
+        self.assertNotIn('Started as root', result.stdout)
+        with mock.patch.dict(os.environ, {'CHECK_CODE': '1'}):
+            self.assertEqual(self.run_script(self.root, args=['--readiness'])[0].returncode, 1)
+
+    def test_readiness_without_python_says_what_to_do_and_installs_nothing(self):
+        result, log = self.run_script(
+            self.root,
+            args=['--readiness'],
+            replace=[('command -v python3 >/dev/null && python3 -c', 'false && python3 -c')],
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Nothing on this computer has been changed', result.stderr)
+        self.assertEqual(log, '')
 
     def use_debian(self, release='ID=ubuntu\nID_LIKE=debian\n'):
         (self.root / 'etc/os-release').write_text(release)

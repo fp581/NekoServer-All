@@ -979,8 +979,10 @@ class RootWarningTests(unittest.TestCase):
         pause = script.index('sleep 10', warning)
         self.assertLess(pause, script.index('exec 9>>/run/nekoserver-setup.lock'))
         self.assertIn('if [[ -t 0 ]]; then', script[warning:pause])
-        piece = script[script.index('  if [[ -z "${SUDO_USER:-}"') : script.index('  # One setup at a time')]
-        piece = piece.replace('sleep 10', 'echo SLEPT')
+        piece = script[
+            script.index('  if ! "$look" && [[ -z "${SUDO_USER:-}"') : script.index('  # One setup at a time')
+        ]
+        piece = 'look=false\n' + piece.replace('sleep 10', 'echo SLEPT')
         for stdin, slept in ((subprocess.DEVNULL, False), ('tty', True)):
             with self.subTest(terminal=slept):
                 env = {**os.environ, 'ROOT': '/nonexistent'}

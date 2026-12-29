@@ -1322,7 +1322,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog='sudo bash install.sh',
         description='Set up NekoServer on this server. With no options it runs the guided setup (--wizard).',
-        epilog='The other options are for repairs and checks; README.md, "Other ways to run setup", lists each one.',
+        epilog='To only see whether this computer is ready, with nothing changed: sudo bash install.sh --readiness. '
+        'The other options are for repairs and checks; README.md, "Other ways to run setup", lists each one.',
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(

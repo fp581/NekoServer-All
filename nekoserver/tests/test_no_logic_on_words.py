@@ -100,6 +100,7 @@ ALLOWED = {
     'neko_common.py: BROKEN_PROGRAM': "a container's own output (the C library's message), English",
     'neko_common.py: _not_downloaded': "Python's ssl error (OpenSSL), English only",
     'nfs_exports.py: mount_refused': 'mount.nfs, run under LC_ALL=C (neko_common.in_english)',
+    'readiness.py: PROCESSOR_NAME': "a field of /proc/cpuinfo, which the kernel does not translate",
     'recovery_wizard.py: ACCEPTED': 'the reason the backup ledgers keep, read back by every release (frozen)',
     'recovery_wizard.py: not_found_only': 'tar, run under LC_ALL=C (in_english)',
     'storage_jobs.py: OLD_STEP_PROMISES': "setup's steps' promise sentences, as its log gives them (frozen)",

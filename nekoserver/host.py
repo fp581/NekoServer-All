@@ -562,6 +562,11 @@ class Family:
     # The packages with the tools setup adds NekoServer's SELinux rules with
     # (selinux_policy.py); none: SELinux is not set up on this family
     selinux_packages = ()
+    # The system's own container packages, which clash with Docker's official ones, and the
+    # command that removes a package
+    conflicts = ()
+    removing = ''
+    repositories = MappingProxyType({})  # NekoServer's name -> its maker's own repository
     journal = None  # where an unfinished installation is recorded, for families
     # whose packages need tidying afterwards (settle)
     root = Path('/')  # where system files are (a folder in tests)
@@ -689,6 +694,11 @@ class Family:
 
     def installed(self, wanted):
         return self.ready() and all(self.has(name) for name in self.names(wanted))
+
+    def container_clash(self):
+        """The refusal for the system's own container packages that are installed, or ''."""
+        found = [name for name in self.conflicts if self.has(name)]
+        return own_container_packages(found, self.removing) if found else ''
 
     def _install(self, names, timeout):
         raise NotImplementedError
@@ -1347,6 +1357,7 @@ class Debian(PackageLock, Family):
     )
     # Debian's own container packages that would conflict with Docker's.
     conflicts = ('docker.io', 'docker-compose', 'docker-doc', 'podman-docker', 'containerd', 'runc')
+    removing = 'sudo apt-get remove'
     # A package a newer release folded into another, which only "Provides" the old name:
     # Mesa 25.2.8-3 and later (Ubuntu 26.04) put the VA drivers in mesa-libgallium.
     # dpkg-query and apt-cache policy know only real packages, so the old name looks
@@ -1778,9 +1789,9 @@ class Debian(PackageLock, Family):
     def refuse_conflicts(self, missing):
         if not {'docker', 'docker-compose'} & set(missing):
             return
-        found = [name for name in self.conflicts if self.has(name)]
-        if found:
-            raise RuntimeError(own_container_packages(found, 'sudo apt-get remove'))
+        clash = self.container_clash()
+        if clash:
+            raise RuntimeError(clash)
 
     def check_policy(self, units):
         """A policy-rc.d that someone else put there must already refuse to start these
@@ -1933,6 +1944,7 @@ class Fedora(PackageLock, Family):
     )
     # Fedora's own container packages that would conflict with Docker's.
     conflicts = ('moby-engine', 'podman-docker', 'containerd')
+    removing = 'sudo dnf remove'
     # checkmodule, and semanage (RHEL and openSUSE name them the same way); semodule_package,
     # semodule and restorecon come with policycoreutils, which every system with SELinux has.
     selinux_packages = ('checkpolicy', 'policycoreutils-python-utils')
@@ -2020,9 +2032,9 @@ class Fedora(PackageLock, Family):
 
     def prepare(self, missing):
         if {'docker', 'docker-compose'} & set(missing):
-            found = [name for name in self.conflicts if self.has(name)]
-            if found:
-                raise RuntimeError(own_container_packages(found, 'sudo dnf remove'))
+            clash = self.container_clash()
+            if clash:
+                raise RuntimeError(clash)
         for repository in dict.fromkeys(self.repositories[name] for name in missing if name in self.repositories):
             self.add_repository(repository)
         units = [unit for name in missing for unit in self.autostarted.get(name, ())]

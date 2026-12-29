@@ -98,14 +98,14 @@ def memory_gib(root='/'):
     less when this system is a container with a memory limit. /proc/meminfo shows the
     host's memory there, so a 1 GB container would read as 64 GB."""
     total = 0
-    for line in _read(root, '/proc/meminfo').splitlines():
+    for line in read_file(root, '/proc/meminfo').splitlines():
         if line.startswith('MemTotal:'):
             try:
                 total = int(line.split()[1]) / 2**20  # kB
             except (IndexError, ValueError):
                 return 0
     # The limit of the whole system as it sees itself ("max": none), cgroups v2.
-    limit = _read(root, '/sys/fs/cgroup/memory.max')
+    limit = read_file(root, '/sys/fs/cgroup/memory.max')
     if total and limit.isdecimal():
         return min(total, int(limit) / 2**30)
     return total
@@ -119,6 +119,10 @@ TOO_LITTLE_MEMORY_GIB = 3
 TOO_LITTLE_MEMORY = (
     'The apps alone use about 2 GB when idle, so with this little memory they keep being stopped. '
     'Add memory (4 GB at the very least, 8 GB to be comfortable) before you go on, or choose fewer apps'
+)
+LITTLE_MEMORY = (
+    'The apps use about 2 GB when idle and more while Immich looks at new photos or Jellyfin converts a video. '
+    'With less than 8 GB those can be stopped for lack of memory. Add memory if you can'
 )
 # No clock that is right reads earlier than this: this release did not exist yet. (It never
 # needs moving: it only has to be before any release.) A clock further back makes every
@@ -135,14 +139,12 @@ def memory_note(gib):
     if gib < TOO_LITTLE_MEMORY_GIB:
         found += ': ' + TOO_LITTLE_MEMORY
     elif gib < ENOUGH_MEMORY_GIB:
-        found += (
-            ': the apps use about 2 GB when idle and more while Immich looks at new photos or Jellyfin '
-            'converts a video; with less than 8 GB those can be stopped for lack of memory. Add memory if you can'
-        )
+        found += ': ' + LITTLE_MEMORY
     return found
 
 
-def _read(root, path):
+def read_file(root, path):
+    """A file's text below `root`, or '' when it can't be read."""
     try:
         return (Path(root) / path.lstrip('/')).read_text(errors='replace').strip()
     except OSError:
@@ -171,7 +173,7 @@ def docker_versions(run=subprocess.run, which=shutil.which):
 
 def firewall(run=subprocess.run, root='/'):
     """The host firewalls that are switched on."""
-    on = ['ufw'] if re.search(r'(?m)^ENABLED=yes', _read(root, '/etc/ufw/ufw.conf')) else []
+    on = ['ufw'] if re.search(r'(?m)^ENABLED=yes', read_file(root, '/etc/ufw/ufw.conf')) else []
     return on + [name for name in FIREWALLS if _output(run, ['systemctl', 'is-active', name + '.service']) == 'active']
 
 
@@ -217,8 +219,8 @@ def detect(run=subprocess.run, root='/', machine=None, python=None, which=shutil
     python = python or sys.version_info[:2]
     family = host.detect(str(Path(root) / 'etc/os-release'))
     systemd = systemd_version(run) if which('systemctl') else 0
-    selinux = _read(root, '/sys/fs/selinux/enforce')
-    apparmor = _read(root, '/sys/module/apparmor/parameters/enabled')
+    selinux = read_file(root, '/sys/fs/selinux/enforce')
+    apparmor = read_file(root, '/sys/module/apparmor/parameters/enabled')
     firewalls = firewall(run, root)
     restart = family is not None and family.reboot_pending(root)
     docker, compose = docker_versions(run, which)
@@ -241,8 +243,8 @@ def detect(run=subprocess.run, root='/', machine=None, python=None, which=shutil
         row(
             'cgroup',
             'Control groups v2',
-            'yes' if _read(root, '/sys/fs/cgroup/cgroup.controllers') else 'no',
-            _read(root, '/sys/fs/cgroup/cgroup.controllers'),
+            'yes' if read_file(root, '/sys/fs/cgroup/cgroup.controllers') else 'no',
+            read_file(root, '/sys/fs/cgroup/cgroup.controllers'),
         ),
         *docker_rows(docker, compose, bool(which('docker'))),
         row(
