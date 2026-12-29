@@ -51,6 +51,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A restore from a Family Nest shows how far it is**: the Family Nest page shows how much is restored, for example "2.1 GB of 6.1 GB restored (34%).", and setup says the percentage while it waits. Before, both said only that the restore was running.
 - **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
 - **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
+- **The reason an app was not ready for an update is true in two more cases**: an app that already had the whole hour for its database update is no longer told to raise `health_wait_seconds`, which could not help. An app that was already down before the update is no longer said to have a version that does not start.
 
 ## v2.0.0-rc.14
 
