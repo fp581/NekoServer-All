@@ -55,8 +55,11 @@ NO_REPLY = 'the app gave no answer setup could read. Setup never writes a login 
 
 
 class HTTPFailure(RuntimeError):
-    def __init__(self, code):
+    """`retry_after`: the answer's Retry-After header, as the app sent it (busy_wait reads it)."""
+
+    def __init__(self, code, retry_after=None):
         self.code = code
+        self.retry_after = retry_after
         super().__init__(filled(APP_ERROR, code=code) if code else NO_REPLY)
 
 
@@ -93,9 +96,9 @@ class Client:
                     return data
                 return json.loads(data) if data.strip() else {}
         except urllib.error.HTTPError as exc:
-            code = exc.code
+            failure = HTTPFailure(exc.code, exc.headers.get('Retry-After'))
             exc.close()
-            raise HTTPFailure(code) from None
+            raise failure from None
         except (OSError, ValueError):
             raise HTTPFailure(0) from None
 
@@ -1013,6 +1016,7 @@ def provision(config, apps, output=print, client_factory=Client, failures=None):
 # The setup log's lines while an app's login is checked (provision, check_with_tries).
 CHECKING = '{app}: checking its login'
 SERVER_ERROR_AGAIN = '{app}: it answered with a server error. Waiting for it, then trying again.'
+BUSY_AGAIN = '{app}: the app is busy. Setup waits {seconds} seconds, then tries again.'
 STOPPED_AGAIN = '{app}: it stopped answering half way through. Waiting for it, then trying again.'
 
 
@@ -1025,20 +1029,55 @@ def check_with_tries(config, app, entry, output, client_factory, pending):
         if exc is None:
             return
         server_errors += server_error(exc)
-        if attempt < TRIES and (stopped_answering(exc) or server_error(exc)):
-            # The app answered, then stopped part-way (it restarted: an upgrade or a
-            # plugin's settings can restart it) or gave its own error (it may only be
-            # busy). The step changed nothing, so it is waited for and tried once more.
-            again = SERVER_ERROR_AGAIN if server_error(exc) else STOPPED_AGAIN
-            output(filled(again, app=store.APPS[app][0]))
+        if attempt < TRIES and worth_another_try(app, exc, output):
             continue
         not_verified(config, app, entry, exc, output, pending, broken=server_errors == TRIES)
         return exc
 
 
-# How many times one app's step is tried when the app stops answering part-way through, or
-# answers it with its own server error.
+def worth_another_try(app, exc, output):
+    """Whether an app's step that failed with `exc` is tried once more, which is said. An app
+    that asked for a pause (busy) gets it here first."""
+    name = store.APPS[app][0]
+    if busy(exc):
+        seconds = busy_wait(exc)
+        output(filled(BUSY_AGAIN, app=name, seconds=seconds))
+        time.sleep(seconds)
+        return True
+    if not (stopped_answering(exc) or server_error(exc)):
+        return False
+    # The app answered, then stopped part-way (it restarted: an upgrade or a plugin's
+    # settings can restart it) or gave its own error (it may only be busy). The step
+    # changed nothing, so it is waited for and tried once more.
+    output(filled(SERVER_ERROR_AGAIN if server_error(exc) else STOPPED_AGAIN, app=name))
+    return True
+
+
+# How many times one app's step is tried when the app stops answering part-way through,
+# answers it with its own server error, or is busy. (Navidrome counts the sign-ins of the
+# 20 seconds before too, so one pause may not be enough; two always are.)
 TRIES = 3
+
+# "Too many requests": the app limits how often it is asked, whoever asks. Navidrome takes
+# 5 sign-ins in 20 seconds from one address, and checking its two logins takes 3.
+TOO_MANY_REQUESTS = 429
+# The pause in seconds when the app names none (Navidrome's window), and the longest one.
+BUSY_WAIT = 20
+LONGEST_BUSY_WAIT = 60
+
+
+def busy(exc):
+    """The app took no more requests for now: it did not look at the login."""
+    return isinstance(exc, HTTPFailure) and exc.code == TOO_MANY_REQUESTS
+
+
+def busy_wait(exc):
+    """The seconds a busy app asked to wait (Retry-After, when it is a number), within
+    LONGEST_BUSY_WAIT; else BUSY_WAIT."""
+    asked = str(exc.retry_after or '').strip()
+    if not re.fullmatch(r'\d{1,9}', asked, re.ASCII):
+        return BUSY_WAIT
+    return min(max(int(asked), 1), LONGEST_BUSY_WAIT)
 
 
 def stopped_answering(exc):
@@ -1155,10 +1194,11 @@ def account_step(config, app, client, entry, client_factory, opened):
 
 def answered(exc):
     """Whether the app answered before `exc`: False when it never ran, gave no answer in
-    time, gave its own server error, or Docker itself failed or was too slow. Only an
-    answered failure says anything about the login."""
+    time, gave its own server error, was too busy to look, or Docker itself failed or was
+    too slow. Only an answered failure says anything about the login."""
     return not (
         stopped_answering(exc)
+        or busy(exc)
         or server_error(exc)
         or isinstance(exc, (NotAnswering, NotRunning, OSError, subprocess.SubprocessError))
     )
@@ -1192,6 +1232,8 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
     if broken:
         reason = SERVER_ERROR_SAID
         advice = 'Run  sudo bash install.sh  again once the app works in its own page.'
+    if busy(exc):
+        reason, advice = BUSY_SAID
     if isinstance(exc, WaitsForLogin):
         admin = store.APPS[WAITS_FOR[app]][0]
         advice = filled(ADMIN_FIRST, admin=admin)
@@ -1203,6 +1245,11 @@ def not_verified(config, app, entry, exc, output, pending, broken=False):
 STOPPED_WITH_CODE = (
     'it stopped answering half way through (HTTP {code}: it may be starting again, or this server or its drive is very '
     'busy). Setup changed nothing'
+)
+# An app still busy after every pause: the reason, and what to do.
+BUSY_SAID = (
+    'the app is busy. It got too many sign-ins in a short time (HTTP 429), so it did not check this login',
+    'You do not need to type it again. Run  sudo bash install.sh  again in a few minutes: setup then tries it again.',
 )
 ADMIN_FIRST = 'Do what the line of {admin} says first: once that login is right, this one is tried again with it.'
 # An app whose login check failed (not_verified): the reason, then what to do.
