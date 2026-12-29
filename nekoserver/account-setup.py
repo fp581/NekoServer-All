@@ -196,8 +196,8 @@ def signin(settings, app, output=print):
     update asks before it installs a new version and again after: an update that breaks
     signing in is undone. Nothing is made or changed, and no password is printed. Exit
     code 0: signed in; 1: refused (the reason is printed); 3: no saved login to try;
-    4: the app could not be checked now (it is not running, gave no answer in time, or
-    answered "not ready" while it restarts), which says nothing about its login; 5: the
+    4: the app could not be checked now (it is not running, gave no answer in time,
+    answered "not ready" while it restarts, or is busy), which says nothing about its login; 5: the
     app runs but answered the sign-in with its own server error (asked again, then taken
     as a broken update)."""
     if os.geteuid() != 0:

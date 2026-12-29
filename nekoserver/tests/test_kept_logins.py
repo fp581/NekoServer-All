@@ -5,12 +5,14 @@ does not know: its login comes from a list of app passwords
 the recovery menu restored, or is typed; and "not verified" says what to do."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import io
 import json
 import os
 import secrets
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -225,6 +227,79 @@ class KeptSettingsTests(unittest.TestCase):
             ):
                 self.assertEqual(account_setup.provision(self.config, ['jellyfin'], lines.append), ['jellyfin'])
             self.assertIn(said, lines[-1])
+
+    def check_listener(self, answers):
+        """The listener's step (its login saved and verified) with these sign-in answers of
+        Navidrome: what is left, the lines said, the pauses, and the states saved."""
+        entry = {'username': 'listener', 'password': 'x', 'state': 'verified', 'allow_create': False}
+        answers, lines, pauses, failures = iter(answers), [], [], {}
+
+        def step(*_):
+            answer = next(answers)
+            if answer is not None:
+                raise answer
+
+        with (
+            mock.patch.object(account_setup.store, 'get', return_value=entry),
+            mock.patch.object(account_setup.store, 'update') as update,
+            mock.patch.object(account_setup, 'verify_project'),
+            mock.patch.object(account_setup, 'wait'),
+            mock.patch.object(account_setup, 'account_step', side_effect=step),
+            mock.patch.object(account_setup.time, 'sleep', pauses.append),
+        ):
+            left = account_setup.provision(
+                self.config, ['navidrome_listener'], lines.append, mock.Mock(), failures=failures
+            )
+        return left, lines, pauses, [call.kwargs['state'] for call in update.call_args_list], failures
+
+    def test_a_busy_app_is_asked_again_after_the_pause_it_names(self):
+        """Navidrome takes 5 sign-ins in 20 seconds: one more is answered with 429, which
+        refuses nothing."""
+        left, lines, pauses, states, _ = self.check_listener(
+            [account_setup.HTTPFailure(429, '7'), account_setup.HTTPFailure(429), None]
+        )
+        self.assertEqual((left, pauses, states), ([], [7, account_setup.BUSY_WAIT], ['verified']))
+        self.assertIn('the app is busy. Setup waits 7 seconds, then tries again.', lines[1])
+        self.assertIn('login details verified', lines[-1])
+
+    def test_an_app_busy_on_every_try_is_said_as_busy(self):
+        busy = [account_setup.HTTPFailure(429, '20') for _ in range(account_setup.TRIES)]
+        left, lines, pauses, states, failures = self.check_listener(busy)
+        self.assertEqual((left, pauses, states), (['navidrome_listener'], [20, 20], ['verified']))
+        self.assertIn('the app is busy. It got too many sign-ins in a short time (HTTP 429)', lines[-1])
+        self.assertIn('The saved login stays saved. You do not need to type it again.', lines[-1])
+        self.assertIn('Run  sudo bash install.sh  again in a few minutes', lines[-1])
+        self.assertNotIn('choose c', lines[-1])
+        self.assertNotIn('an account of its own', lines[-1])
+        # Nobody is sent to the app's page, or asked to type the login (left_for_later).
+        self.assertFalse(account_setup.answered(failures['navidrome_listener']))
+
+    def test_a_refused_login_is_not_waited_for(self):
+        left, lines, pauses, states, _ = self.check_listener([account_setup.HTTPFailure(401)])
+        self.assertEqual((left, pauses, states), (['navidrome_listener'], [], ['needs_setup']))
+        self.assertIn('choose c when it asks about', lines[-1])
+
+    def test_the_pause_of_a_busy_app_has_a_limit(self):
+        for asked, seconds in (
+            ('0', 1),
+            ('20', 20),
+            ('86400', account_setup.LONGEST_BUSY_WAIT),
+            ('Tue, 29 Dec 2026 11:32:08 GMT', account_setup.BUSY_WAIT),
+            (None, account_setup.BUSY_WAIT),
+        ):
+            with self.subTest(asked=asked):
+                self.assertEqual(account_setup.busy_wait(account_setup.HTTPFailure(429, asked)), seconds)
+
+    def test_the_pause_is_read_from_the_apps_answer(self):
+        client = account_setup.Client('navidrome')
+        for headers, asked in (({'Retry-After': '20'}, '20'), ({}, None)):
+            answer = urllib.error.HTTPError(client.base, 429, 'Too Many Requests', headers, io.BytesIO())
+            with (
+                mock.patch.object(client.opener, 'open', side_effect=answer),
+                self.assertRaises(account_setup.HTTPFailure) as failed,
+            ):
+                client.call(account_setup.NAVIDROME_LOGIN, 'POST', {})
+            self.assertEqual((failed.exception.code, failed.exception.retry_after), (429, asked))
 
     def test_waiting_for_seerr_never_asks_the_internet(self):
         """Seerr's /api/v1/status asks GitHub first, so it hangs while the home internet is

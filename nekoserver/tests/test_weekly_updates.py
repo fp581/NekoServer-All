@@ -158,6 +158,7 @@ class SignInTests(unittest.TestCase):
             account_setup.NotAnswering(0, 60),
             account_setup.NotRunning('not running'),
             account_setup.HTTPFailure(503),
+            account_setup.HTTPFailure(429),
             subprocess.TimeoutExpired('docker', 60),
         ):
             with self.subTest(failure=failure), mock.patch.object(account_setup, 'signs_in', side_effect=failure):

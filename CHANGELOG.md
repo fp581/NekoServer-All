@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **A busy app no longer makes setup ask for a login that is right**: Navidrome takes only a few sign-ins in a short time, so an upgrade could end with "not set up yet" for its music account. Setup now waits and tries again. If the app is still busy, setup says so and keeps the saved login. The weekly update no longer undoes an app's update for this reason either.
+
 ## v2.0.0-rc.15
 
 The fixes from the disaster tests of rc.14: a rebuild from a Family Nest onto new drives brings back the photos and Nextcloud's files, setup asks about that restore again when only the system drive survived, a kept media drive that is nearly full no longer stops a rebuild, a drive that was pulled out is no longer called connected, and a power cut no longer leaves a change to your drives stuck or the server without name lookup.
