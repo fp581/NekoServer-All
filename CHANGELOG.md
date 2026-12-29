@@ -51,6 +51,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A restore from a Family Nest shows how far it is**: the Family Nest page shows how much is restored, for example "2.1 GB of 6.1 GB restored (34%).", and setup says the percentage while it waits. Before, both said only that the restore was running.
 - **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
 - **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
+- **After a rebuild, setup installs the Immich version your newest database copy was made with**, from the media drive, the USB backup drive or a Family Nest restore, and says so. You no longer have to set it in the settings file; a version you set there yourself is still used.
 
 ## v2.0.0-rc.14
 

@@ -1,5 +1,6 @@
 """Immich upstream Compose deployment and additive photo archive configuration."""
 
+import immich_copies
 from translatable import counted, filled, listed, technical
 from neko_common import SHARED, checked_run, compose_image_override, compose_up, fetch, findmnt
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
@@ -418,12 +419,34 @@ def start_cut_off_setup_again(ctx, compose, db):
     compose.unlink()
 
 
+# The version comes from a copy of Immich's database (version_of_copy).
+VERSION_OF_COPY = (
+    'Immich: setup installs {version}, the version that made your newest Immich database copy ({day}), so that you can '
+    'restore that copy. To choose another version, set "immich_version" under "photos" in my-config.json before setup '
+    'installs Immich.'
+)
+
+
+def version_of_copy(ctx, wanted):
+    """On a rebuilt server, the version of the newest copy of Immich's database, said; else
+    None. A version in the settings is the person's own (setup never writes one), and wins."""
+    if wanted != 'auto':
+        return None
+    found = immich_copies.newest(ctx.config, lambda v: version_ok(v) and major(v) <= IMMICH_MAJOR)
+    if found is None:
+        return None
+    version, made = found
+    ctx.log(filled(VERSION_OF_COPY, version=version, day=made.date().isoformat()))
+    return version
+
+
 def immich_release(ctx, env, wanted, places):
     """The Immich release to set up: the one an interrupted setup wrote in `env` already
     (.env is written first and compose.yaml last: its version and database password are
-    kept), else the one `wanted` names. `places`: (the upload folder, the database's)."""
+    kept), else the one a copy of its database needs (version_of_copy), else the one
+    `wanted` names. `places`: (the upload folder, the database's)."""
     if not env.exists():
-        ver = resolve_immich_version(wanted, log=ctx.log)
+        ver = version_of_copy(ctx, wanted) or resolve_immich_version(wanted, log=ctx.log)
         ctx.log(f'Installing Immich {ver}.')
         return ver
     upload, db = places
