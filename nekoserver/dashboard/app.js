@@ -9942,6 +9942,29 @@ function upgradeProgress(p) {
   );
   return box;
 }
+/* The upgrade failed, and so did every try to restore the release before: its record stays
+ * until a person runs setup, and nothing is at work. What failed, what still works (the
+ * apps running in this reading), and the one thing to do. Only here is setup's command
+ * given, by its full path: only root can open the folder the previous release is in. */
+function upgradeStopped(s, upgrade) {
+  const running = serverApps(s)
+    .filter(a => a.state === 'running')
+    .map(a => asGiven(appSpec(a.id, a).name));
+  const command = upgrade.previous ? `sudo bash ${text(upgrade.previous)}/install.sh` : SETUP_COMMAND;
+  const box = el('div', 'callout');
+  box.append(
+    el('p', '', 'The upgrade failed, and restoring the previous version failed too. NekoServer has stopped trying.'),
+    el(
+      'p',
+      '',
+      running.length
+        ? filled('Running now: {apps}. App updates and the monthly check are paused.', { apps: listed(running) })
+        : 'The Apps page shows how your apps are. App updates and the monthly check are paused.'
+    ),
+    el('p', '', filled('To fix it, run this in a terminal on your server:  {command}', { command: technical(command) }))
+  );
+  return marked(box, 'upgrade-stopped');
+}
 /* An upgrade is at work: the reading says so, or one was started here and no reading
  * has come since (so the tab does not offer the button again in the meantime). Reading
  * times are the server's, so a phone's clock doesn't matter. */
@@ -10072,19 +10095,7 @@ function nekoserverTab(s) {
   if (sources) nodes.push(sources);
   const upgrade = object(r.upgrade_progress);
   if (text(upgrade.phase) === 'back_failed') {
-    // The upgrade's record stays until a person runs setup: nothing is at work. Only here
-    // is setup's command given: the way back itself failed, so a person must run it.
-    nodes.push(
-      el(
-        'p',
-        'callout',
-        filled(
-          'The upgrade failed, and restoring the previous version failed too. App updates and the monthly check are paused. On the server, run  {command} .',
-          // By its full path: only root can open the folder the previous release is in.
-          { command: technical(upgrade.previous ? `sudo bash ${text(upgrade.previous)}/install.sh` : SETUP_COMMAND) }
-        )
-      )
-    );
+    nodes.push(upgradeStopped(s, upgrade));
   } else if (text(upgrade.phase) === 'back_waits') {
     // Restoring the previous release waits for a restart or for a person: nothing is at
     // work. The upgrade's own reason says which (a restart a system update asked for, or
@@ -10113,6 +10124,18 @@ function nekoserverTab(s) {
     );
     const progress = upgradeProgress(r.upgrade_progress);
     if (progress) nodes.push(progress);
+    if (text(upgrade.phase) === 'going_back' && count(upgrade.tries) > 1) {
+      nodes.push(
+        marked(
+          el(
+            'p',
+            'section-note',
+            'The upgrade failed, and restoring the previous version failed once. NekoServer is trying a last time by itself. If that fails too, this page says what to do.'
+          ),
+          'second-try'
+        )
+      );
+    }
   } else if (next.tag) {
     const card = el('div', 'card');
     card.append(

@@ -1650,11 +1650,11 @@ class CatCompanionTests(unittest.TestCase):
         self.assertIn('shown["put_back"]', (ROOT / 'runtime/src/collect.rs').read_text())
 
     def test_a_way_back_that_failed_says_what_to_run_not_that_an_upgrade_is_at_work(self):
-        def reading(phase):
-            progress = {'phase': phase, 'to': 'v9.0.0', 'previous': '/srv/nekoserver/v8.0.0'}
+        def reading(phase, tries=0, **more):
+            progress = {'phase': phase, 'to': 'v9.0.0', 'previous': '/srv/nekoserver/v8.0.0', 'tries': tries}
             release = {'upgrading': True, 'upgrade_progress': progress}
             report = {'id': 'upgrade', 'status': 'fail', 'reason': 'restart the computer, and the way back finishes'}
-            return status(nekoserver_release=release, backups=[report])
+            return status(nekoserver_release=release, backups=[report], **more)
 
         going_back, back_failed, back_waits = page(
             ('nekoserverWords', reading('going_back')),
@@ -1666,7 +1666,24 @@ class CatCompanionTests(unittest.TestCase):
         # Both failed: what is paused, then the one command, by its full path (an ordinary
         # account cannot open the folder it is in).
         self.assertIn('App updates and the monthly check are paused', back_failed)
-        self.assertIn('run  sudo bash /srv/nekoserver/v8.0.0/install.sh .', back_failed)
+        self.assertIn(
+            'run this in a terminal on your server:  sudo bash /srv/nekoserver/v8.0.0/install.sh', back_failed
+        )
+        # And what still works: the apps that run in this reading, and no other.
+        apps = [
+            {'id': 'jellyfin', 'name': 'Jellyfin', 'state': 'running'},
+            {'id': 'sonarr', 'name': 'Sonarr', 'state': 'exited'},
+        ]
+        some, none = page(
+            ('nekoserverWords', reading('back_failed', applications=apps)),
+            ('nekoserverWords', reading('back_failed', applications=[])),
+        )
+        self.assertIn('Running now: Jellyfin. App updates', some)
+        self.assertIn('The Apps page shows how your apps are.', none)
+        # The last try by itself is said while it runs, and only then.
+        for phase, tries, said in (('going_back', 1, False), ('going_back', 2, True), ('back_failed', 2, False)):
+            self.assertEqual('second-try' in marks('nekoserverWords', reading(phase, tries)), said, (phase, tries))
+        self.assertIn('upgrade-stopped', marks('nekoserverWords', reading('back_failed')))
         # Waiting for a restart (or for stuck services to be stopped): what to do, not "at work".
         self.assertNotIn('An upgrade is running', back_waits)
         at_work = [
