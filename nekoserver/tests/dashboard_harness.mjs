@@ -154,6 +154,7 @@ const DETAILED = new Set([
   'askSignedOut',
   'askTyped',
   'mediaFlow',
+  'restoreFlow',
   'mediaHiccup',
   'mediaSignedOut',
   'askInTurn',
@@ -229,6 +230,10 @@ const ASK_PAGE = [
   'MEDIA',
   'renderMedia',
   'mediaState',
+  // The Restore page (restoreFlow below).
+  'RESTORE',
+  'renderRestore',
+  'restoreState',
   // Family Nest's Tailscale help (nestReach, nestShare below), and each nest's cards.
   'nestReachHelp',
   'nestShareHelp',
@@ -951,6 +956,62 @@ SPECIAL.mediaSignedOut = async () => {
   app.renderMedia();
   await settle();
   return { sent, page: shown(byId('media-folders')), form: byId('media-add').children.length };
+};
+
+/* ---- the Restore page ----
+   The page opened, then `steps` one after the other, each on a control named by its key:
+   ['press', key]         a button or a choice
+   ['pick', key, value]   a list or a box given this value
+   ['submit', key, value] the form around a box, once this is typed in it
+   `answers`: {job: what the tool answers it}; `refused`: {job: the control service's own
+   refusal}; `state`: more of restore-state's answer; `access`: the sign-in, when not signed
+   in. Returns the jobs asked for, the page's words, its controls, parts and boxes. */
+const RESTORE_SLOTS = { look: 'found', names: 'names', check: 'plan', restore: 'result' };
+SPECIAL.restoreFlow = async ({ answers = {}, refused = {}, state: more = {}, steps = [], access = null }) => {
+  const byId = keptPage();
+  app.state.route = 'restore';
+  app.state.controlError = null;
+  app.state.control = { access: access ?? { signed_in: true, pin_set: true } };
+  Object.assign(app.RESTORE, { answer: null, asked: false, refused: '', waiting: null, checked: null, drawn: '' });
+  const now = { ok: true, working: false, restoring: false, found: null, names: null, plan: null, result: null };
+  Object.assign(now, more);
+  let asked = 0;
+  const sent = server((path, body) => {
+    if (path !== '/api/control/restore-start') return { ...now };
+    if (refused[body.job]) return refused[body.job];
+    asked += 1;
+    const id = 'job-' + asked;
+    now[RESTORE_SLOTS[body.job]] = { state: 'done', message: '', ...answers[body.job], id };
+    return { ok: true, id };
+  });
+  app.renderRestore();
+  await settle();
+  const form = byId('restore-form');
+  for (const [what, key, value] of steps) {
+    const node = keyedIn(form, key);
+    if (!node) throw new Error('nothing on the page has the key ' + key);
+    if (value !== undefined) node.value = value;
+    if (what === 'submit') {
+      let around = node;
+      while (around.tag !== 'form') around = around.parentElement;
+      around.clicked({ preventDefault() {} });
+    } else if (node.clicked) {
+      press(node); // a box only typed in has nothing to call
+    }
+    await settle();
+  }
+  const boxes = [];
+  find(form, n => n.tag === 'input' && boxes.push([n.type, n.value, n.checked === true]) && false);
+  return {
+    asked: sent.filter(([path]) => path === '/api/control/restore-start').map(([, body]) => body),
+    now: shown(byId('restore-now')),
+    form: shown(form),
+    controls: controlsIn(form),
+    keys: keysIn(form),
+    parts: [...partsIn(byId('restore-now')), ...partsIn(form)],
+    boxes,
+    said: byId('toast').textContent
+  };
 };
 
 // The Updates page's NekoServer tab for a reading: every word it shows.

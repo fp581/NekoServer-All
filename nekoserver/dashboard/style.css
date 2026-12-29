@@ -2287,6 +2287,45 @@ body.tv {
   margin: 10px 0;
 }
 
+/* ---------- restore ---------- */
+.restore-names {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+.restore-names li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+.restore-names li > :first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.restore-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.restore-plan {
+  margin: 10px 0 16px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.restore-plan dt {
+  color: var(--muted);
+}
+.restore-plan dd {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- drives ---------- */
 .drive-section {
   margin-bottom: 18px;

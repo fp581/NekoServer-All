@@ -33,6 +33,7 @@ To install it, open the secure Tailscale address (https) or the server's own add
 | **Apps** | Every installed app with its health, CPU and memory use, and an Open link. Select ☆ to keep favourites at the top in this browser. Right-click an app (on a phone, tap ⋯) to restart it. With qBittorrent installed, the **Downloads through a VPN** card says whether the download VPN is on and connected, and which address the internet sees. With the PIN, you can switch it on or off there (**Switch VPN on**, **Switch VPN off**) or add a new VPN file ([DOWNLOAD-VPN.md](DOWNLOAD-VPN.md)). |
 | **Add apps** | Every app and extra from setup's first page, in the same words: what it does, what it needs, and whether it is installed. **Add** sets up one you left out, the same way setup does (with the PIN), and the page shows how far it has got. See **Add apps** below. |
 | **Backups** | Three answers at the top: **Latest backup** (whether each backup completed), **File check** (whether the stored files still match what was saved) and **Restore test** (whether bringing files back was tested). Below them, each backup with its last run, its next run and its button or guide. A result counts only for the drive in use now: after the media drive or the USB backup drive is replaced, a backup says **No backup on this drive yet**, with when the last one on the old drive completed. |
+| **Restore** | Get photos and videos, Nextcloud's files, the list of app passwords, an app's settings, or one file or folder back from a backup, by date. Everything goes into a new folder, so nothing is replaced. See **Restore** below. Needs the PIN on every device. |
 | **Hardware** | Processor (total, each core, clock, system load), memory, every graphics card and AI chip, network traffic, drive activity, batteries and UPS. Updates every 4 seconds. |
 | **Sensors** | Every temperature sensor (grouped: processor, graphics, drives, motherboard…), fan speeds, power use and voltages. |
 | **Fans & lights** | Fan speeds by temperature, fixed speeds, or the motherboard's own control, for every fan; finding which fan is which; colours, brightness and effects for RGB lighting. |
@@ -118,7 +119,7 @@ To leave fans and lights completely alone, set `"fan_control": false` under `"da
 
 ## Your PIN
 
-**On the server itself**, anyone using the dashboard can change fans and lights. **Phones, tablets and other computers** can always look, but need the **PIN** chosen during setup to change anything. **Restarting or closing apps, updates, Ask Neko, the Media folders page, the Drives page, the Backup cards page, the Family Nest page and deleting old backups need the PIN on every device**, the server too. Once you unlock a device, it stays unlocked for 12 hours, or until you close the page.
+**On the server itself**, anyone using the dashboard can change fans and lights. **Phones, tablets and other computers** can always look, but need the **PIN** chosen during setup to change anything. **Restarting or closing apps, updates, Ask Neko, the Restore page, the Media folders page, the Drives page, the Backup cards page, the Family Nest page and deleting old backups need the PIN on every device**, the server too. Once you unlock a device, it stays unlocked for 12 hours, or until you close the page.
 
 After five wrong PINs, that device is locked out for 5 minutes (each further five, twice as long). Other devices, and the server itself, are not locked out. The PIN box says how many tries are left. When a device is locked out, it says how long it must wait and until what time (on that device's clock).
 
@@ -173,6 +174,27 @@ A busy processor does not make an app "not responding": converting a video can r
 - **To remove an app or an extra**, run setup again in a terminal and switch it off on its first page. Its data stays.
 
 An add never waits for an answer at a keyboard. Setup runs without one, so every question ends at once. Each step then takes its default (a strong password for a new app; Big Picture as you ticked it; no restore for Family Nest), or stops and says in plain words what still needs you. The add runs as `nekoserver-add@<item>.service`. Its report is `reports/jobs/add.json`, and setup's words are in `installer/adds/add.log` on the apps drive.
+
+## Restore
+
+**Restore** gets things back from a backup without a terminal. It uses the same program as the recovery menu ([RECOVERY.md](RECOVERY.md)), and it always restores into a **new folder**. It never replaces, moves or deletes a file you have now, and the apps keep running.
+
+1. **Choose what you want back.** The page lists what this server has: photos and videos (Immich), Nextcloud's files, the list of app passwords, and the apps' settings.
+2. **Choose the backup and its date.** Each place that holds a backup is listed with its dates: the media drive, and the USB backup drive while it is connected. The page says which one is the newest. For Nextcloud's files, choose the person. For app settings, choose one app or every app.
+3. **For one file or folder**, choose **One file or folder**, then **Show files**. The page lists the folders and files of the backup you chose, as they were on that date. Open a folder, or type part of a name and press **Find files**. Then press **Choose file** or **Choose folder**.
+4. Press **Check this restore**. The page shows which files come back, how big they are, how much room is free, and the new folder they go into. When there is not enough room, it says so with both numbers and starts nothing.
+5. Press **Restore into the new folder**. For the list of app passwords, and for app settings from the USB backup drive, type the **backup password** first. NekoServer uses it for that restore only and never saves it.
+
+While it runs, the page shows how far it is. You can close the page. At the end it says where the files are, how many there are, and what to do next.
+
+- **Where the files go**: into `restored` on the media drive, for example `/mnt/nekoserver-media/restored/photos-20261114-093000`. Photos and Nextcloud's files are given to your account on the server, so you can open them there. The list of app passwords goes into a folder in `/root` that only the administrator can open. The page never shows what is in the list, only the command that does.
+- **App settings are not put into the app.** The page shows the commands that put them in place, with your folder in them ([APP-BACKUPS.md](APP-BACKUPS.md#putting-one-apps-settings-back) explains each one).
+- **It runs alone.** A restore does not start while setup, a backup, an upgrade, a drive move or another restore runs, and the page says why. While a restore runs, they wait. A nightly backup that waited too long runs at its next time.
+- **A restore that was cut off**, by a power cut for example, is said on the page the next time you open it, with the folder it was writing. That folder holds only part of the files. Delete it, then restore again.
+- **Your file names stay private.** The page asks for the PIN before it shows them, and NekoServer does not write them to its logs or to the summary you can share for support.
+- **"Everything ever saved"** brings back the newest version of each file. The recovery menu can also restore every older version.
+
+Not on this page: music, Steam and Samba settings, a monthly snapshot and backup cards (use the recovery menu), and backups in a Family Nest (use the **Family Nest** page).
 
 ## Media folders
 
@@ -246,7 +268,7 @@ When something goes wrong, the dashboard says what happened at the top of the pa
 | E40 | Page not found | Choose a page from the menu. |
 | E41 | Use your dashboard address | Use 127.0.0.1:8787 on the server, or the Tailscale address. |
 | E42 | This request is not supported | Reload the page. (For a fan or light change, the message says what was wrong.) |
-| E43 | Enter your dashboard PIN | Phones, tablets and other computers need the PIN chosen during setup for fans and lights. Restarting or closing apps, updates, Ask Neko, the Media folders page, the Drives page, the Backup cards page, deleting old backups and the Family Nest page need it on every device. Press *Unlock changes* (for those, the page asks by itself). |
+| E43 | Enter your dashboard PIN | Phones, tablets and other computers need the PIN chosen during setup for fans and lights. Restarting or closing apps, updates, Ask Neko, the Restore page, the Media folders page, the Drives page, the Backup cards page, deleting old backups and the Family Nest page need it on every device. Press *Unlock changes* (for those, the page asks by itself). |
 | E44 | Incorrect PIN | Check the PIN and try again. The message says how many tries this device has left; after the last one, how long it must wait. Forgot it? "Your PIN" above says how to find it or choose a new one. |
 | E45 | Too many PIN attempts | The message says how long, and until what time. Five wrong PINs lock out that device for 5 minutes; each further five, twice as long. Other devices and the server itself are not locked out. When the message says that other devices together typed too many wrong PINs, phones and tablets get one more try every two hours; on the server itself you can still unlock. When it says the server itself typed too many, the server gets one more try every two hours; phones and tablets can still unlock, and choosing a new PIN (see *Want a new one?*) starts it over. |
 | E46 | Couldn’t save your change | Nothing was changed, because it wouldn't survive a restart. The server's system drive may be full or failing. |

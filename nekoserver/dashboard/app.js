@@ -370,6 +370,7 @@ const ROUTES = {
   apps: 'Apps',
   add: 'Add apps',
   backups: 'Backups',
+  restore: 'Restore',
   hardware: 'Hardware',
   sensors: 'Sensors',
   cooling: 'Fans & lights',
@@ -396,6 +397,7 @@ const CONTROL_ROUTES = new Set([
   'processes',
   'home',
   'ask',
+  'restore',
   'media',
   'drives',
   'cards',
@@ -1333,7 +1335,7 @@ function problem() {
 }
 /* Pages whose work is done by the control service: while it can't be reached (E21), they
  * say so at the top, not only after a button is pressed or a PIN typed. */
-const NEEDS_CONTROL = new Set(['cooling', 'media', 'drives', 'cards', 'nest', 'updates', 'ask']);
+const NEEDS_CONTROL = new Set(['cooling', 'restore', 'media', 'drives', 'cards', 'nest', 'updates', 'ask']);
 function renderProblem(code, s) {
   $('problem').hidden = !code;
   if (!code) {
@@ -7172,6 +7174,7 @@ function forgetNest() {
 }
 function lockAgain() {
   forgetNest();
+  forgetRestore();
   setControlToken('');
   toast('Locked on this device.');
   void load('control');
@@ -10498,11 +10501,12 @@ const GUIDES = {
   },
   recovery: {
     title: 'Get your files back',
-    intro: 'The recovery menu restores into a separate folder first, so it overwrites nothing.',
+    intro: 'A restore puts the files in a new folder, so it overwrites nothing.',
     steps: [
       'Connect the backup drive you want to use.',
-      'On the server, open a terminal window and start the recovery menu with the command below.',
-      'Pick the backup and a new folder. Check the files before replacing anything.',
+      'Open Restore in the menu. Choose what you want back, the backup and its date, and select Check this restore.',
+      'For music, Steam and Samba settings, backup cards or a monthly snapshot, open a terminal window on the server and start the recovery menu with the command below.',
+      'Check the restored files before replacing anything.',
       USB_COMES_BACK
     ],
     recover: true
@@ -11460,6 +11464,568 @@ function moreMenu() {
     nav.append(a);
   }
   openDialog('', 'All pages', [nav, button('Open settings', preferences)]);
+}
+
+/* ---------- restore ---------- */
+/* The Restore page (DASHBOARD.md, "Restore"): choose what to get back, from which backup and
+ * date; see exactly what would be restored; then restore it into a new folder. The page only
+ * asks: the control service checks each request and has it done as root by restore_page.py,
+ * with the recovery menu's own code. Everything here needs the PIN, as the lists show the
+ * person's own file names. */
+const RESTORE = {
+  answer: null, // restore-state's last answer
+  asked: false, // the backups were looked for since the page was opened
+  refused: '', // why the last request was not done, until the next one
+  waiting: null, // {job, id}: what was asked for here and has not answered yet
+  checked: null, // {id, key}: the check asked for last, and the choice it was of
+  password: null, // the backup password's box, kept while the page is drawn again
+  states: 0, // restore-state asked for so far: only the newest answer is taken
+  timer: 0,
+  drawn: '', // what the form was last drawn from: typing in it is never undone
+  form: newRestoreForm()
+};
+const RESTORE_POLL = 1500; // how often the page looks while a job is at work
+const RESTORE_ANSWERS = { look: 'found', names: 'names', check: 'plan', restore: 'result' };
+const RESTORE_PIN =
+  'Restoring shows the names of your files and needs the server’s administrator rights, so NekoServer asks for your PIN on every device.';
+const RESTORE_REFRESH = 'Refresh backups';
+const RESTORE_NOT_ANSWERED = 'Your server stopped before it could answer. Try again.';
+const RESTORE_WORKING = {
+  look: 'Looking for your backups…',
+  names: 'Reading the backup’s list of files…',
+  check: 'Checking what would be restored…',
+  restore: 'Restoring your files…'
+};
+const RESTORE_OUTCOME = {
+  done: ['pass', 'Done'],
+  partial: ['warning', 'Partly done'],
+  refused: ['warning', 'Not done'],
+  failed: ['fail', 'Failed']
+};
+// The kinds whose files can be picked one by one: the others are restored as they are.
+const RESTORE_WITH_FILES = new Set(['photos', 'cloud']);
+
+function newRestoreForm() {
+  return { what: '', place: '', backup: '', who: '', one: false, path: '', folder: '', find: '' };
+}
+/* What the page showed of the backups, forgotten: Lock hides the names of the files. */
+function forgetRestore() {
+  clearTimeout(RESTORE.timer);
+  Object.assign(RESTORE, { answer: null, asked: false, refused: '', waiting: null, checked: null, password: null });
+  Object.assign(RESTORE, { drawn: '', form: newRestoreForm() });
+}
+function restoreFound() {
+  return object(object(RESTORE.answer).found);
+}
+function restoreWorking() {
+  return object(RESTORE.answer).working === true;
+}
+/* What is chosen now, as the server takes it. */
+function restoreChoice(f = RESTORE.form) {
+  return { what: f.what, who: f.who, backup: f.backup, path: f.one ? f.path : '' };
+}
+function restoreKey(choice) {
+  return JSON.stringify([choice.what, choice.who, choice.backup, choice.path]);
+}
+async function restoreState() {
+  const asked = ++RESTORE.states;
+  const answer = await postControl('restore-state');
+  if (asked !== RESTORE.states) {
+    return; // a newer one was asked for meanwhile: its answer is the one shown
+  }
+  clearTimeout(RESTORE.timer);
+  if (answer.ok) {
+    RESTORE.answer = answer;
+    restoreAnswered(answer);
+  } else if (answer.error === 'E43') {
+    forgetRestore();
+    RESTORE.asked = true; // not asked again by itself: the unlock ran out
+    void load('control');
+  }
+  if (state.route !== 'restore') {
+    return;
+  }
+  if (restoreWorking()) {
+    RESTORE.timer = setTimeout(() => void restoreState(), RESTORE_POLL);
+  }
+  withFocus(renderRestore);
+}
+/* What was asked for here has ended: its answer is there, or its run was cut off. */
+function restoreAnswered(answer) {
+  const { waiting } = RESTORE;
+  if (answer.working || !waiting) {
+    return;
+  }
+  RESTORE.waiting = null;
+  const given = object(answer[RESTORE_ANSWERS[waiting.job]]);
+  if (given.id !== waiting.id) {
+    RESTORE.refused = RESTORE_NOT_ANSWERED;
+  } else if (['look', 'names'].includes(waiting.job) && given.state !== 'done') {
+    RESTORE.refused = text(given.message);
+  }
+}
+async function restoreAsk(job, fields = {}) {
+  const answer = await postControl('restore-start', { job, ...fields });
+  if (answer.error === 'E43' && state.control?.access?.pin_set) {
+    unlockDialog(() => void restoreAsk(job, fields), 'RESTORE', RESTORE_PIN);
+    return;
+  }
+  RESTORE.refused = answer.ok ? '' : controlMessage(answer);
+  if (answer.ok) {
+    RESTORE.waiting = { job, id: text(answer.id) };
+    if (job === 'check') {
+      RESTORE.checked = { id: text(answer.id), key: restoreKey(fields) };
+      RESTORE.password = null;
+    }
+  }
+  await restoreState();
+}
+async function restoreOpen() {
+  RESTORE.asked = true;
+  await restoreState();
+  if (signedIn() && RESTORE.answer && !restoreWorking()) {
+    await restoreAsk('look');
+  }
+}
+
+/* ---- the choices ---- */
+function restoreKind() {
+  return list(restoreFound().kinds).find(k => k.kind === RESTORE.form.what) || null;
+}
+function restorePlace(kind) {
+  return list(kind?.places).find(p => p.place === RESTORE.form.place) || null;
+}
+/* The choice made whole: a kind's newest place, a place's recommended date and its first
+ * person are chosen until another is, and what a new choice does not have is let go. */
+function restoreFit(kind) {
+  const f = RESTORE.form,
+    places = list(kind?.places);
+  if (!places.length) {
+    Object.assign(f, { place: '', backup: '', who: '', path: '' });
+    return;
+  }
+  if (!restorePlace(kind)) {
+    f.place = places.reduce((best, p) => (text(p.date) > text(best.date) ? p : best)).place;
+  }
+  const place = restorePlace(kind),
+    backups = list(place.backups);
+  if (!backups.some(b => b.id === f.backup)) {
+    f.backup = text((backups.find(b => b.recommended) || backups[0])?.id);
+  }
+  const people = restorePeople(kind, place);
+  if (!people.some(([id]) => id === f.who)) {
+    f.who = people[0]?.[0] ?? '';
+  }
+}
+/* Whose files, or which app's settings, a backup can give back: [[id, words]]. */
+function restorePeople(kind, place) {
+  if (kind.kind === 'cloud') {
+    return words(place.who).map(user => [user, user]);
+  }
+  if (kind.kind !== 'apps') {
+    return [];
+  }
+  const chosen = list(place.backups).find(b => b.id === RESTORE.form.backup);
+  return [['', 'Every app'], ...words(chosen?.apps).map(app => [app, appSpec(app)?.name || app])];
+}
+/* A new choice: the file or folder picked in the backup chosen before is not in this one. */
+function restoreChoose(change) {
+  Object.assign(RESTORE.form, { path: '', folder: '', find: '' }, change);
+  RESTORE.refused = '';
+  withFocus(renderRestore);
+}
+function restoreRadios(name, title, options, chosen, change) {
+  const box = el('fieldset', 'media-how');
+  box.append(el('legend', '', title));
+  for (const [value, label] of options) {
+    const choice = mediaRadio('restore-' + name, value, label, value === chosen, () => restoreChoose(change(value)));
+    keyed(choice.radio, 'restore-' + name + ':' + value);
+    box.append(choice);
+  }
+  return box;
+}
+function restoreSelect(name, title, options, chosen, change) {
+  const select = keyed(el('select'), 'restore-' + name);
+  for (const [value, label] of options) {
+    const option = el('option', '', label);
+    option.value = value;
+    select.append(option);
+  }
+  select.value = chosen;
+  select.addEventListener('change', () => restoreChoose(change(select.value)));
+  return field(title, select);
+}
+const RESTORE_WHO = { cloud: 'Whose files?', apps: 'Which app’s settings?' };
+/* Where the backup is, its date, and whose files or which app's settings. */
+function restoreBackupFields(kind) {
+  const f = RESTORE.form,
+    place = restorePlace(kind);
+  const nodes = [
+    restoreRadios(
+      'place',
+      'Which backup?',
+      kind.places.map(p => [p.place, text(p.words)]),
+      f.place,
+      value => ({ place: value, backup: '' })
+    )
+  ];
+  if (kind.newest) {
+    nodes.push(hint(text(kind.newest)));
+  }
+  nodes.push(...words(place.notes).map(note => longText('hint', note)));
+  const dates = list(place.backups).map(b => [b.id, text(b.words)]);
+  nodes.push(restoreSelect('date', 'From which date?', dates, f.backup, value => ({ backup: value })));
+  const people = restorePeople(kind, place);
+  if (people.length) {
+    nodes.push(restoreSelect('who', RESTORE_WHO[kind.kind], people, f.who, value => ({ who: value })));
+  }
+  return nodes;
+}
+const RESTORE_PARTS = [
+  ['all', 'All of it'],
+  ['one', 'One file or folder']
+];
+function restorePartFields(kind) {
+  if (!RESTORE_WITH_FILES.has(kind.kind)) {
+    return [];
+  }
+  const f = RESTORE.form;
+  const parts = restoreRadios('part', 'How much of it?', RESTORE_PARTS, f.one ? 'one' : 'all', value => ({
+    one: value === 'one'
+  }));
+  return f.one ? [parts, restoreBrowser()] : [parts];
+}
+
+/* ---- one file or folder ---- */
+function restoreNames(folder, find = '') {
+  Object.assign(RESTORE.form, { folder, find });
+  void restoreAsk('names', { ...restoreChoice(), path: '', folder, find });
+}
+/* The names listed last, when they are of the backup chosen now. */
+function restoreListed() {
+  const names = object(object(RESTORE.answer).names),
+    of = object(names.choice);
+  const now = { ...restoreChoice(), path: '' };
+  return names.state === 'done' && restoreKey({ ...of, path: '' }) === restoreKey(now) ? names : null;
+}
+function restoreBrowser() {
+  const box = el('div', 'media-browse'),
+    f = RESTORE.form,
+    names = restoreListed();
+  if (f.path) {
+    box.append(
+      el('p', '', filled('Chosen: {path}', { path: technical(f.path) })),
+      keyed(
+        button('Choose another', () => {
+          f.path = '';
+          withFocus(renderRestore);
+        }),
+        'restore-another'
+      )
+    );
+    return box;
+  }
+  if (!names) {
+    const open = keyed(
+      button('Show files', () => restoreNames('')),
+      'restore-show-files'
+    );
+    open.disabled = restoreWorking();
+    box.append(hint('Look through this backup’s files, then choose one file or folder.'), open);
+    return box;
+  }
+  box.append(restoreFinder(), ...restoreCrumbs(names), restoreEntries(names), ...restoreListNotes(names));
+  if (f.what === 'photos') {
+    box.append(hint('Immich may store a photo under a name of its own, not the one it had on your phone.'));
+  }
+  return box;
+}
+function restoreFinder() {
+  const form = el('form', 'restore-find'),
+    input = inputOf('search', RESTORE.form.find);
+  keyed(input, 'restore-find');
+  const go = el('button', 'button small secondary', 'Find files');
+  go.type = 'submit';
+  form.append(field('Part of a file’s name', input), go);
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    restoreNames('', input.value.trim());
+  });
+  return form;
+}
+function restoreCrumbs(names) {
+  const row = el('div', 'update-actions');
+  if (names.find) {
+    row.append(button('Show all folders', () => restoreNames('')));
+    return [hint(filled('Files with “{word}” in their name:', { word: asGiven(names.find) })), row];
+  }
+  if (!names.folder) {
+    return [];
+  }
+  const above = names.folder.split('/').slice(0, -1).join('/');
+  row.append(
+    keyed(
+      button('Up', () => restoreNames(above)),
+      'restore-up'
+    )
+  );
+  return [hint(filled('In {path}:', { path: technical(names.folder) })), row];
+}
+function restoreEntries(names) {
+  const entries = list(names.entries);
+  if (!entries.length) {
+    return hint(names.find ? 'No file with that in its name.' : 'Nothing in this folder.');
+  }
+  const listing = el('ul', 'restore-names');
+  listing.append(...entries.map(restoreEntry));
+  return listing;
+}
+function restoreEntry(entry) {
+  const row = el('li'),
+    path = text(entry.path),
+    folder = entry.type === 'folder';
+  const name = folder
+    ? button(filled('{name}/', { name: asGiven(entry.name) }), () => restoreNames(path), 'text-button')
+    : el('span', '', asGiven(text(entry.name)));
+  const pick = button(folder ? 'Choose folder' : 'Choose file', () => {
+    RESTORE.form.path = path;
+    withFocus(renderRestore);
+  });
+  pick.setAttribute('aria-label', filled('Choose {path}', { path: technical(path) }));
+  const size = folder ? counted(count(entry.files), FILES) : numeric(entry.bytes) && bytes(entry.bytes);
+  row.append(name, el('span', 'hint', size || ''), pick);
+  return row;
+}
+function restoreListNotes(names) {
+  const notes = [];
+  if (names.more) {
+    notes.push(
+      hint(
+        counted(list(names.entries).length, {
+          one: 'Only the first {count} is listed. To see others, search for part of a name.',
+          other: 'Only the first {count} are listed. To see others, search for part of a name.'
+        })
+      )
+    );
+  }
+  if (count(names.not_shown)) {
+    notes.push(
+      hint(
+        counted(names.not_shown, {
+          one: '{count} name can’t be shown here. Restore the whole folder to get it back.',
+          other: '{count} names can’t be shown here. Restore the whole folder to get them back.'
+        })
+      )
+    );
+  }
+  return notes;
+}
+
+/* ---- the check, and the restore ---- */
+function restoreCheckButton() {
+  const choice = restoreChoice();
+  const go = keyed(
+    button('Check this restore', () => void restoreAsk('check', choice), 'button'),
+    'restore-check'
+  );
+  go.disabled = restoreWorking() || !choice.backup || (RESTORE.form.one && !choice.path);
+  return go;
+}
+/* The check of what is chosen now: null while it is of something else, or not there yet. */
+function restorePlan() {
+  const plan = object(object(RESTORE.answer).plan),
+    { checked } = RESTORE;
+  return checked && checked.id === plan.id && checked.key === restoreKey(restoreChoice()) ? plan : null;
+}
+function restorePlanCard(plan) {
+  const card = marked(el('article', 'card'), 'restore-plan:' + text(plan.state));
+  if (plan.state !== 'done') {
+    card.append(cardHeading('This can’t be restored now', badge('warning', 'Not done')));
+    card.append(el('p', '', text(plan.message)));
+    return card;
+  }
+  card.append(el('h3', '', 'Review this restore'));
+  const rows = el('dl', 'restore-plan');
+  for (const [label, said] of list(plan.rows)) {
+    rows.append(el('dt', '', label), el('dd', '', said));
+  }
+  card.append(rows, ...restorePasswordField(plan));
+  const go = keyed(
+    button('Restore into the new folder', () => restoreGo(plan), 'button'),
+    'restore-go'
+  );
+  go.disabled = restoreWorking();
+  card.append(go);
+  return card;
+}
+function restorePasswordField(plan) {
+  if (!plan.password) {
+    return [];
+  }
+  RESTORE.password ??= keyed(inputOf('password', '', { autocomplete: 'off' }), 'restore-password');
+  return [field('Backup password', RESTORE.password, 'NekoServer uses it for this restore only and does not save it.')];
+}
+/* The restore that was checked, by its id. The password leaves the page's box at once. */
+function restoreGo(plan) {
+  const password = plan.password ? RESTORE.password.value : '';
+  if (plan.password && !password) {
+    toast('Type the backup password first.');
+    RESTORE.password.focus();
+    return;
+  }
+  if (RESTORE.password) {
+    RESTORE.password.value = '';
+  }
+  void restoreAsk('restore', { plan: plan.id, password });
+}
+
+/* ---- what happened ---- */
+/* The restore at work, or how the last one ended: where the files are and what to do next. */
+function restoreResult(answer) {
+  const result = object(answer.result),
+    outcome = RESTORE_OUTCOME[result.state];
+  const box = el('div', 'callout media-outcome');
+  box.setAttribute('role', 'status');
+  if (answer.restoring) {
+    marked(box, 'restore-result:working');
+    box.append(cardHeading(RESTORE_WORKING.restore, badge('starting', 'Working')), ...mediaProgress(answer.progress));
+    box.append(hint('You can close this page. The restore goes on, and this page shows how it ends.'));
+    return [box];
+  }
+  if (!outcome) {
+    return [];
+  }
+  marked(box, 'restore-result:' + result.state);
+  box.append(cardHeading('Last restore', badge(...outcome)), hint(when(result.at)));
+  box.append(longText('', text(result.message)), ...words(result.notes).map(note => longText('hint', note)));
+  box.append(...restoreNext(result));
+  return [box];
+}
+function restoreNext(result) {
+  const steps = words(result.next),
+    commands = words(result.commands),
+    nodes = [];
+  if (steps.length) {
+    const listing = el('ul', 'media-next');
+    listing.append(...steps.map(step => el('li', '', step)));
+    nodes.push(el('h4', '', 'What to do next'), listing);
+  }
+  if (commands.length) {
+    nodes.push(...copyBox(commands.join('\n')));
+  }
+  return nodes;
+}
+/* The folders of restores that did not finish: they hold only part of the files. */
+function restoreUnfinished() {
+  const folders = words(restoreFound().unfinished);
+  if (!folders.length) {
+    return [];
+  }
+  const box = marked(el('div', 'callout media-outcome'), 'restore-unfinished');
+  const listing = el('ul', 'media-next');
+  listing.append(...folders.map(folder => el('li', '', technical(folder))));
+  box.append(
+    cardHeading('A restore did not finish', badge('warning', 'Incomplete')),
+    el(
+      'p',
+      '',
+      'These folders hold only part of the files. Delete them, then restore again. If the recovery menu is restoring into one right now, wait until it has finished.'
+    ),
+    listing
+  );
+  return [box];
+}
+/* What this page does not restore, and where that is done. */
+function restoreElsewhere() {
+  return [
+    hint(
+      filled(
+        'To restore music, Steam and Samba settings, a monthly snapshot or backup cards, start the recovery menu on the server with {command}. Use it too when this dashboard does not open.',
+        { command: technical(RECOVER_COMMAND) }
+      )
+    ),
+    ...(nestOn() ? [hint('To restore from a Family Nest, open the Family Nest page.')] : [])
+  ];
+}
+function restoreForm() {
+  const found = restoreFound(),
+    kinds = list(found.kinds),
+    nodes = words(found.notes).map(note => longText('hint', note));
+  if (!kinds.length) {
+    return [...nodes, empty(restoreWorking() ? RESTORE_WORKING.look : 'No backups are listed yet.')];
+  }
+  const f = RESTORE.form,
+    kind = restoreKind();
+  const what = kinds.map(k => [k.kind, text(k.words)]);
+  nodes.push(restoreRadios('what', 'What do you want back?', what, f.what, value => ({ what: value })));
+  if (kind) {
+    nodes.push(...words(kind.notes).map(note => longText('hint', note)));
+  }
+  if (kind && list(kind.places).length) {
+    nodes.push(...restoreBackupFields(kind), ...restorePartFields(kind), restoreCheckButton());
+    const plan = restorePlan();
+    nodes.push(...(plan ? [restorePlanCard(plan)] : []));
+  }
+  return nodes;
+}
+/* What is being done, or why the last request was not: under the form, where it was asked. */
+function restoreSaid() {
+  const said = marked(el('p', RESTORE.refused ? 'reason' : 'hint'), 'restore-said');
+  said.setAttribute('role', 'status');
+  const job = RESTORE.waiting?.job;
+  said.textContent = RESTORE.refused || (restoreWorking() && job && RESTORE_WORKING[job]) || '';
+  return said;
+}
+function restoreUnlock() {
+  // The page may have been drawn, and the backups looked for, as soon as it was unlocked.
+  unlockDialog(() => RESTORE.asked || void restoreOpen(), 'RESTORE', RESTORE_PIN);
+}
+function renderRestoreLocked() {
+  forgetRestore();
+  put('restore-now', []);
+  if (state.controlError) {
+    // Unlocking needs the control service too: no PIN asked for when it can't be reached.
+    put('restore-form', [hint(codeLine(state.controlError))]);
+    return;
+  }
+  if (state.control?.access?.pin_set === false) {
+    put('restore-form', [
+      hint(
+        'Restoring needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server.'
+      )
+    ]);
+    return;
+  }
+  put('restore-form', [
+    hint('Enter your PIN to restore files. It is needed on every device, including the server.'),
+    keyed(button('Unlock restore', restoreUnlock, 'button small'), 'restore-unlock')
+  ]);
+}
+function renderRestore() {
+  if (!signedIn()) {
+    renderRestoreLocked();
+    return;
+  }
+  if (!RESTORE.asked) {
+    void restoreOpen();
+  }
+  const answer = object(RESTORE.answer);
+  put('restore-now', [...restoreResult(answer), ...restoreUnfinished()]);
+  restoreFit(restoreKind());
+  // The form is drawn again only when what it shows changes: typing in it is never undone.
+  const { found, names, plan, working, restoring } = answer;
+  const shown = [found, names, plan, working, restoring, RESTORE.form, RESTORE.refused, RESTORE.waiting];
+  const key = JSON.stringify(shown);
+  if (key === RESTORE.drawn) {
+    return;
+  }
+  RESTORE.drawn = key;
+  const refresh = keyed(
+    button(RESTORE_REFRESH, () => void restoreAsk('look')),
+    'restore-refresh'
+  );
+  refresh.disabled = restoreWorking();
+  put('restore-form', [...(restoring ? [] : restoreForm()), restoreSaid(), refresh, ...restoreElsewhere()]);
 }
 
 /* ---------- media folders ---------- */
@@ -14210,6 +14776,9 @@ function route() {
     // not shown in its old place here.
     MEDIA.asked = false;
   }
+  if (state.route === 'restore' && before !== 'restore') {
+    RESTORE.asked = false; // the backups are looked for again: a drive may be connected now
+  }
   keepTargetOf(state.route);
   state.routed = true; // the other pages are hidden from here on: only this page's cats load
   $('page-title').textContent = ROUTES[state.route];
@@ -14234,6 +14803,7 @@ const PAGES = {
   add: renderAddApps,
   attention: renderAttention,
   backups: renderBackups,
+  restore: renderRestore,
   hardware: renderHardware,
   sensors: renderSensors,
   cooling: renderCooling,
