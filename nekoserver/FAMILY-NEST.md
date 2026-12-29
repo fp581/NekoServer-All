@@ -200,8 +200,8 @@ If both servers are in one Tailscale account, skip the share.
 A space made by an older NekoServer, before the nest had a machine of its own, names your
 whole server in its invite. Its card says to share your server and add the rule, under
 **Let *name* reach your server (Tailscale)**. Under Tailscale's default policy, sharing the
-whole server lets the family member reach everything it offers over Tailscale, not only the
-backup service: the dashboard and every app's sign-in page too. The rule limits them only
+whole server lets the family member reach every app's sign-in page too, not only the backup
+service. The dashboard stays closed to them: only you can see it. The rule limits them only
 under a strict policy. To share only the backup service, make a new space for them, send
 them its invite, and delete the old space once their backups reach the new one.
 

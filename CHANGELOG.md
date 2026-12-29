@@ -4,6 +4,9 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **Only the owner sees the dashboard.** It opens on the server itself and on devices signed in to Tailscale with the account your server uses, with no extra step. A friend or relative you shared the server or an app with gets a short page instead, which says nothing about your server's status, drives or backups. If your server can't check who is asking, it shows that page too.
+- **Someone else in your Tailscale network can see the dashboard only when you name them**: put their Tailscale login under `"owners"` in the `"dashboard"` settings and run setup again. If you gave the server itself a Tailscale tag, put your own login there. DASHBOARD.md explains both ("Who can see the dashboard").
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.

@@ -2,7 +2,7 @@
 
 What NekoServer protects, from whom, and where its protection stops. This page is written to be read by the person who owns the server; [SECURITY.md](SECURITY.md) holds the short list of promises and how to report a problem.
 
-It describes 2.0. Every statement here was checked against the code in a security review in December 2026; what that review found and changed is at the end.
+It describes 2.0, with who can see the dashboard as it is from 2.1 on. Every statement here was checked against the code in a security review in December 2026; what that review found and changed is at the end.
 
 ## What is worth protecting
 
@@ -20,7 +20,8 @@ NekoServer has **one role**: the person who knows the dashboard PIN. **The PIN i
 | --- | --- | --- |
 | Someone on the internet | Nothing: no part of the server can be reached from the internet | |
 | A device on your home network, not on your Tailscale | Open the apps you chose to share at home (Jellyfin, Seerr, Immich, Navidrome, Nextcloud), each behind its own login | Reach the dashboard, or the apps that manage downloads and subtitles |
-| A device on your Tailscale, without the PIN | See the dashboard's readings (temperatures, drives, which apps run, the names of Family Nest households), open the apps, each behind its own login | Change anything, or read any saved login |
+| Your own device on Tailscale (signed in with the account the server uses), without the PIN | See the dashboard's readings (temperatures, drives, which apps run, the names of Family Nest households), open the apps, each behind its own login | Change anything, or read any saved login |
+| Someone else's device on your Tailscale, or one you shared the server with | Open the apps your Tailscale rules let them reach, each behind its own login | See anything of the dashboard, or try its PIN (unless you named their login as an owner) |
 | The same device with the PIN | Everything | |
 | A program running on the server under another account | See the dashboard's readings; try the PIN, within a limit | Read the saved logins or the PIN's record |
 | The household that keeps your Family Nest backups | Hold your backups; see how big they are and when they were made | Browse or open them from their dashboard or folders. Their server does hold a key for removing old backups, which also opens them (your chosen folders, and what Family Nest always adds: the apps' settings and Immich's and Nextcloud's database copies, but not the list of app passwords, which stays encrypted with your backup password), so choose a household you trust |
@@ -30,7 +31,7 @@ NekoServer has **one role**: the person who knows the dashboard PIN. **The PIN i
 
 - **Nothing is opened to the internet.** NekoServer forwards no port on your router and switches qBittorrent's own port-opening off. Reaching the server from outside your home goes through Tailscale, a private network between your own devices.
 - **Every app listens on the server itself only.** You reach an app through Tailscale, or, if you switched it on, through the home addresses, which serve the family apps over HTTPS and nothing else.
-- **The dashboard answers on the server itself only**; your devices reach it through Tailscale. It is not offered on the home network.
+- **The dashboard answers on the server itself only**; your own devices reach it through Tailscale. It is not offered on the home network. For each request the server asks Tailscale whose device it is, and anyone but the owner gets a page that says nothing about the server. When Tailscale does not answer, nobody but the server itself is let in.
 - **The one deliberate exception** is the port for downloads in qBittorrent, when you switch it on without the download VPN.
 
 ### What goes out
@@ -53,7 +54,7 @@ So an app that was taken over (by a poisoned update, say) could not be reached f
 ## The dashboard and the PIN
 
 - **Every button that changes something needs the PIN.** The dashboard answers only the requests on its lists, and a test in the project asks every one of them without the PIN, with a wrong one, from the server and through Tailscale. On the server itself, fans and lights change without it, but not the button that switches off another program (mbpfan or macfanctld) that controls a Mac's fans.
-- **Wrong PINs are limited.** Five wrong tries lock that device for five minutes, then longer, up to a day. All devices together share 50 wrong tries, which come back at one every two hours; the server's own programs share a second such limit. A device on your Tailscale that keeps typing wrong PINs can therefore keep other phones waiting; devices already unlocked keep working, and removing that device from your Tailscale ends it.
+- **Wrong PINs are limited.** Five wrong tries lock that device for five minutes, then longer, up to a day. All devices together share 50 wrong tries, which come back at one every two hours; the server's own programs share a second such limit. A device of yours that keeps typing wrong PINs can therefore keep other phones waiting; devices already unlocked keep working, and removing that device from your Tailscale ends it.
 - **A PIN you choose must not be easy to guess**: 123456 and the like are refused.
 - **A web page on another site cannot press the dashboard's buttons.** The dashboard accepts a change only from its own page, uses no login cookies, and cannot be shown inside another site's frame.
 - **The part of the dashboard that faces the network cannot change the server.** A separate service does the changes, checks the PIN itself, and takes only requests from a fixed list.
@@ -97,7 +98,8 @@ These are things NekoServer does not protect against today. None can be used by 
 - **The household that keeps your Family Nest backups could open them** with the key their server holds, or with the invite they were shown once when they sent it to you: your chosen folders, and also the apps' settings and Immich's and Nextcloud's database copies (people, albums, places, the apps' keys and password hashes), which Family Nest always backs up so a rebuilt server gets its apps back. The list of app passwords stays sealed with your backup password. A restore onto a rebuilt server trusts the backups the nest presents. Choose a household you trust.
 - **The home-network certificate**, which you install on a device so that it trusts your server at home, is not limited to your server's names: whoever held its private key could pretend to be any website to those devices. That key stays on the server and is in no backup.
 - **A media or backup drive on a NAS** trusts the server by its address, and the data between them is not encrypted on your home network.
-- **A device on your Tailscale could slow the dashboard down** by flooding it, or keep other phones from unlocking by typing wrong PINs, for as long as it keeps going.
+- **A device on your Tailscale could slow the dashboard down** by flooding it, and one of your own could keep your other phones from unlocking by typing wrong PINs, for as long as it keeps going.
+- **The dashboard trusts your devices, not the person holding them.** Whoever uses a device signed in to your Tailscale account sees what you see. A device that reaches the server through another device of yours counts as that one.
 - **The Family Nest backup service** is published on Tailscale addresses only, but a device on your home network that is set up by hand to route to the server's Tailscale address can reach its login prompt.
 
 ## How this was checked
