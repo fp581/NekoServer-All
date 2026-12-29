@@ -149,6 +149,7 @@ class ServiceRightsTests(unittest.TestCase):
             'nekoserver-control.service',
             'nekoserver-dashboard-collect.service',
             'nekoserver-heartbeat.service',
+            'nekoserver-name-lookup-check.service',
             'nekoserver-notifications.service',
             'nekoserver-notifications-test.service',
         ):
@@ -185,6 +186,20 @@ class ServiceRightsTests(unittest.TestCase):
         self.assertIn(
             '--test', next(line for line in unit('nekoserver-notifications-test.service') if 'ExecStart' in line)
         )
+
+    def test_the_name_lookup_check_has_no_rights_of_its_own(self):
+        lines = unit('nekoserver-name-lookup-check.service')
+        for line in (
+            'DynamicUser=yes',
+            'CapabilityBoundingSet=',
+            'NoNewPrivileges=yes',
+            'ProtectSystem=strict',
+            'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX',
+            'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock',
+        ):
+            self.assertIn(line, lines)
+        # The collector that shows its result keeps having no network.
+        self.assertIn('IPAddressDeny=any', unit('nekoserver-dashboard-collect.service'))
 
     def test_openrgb_reaches_only_the_devices_the_lights_are_on(self):
         lines = unit('nekoserver-openrgb.service')

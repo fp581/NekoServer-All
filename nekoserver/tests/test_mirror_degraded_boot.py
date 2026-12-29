@@ -117,6 +117,24 @@ class MirrorStartTests(unittest.TestCase):
         self.assertNotIn('RequiredBy=', service)
         self.assertIn(['systemctl', 'reenable', server_os.NAME_LOOKUP], calls)
 
+    def test_the_name_lookup_is_checked_every_ten_minutes(self):
+        calls, written, _ = self.install(None)
+        service, timer = written[server_os.LOOKUP_CHECK], written[server_os.LOOKUP_CHECK_TIMER]
+        self.assertIn('ExecStart=/rt/nekoserver-runtime name-lookup-check\n', service)
+        self.assertIn('TimeoutStartSec=30\n', service)
+        # The count of failed checks starts again after a restart; the last address does not go.
+        self.assertIn('RuntimeDirectory=nekoserver-name-lookup-check\n', service)
+        self.assertIn('RuntimeDirectoryPreserve=yes\n', service)
+        self.assertIn('StateDirectory=nekoserver-name-lookup-check\n', service)
+        self.assertIn('OnBootSec=2min\nOnUnitInactiveSec=10min\n', timer)
+        self.assertIn(['systemctl', 'enable', '--now', server_os.LOOKUP_CHECK_TIMER], calls)
+
+    def test_the_uninstaller_deletes_what_the_check_keeps(self):
+        import uninstaller
+
+        for folder in ('/var/lib/nekoserver-name-lookup-check', '/var/lib/private/nekoserver-name-lookup-check'):
+            self.assertIn(folder, uninstaller.SYSTEM_PATHS)
+
     def test_a_pc_without_mdadm_gets_none_and_loses_one_left_from_before(self):
         calls, written, removed = self.install(None, before={server_os.MIRROR_START, server_os.MIRROR_START_TIMER})
         self.assertNotIn(server_os.MIRROR_START, written)
