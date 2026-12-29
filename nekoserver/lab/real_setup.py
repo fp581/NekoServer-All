@@ -401,12 +401,19 @@ def report_is_true(data, version):
     check(not (RECORDS / 'upgrade.json').exists(), 'no unfinished upgrade is left')
 
 
+# Navidrome takes 5 sign-ins in 20 seconds from one address, and the older release's code
+# does not wait when Navidrome says so. Setup signed in moments ago, so the check lets that
+# window pass before it signs in itself.
+SIGN_IN_PAUSE = 25
+
+
 def logins_work(config):
     """Every app answers and takes its saved login, asked by the older release's own code.
     What it says names no password."""
     import account_setup
     import account_store
 
+    time.sleep(SIGN_IN_PAUSE)
     apps = account_store.selected(config, ('media',))
     waiting = account_setup.provision(config, apps, output=lambda line: print('  ', line))
     check(apps and not waiting, f'every app takes its saved login ({", ".join(apps)})', waiting)
