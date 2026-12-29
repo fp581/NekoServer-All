@@ -6083,10 +6083,7 @@ fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
                         ("current", &Technical(VERSION)),
                     ],
                 )),
-                None => println!("{}", filled(
-                    "NekoServer {current} is the newest release on the {channel} channel.",
-                    &[("current", &Technical(VERSION)), ("channel", &channel)],
-                )),
+                None => println!("{}", no_newer_release(VERSION, channel)),
             }
             crate::updates::save_release(data, channel, found, common::now())?;
             Ok(None)
@@ -6096,6 +6093,14 @@ fn look_for_release(cfg: &Value, data: &Path) -> Result<Option<String>> {
             &[("error", &e)],
         ))),
     }
+}
+/// Said when the server's channel has no release newer than `current`, the one it runs. That
+/// one need not be on the channel: a server on a beta can follow the stable one.
+fn no_newer_release(current: &str, channel: &str) -> String {
+    filled(
+        "This server runs NekoServer {current}. The {channel} channel has no newer release.",
+        &[("current", &Technical(current)), ("channel", &channel)],
+    )
 }
 /// Why the daily check must not download `app`'s new images now, or None: the SSD
 /// (Docker's data folder) would keep less than the update's reserve
@@ -12520,6 +12525,15 @@ pub(crate) mod tests {
 mod split_helpers {
     use super::*;
 
+    /// A server on a release candidate that left the beta: its release is not on the stable
+    /// channel, and is not said to be.
+    #[test]
+    fn a_release_is_never_said_to_be_on_a_channel_it_is_not_on() {
+        assert_eq!(
+            no_newer_release("2.0.0-rc.14", "stable"),
+            "This server runs NekoServer 2.0.0-rc.14. The stable channel has no newer release."
+        );
+    }
     #[test]
     fn an_app_not_ready_in_time_is_told_how_to_wait_longer() {
         assert_eq!(app_service("immich"), "immich-server");
