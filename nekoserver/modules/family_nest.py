@@ -957,6 +957,22 @@ STILL_RESTORING = {
 }
 
 
+def restored_so_far(progress):
+    """How far the restore is, said after "still restoring" ('' while it is not known).
+    `progress` is restore.json's (runtime nest client.rs restore_progress)."""
+    if not progress:
+        return ''
+    percent = int(progress['percent'] * 100)
+    if progress['parts'] > 1:
+        return ' ' + filled(
+            'Part {part} of {parts}: {percent}% restored.',
+            part=progress['part'],
+            parts=progress['parts'],
+            percent=percent,
+        )
+    return ' ' + filled('{percent}% restored.', percent=percent)
+
+
 def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60, running=restore_running):
     """The restore job's result once it has ended (restore.json "completed" or "failed"),
     with a line now and then while it works. Setup waits for it: apps started while the
@@ -979,5 +995,8 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
             return {'state': 'failed', 'message': 'It stopped before it was done.'}
         if clock() - said >= every:
             said = clock()
-            log(counted(int((said - started) // 60), STILL_RESTORING, title=TITLE))
+            log(
+                counted(int((said - started) // 60), STILL_RESTORING, title=TITLE)
+                + restored_so_far(found.get('progress'))
+            )
         sleep(10)
