@@ -252,6 +252,7 @@ When something goes wrong, the dashboard says what happened at the top of the pa
 | E46 | Couldn’t save your change | Nothing was changed, because it wouldn't survive a restart. The server's system drive may be full or failing. |
 | E47 | Can’t complete this action right now | A backup, an update, the monthly check or another app restart is running (or one that stopped half way still has to be finished), or a drive it needs is not connected. Try again when it is done. The message says which. |
 | E48 | Can’t stop this process here | Databases, backups, system services and the desktop itself are never stopped from the dashboard. Restart the whole app instead, or close only apps opened on the desktop. |
+| E49 | Only the owner can see this | The dashboard opens only for the server's owner: on the server itself, and on devices signed in to Tailscale with the account your server uses. If this is your server, sign this device in with that account, then reload the page. See *Who can see the dashboard*. |
 
 ## After a restart or a power cut
 

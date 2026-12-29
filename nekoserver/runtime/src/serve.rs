@@ -6,13 +6,15 @@
 //! service over its private socket; this server never writes to hardware, stops a
 //! program or talks to Docker itself. Ask Neko (`/api/control/ask`, then `/api/ask/<id>`)
 //! asks the AI assistant on 127.0.0.1 in the background (assist.rs), once the control
-//! service has checked the PIN and made the question ready. Anything
+//! service has checked the PIN and made the question ready. Every request is first
+//! shown to the door (owner.rs), and only the owner's get further. Anything
 //! that goes wrong is answered with a short code and a plain sentence (see ERRORS),
 //! which the page shows as is.
 use crate::{
     assist,
     common::{self, Error, Result},
     live::Live,
+    owner::{self, Door, Owner, Sender, Standing},
     words::sentences,
     Args,
 };
@@ -48,6 +50,7 @@ pub const ERRORS: &[(&str, u16, &str)] = &[
     ("E46", 503, "Couldn’t save your change"),
     ("E47", 409, "Can’t complete this action right now"),
     ("E48", 403, "Can’t stop this process here"),
+    ("E49", 403, "Only the owner can see this"),
 ];
 /// The HTTP status for a coded answer from the control service.
 fn status_of(code: &str) -> u16 {
@@ -233,8 +236,12 @@ static DRAINING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize
 /// DRAINERS of them; with all busy it is closed at once): a client that sends a head and
 /// then nothing must never keep a worker.
 fn refuse_unread(stream: &mut TcpStream, code: &str, head: bool) {
-    use std::sync::atomic::Ordering;
     reply_error(stream, code, head);
+    end_unread(stream);
+}
+/// The answer is out: its end is sent, and what is still coming in is dropped.
+fn end_unread(stream: &TcpStream) {
+    use std::sync::atomic::Ordering;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     if DRAINING.fetch_add(1, Ordering::SeqCst) >= DRAINERS {
         DRAINING.fetch_sub(1, Ordering::SeqCst);
@@ -552,40 +559,16 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     request
 }
 
-/// Who is asking, as this server determined it from the connection and the headers
-/// Tailscale Serve adds (it removes any the browser sent), never from the page.
+/// Who is asking, as owner.rs found it from the connection and from Tailscale, never from
+/// the page.
 #[derive(Default)]
 pub struct Who {
     /// The server itself.
     pub local: bool,
-    /// Another device: its tailnet address, or else its Tailscale login. Wrong PINs are
-    /// counted per source, so one device can't lock out the others. A program on the
-    /// server itself that sends Tailscale's headers is `program:<its account number>`.
+    /// Another device: `ip:<its Tailscale address>`. The server itself: `account:<number>`,
+    /// the account of the program that connected. Wrong PINs are counted per source, so
+    /// one device can't lock out the others.
     pub source: Option<String>,
-}
-fn printable(v: &[u8]) -> Option<&str> {
-    std::str::from_utf8(v)
-        .ok()
-        .map(str::trim)
-        .filter(|v| !v.is_empty() && v.len() <= 200 && v.bytes().all(|b| b.is_ascii_graphic()))
-}
-/// The source of a forwarded request: the device's tailnet address (the last
-/// X-Forwarded-For address, the one Tailscale Serve itself added), or else the login
-/// Tailscale Serve names. The address comes first: a login names a person, who often
-/// has a phone, a tablet and a laptop on one account, while the address names one device.
-fn source_of(login: &[&[u8]], forwarded_for: &[&[u8]]) -> Option<String> {
-    let address = forwarded_for
-        .last()
-        .and_then(|last| std::str::from_utf8(last).ok())
-        .and_then(|v| v.rsplit(',').next())
-        .and_then(|v| v.trim().parse::<IpAddr>().ok());
-    if let Some(ip) = address {
-        return Some(format!("ip:{ip}"));
-    }
-    match login {
-        [one] => printable(one).map(|login| format!("login:{login}")),
-        _ => None,
-    }
 }
 
 /// The kernel's lists of TCP connections; each line names the account that owns it.
@@ -623,9 +606,8 @@ fn plain(ip: IpAddr) -> IpAddr {
 /// `uid` column of the client's own socket (its address is `client`, connected to
 /// `server`) in the connection tables. None when it is not listed. Only a connection that
 /// is still open (state 01) has a true owner: one its program closed at once is listed
-/// as root's while it closes, so a program of any account could send Tailscale's headers
-/// that way and be taken for Tailscale (its wrong PINs counted against every device). A
-/// closing one answers UNTRUSTED.
+/// as root's while it closes, which would make a program of any account look like
+/// Tailscale. A closing one answers UNTRUSTED.
 pub fn peer_uid(tables: &[String], client: SocketAddr, server: SocketAddr) -> Option<u32> {
     let (client, server) = (
         SocketAddr::new(plain(client.ip()), client.port()),
@@ -651,17 +633,6 @@ pub fn peer_uid(tables: &[String], client: SocketAddr, server: SocketAddr) -> Op
 }
 /// The owner said of a connection that is closing: never root, never anyone.
 pub const UNTRUSTED: u32 = u32::MAX;
-/// Who sent a request with Tailscale's headers: Tailscale Serve (its service runs as
-/// root), or a program of another account on this computer pretending to be it. Such a
-/// program is counted on its own (`program:<account>`), so it can't use up the wrong
-/// PINs that all devices share. When the tables can't be read, it counts as Tailscale.
-fn forwarded_source(server: &Server, stream: &TcpStream, named: Option<String>) -> Option<String> {
-    match connection_owner(&server.tables, stream) {
-        Some(uid) if uid != 0 => Some(format!("program:{uid}")),
-        _ => named,
-    }
-}
-
 /// The account of the program at the other end of a connection made on this computer
 /// (its connection table's owner column), or None when it can't be told.
 pub(crate) fn connection_owner(tables: &[impl AsRef<Path>], stream: &TcpStream) -> Option<u32> {
@@ -684,9 +655,8 @@ struct Server {
     port: u16,
     public: Option<String>,
     live: Mutex<Live>,
-    /// The connection tables read to tell Tailscale from a local program (see
-    /// forwarded_source).
-    tables: Vec<PathBuf>,
+    /// Tells the owner from everyone else.
+    door: Door,
     /// Where each person's choice of theme is kept (preferences.rs); None: nowhere.
     prefs: Option<PathBuf>,
 }
@@ -867,6 +837,19 @@ fn from_the_page(
 fn page_navigation(method: &str, path: &str, mode: &[&[u8]]) -> bool {
     method == "GET" && !path.starts_with("/api/") && mode == [b"navigate"]
 }
+/// A header a proxy adds to what it passes on. No browser on this computer sends one.
+fn from_a_proxy(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == "forwarded" || name.starts_with("x-forwarded-") || name.starts_with("tailscale-")
+}
+/// The values of each header called `key`.
+fn header_values<'a>(req: &httparse::Request<'_, 'a>, key: &str) -> Vec<&'a [u8]> {
+    req.headers
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case(key))
+        .map(|h| h.value)
+        .collect()
+}
 /// One request, on a worker. `first`: what of it the gatherer read already (all of it,
 /// normally).
 fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<u8>) {
@@ -895,21 +878,41 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
             return;
         }
     };
+    let head = req.method == Some("HEAD");
+    let sender = Sender {
+        forwarded: req.headers.iter().any(|h| from_a_proxy(h.name)),
+        host: header_values(&req, "host").first().copied(),
+        forwarded_for: &header_values(&req, "x-forwarded-for"),
+    };
+    // Before anything else about the request: what is asked for never shows in the refusal.
+    match server.door.standing(&stream, &sender) {
+        Standing::Owner(owner) => {
+            answer_owner(&mut stream, server, &req, &buf[body_start..], start, &owner);
+        }
+        Standing::Stranger => refuse_unread(&mut stream, "E49", head),
+        Standing::WrongAddress => refuse_unread(&mut stream, "E41", head),
+    }
+}
+
+/// The owner's request, answered. `body`: what of its body came in already. It takes the
+/// `Owner` that only owner.rs can make, so nothing is answered without that check.
+fn answer_owner(
+    stream: &mut TcpStream,
+    server: &Server,
+    req: &httparse::Request,
+    body: &[u8],
+    start: Instant,
+    owner: &Owner,
+) {
     let method = req.method.unwrap_or("");
     let head = method == "HEAD";
     let post = method == "POST";
     if method != "GET" && !head && !post {
-        reply_error(&mut stream, "E42", false);
+        reply_error(stream, "E42", false);
         return;
     }
     let (allowed_hosts, origins) = allowed(server.port, server.public.as_deref());
-    let values = |key: &str| {
-        req.headers
-            .iter()
-            .filter(|h| h.name.eq_ignore_ascii_case(key))
-            .map(|h| h.value)
-            .collect::<Vec<_>>()
-    };
+    let values = |key: &str| header_values(req, key);
     let hosts = values("host");
     let origin = values("origin");
     let fetch = values("sec-fetch-site");
@@ -924,47 +927,36 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         navigation,
         (&allowed_hosts, &origins),
     ) {
-        reply_error(&mut stream, "E41", head);
+        reply_error(stream, "E41", head);
         return;
     }
     let Some(length) = body_length(&cl, post, body_limit(wanted.as_bytes())) else {
-        refuse_unread(&mut stream, "E42", head);
+        refuse_unread(stream, "E42", head);
         return;
     };
     if !values("transfer-encoding").is_empty() {
-        refuse_unread(&mut stream, "E42", head);
+        refuse_unread(stream, "E42", head);
         return;
     }
     let path = req.path.unwrap_or("").split('?').next().unwrap_or("");
     if let Err(code) = listed(post, path) {
-        reply_error(&mut stream, code, head);
+        reply_error(stream, code, head);
         return;
     }
-    // The server itself: a loopback address that Tailscale did not forward.
-    let forwarded = [
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "forwarded",
-        "tailscale-user-login",
-    ]
-    .iter()
-    .any(|h| !values(h).is_empty());
-    let local = is_local(forwarded, hosts[0]);
+    let who = owner.who();
     let token = values("x-neko-token")
         .first()
         .and_then(|v| std::str::from_utf8(v).ok())
         .map(str::to_string);
     if let (Some(id), false) = (path.strip_prefix("/api/ask/"), post) {
-        let owner = ask_owner(local, token.as_deref());
-        return answer_so_far(&mut stream, id, &owner, head);
+        let owner = ask_owner(who.local, token.as_deref());
+        return answer_so_far(stream, id, &owner, head);
     }
     if path == "/api/control" || path.starts_with("/api/control/") {
-        let named = source_of(&values("tailscale-user-login"), &values("x-forwarded-for"));
-        let who = caller(server, &stream, local, named);
-        let body = read_body(&mut stream, buf[body_start..].to_vec(), length, start);
+        let body = read_body(stream, body.to_vec(), length, start);
         if path == "/api/control/ask" && post {
             let body = &body[..body.len().min(length)];
-            ask(server, &mut stream, body, length, &who, token.as_deref());
+            ask(server, stream, body, length, who, token.as_deref());
             return;
         }
         let result = control(
@@ -972,31 +964,24 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
             path,
             post,
             &body[..body.len().min(length)],
-            &who,
+            who,
             token.as_deref(),
             length,
         );
-        return answered(&mut stream, result, head);
+        return answered(stream, result, head);
     }
     if path == "/api/preferences" {
         // Each person's theme (the Themes page), kept for who Tailscale says is asking, or
-        // for the server's own browser. Tailscale's word counts only from Tailscale itself:
-        // a program of another account on this computer that sends its header (the home
-        // gateway passing on what a device at home sent, say) names nobody.
-        let login = match values("tailscale-user-login").as_slice() {
-            [one] => printable(one),
-            _ => None,
-        }
-        .filter(|_| !matches!(connection_owner(&server.tables, &stream), Some(uid) if uid != 0));
-        let body = read_body(&mut stream, buf[body_start..].to_vec(), length, start);
+        // for the server's own browser.
+        let body = read_body(stream, body.to_vec(), length, start);
         let result = crate::preferences::answer(
             server.prefs.as_deref(),
-            login,
-            local,
+            owner.login(),
+            who.local,
             post,
             &body[..body.len().min(length)],
         );
-        return answered(&mut stream, result, head);
+        return answered(stream, result, head);
     }
     #[cfg(feature = "test-fixtures")]
     if path == "/__fixture_metrics" {
@@ -1011,7 +996,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
             }
         }
         reply(
-            &mut stream,
+            stream,
             200,
             &serde_json::to_vec(&metrics).unwrap(),
             "application/json",
@@ -1031,7 +1016,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         {
             Some((file, mime)) => match common::bytes(&server.assets.join(&file), 2_000_000) {
                 Ok(b) => {
-                    reply_asset(&mut stream, &b, mime, &values("if-none-match"), head);
+                    reply_asset(stream, &b, mime, &values("if-none-match"), head);
                     return;
                 }
                 Err(_) => Err("E40"),
@@ -1039,7 +1024,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
             None => Err("E40"),
         },
     };
-    answered(&mut stream, result.map(|b| (200, b)), head)
+    answered(stream, result.map(|b| (200, b)), head)
 }
 
 /// Every operation the page may ask the control service for: POST `/api/control/<name>`,
@@ -1195,23 +1180,6 @@ fn control(
     serde_json::to_vec(&answer)
         .map(|b| (status, b))
         .map_err(|_| "E21")
-}
-
-/// The server itself: a loopback address that Tailscale did not forward.
-fn is_local(forwarded: bool, host: &[u8]) -> bool {
-    !forwarded && (host.starts_with(b"127.0.0.1:") || host.starts_with(b"localhost:"))
-}
-
-/// Who sent a control request. On the server itself, the account of the program that
-/// connected: each one's wrong PINs count on their own. Otherwise the device Tailscale
-/// named (`named`), or the program on this computer that sent Tailscale's headers.
-fn caller(server: &Server, stream: &TcpStream, local: bool, named: Option<String>) -> Who {
-    let source = if local {
-        connection_owner(&server.tables, stream).map(|uid| format!("account:{uid}"))
-    } else {
-        forwarded_source(server, stream, named)
-    };
-    Who { local, source }
 }
 
 /// A JSON answer (its status and body), or an error by its code.
@@ -1389,7 +1357,11 @@ pub fn run(a: &Args) -> Result<()> {
         port,
         public,
         live: Mutex::new(Live::default()),
-        tables: CONNECTION_TABLES.iter().map(PathBuf::from).collect(),
+        door: Door::new(
+            CONNECTION_TABLES.iter().map(PathBuf::from).collect(),
+            PathBuf::from(owner::TAILSCALE),
+            vec![],
+        ),
         prefs: match a.value("prefs", "").as_str() {
             "" => None,
             folder => Some(common::safe(Path::new(folder))?),
@@ -1550,6 +1522,9 @@ pub fn hardware() -> Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::owner::tests::{
+        stand_in_tailscale, OWNER_LOGIN, PHONE, RELATIVE, SHARED_IN, TABLET, TAGGED, UNKNOWN,
+    };
     #[test]
     fn tailscale_name_is_the_only_extra_host() {
         assert!(valid_public("neko.tail1234.ts.net"));
@@ -1723,34 +1698,6 @@ pub(crate) mod tests {
         assert_eq!(request["question"], "How do I fix that?");
     }
     #[test]
-    fn the_source_of_a_forwarded_request_is_what_tailscale_added() {
-        let ff: &[&[u8]] = &[b"9.9.9.9, 100.64.0.7"];
-        assert_eq!(source_of(&[], ff).as_deref(), Some("ip:100.64.0.7"));
-        // One person's login is on all their devices: the device's address comes first.
-        assert_eq!(
-            source_of(&[b"amy@x"], &[b"100.64.0.7"]).as_deref(),
-            Some("ip:100.64.0.7")
-        );
-        assert_eq!(
-            source_of(&[b"amy@x"], &[b"100.64.0.8"]).as_deref(),
-            Some("ip:100.64.0.8")
-        );
-        // Without an address, the login is used.
-        assert_eq!(
-            source_of(&[b"bo@example.com"], &[]).as_deref(),
-            Some("login:bo@example.com")
-        );
-        assert_eq!(
-            source_of(&[b"bo@example.com"], &[b"not an address"]).as_deref(),
-            Some("login:bo@example.com")
-        );
-        // Two logins, or one that isn't plain text, don't count as one.
-        assert_eq!(source_of(&[b"a@x", b"b@x"], &[]), None);
-        assert_eq!(source_of(&[b"a b"], &[]), None);
-        assert_eq!(source_of(&[], &[b"not an address"]), None);
-        assert_eq!(source_of(&[], &[]), None);
-    }
-    #[test]
     fn every_status_has_its_own_reason_phrase() {
         for (_, status, _) in ERRORS {
             let phrase = reason(*status);
@@ -1787,18 +1734,15 @@ pub(crate) mod tests {
         assert_eq!(codes.len(), ERRORS.len());
     }
 
-    /// A server on a free port, answering on its own thread. Returns the port.
-    fn test_server(assets: PathBuf, root: &Path, control: PathBuf, public: Option<&str>) -> u16 {
-        test_server_with(assets, root, control, public, vec![])
+    /// A door that finds neither the connection tables nor Tailscale: only the server
+    /// itself is let in.
+    fn closed_door() -> Door {
+        Door::new(vec![], PathBuf::from("/nonexistent"), vec![])
     }
-    /// The same, reading the connection tables from `tables` (none: none can be read).
-    fn test_server_with(
-        assets: PathBuf,
-        root: &Path,
-        control: PathBuf,
-        public: Option<&str>,
-        tables: Vec<PathBuf>,
-    ) -> u16 {
+    /// A server on a free port, answering on its own thread. Returns the port. It reads the
+    /// connection table from root/tcp (`passed_on` writes it) and asks the Tailscale at
+    /// root/tailscaled.sock (owner::tests::stand_in_tailscale), when a test makes them.
+    fn test_server(assets: PathBuf, root: &Path, control: PathBuf, public: Option<&str>) -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = Server {
@@ -1808,7 +1752,7 @@ pub(crate) mod tests {
             port,
             public: public.map(str::to_string),
             live: Mutex::new(Live::default()),
-            tables,
+            door: Door::new(vec![root.join("tcp")], root.join("tailscaled.sock"), vec![]),
             prefs: Some(root.join("prefs")),
         };
         thread::spawn(move || {
@@ -1832,7 +1776,7 @@ pub(crate) mod tests {
             port,
             public: None,
             live: Mutex::new(Live::default()),
-            tables: vec![],
+            door: closed_door(),
             prefs: None,
         };
         let started = Instant::now();
@@ -1862,7 +1806,7 @@ pub(crate) mod tests {
             port,
             public: None,
             live: Mutex::new(Live::default()),
-            tables: vec![],
+            door: closed_door(),
             prefs: None,
         });
         thread::spawn(move || serve_on(listener, server));
@@ -1909,7 +1853,7 @@ pub(crate) mod tests {
             port,
             public: None,
             live: Mutex::new(Live::default()),
-            tables: vec![],
+            door: closed_door(),
             prefs: None,
         });
         thread::spawn(move || serve_on(listener, server));
@@ -2137,28 +2081,27 @@ pub(crate) mod tests {
             None
         );
     }
+    /// The connection is written down in root/tcp as one that the account `uid` made:
+    /// Tailscale's is root (0).
+    fn passed_on(root: &Path, s: &TcpStream, uid: u32) {
+        let line = table_line(s.local_addr().unwrap(), s.peer_addr().unwrap(), uid);
+        fs::write(root.join("tcp"), format!("{TABLE_HEAD}\n{line}\n")).unwrap();
+    }
     /// The Themes page: a person's theme is kept for who Tailscale names, and for
-    /// the server's own browser; Tailscale's header from any other program names nobody.
+    /// the server's own browser; Tailscale's header from any other program is refused.
     #[test]
     fn a_theme_is_kept_for_the_person_tailscale_names_and_for_the_server_itself() {
         let root =
             crate::testkit::temp_dir().join(format!("neko-prefs-http-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("prefs")).unwrap();
-        let table = root.join("tcp");
-        let port = test_server_with(
-            root.clone(),
-            &root,
-            root.join("control.sock"),
-            None,
-            vec![table.clone()],
-        );
+        stand_in_tailscale(&root.join("tailscaled.sock"));
+        let port = test_server(root.clone(), &root, root.join("control.sock"), None);
         let local = format!("127.0.0.1:{port}");
         let ask = |uid: Option<u32>, extra: &str, body: Option<&str>| -> Value {
             let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
             if let Some(uid) = uid {
-                let line = table_line(s.local_addr().unwrap(), s.peer_addr().unwrap(), uid);
-                fs::write(&table, format!("{TABLE_HEAD}\n{line}\n")).unwrap();
+                passed_on(&root, &s, uid);
             }
             let (method, sent) = match body {
                 Some(b) => ("POST", format!("Content-Length: {}\r\n\r\n{b}", b.len())),
@@ -2177,11 +2120,12 @@ pub(crate) mod tests {
             saved["preferences"],
             json!({"look": "neko", "theme": "light"})
         );
-        // Amy, through Tailscale (root): her own, on every device.
-        let amy = "X-Forwarded-For: 100.64.0.7\r\nTailscale-User-Login: amy@x\r\n";
+        // Amy, through Tailscale (root): her own, on every device. Her name is what Tailscale
+        // answers when asked, not what a header says.
+        let amy = "X-Forwarded-For: 100.64.0.7\r\nTailscale-User-Login: someone@else\r\n";
         assert_eq!(
             ask(Some(0), amy, None),
-            json!({"ok": true, "who": "amy@x", "local": false, "kept": true, "preferences": null})
+            json!({"ok": true, "who": OWNER_LOGIN, "local": false, "kept": true, "preferences": null})
         );
         ask(Some(0), amy, Some(r#"{"look":"professional"}"#));
         assert_eq!(
@@ -2190,12 +2134,9 @@ pub(crate) mod tests {
         );
         assert_eq!(ask(None, "", None)["preferences"]["look"], "neko");
         // The same header from another program (the home gateway passing on what a device
-        // at home sent): nobody, and nothing of Amy's is shown or changed.
+        // at home sent): refused, and nothing of Amy's is shown or changed.
         let posed = ask(Some(968), amy, Some(r#"{"look":"neko"}"#));
-        assert_eq!(
-            posed,
-            json!({"ok": true, "who": null, "local": false, "kept": false, "preferences": null})
-        );
+        assert_eq!(posed["error"], "E49");
         assert_eq!(
             ask(Some(0), amy, None)["preferences"],
             json!({"look": "professional"})
@@ -2207,35 +2148,33 @@ pub(crate) mod tests {
         );
         let _ = fs::remove_dir_all(&root);
     }
-    /// A program on the server itself that sends Tailscale's headers is counted as
-    /// itself, never as a device on the tailnet; Tailscale (root) is a device.
+    /// A program on the server itself that sends Tailscale's headers never gets as far as
+    /// the PIN; the same request from Tailscale (root) is the owner's phone.
     #[test]
-    fn a_local_program_posing_as_tailscale_is_counted_as_itself() {
+    fn a_local_program_posing_as_tailscale_is_refused() {
         let root = crate::testkit::temp_dir().join(format!("neko-program-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let socket = root.join("control.sock");
-        let table = root.join("tcp");
-        let port = test_server_with(
-            root.clone(),
-            &root,
-            socket.clone(),
-            None,
-            vec![table.clone()],
-        );
+        stand_in_tailscale(&root.join("tailscaled.sock"));
+        let port = test_server(root.clone(), &root, socket.clone(), None);
         stand_in_control(&socket);
         let local = format!("127.0.0.1:{port}");
-        for (uid, source) in [(1000, "program:1000"), (0, "ip:100.64.0.7")] {
+        let unlock = |uid: u32| {
             let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-            let line = table_line(s.local_addr().unwrap(), s.peer_addr().unwrap(), uid);
-            fs::write(&table, format!("{TABLE_HEAD}\n{line}\n")).unwrap();
+            passed_on(&root, &s, uid);
             let body = r#"{"pin":"1234"}"#;
-            write!(s, "POST /api/control/unlock HTTP/1.1\r\nHost: {local}\r\nOrigin: http://{local}\r\nSec-Fetch-Site: same-origin\r\nX-Forwarded-For: 100.64.0.7\r\nTailscale-User-Login: amy@x\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let request = format!("POST /api/control/unlock HTTP/1.1\r\nHost: {local}\r\nOrigin: http://{local}\r\nSec-Fetch-Site: same-origin\r\nX-Forwarded-For: {PHONE}\r\nTailscale-User-Login: {OWNER_LOGIN}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            s.write_all(request.as_bytes()).unwrap();
             let mut out = String::new();
             let _ = s.read_to_string(&mut out);
-            assert_eq!(seen(&out)["source"], source, "{out}");
-            assert_eq!(seen(&out)["local"], false);
-        }
+            out
+        };
+        let posed = unlock(1000);
+        assert!(posed.contains("\"E49\""), "{posed}");
+        let phone = unlock(0);
+        assert_eq!(seen(&phone)["source"], format!("ip:{PHONE}"), "{phone}");
+        assert_eq!(seen(&phone)["local"], false);
         let _ = fs::remove_dir_all(&root);
     }
     /// Fan and light requests reach the control service only from the page itself,
@@ -2410,6 +2349,7 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let socket = root.join("control.sock");
+        stand_in_tailscale(&root.join("tailscaled.sock"));
         let port = test_server(
             root.clone(),
             &root,
@@ -2418,6 +2358,9 @@ pub(crate) mod tests {
         );
         let send = |request: String| {
             let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            if request.contains("X-Forwarded-For") {
+                passed_on(&root, &s, 0);
+            }
             // The server may answer and close before an oversized body is sent.
             let _ = s.write_all(request.as_bytes());
             let mut out = Vec::new();
@@ -2455,7 +2398,7 @@ pub(crate) mod tests {
             "/api/control/light",
             "neko.tail1234.ts.net:8448",
             remote,
-            "X-Forwarded-For: 100.64.0.2\r\nX-Neko-Token: abc\r\n",
+            "X-Forwarded-For: 100.64.0.7\r\nX-Neko-Token: abc\r\n",
             r#"{"device":"d","local":true,"source":"local"}"#,
         );
         let request = seen(&reply);
@@ -2465,7 +2408,7 @@ pub(crate) mod tests {
             "{reply}"
         );
         // Wrong PINs are counted per device: the server names it, never the page.
-        assert_eq!(request["source"], "ip:100.64.0.2", "{reply}");
+        assert_eq!(request["source"], "ip:100.64.0.7", "{reply}");
         let reply = post(
             "/api/control/unlock",
             "neko.tail1234.ts.net:8448",
@@ -2491,7 +2434,7 @@ pub(crate) mod tests {
             "/api/control/light",
             &local,
             &here,
-            "X-Forwarded-For: 100.64.0.2\r\n",
+            "X-Forwarded-For: 100.64.0.7\r\n",
             r#"{"device":"d"}"#,
         );
         assert_eq!(seen(&reply)["local"], false);
@@ -2594,14 +2537,14 @@ Sec-Fetch-Dest: document
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// The routes anyone may use without the PIN, each with the reason: (method, path,
+    /// The routes the owner may use without the PIN, each with the reason: (method, path,
     /// why). A path ending in "/" is followed by an id. The page's own files and the cats
     /// are open too (the same for everyone, and no readings in them).
     const OPEN: &[(&str, &str, &str)] = &[
         (
             "GET",
             "/api/status",
-            "the readings every tailnet device is shown; no secret in them",
+            "the readings the owner's devices are shown; no secret in them",
         ),
         ("GET", "/api/live", "live temperatures, load and fan speeds"),
         (
@@ -2658,24 +2601,9 @@ Sec-Fetch-Dest: document
         let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
         answer_on(listener, service);
     }
-    /// Every route the server answers (its lists: ROUTES, CONTROL_OPS and the page's files;
-    /// nothing outside them is handled) is asked without an unlock, with a wrong one, from
-    /// the server itself and from a tailnet device as Tailscale Serve passes it on. Each must
-    /// be refused for the PIN (E43), unless OPEN or SERVER_ONLY above says why it is not: a
-    /// new route fails here until someone decides.
-    #[test]
-    fn every_route_needs_the_pin_unless_it_is_listed_as_open() {
-        let _one_ask = crate::assist::tests::SERIAL
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let root = crate::testkit::temp_dir().join(format!("neko-routes-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let socket = root.join("control.sock");
-        real_control(&root, &socket);
-        let public = "neko.tail1234.ts.net";
-        let port = test_server(root.clone(), &root, socket, Some(public));
-        let mut routes: Vec<(&str, String)> = ROUTES
+    /// Every route the server answers: its lists (nothing outside them is handled).
+    fn all_routes() -> Vec<(&'static str, String)> {
+        let mut routes: Vec<(&'static str, String)> = ROUTES
             .iter()
             .chain(FIXTURE_ROUTES)
             .map(|&(method, path)| (method, path.to_string()))
@@ -2690,6 +2618,27 @@ Sec-Fetch-Dest: document
             let path = format!("/{file}");
             cat_file(&path).map(|_| ("GET", path))
         }));
+        routes
+    }
+    /// Every route the server answers (its lists: ROUTES, CONTROL_OPS and the page's files;
+    /// nothing outside them is handled) is asked without an unlock, with a wrong one, from
+    /// the server itself and from the owner's phone as Tailscale Serve passes it on. Each must
+    /// be refused for the PIN (E43), unless OPEN or SERVER_ONLY above says why it is not: a
+    /// new route fails here until someone decides.
+    #[test]
+    fn every_route_needs_the_pin_unless_it_is_listed_as_open() {
+        let _one_ask = crate::assist::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = crate::testkit::temp_dir().join(format!("neko-routes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let socket = root.join("control.sock");
+        real_control(&root, &socket);
+        stand_in_tailscale(&root.join("tailscaled.sock"));
+        let public = "neko.tail1234.ts.net";
+        let port = test_server(root.clone(), &root, socket, Some(public));
+        let routes = all_routes();
         let open = |method: &str, path: &str| {
             OPEN.iter().any(|&(m, p, _)| m == method && p == path)
                 || ASSETS.iter().any(|a| a.0 == path)
@@ -2724,13 +2673,13 @@ Sec-Fetch-Dest: document
                 false,
             ),
             (
-                "a tailnet device, no unlock",
+                "the owner's phone, no unlock",
                 &tailnet,
                 forwarded.clone(),
                 true,
             ),
             (
-                "a tailnet device, a wrong unlock",
+                "the owner's phone, a wrong unlock",
                 &tailnet,
                 format!("{forwarded}{wrong}"),
                 true,
@@ -2749,6 +2698,9 @@ Sec-Fetch-Dest: document
                 let origin = if *remote { "https" } else { "http" };
                 let body = if *method == "POST" { "{}" } else { "" };
                 let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                if *remote {
+                    passed_on(&root, &s, 0);
+                }
                 write!(
                     s,
                     "{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}://{host}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\n\r\n{body}",
@@ -2770,6 +2722,7 @@ Sec-Fetch-Dest: document
         );
         // The open Ask Neko answers go to the session that asked alone.
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        passed_on(&root, &s, 0);
         write!(
             s,
             "GET /api/ask/an-id HTTP/1.1\r\nHost: {tailnet}\r\n{forwarded}{wrong}\r\n"
@@ -2778,6 +2731,106 @@ Sec-Fetch-Dest: document
         let mut answer = String::new();
         let _ = s.read_to_string(&mut answer);
         assert!(answer.contains("\"E40\""), "{answer}");
+        let _ = fs::remove_dir_all(&root);
+    }
+    /// Who is asking, as the request and the connection tell it: what the case is, the
+    /// device's address, and the account that made the connection.
+    const STRANGERS: &[(&str, &str, u32)] = &[
+        ("another person in the same network", RELATIVE, 0),
+        ("a device shared in", SHARED_IN, 0),
+        ("a tagged device", TAGGED, 0),
+        ("a device Tailscale does not know", UNKNOWN, 0),
+        ("no address at all", "", 0),
+        (
+            "a program on the server with the phone's address",
+            PHONE,
+            1000,
+        ),
+    ];
+    /// Every route, and some that do not exist, asked by everyone who is not the owner: all get the same refusal, so nothing about the server
+    /// or its routes shows.
+    #[test]
+    fn everyone_but_the_owner_gets_the_same_refusal_on_every_route() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-strangers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("index.html"), "the page").unwrap();
+        fs::write(
+            root.join("status.json"),
+            r#"{"format":"neko-dashboard-v1","containers":{}}"#,
+        )
+        .unwrap();
+        let socket = root.join("control.sock");
+        stand_in_control(&socket);
+        let public = "neko.tail1234.ts.net";
+        let port = test_server(root.clone(), &root, socket, Some(public));
+        let host = format!("{public}:{PUBLIC_PORT}");
+        let ask = |method: &str, path: &str, address: &str, uid: u32| {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            passed_on(&root, &s, uid);
+            let body = if method == "POST" {
+                r#"{"pin":"1234"}"#
+            } else {
+                ""
+            };
+            // Sent at once: the server may answer and close before a body sent apart.
+            let request = format!(
+                "{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\nSec-Fetch-Site: same-origin\r\nX-Forwarded-For: {address}\r\nX-Forwarded-Host: {host}\r\nTailscale-User-Login: {OWNER_LOGIN}\r\nX-Neko-Token: {}\r\nContent-Length: {}\r\n\r\n{body}",
+                "0".repeat(48),
+                body.len()
+            );
+            s.write_all(request.as_bytes()).unwrap();
+            let mut answer = String::new();
+            let _ = s.read_to_string(&mut answer);
+            answer
+        };
+        // Tailscale does not answer yet: nobody but the server itself is let in.
+        for path in ["/", "/api/status"] {
+            assert!(refused(&ask("GET", path, PHONE, 0)), "{path}");
+        }
+        stand_in_tailscale(&root.join("tailscaled.sock"));
+        let mut routes = all_routes();
+        for path in ["/nope", "/api/nope", "/api/control/nope"] {
+            routes.extend([("GET", path.to_string()), ("POST", path.to_string())]);
+        }
+        routes.push(("DELETE", "/api/status".to_string()));
+        for (who, address, uid) in STRANGERS {
+            for (method, path) in &routes {
+                let answer = ask(method, path, address, *uid);
+                assert!(refused(&answer), "{method} {path} ({who}): {answer}");
+            }
+        }
+        // The owner's own devices go on as before, with no extra step.
+        for device in [PHONE, TABLET] {
+            assert!(ask("GET", "/", device, 0).ends_with("the page"));
+            assert!(ask("GET", "/api/status", device, 0).starts_with("HTTP/1.1 200"));
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+    /// The refusal everyone but the owner gets.
+    fn refused(answer: &str) -> bool {
+        answer.starts_with("HTTP/1.1 403") && answer.contains("\"E49\"")
+    }
+    /// The dashboard's Tailscale name without Tailscale, and a name that is not the
+    /// dashboard's: not the server's own address, so not the server itself.
+    #[test]
+    fn a_request_from_this_computer_uses_the_servers_own_address() {
+        let root = crate::testkit::temp_dir().join(format!("neko-address-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let public = "neko.tail1234.ts.net";
+        let port = test_server(root.clone(), &root, root.join("control.sock"), Some(public));
+        for host in [
+            format!("{public}:{PUBLIC_PORT}"),
+            "evil.example".to_string(),
+        ] {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(s, "GET /api/live HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            let _ = s.read_to_string(&mut answer);
+            assert!(answer.contains("\"E41\""), "{host}: {answer}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
     /// A request over MAX_BODY sent the way a browser sends it, head and body together (a
@@ -2844,7 +2897,7 @@ Sec-Fetch-Dest: document
             port: 1,
             public: None,
             live: Mutex::new(Live::default()),
-            tables: vec![],
+            door: closed_door(),
             prefs: None,
         };
         assert_eq!(server.snapshot().unwrap_err(), "E10", "no snapshot yet");

@@ -402,7 +402,7 @@ const CONTROL_ROUTES = new Set([
   'nest',
   'updates'
 ]);
-/* Short, stable error codes. E10-E42 come from the server; E01, E02 and E12 are
+/* Short, stable error codes. E10 to E49 come from the server; E01, E02 and E12 are
  * noticed by this page. Each says what happened (the title), then how it affects you and
  * what to do next; the code comes second, for searching and for help. serve.rs and
  * DASHBOARD.md list the same table. */
@@ -446,6 +446,10 @@ const ERRORS = {
   E48: [
     'Can’t stop this process here',
     'It is part of an app or of the system. Restart the whole app, or close a desktop app.'
+  ],
+  E49: [
+    'Only the owner can see this',
+    'If this is your server, sign this device in to Tailscale with the account your server uses.'
   ]
 };
 /* E21 on Fans & lights, where those are the controls that are missing. */

@@ -36,6 +36,7 @@ mod notify;
 mod openrgb;
 mod origin;
 mod os_policy;
+mod owner;
 mod preferences;
 mod serve;
 mod shared_folders;
