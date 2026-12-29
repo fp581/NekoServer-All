@@ -643,10 +643,7 @@ def collect(config, apps, prompt=input, password_prompt=getpass.getpass, output=
         output(counted(len(kept), LOGINS_KEPT, apps=listed([APPS[app][0] for app in kept])))
     asking = (prompt, password_prompt, output)
     if allow_corrections:
-        for app in apps:
-            entry = value['apps'].get(app)
-            if entry and entry['state'] == 'needs_setup':
-                correct_unverified(config, app, entry, value, asking)
+        correct_all_unverified(config, apps, value, asking)
     if AHEAD.get('others'):
         take_others_ahead(value)
     missing = take_logins_ahead(config, value, [app for app in apps if app not in value['apps']])
@@ -719,6 +716,14 @@ MADE_FOR_ADD_APPS = (
     '{app}: created a login with a strong password (username {username}). It is saved with your other app logins '
     '(ACCOUNT-SETUP.md says where).'
 )
+
+
+def correct_all_unverified(config, apps, value, asking):
+    """Every saved login of these apps that its app did not take, corrected one at a time."""
+    for app in apps:
+        entry = value['apps'].get(app)
+        if entry and entry['state'] == 'needs_setup':
+            correct_unverified(config, app, entry, value, asking)
 
 
 def correct_unverified(config, app, entry, value, asking):
