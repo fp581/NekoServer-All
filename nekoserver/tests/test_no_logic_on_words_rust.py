@@ -75,6 +75,7 @@ ALLOWED = {
     'nest/kit.rs: FIRST_LINE': "the Recovery Kit's first line (" + FORMAT + ')',
     'nest/library.rs: plain': STRERROR + ', presentation only',
     'system_check.rs: upgraded': LC_ALL_C + " (dpkg's \"Setting up\")",
+    'report_filter.rs: SYSTEM_ERRORS': STRERROR + ', kept from a log line the report cuts',
     'system_update.rs: RESTART_LATER': SAME_RUN + ' (recorded()); the saved report names them (restart_lines)',
     'system_update.rs: RESTART_REFUSED': SAME_RUN + ' (recorded()); the saved report names them (restart_lines)',
     'system_update.rs: RESTART_STILL': SAME_RUN + ' (recorded()); the saved report names them (restart_lines)',

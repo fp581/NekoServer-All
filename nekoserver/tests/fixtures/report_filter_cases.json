@@ -1,0 +1,419 @@
+{
+  "_about": "Lines as NekoServer's logs could hold them, all made up, and what the report's filter (runtime/src/report_filter.rs) shows of each: null when the whole line is left out. A line is in parts, so nothing here looks like a real key to a scanner. `private` is what the filter was told about this server.",
+  "private": {
+    "secrets": [
+      "tulip-Garden-77"
+    ],
+    "names": [
+      "Anna Smith",
+      "anna_smith",
+      "bluebell",
+      "tail9f3c.ts.net",
+      "GARDENDISK"
+    ],
+    "settings": {
+      "data_mount": "/srv/nekoserver",
+      "media_mount": "/mnt/nekoserver-media"
+    }
+  },
+  "never": [
+    "anna",
+    "smith ",
+    "bluebell",
+    "tail9f3c",
+    "GARDENDISK",
+    "tulip",
+    "482913",
+    "4829",
+    "1234567",
+    "hunter2",
+    "Holiday",
+    "Wedding",
+    "Paddington",
+    "Our Show",
+    "Garden",
+    "Family stuff",
+    "BLUE STICK",
+    "example.org",
+    "203.0.113",
+    "192.168",
+    "100.101",
+    "2001:db8",
+    "3c:52",
+    "s3cr3t",
+    "abcdef",
+    "QWERTY",
+    "kAbC",
+    "JhbG",
+    "9fK2",
+    "4f5e6d",
+    "3f1c2ab4",
+    "Long Walk",
+    "Our first"
+  ],
+  "cases": [
+    {
+      "what": "a photo's file name in quotes",
+      "line": [
+        "could not copy 'Holiday 2023.jpg': No space left on device"
+      ],
+      "shown": null
+    },
+    {
+      "what": "a photo's file name without quotes",
+      "line": [
+        "copied Wedding day.heic to the media drive"
+      ],
+      "shown": null
+    },
+    {
+      "what": "a film's folder below the library",
+      "line": [
+        "rsync: write failed on /mnt/nekoserver-media/library/movies/Paddington Returns (2019)/disc: No space left on device (28)"
+      ],
+      "shown": "rsync: write failed on <media drive>/library/movies/…: No space left on device"
+    },
+    {
+      "what": "a film's folder in quotes",
+      "line": [
+        "rsync: mkdir \"/mnt/nekoserver-media/library/tv/Our Show\" failed: Permission denied (13)"
+      ],
+      "shown": "rsync: mkdir \"<media drive>/library/tv/…\" failed: Permission denied (13)"
+    },
+    {
+      "what": "a folder of NekoServer's own",
+      "line": [
+        "Checked /srv/nekoserver/appdata/jellyfin and /mnt/nekoserver-media/backups"
+      ],
+      "shown": "Checked <apps drive>/appdata/jellyfin and <media drive>/backups"
+    },
+    {
+      "what": "a folder in someone's home",
+      "line": [
+        "reading /home/anna/Pictures/Garden party failed"
+      ],
+      "shown": "reading /home/<name>/…"
+    },
+    {
+      "what": "a folder that is not NekoServer's",
+      "line": [
+        "/mnt/Family stuff/2019 is not mounted"
+      ],
+      "shown": "<folder>/…"
+    },
+    {
+      "what": "a drive plugged in by hand",
+      "line": [
+        "/run/media/anna/BLUE STICK is full"
+      ],
+      "shown": "<folder>/…"
+    },
+    {
+      "what": "a folder of Linux's own",
+      "line": [
+        "read /etc/fstab and /var/lib/private/nekoserver-notifications/state.json"
+      ],
+      "shown": "read /etc/fstab and /var/lib/…"
+    },
+    {
+      "what": "a folder named without its drive",
+      "line": [
+        "skipping Garden/party plans"
+      ],
+      "shown": "skipping <removed>"
+    },
+    {
+      "what": "a person's name",
+      "line": [
+        "Account for Anna Smith was made, anna_smith can sign in"
+      ],
+      "shown": "Account for <name> was made, <name> can sign in"
+    },
+    {
+      "what": "a person's name inside a longer name",
+      "line": [
+        "Folder Smithfamily is new"
+      ],
+      "shown": null
+    },
+    {
+      "what": "the computer's name",
+      "line": [
+        "bluebell nekoserver-updates[812]: started"
+      ],
+      "shown": "<name> nekoserver-updates[812]: started"
+    },
+    {
+      "what": "a name put together again",
+      "line": [
+        "looking for blue-bell"
+      ],
+      "shown": null
+    },
+    {
+      "what": "a Tailscale name",
+      "line": [
+        "reached kitchen.tail9f3c.ts",
+        ".net:8448 in 20ms"
+      ],
+      "shown": null
+    },
+    {
+      "what": "a site's name",
+      "line": [
+        "could not resolve photos.example.org"
+      ],
+      "shown": "could not resolve <name>"
+    },
+    {
+      "what": "a web address",
+      "line": [
+        "GET https://photos.example.org/share/abc?x=1 gave 502"
+      ],
+      "shown": "GET <address> gave 502"
+    },
+    {
+      "what": "this computer's own address",
+      "line": [
+        "GET http://127.0.0.1:8096/health gave 503"
+      ],
+      "shown": "GET http://127.0.0.1:8096 gave 503"
+    },
+    {
+      "what": "a public address",
+      "line": [
+        "connection from 203.0.113.77 refused"
+      ],
+      "shown": "connection from <address> refused"
+    },
+    {
+      "what": "a home address and a Tailscale address",
+      "line": [
+        "bound 192.168.1.20 and 100.101.7.9/32"
+      ],
+      "shown": "bound <address> and <address>"
+    },
+    {
+      "what": "an IPv6 address",
+      "line": [
+        "route to 2001:db8:85a3::8a2e:370:7334 lost at 02:41:09"
+      ],
+      "shown": "route to <address> lost at 02:41:09"
+    },
+    {
+      "what": "a network card's number",
+      "line": [
+        "link 3c:52:82:aa:0b:1f is up"
+      ],
+      "shown": "link <address> is up"
+    },
+    {
+      "what": "an e-mail address",
+      "line": [
+        "sign in as anna.smith",
+        "@example.org failed"
+      ],
+      "shown": "sign in as <name>.<name><name> failed"
+    },
+    {
+      "what": "a password with its name",
+      "line": [
+        "jellyfin pass",
+        "word=hunter2 correct horse"
+      ],
+      "shown": "jellyfin password= <removed>"
+    },
+    {
+      "what": "a password in JSON",
+      "line": [
+        "{\"api",
+        "Key\": \"s3cr3tvalue\", \"port\": 8096}"
+      ],
+      "shown": "{\"<name>\": <removed>"
+    },
+    {
+      "what": "a password in a sentence",
+      "line": [
+        "the pass",
+        "word for Jellyfin is tulips and roses"
+      ],
+      "shown": "the password for <removed>"
+    },
+    {
+      "what": "a known password on its own",
+      "line": [
+        "tried tulip-Garden-77 again"
+      ],
+      "shown": "tried <secret> again"
+    },
+    {
+      "what": "a known password split in two",
+      "line": [
+        "tried tulip-Gar den-77 again"
+      ],
+      "shown": null
+    },
+    {
+      "what": "the PIN",
+      "line": [
+        "unlock with 482913 refused"
+      ],
+      "shown": "unlock with <removed> refused"
+    },
+    {
+      "what": "the PIN with its name",
+      "line": [
+        "PIN: 4829 refused"
+      ],
+      "shown": "PIN: <removed>"
+    },
+    {
+      "what": "a phone number",
+      "line": [
+        "call +49 170 1234567 now"
+      ],
+      "shown": "call <removed> now"
+    },
+    {
+      "what": "a Tailscale key",
+      "line": [
+        "tailscale up --auth",
+        "key tsk",
+        "ey-auth-kAbCdEf-xyz done"
+      ],
+      "shown": "tailscale up --authkey <removed> done"
+    },
+    {
+      "what": "a Family Nest invite",
+      "line": [
+        "invite NES",
+        "T1-QWERTYUIOP-asdf was used"
+      ],
+      "shown": "invite <removed> was used"
+    },
+    {
+      "what": "a login token",
+      "line": [
+        "sent ey",
+        "JhbGciOi.eyJzdWIiOiIx.SflKxwRJ back"
+      ],
+      "shown": "sent <name> back"
+    },
+    {
+      "what": "an authorization header",
+      "line": [
+        "Authori",
+        "zation: Bearer abcdef"
+      ],
+      "shown": "Authorization: <removed>"
+    },
+    {
+      "what": "a bearer login",
+      "line": [
+        "with bear",
+        "er abcdef again"
+      ],
+      "shown": "with bearer <removed> again"
+    },
+    {
+      "what": "a random key",
+      "line": [
+        "got 9fK2",
+        "mPq7Xw41 back"
+      ],
+      "shown": "got <removed> back"
+    },
+    {
+      "what": "a container's long number",
+      "line": [
+        "removed 4f5e6d7c8b9a"
+      ],
+      "shown": "removed <removed>"
+    },
+    {
+      "what": "a drive's UUID",
+      "line": [
+        "mounted UUID 3f1c2ab4-",
+        "9d1e-4c55-8a7b-0123456789ab"
+      ],
+      "shown": "mounted UUID <removed>"
+    },
+    {
+      "what": "a drive's label",
+      "line": [
+        "found GARDENDISK at start"
+      ],
+      "shown": "found <name> at start"
+    },
+    {
+      "what": "a quoted title",
+      "line": [
+        "request for “The Long Walk” failed"
+      ],
+      "shown": "request for “<name>” failed"
+    },
+    {
+      "what": "a quotation that never closes",
+      "line": [
+        "could not open 'Our first ho"
+      ],
+      "shown": "could not open '<name>'"
+    },
+    {
+      "what": "a name written after a line break",
+      "line": [
+        "ready\\nanna signed in"
+      ],
+      "shown": "ready <name> signed in"
+    },
+    {
+      "what": "colours of a terminal",
+      "line": [
+        "\u001b[31mFAIL\u001b[0m Docker"
+      ],
+      "shown": "FAIL Docker"
+    },
+    {
+      "what": "versions, sizes and times",
+      "line": [
+        "Jellyfin 10.11.4 → 10.11.5, 12.5GB, v2.1.0-rc.1, 2026-12-20T02:41:09+01:00"
+      ],
+      "shown": "Jellyfin 10.11.4 → 10.11.5, 12.5GB, v2.1.0-rc.1, 2026-12-20T02:41:09+01:00"
+    },
+    {
+      "what": "NekoServer's own services and programs",
+      "line": [
+        "nekoserver-media-health.service ran after nekoserver-upgrade@v2.0.0-rc.16.service, see install.sh"
+      ],
+      "shown": "nekoserver-media-health.service ran after nekoserver-upgrade@v2.0.0-rc.16.service, see install.sh"
+    },
+    {
+      "what": "an app in quotes",
+      "line": [
+        "'sonarr' didn't start, the drive's full"
+      ],
+      "shown": "'sonarr' didn't start, the drive's full"
+    },
+    {
+      "what": "a shared folder's address",
+      "line": [
+        "mounting \\\\cellar\\garden stopped"
+      ],
+      "shown": "mounting <removed> stopped"
+    },
+    {
+      "what": "what systemd says of a service",
+      "line": [
+        "[14/33] nekoserver-updates.service: Main process exited, status=1/FAILURE"
+      ],
+      "shown": "[14/33] nekoserver-updates.service: Main process exited, status=1/FAILURE"
+    },
+    {
+      "what": "an ordinary sentence",
+      "line": [
+        "Not enough space on the media drive for the snapshot: 12 GB free, about 31 GB needed"
+      ],
+      "shown": "Not enough space on the media drive for the snapshot: 12 GB free, about 31 GB needed"
+    }
+  ]
+}
