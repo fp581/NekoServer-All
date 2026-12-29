@@ -2017,7 +2017,7 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
             }
         } else if pairing(place)["old_points"] == "held" {
             state["message"] = json!(filled(
-                "{done} Backups to this nest wait until you have restored the other folders too. Restore them on the Family Nest page, then press Start new backups there.",
+                "{done} Backups to this nest wait until then, so the nest keeps the folders that were left out. When you have restored them, press Start new backups on the Family Nest page.",
                 &[("done", &state["message"].as_str().unwrap_or(""))],
             ));
         }

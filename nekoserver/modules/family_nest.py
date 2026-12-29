@@ -903,18 +903,16 @@ def waited_for_restore(ctx, folder):
 
 
 RESTORED = '{title}: the restore is complete. {message} Backups to the nest go on with the folders this server has.'
-RESTORED_IN_PART = (
-    '{title}: the restore is complete, but some folders were left out. {message} Backups to the nest go on with the folders '
-    'this server has.'
-)
+# No word here of the backups: the message says when they wait (runtime nest client.rs completed).
+RESTORED_IN_PART = '{title}: the restore is complete, but some folders were left out. {message}'
 
 
 def said_how_it_ended(ctx, ended):
-    """How the restore ended, said. The job itself chooses the restored folders for the
-    backups once it worked (runtime nest client.rs back_up_restored)."""
+    """How the restore ended, said. The job itself chooses the restore's folders for
+    the backups once it worked (runtime nest client.rs back_up_restored)."""
     if ended.get('state') == 'completed':
-        # Folders left out (their drive or account is not on this server) are named in the
-        # message; the backups then go on without them.
+        # Folders left out (their drive or account is not on this server, or no room) are
+        # named in the message.
         words = RESTORED_IN_PART if ended.get('left_out') else RESTORED
         ctx.log(filled(words, title=TITLE, message=ended.get('message') or ''))
     else:

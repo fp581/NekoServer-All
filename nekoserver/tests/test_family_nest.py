@@ -373,6 +373,9 @@ class RestorePointTests(unittest.TestCase):
         family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Not restored: /a.', 'left_out': ['/a']})
         family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Restored into /b.'})
         self.assertIn('some folders were left out', said[0])
+        # The message says when the backups wait, so setup never says that they go on.
+        self.assertNotIn('Backups to the nest go on', said[0])
+        self.assertIn('Backups to the nest go on', said[1])
         self.assertNotIn('in part', said[1])
         self.assertNotIn('same folders', ' '.join(said))
 
