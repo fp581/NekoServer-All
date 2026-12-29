@@ -317,5 +317,29 @@ class InstallFileTests(Folder):
             self.assertFalse(self.opt.exists())
 
 
+class WorkflowTests(unittest.TestCase):
+    """.github/workflows/release-installer.yml adds files to a release; it never makes,
+    changes or replaces one, and the job that may write runs nothing of the repository's."""
+
+    def setUp(self):
+        self.text = (ROOT.parent / '.github/workflows/release-installer.yml').read_text()
+        self.build, self.attach = self.text.split('\n  attach:\n')
+
+    def test_it_only_adds_files(self):
+        self.assertEqual(set(re.findall(r'gh release (\w+)', self.text)), {'upload'})
+        self.assertNotIn('--clobber', self.text)
+
+    def test_only_the_job_without_the_repository_may_write(self):
+        self.assertNotIn(': write', self.build)
+        self.assertNotIn('actions/checkout', self.attach)
+        self.assertNotIn('python', self.attach)
+
+    def test_the_install_file_is_attached_after_what_it_downloads(self):
+        uploads = re.findall(r'gh release upload "\$TAG" (.*?) --repo', self.attach)
+        self.assertEqual(len(uploads), 2)
+        self.assertIn('.tar.gz', uploads[0])
+        self.assertEqual(uploads[1], 'nekoserver-install.sh')
+
+
 if __name__ == '__main__':
     unittest.main()
