@@ -3781,6 +3781,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     vpn_alerts(&mut out, s);
     old_backup_alerts(&mut out, s);
     streaming_key_alerts(&mut out, s);
+    finishing_alert(&mut out, s);
     change_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
@@ -5248,7 +5249,10 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
 fn change_alerts(out: &mut Alerts, s: &Value) {
     let now = s["generated_at"].as_f64().unwrap_or(0.0);
     let recent = |at: &Value| at.as_f64().is_some_and(|at| now - at < 3.0 * 86400.0);
-    let job = &s["storage_job"];
+    // Nobody has to act on a change at work, and Retry is refused meanwhile.
+    let job = Some(&s["storage_job"])
+        .filter(|job| job["working"] != true && !finishing_change(job))
+        .unwrap_or(&Value::Null);
     let r = &job["result"];
     if job["unfinished"] == true {
         out.add(STORAGE_CHANGE.into(), "warning", "A change on the Drives page stopped half way".into(),
@@ -5307,6 +5311,29 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// Whether the server finishes a Drives page change that stopped half way by itself, after a
+/// start: the change's result then says so (storage_jobs.py FINISHING; app.js
+/// finishingChange is the page's same rule).
+fn finishing_change(job: &Value) -> bool {
+    job["unfinished"] == true
+        && job["working"] != true
+        && job["result"]["state"] == "working"
+        && !text(&job["result"]["message"]).is_empty()
+}
+/// Said on the page while the server finishes a change by itself, as apps may be off for it.
+/// It has no phone label (notify.rs): there is nothing to do.
+fn finishing_alert(out: &mut Alerts, s: &Value) {
+    if finishing_change(&s["storage_job"]) {
+        out.add(
+            STORAGE_FINISHING.into(),
+            "warning",
+            "A change on the Drives page is being finished now".into(),
+            "The change stopped half way, and NekoServer is finishing or undoing it now. You do not need to do anything. If it has stopped any apps for this, it starts them again at the end. The Drives page then says how it went.",
+        );
+    }
+}
+/// The alert of a Drives page change the server is finishing by itself.
+const STORAGE_FINISHING: &str = "drives:finishing";
 /// The alerts of a Drives page and a Media folders change that did not end well (notify.rs
 /// gives them their phone labels).
 pub(crate) const STORAGE_CHANGE: &str = "drives:change";
@@ -6737,6 +6764,30 @@ mod change_alert_tests {
         );
         assert!(crate::notify::label_of(STORAGE_CHANGE).is_some());
         assert!(crate::notify::label_of(MEDIA_CHANGE).is_some());
+    }
+    /// A change at work keeps its journal ("unfinished") and needs nobody; one the server
+    /// finishes by itself after a start is said so, without the Retry it would refuse.
+    #[test]
+    fn a_change_the_server_is_finishing_itself_offers_no_retry() {
+        let raised = |working: bool, message: &str| {
+            let s = json!({"generated_at": 1e6, "storage_job": {"working": working, "unfinished": true,
+                "result": {"state": "working", "message": message}}});
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| [STORAGE_CHANGE, STORAGE_FINISHING].contains(&text(&a["id"])))
+                .map(|a| (text(&a["id"]).to_string(), text(&a["detail"]).to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert!(raised(true, "").is_empty());
+        let finishing = raised(false, "NekoServer is finishing it now.");
+        assert_eq!(finishing.len(), 1);
+        assert_eq!(finishing[0].0, STORAGE_FINISHING);
+        assert!(!finishing[0].1.contains("Retry"), "{finishing:?}");
+        assert!(crate::notify::label_of(STORAGE_FINISHING).is_none());
+        // Cut off with nothing at work: Retry is the way on.
+        assert_eq!(raised(false, "")[0].0, STORAGE_CHANGE);
     }
     /// The last add that did not end well (last_add) is said too while its card shows it,
     /// whatever add was refused since; once the card is installed, the alert goes.
