@@ -5315,7 +5315,11 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
     // again or a refused add of another part leaves as it was.
     let add = &s["add_apps"];
     let card = add["items"].as_array().into_iter().flatten().find(|i| {
-        i["id"] == add["last"] && matches!(text(&i["state"]), "unfinished" | "needs_you")
+        i["id"] == add["last"]
+            && matches!(
+                text(&i["state"]),
+                "unfinished" | "needs_you" | REMOVE_UNFINISHED
+            )
     });
     if let Some(card) = card {
         let title = text(&card["title"]);
@@ -5323,10 +5327,10 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
             ADD_CHANGE.into(),
             "warning",
             filled(
-                if card["state"] == "needs_you" {
-                    "{title} was added and needs action from you"
-                } else {
-                    "Couldn't finish adding {title}"
+                match text(&card["state"]) {
+                    "needs_you" => "{title} was added and needs action from you",
+                    REMOVE_UNFINISHED => "Couldn't finish removing {title}",
+                    _ => "Couldn't finish adding {title}",
                 },
                 &[("title", &title)],
             ),
@@ -5705,6 +5709,7 @@ pub fn run(a: &Args) -> Result<()> {
     // New app versions waiting to be installed, and when each installs by itself.
     result["waiting_updates"] = if ok {
         let mut shown = crate::updates::for_dashboard(data, crate::updates::settle_days(&cfg), now);
+        without_removed(&mut shown, &cfg);
         if media_ok {
             let media = Path::new(text(&cfg["media_mount"]));
             for app in shown["apps"].as_array_mut().into_iter().flatten() {
@@ -5885,6 +5890,21 @@ fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
         }) } else { Value::Null },
     })
 }
+/// The list of app versions without the apps that were removed: the daily check takes them
+/// off its own list only when it looks next. A part beside the apps (no app of the shared
+/// list) stays.
+fn without_removed(shown: &mut Value, cfg: &Value) {
+    let here = crate::apps::installed(cfg);
+    let Some(rows) = shown["apps"].as_array_mut() else {
+        return;
+    };
+    rows.retain(|row| {
+        let is_app = common::SHARED["apps"]
+            .as_array()
+            .is_some_and(|apps| apps.iter().any(|app| app["id"] == row["app"]));
+        !is_app || here.iter().any(|app| row["app"] == *app)
+    });
+}
 /// The Add apps page: the list setup wrote into the collector's settings (add_apps.py
 /// catalogue), each part with its state now, from its setup step's record (an app is here
 /// once setup wrote its Compose file and its step did not fail since) and from how the last
@@ -5949,6 +5969,9 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
             let (state, reason) = add_state(&shown, &states, data, last.as_ref(), &failed_by);
             shown["state"] = json!(state);
             shown["reason"] = json!(reason);
+            // An app that was set up and is switched off: its settings and files are still
+            // here (remove_apps.py), and an Add finds them.
+            shown["kept"] = json!(item["on"] != true && kept_here(item, data));
             shown
         })
         .collect::<Vec<_>>();
@@ -5968,8 +5991,19 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
         "job": job})
 }
+/// Whether an app of the part was set up here once: its Compose file is on the apps drive.
+fn kept_here(item: &Value, data: &Path) -> bool {
+    item["apps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|app| set_up(data, text(app)))
+}
+/// The state of a part whose removal did not end well (last_add).
+const REMOVE_UNFINISHED: &str = "remove_unfinished";
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
+/// "remove_unfinished" (its removal did not finish),
 /// "not_here" (this PC can't have it), "needs_first" (what it needs is off), or how it is
 /// added: "addable", "terminal" (setup asks something at the server) or "card" (another
 /// card of the dashboard takes what it needs). `last`: how the last add ended, when that
@@ -6059,6 +6093,7 @@ fn last_add(
     if report["format"] != facts["format"] {
         return None;
     }
+    let removing = report["action"] == "remove";
     let cut_off = report["status"] == "running"
         && !add_at_work(&report, active)
         && step_cut_off(&report, states, ran_until);
@@ -6091,6 +6126,8 @@ fn last_add(
                     text(&r["status"]),
                     "needs_setup" | "failed" | "blocked" | "running"
                 ) && r["later"] != true
+                    // A step that waits for the person holds no removal up.
+                    && !(removing && r["status"] == "needs_setup")
             })?;
         state = if open["status"] == "needs_setup" {
             "needs_you"
@@ -6098,6 +6135,9 @@ fn last_add(
             "unfinished"
         };
         said = open["reason"].as_str();
+    }
+    if removing {
+        state = REMOVE_UNFINISHED;
     }
     Some((
         text(&report["item"]).to_string(),
@@ -6194,7 +6234,7 @@ fn add_job(
     } else {
         log_tail(&data.join(text(&facts["log"])), 12)
     };
-    json!({"item": report["item"], "choice": choice, "title": chars(text(&report["title"]), 120), "status": status,
+    json!({"item": report["item"], "action": report["action"], "choice": choice, "title": chars(text(&report["title"]), 120), "status": status,
         "started_at": report["started_at"], "finished_at": report["finished_at"], "step": step,
         "said": said, "links": links, "guide": guide, "log": log})
 }
@@ -6271,6 +6311,81 @@ mod add_apps_tests {
         assert!(!unit_at_work("inactive\n"));
         assert!(!unit_at_work("failed"));
         assert!(unit_at_work(""), "no answer in time");
+    }
+
+    /// A removal (remove_apps.py): its card says it did not finish until a setup run leaves
+    /// its steps done, and an app switched off says that its data is still here.
+    #[test]
+    fn a_removed_app_says_its_data_is_here_and_an_unfinished_removal_stays_said() {
+        let data =
+            crate::testkit::temp_dir().join(format!("neko-remove-apps-{}", std::process::id()));
+        for folder in ["compose/nextcloud", "installer/state", "reports/jobs"] {
+            fs::create_dir_all(data.join(folder)).unwrap();
+        }
+        fs::write(
+            data.join("compose/nextcloud/compose.yaml"),
+            "services: {}\n",
+        )
+        .unwrap();
+        let state_file = data.join("installer/state/state.json");
+        let states = |status: &str| {
+            let steps = json!({"nextcloud": {"status": status, "reason": "It did not stop"}});
+            fs::write(&state_file, steps.to_string()).unwrap();
+            modified_at(&state_file).unwrap()
+        };
+        let cfg = json!({"add_apps": {"items": [
+            item("nextcloud", "nextcloud", &["nextcloud"], false, "add"),
+            item("media_photos", "photos", &["immich"], false, "add")]}});
+        let shown = || add_apps(&cfg, Some(&data), &|_| false);
+        let ran = states("success");
+        assert_eq!(shown()["items"][0]["state"], "addable");
+        assert_eq!(shown()["items"][0]["kept"], true);
+        assert_eq!(shown()["items"][1]["kept"], false, "never set up");
+        let report = |status: &str, finished: Value| {
+            let row = json!({"format": "neko-add-v1", "action": "remove", "item": "nextcloud",
+                "title": "Nextcloud", "unit": "nekoserver-add@nextcloud:remove.service",
+                "status": status, "started_at": 1.0, "finished_at": finished, "steps": ["nextcloud"],
+                "plan": [["nextcloud", "Nextcloud (files)"]], "said": ["Nextcloud is not removed yet."]});
+            fs::write(data.join("reports/jobs/add.json"), row.to_string()).unwrap();
+        };
+        // It failed: the card says so, with what it said first.
+        report("fail", json!(ran + 5.0));
+        let failed = shown();
+        assert_eq!(failed["items"][0]["state"], REMOVE_UNFINISHED);
+        assert_eq!(
+            failed["items"][0]["reason"],
+            "Nextcloud is not removed yet."
+        );
+        assert_eq!(failed["last"], "nextcloud");
+        assert_eq!(failed["job"]["action"], "remove");
+        // A setup run since then left the step failing, waiting for the person, or done.
+        report("fail", json!(ran - 60.0));
+        states("failed");
+        assert_eq!(shown()["items"][0]["state"], REMOVE_UNFINISHED);
+        assert_eq!(shown()["items"][0]["reason"], "It did not stop");
+        for over in ["needs_setup", "success"] {
+            states(over);
+            assert_eq!(shown()["items"][0]["state"], "addable", "{over}");
+            assert!(shown()["job"].is_null(), "{over}");
+        }
+        // A power cut stopped it in its step.
+        report("running", Value::Null);
+        states("running");
+        assert_eq!(shown()["items"][0]["state"], REMOVE_UNFINISHED);
+        assert_eq!(shown()["job"]["status"], "stopped");
+        fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn a_removed_app_leaves_the_list_of_versions_waiting() {
+        let mut shown =
+            json!({"apps": [{"app": "jellyfin"}, {"app": "nextcloud"}, {"app": "caddy"}]});
+        let cfg = json!({"media": {"services": ["jellyfin"]}, "nextcloud": {"enabled": false}});
+        without_removed(&mut shown, &cfg);
+        assert_eq!(
+            shown["apps"],
+            json!([{"app": "jellyfin"}, {"app": "caddy"}])
+        );
     }
 
     #[test]
@@ -6836,7 +6951,7 @@ mod change_alert_tests {
     /// The last add that did not end well (last_add) is said too while its card shows it,
     /// whatever add was refused since; once the card is installed, the alert goes.
     #[test]
-    fn an_add_that_did_not_end_well_needs_attention() {
+    fn an_add_or_a_removal_that_did_not_end_well_needs_attention() {
         let raised = |last: &str, state: &str| {
             let s = json!({"add_apps": {"last": last, "job": {"item": "media_photos", "status": "refused"},
                 "items": [{"id": "media_photos", "title": "Photos", "state": state, "reason": "Docker could not pull Immich."}]}});
@@ -6855,6 +6970,10 @@ mod change_alert_tests {
         assert_eq!(
             raised("media_photos", "needs_you"),
             ["Photos was added and needs action from you"]
+        );
+        assert_eq!(
+            raised("media_photos", REMOVE_UNFINISHED),
+            ["Couldn't finish removing Photos"]
         );
         assert!(raised("media_photos", "installed").is_empty());
         assert!(raised("", "unfinished").is_empty());
