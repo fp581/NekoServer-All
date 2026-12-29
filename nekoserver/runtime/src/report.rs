@@ -481,7 +481,8 @@ fn computer(out: &mut Report, from: &Sources, tailscale: &Value) {
     out.put(part, "", "temperature", &metrics["temperature"]);
     out.put(part, "", "uptime", &metrics["uptime_seconds"]);
     docker(out, from);
-    let version = first_line(from.ask(&["tailscale", "version"]));
+    // "1.90.6-t1234abcd-g5678": the version, without the marks of the build.
+    let version = text(&tailscale["Version"]).split('-').next();
     out.put(part, "", "tailscale", &json!(version));
     out.put(part, "", "tailscale_state", &tailscale["BackendState"]);
 }
@@ -864,7 +865,7 @@ mod tests {
     fn with_more_fields(mut value: Value) -> Value {
         match &mut value {
             Value::Object(fields) => {
-                for (_, inner) in fields.iter_mut() {
+                for inner in fields.values_mut() {
                     *inner = with_more_fields(inner.take());
                 }
                 fields.insert("surprise".into(), json!("a surprise for Marigold"));
@@ -932,9 +933,8 @@ mod tests {
     fn said(args: &[&str], _: u64) -> (i32, String) {
         let answer = match args {
             ["uname", ..] => "6.12.1-arch1-1\n",
-            ["tailscale", "version"] => "1.90.6\n  go version\n",
             ["tailscale", ..] => {
-                r#"{"BackendState": "Running", "Self": {"HostName": "bluebell", "DNSName": "bluebell.tail9f3c.ts.net."}}"#
+                r#"{"Version": "1.90.6-t1234abcd-g5678", "BackendState": "Running", "Self": {"HostName": "bluebell", "DNSName": "bluebell.tail9f3c.ts.net."}}"#
             }
             ["docker", "info", ..] => "28.5.1 overlay2\n",
             ["docker", "ps", "-aq"] => "aaa bbb\n",
@@ -1040,6 +1040,7 @@ mod tests {
             "Docker: 28.5.1",
             "NekoServer containers: 1",
             "Other containers: 2",
+            "Tailscale: 1.90.6\n",
             "Tailscale state: Running",
             "Apps drive\n  State: mounted\n  Size: 500.0 GB\n  In use: 100 %",
             "Extra drive 1\n  State: missing",

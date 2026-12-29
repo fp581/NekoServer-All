@@ -71,11 +71,15 @@ rules! {
     UUID = r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}";
     RUN = r"[A-Za-z0-9+=_-]{8,}";
     DIGITS = r"[0-9]{6,}";
+    // The PIN beside its name: one from an older release can have four digits.
+    PIN = r"(?i)\b(pin\s+)[0-9]{4,}";
     // A Windows folder or a shared one.
     BACKSLASHED = r"\S*\\\S*";
     // A word with a slash in it: a folder, or something else that names one.
     SLASHED = r"\S*/\S*";
     SLASHED_KEPT = r"(?i)^[\x22'(\[]*(?:(?:status=)?[0-9]+/[A-Z0-9_]+|n/a|i/o|input/output|read/write|and/or|[0-9.]*[kmgt]?i?b/s|https?://(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?|(?:ghcr|docker|lscr|quay)\.io/(?:immich-app|linuxserver|seerr-team|library)/[a-z0-9._:-]+)[\x22')\],.;:]*$";
+    // A folder on_a_drive or off_the_drives already took the names out of.
+    ROLE_FOLDER = r"^[^/]*(?:drive>|<folder>)(?:/[a-z0-9_…-]+)*[\x22')\],.;:]*$";
     // Words joined by dots: a version, a service or a file of NekoServer's own, or a name.
     DOTTED = r"[\w@-]+(?:\.[\w@-]+){1,}";
     NUMBER = r"^v?[0-9]+(?:\.[0-9]+)+(?:-?(?:alpha|beta|rc|ls|r)?[0-9.-]*)?(?:s|ms|min|h|Z|[KMGT]i?B|kB|B)?$";
@@ -423,6 +427,7 @@ fn without_shapes(text: &str) -> String {
     out = LOGIN_SCHEME
         .replace_all(&out, "${1} <removed>")
         .into_owned();
+    out = PIN.replace_all(&out, "${1}<removed>").into_owned();
     out = each(&KEY_BY_PREFIX, &out, removed);
     out = SOMEONE.replace_all(&out, "${1}<name>").into_owned();
     out = each(&WEB_ADDRESS, &out, |found| {
@@ -613,8 +618,7 @@ impl Filter {
 
     /// One word with a slash in it, and whether it names something of the person's own.
     fn slashed(&self, word: &str) -> (String, bool) {
-        let a_role = word.contains("drive>/") || word.contains(&format!("{FOLDER}/"));
-        if a_role || SLASHED_KEPT.is_match(word) {
+        if ROLE_FOLDER.is_match(word) || SLASHED_KEPT.is_match(word) {
             return (word.to_string(), false);
         }
         let (before, path, after) = apart(word);

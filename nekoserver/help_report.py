@@ -182,7 +182,7 @@ def save(text, folder, now, owner=None):
 def person():
     """(uid, gid) of the person who ran sudo, or None for root itself."""
     ids = os.environ.get('SUDO_UID', ''), os.environ.get('SUDO_GID', '')
-    return tuple(map(int, ids)) if all(value.isdigit() for value in ids) else None
+    return tuple(map(int, ids)) if all(value.isdecimal() for value in ids) else None
 
 
 def main():
