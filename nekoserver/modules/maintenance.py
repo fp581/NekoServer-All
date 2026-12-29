@@ -467,12 +467,14 @@ def backup_key(ctx):
     import account_store
     import backup_secrets
 
-    # Chosen on the accounts page before the approval (account_store.ask_ahead): the key
-    # is made with it and nothing is asked here. Only in memory, never in a file or log.
+    # Chosen on the accounts page before the approval, and still here when the first step
+    # could not make the key with it (account_store.make_backup_key). Only in memory, never in
+    # a file or log.
     chosen = account_store.AHEAD.pop('backup', None)
     if backup_secrets.configured():
         # Kept from before (also after new drives): which backup password is in force.
-        ctx.log(backup_secrets.kept_key())
+        if not account_store.AHEAD.get('backup_key_made'):
+            ctx.log(backup_secrets.kept_key())
     elif chosen or sys.stdin.isatty():
         # No key chosen (three mismatches, or Ctrl+D): the monthly update is still
         # installed; its snapshots keep the password files unencrypted until a key exists.

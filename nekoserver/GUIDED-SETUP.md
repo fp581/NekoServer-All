@@ -281,7 +281,7 @@ Only the ones you switched on on the first page. Nothing else depends on them. F
 
 ### 14. The backup password
 
-Monthly backups lock the list of app passwords with a **backup password**. You choose it on the accounts page before the review ([step 6](#6-app-passwords)) and type it twice (8 characters or more; your login password is fine too). This step makes the backup key with it, and asks nothing. **Write it down somewhere safe**: you need it to get the password list back from a backup. You are asked only this once. Only when it was not chosen there (typed wrong three times, or a run that did not show the accounts page) does this step ask for it, twice.
+Monthly backups lock the list of app passwords with a **backup password**. You choose it on the accounts page before the review ([step 6](#6-app-passwords)) and type it twice (8 characters or more; your login password is fine too). Setup makes the backup key with it before it installs the apps, so a run that stops later does not ask again. **Write it down somewhere safe**: you need it to get the password list back from a backup. You are asked only this once. Only when it was not chosen there (typed wrong three times, or a run that did not show the accounts page) does this step ask for it, twice.
 
 **Forgot it?** The password lists already in your backups cannot be opened without it, and nobody can open them for you. While the server still works, the logins themselves are not lost: `account-setup.py show` still shows each app's login ([Seeing an app's password](#seeing-an-apps-password)). Choose a new backup password for the backups from now on. In a terminal in the NekoServer folder, run:
 

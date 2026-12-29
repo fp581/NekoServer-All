@@ -71,7 +71,7 @@ OTHERS = {'dashboard_pin': 'Dashboard PIN', 'shared_folders': 'Shared folders pa
 # The accounts page asked before the one approval (ask_ahead), for the steps of the same
 # run: {'mode', 'apps': {app: entry}, 'others': {key: value}, and 'backup': the backup
 # password}. Written to the store once the app drive is mounted (collect), never before;
-# the backup password never: it is kept in memory for the monthly backups step only.
+# the backup password never: it is kept in memory until the backup key is made with it.
 AHEAD = {}
 # The backup password's row on the accounts page. It is always chosen by the person,
 # also with passwords made for you: it
@@ -939,8 +939,8 @@ def ask_ahead(config, prompt=input, password_prompt=getpass.getpass, output=prin
 
 def backup_wanted():
     """This server has no backup key yet, so its backup password is to be chosen (the
-    monthly backups step makes the key with it). One that cannot be told is left to that
-    step, which asks for it itself."""
+    first step makes the key with it). One that cannot be told is left to the monthly
+    backups step, which asks for it itself."""
     import backup_secrets
 
     try:
@@ -979,6 +979,23 @@ def asked_backup(password_prompt, output):
         setup_progress.page_set('problem', filled('{name}: {problem}', name=BACKUP_NAME, problem=problem))
     output(BACKUP_LATER)
     return None
+
+
+def make_backup_key(output):
+    """The backup key, made with the backup password of the accounts page in the run's first step:
+    a run that stops at a later one would lose the password, and the next would ask for it again. When the key can't be made, the password stays for the monthly backups step, which
+    tries again and says why."""
+    import backup_secrets
+
+    chosen = AHEAD.get('backup')
+    if not chosen:
+        return
+    try:
+        backup_secrets.setup(out=output, chosen=chosen)
+    except (RuntimeError, OSError):
+        return
+    del AHEAD['backup']
+    AHEAD['backup_key_made'] = True
 
 
 def asked_mode(prompt, output):
