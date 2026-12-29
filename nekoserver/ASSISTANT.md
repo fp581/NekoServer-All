@@ -92,6 +92,8 @@ The server checks every suggestion against this list and against what is install
 
 Neko then writes a **bug report** for you: the NekoServer version, your question, what the server showed (with the secrets taken out), and what it thinks went wrong, with a fix in words. Read it before you share it, then press **Copy report** and paste it where you report the problem. NekoServer does not send it anywhere.
 
+Whoever helps you may need to know more. **Open the Help page** under the bug report leads to **Make a report**: a plain text report about the whole server, without passwords, addresses or names ([DASHBOARD.md](DASHBOARD.md#a-report-for-a-helper)).
+
 ## Changing your mind
 
 - **Switch it off:** set `"wanted": false` under `"assistant"` in `my-config.json` and run `sudo bash install.sh`. The assistant stops, and Ask Neko leaves the menu. Its model stays on the apps drive.

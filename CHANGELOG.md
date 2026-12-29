@@ -16,6 +16,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A request to a page that is switched off names Add apps**: Family Nest and Backup cards still answered with setup's first page.
 - **The Updates page lists a new app soon after the upgrade that brought it**: an upgrade that worked now ends with one check for app updates. Before, the app was missing until the next daily check.
 - **A new space for a family member says that it is ready**: "Ready", with the size you chose. Before, it said "In use, 17.9 MB of 19.5 GB used" for an empty space of 20 GB. Once backups come in, the page also shows the size you chose.
+- **A report for the person who helps you**: **Make a report** on the dashboard's Help page writes down your versions, drives, apps, failed checks and backups, and the end of NekoServer's own logs. It needs your PIN. It leaves out passwords, addresses, names and the names of your files, and you see all of it before you save or copy it. NekoServer never sends it anywhere. When the dashboard does not open, `sudo bash install.sh --report` makes the same report. It takes the place of **Download summary**, which only gave counts.
 
 ## v2.0.0-rc.16
 

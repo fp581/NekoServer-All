@@ -54,7 +54,7 @@ To install it, open the secure Tailscale address (https) or the server's own add
 | **Family Nest** | Only with Family Nest switched on ([FAMILY-NEST.md](FAMILY-NEST.md)). **Your home’s backups** go to a family member's server: connect with an invite, choose the folders and the time, **Back up now**, **Test the connection** (it says which Tailscale step is missing), save the Recovery Kit on a USB key, and **Restore files** (the card shows how much is restored while it runs). **Family backups stored here** are the spaces you give family members on your server: **Store a family member's backups here** with **Make room for their backups**, the invite (shown once), how many old backups to keep, **Show what the next clean-up deletes**, **Delete old backups now** (in every space) and **When old backups are deleted**. There is also the nest's own Tailscale machine, which you share to let the family member in, with the access rule to copy for a strict Tailscale policy. You can make a space only once the nest is signed in to Tailscale. Everything on it needs the PIN on every device, the server too. |
 | **Themes** | Every theme as a card with a small picture of it, dark and light. Press one to use it. Your choice is saved for you on every device you use through Tailscale, and for the server's own browser (see *Themes* below). |
 | **Alerts** | Every active alert, most urgent first, each with **View guide**. An alert about the Family Nest or the old backups also has *Open the Family Nest page* or *Open the Backups page*, which takes you to the card with its buttons. |
-| **Help** | Step-by-step guides, the error codes below, installing the dashboard as an app, and a short summary to share for support. |
+| **Help** | Step-by-step guides, the error codes below, installing the dashboard as an app, and a report for someone who helps you (see **A report for a helper** below). |
 
 On a phone the main pages are in the bar at the bottom; **More** opens the rest. On a tablet the menu becomes a slim icon rail. Settings (⚙) has larger text (Large, or TV for across the room) and the cat's animation (moving, or still pictures).
 
@@ -262,6 +262,29 @@ When something goes wrong, the dashboard says what happened at the top of the pa
 | E47 | Can’t complete this action right now | A backup, an update, the monthly check or another app restart is running (or one that stopped half way still has to be finished), or a drive it needs is not connected. Try again when it is done. The message says which. |
 | E48 | Can’t stop this process here | Databases, backups, system services and the desktop itself are never stopped from the dashboard. Restart the whole app instead, or close only apps opened on the desktop. |
 
+## A report for a helper
+
+When someone helps you with a problem, they first ask which versions you have, which drives, what failed and what the logs say. The report answers all of that at once.
+
+1. Open **Help** and press **Make a report**. It needs your PIN on every device, the server itself too, because it brings together a lot about your server in one place.
+2. After a few seconds the whole report is on the page, as plain text. **Read it before you send it.** If you see anything private, do not send it, and tell us.
+3. Press **Save the report** or **Copy the report**. What you save is exactly the text on the page.
+4. Send it yourself to the person who helps you. NekoServer never sends it anywhere, and keeps no copy of it. **Close** takes it off the page.
+
+**What is in it:** the versions of NekoServer, Linux, Docker and your apps; the processor and the memory; your drives by what they are for ("the media drive"), with their size, free room and health; which apps run; which checks, backups and updates failed, and why; the alerts of the last 30 days; and the last lines of NekoServer's own logs. The times in the logs are in UTC.
+
+**What is left out:** passwords, keys, PINs and invites; email addresses, web addresses and network addresses; names of people, computers and drives; and the names of your files and folders. A word in angle brackets, such as `<name>`, shows where something was taken out. A line that may hold something private is left out whole, and the top of the report says how many were. The apps' own logs are never in it, because they are full of titles and names.
+
+**What it can't promise:** a private word that your server doesn't know, in the middle of an ordinary sentence of a log, can stay in. That is why you read the report first.
+
+**When the dashboard doesn't open,** run this in the NekoServer folder, in a terminal on the server:
+
+```bash
+sudo bash install.sh --report
+```
+
+It shows the same report and saves it as a new file in the folder you are in. Only you can read that file. It asks for your Linux password, not for the PIN. If NekoServer's background program doesn't run at all, it makes a shorter report and says so.
+
 ## After a restart or a power cut
 
 When the server starts again, NekoServer starts by itself: the drives, then the apps, Tailscale (with your phone addresses) and the dashboard. (After a power cut, the computer itself starts again only when its BIOS/UEFI is set to: [SERVER-OS.md](SERVER-OS.md).) **Server health** → **Startup services** shows each of these. Anything that did not come back is on the **Alerts** page.
@@ -364,7 +387,7 @@ Three parts, all from the bundled Rust program (see RUST-RUNTIME.md), plus OpenR
 - **The control service** (`nekoserver-control`, root, because only root may set fan speeds and stop programs): the only part that changes anything. It listens on a private socket that only the web server can use, checks every request (ranges, known outputs, the PIN; for app controls, which app or program it is and whether a backup runs), and its settings are kept in `/etc/nekoserver-control`. It runs whenever the dashboard is installed; with fan control switched off it never takes a fan over. When it stops, the fans go back to the motherboard; an app it is restarting is finished first. It uses the server's own network, but only its 127.0.0.1: after restarting an app it checks there that the app answers.
 - **OpenRGB** (`nekoserver-openrgb`): talks to the lighting. It runs in a private network of its own. The control service reaches it through a socket only root may open (`nekoserver-openrgb-proxy.socket`); on the first connection systemd starts `nekoserver-openrgb-proxy.service` (systemd's socket proxy) inside OpenRGB's private network, which passes the requests on. So no other program on the server can reach OpenRGB (and skip the PIN), and OpenRGB shares no `/tmp` with the control service. Setup stops the control service and lighting together and starts them again in order (OpenRGB, its socket, the control service), so an upgrade takes effect at once, without a restart of the server; it then checks that OpenRGB really is in a private network, and stops it if not. The server check (ACCEPTANCE.md) checks both: the control service on the server's own network, OpenRGB in its own.
 
-Process names are shown, never command lines, environments or user names. The page keeps favourites and settings in your browser only; the summary download in Help contains counts and versions, nothing private.
+Process names are shown, never command lines, environments or user names. The page keeps favourites and settings in your browser only; the report in Help is made only when you ask for it, and nothing sends it anywhere.
 
 ```bash
 systemctl status nekoserver-dashboard.service nekoserver-dashboard-collect.timer nekoserver-control.service nekoserver-openrgb.service nekoserver-openrgb-proxy.socket

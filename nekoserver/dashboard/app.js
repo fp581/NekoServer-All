@@ -2757,6 +2757,15 @@ function bugBox(report) {
     keyed(
       button('Copy report', () => copyReport(area)),
       'ask-copy-report'
+    ),
+    el(
+      'p',
+      'hint',
+      'Whoever helps you may need to know more about your server. The Help page makes a report for them, with versions, drives, apps and logs.'
+    ),
+    keyed(
+      button('Open the Help page', () => showPlace(['help', 'help-report'])),
+      'ask-full-report'
     )
   );
   return box;

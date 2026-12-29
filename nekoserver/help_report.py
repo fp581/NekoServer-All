@@ -37,7 +37,8 @@ TEMPORARY = '.nekoserver-report-'
 LINUX_NAME = re.compile(r'[A-Za-z0-9 ()/.,:+_@-]{1,120}')
 
 SHORT = (
-    'The full report could not be made, because the NekoServer program did not run. This shorter one has the basics.'
+    "The full report could not be made, because NekoServer's background program did not run. "
+    'This shorter one has the basics.'
 )
 SAVED = 'Saved as {path}'
 READ_IT = (
