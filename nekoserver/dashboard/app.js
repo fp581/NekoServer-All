@@ -9695,6 +9695,7 @@ function day(at) {
   return numeric(at) ? new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' }) : '—';
 }
 const UPDATE_GUIDE = 'View update guide';
+const INSTALL_NEXT_NIGHT = 'Install at the next update night';
 function confirmUpdateNow(app, name, version, sig) {
   const named = { app: asGiven(name), version: technical(version) };
   withPin(() =>
@@ -9791,7 +9792,6 @@ function immichUpgradeWords(installed, w) {
         ]
       : []),
     ...drives.map(roomLine),
-    '“Update tonight” starts it at the next update night, which may be a later day. “Update now” starts it at once.',
     filled(
       'Once Immich {next} runs and your phones have used it, you can’t go back to Immich {now} without losing what was added since. Phones need version 3 or newer of the Immich app.',
       named
@@ -9818,8 +9818,8 @@ function confirmImmichUpgrade(installed, w) {
   const actions = el('div', 'dialog-actions');
   actions.append(
     keyed(
-      choose('Update tonight', 'update-now', 'Immich {next} will install at the next update night'),
-      'immich-tonight'
+      choose(INSTALL_NEXT_NIGHT, 'update-now', 'Immich {next} will install at the next update night'),
+      'immich-next-night'
     ),
     keyed(choose('Update now', 'update-run', 'Updating to Immich {next}…'), 'immich-now'),
     cancel
@@ -9954,7 +9954,7 @@ function waitingRow(app, name, w, waiting = [w], installed = '') {
   }
   if (!INSTALLS_NEXT.has(state)) {
     actions.append(
-      button('Install at the next update night', () =>
+      button(INSTALL_NEXT_NIGHT, () =>
         withPin(() =>
           appAction(
             'update-now',

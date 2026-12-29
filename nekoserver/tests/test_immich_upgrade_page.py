@@ -61,11 +61,12 @@ class ImmichUpgradePageTests(unittest.TestCase):
             'Your media drive needs 9.0 GB free, and 820 GB is free.',
             'you can’t go back to Immich 3 without losing what was added since',
             'What changed',
+            'Install at the next update night',
         ):
             self.assertIn(words, said)
 
     def test_each_button_sends_its_own_choice(self):
-        for key, op in (('immich-now', 'update-run'), ('immich-tonight', 'update-now')):
+        for key, op in (('immich-now', 'update-run'), ('immich-next-night', 'update-now')):
             with self.subTest(key=key):
                 sent = window(version(), press=key)['sent']
                 self.assertEqual(sent, [['/api/control/' + op, {'app': 'immich', 'sig': SIG}]])
@@ -73,14 +74,15 @@ class ImmichUpgradePageTests(unittest.TestCase):
     def test_without_room_both_buttons_are_off_and_the_window_says_what_to_free(self):
         full = version(apps_free=9 * GB)
         seen = window(full, press='immich-now')
-        self.assertEqual(dict(seen['controls']), {'immich-tonight': True, 'immich-now': True})
+        self.assertEqual(dict(seen['controls']), {'immich-next-night': True, 'immich-now': True})
         self.assertEqual(seen['sent'], [])
         self.assertIn('Free up 5.0 GB more on it, then select Check for updates.', seen['said'])
-        self.assertEqual(dict(window(version())['controls']), {'immich-tonight': False, 'immich-now': False})
+        self.assertEqual(dict(window(version())['controls']), {'immich-next-night': False, 'immich-now': False})
 
     def test_a_version_chosen_for_the_night_can_be_taken_back(self):
         (words,) = page(('appsTabWords', apps_tab([version(approved=True)])))
         self.assertIn('Don’t install it', words)
+        self.assertIn('installs at the next update night (you chose it)', words)
         (words,) = page(('appsTabWords', apps_tab([version()])))
         self.assertNotIn('Don’t install it', words)
 

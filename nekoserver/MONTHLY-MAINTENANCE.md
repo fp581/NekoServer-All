@@ -222,7 +222,7 @@ The weekly app updates install new versions within the major version you have (f
 
 A new server gets Immich 4, from its first fix release on (4.0.1). A server that runs Immich 3 stays on it, and keeps getting Immich 3's fixes, until you choose Immich 4.
 
-When Immich 4 is ready for your server, the **Updates** page shows it at Immich, with the button **About Immich 4…**. Its window says how long your photos are unavailable and how much room each drive needs, both measured on your server. **Update now** starts it at once. **Update tonight** starts it at the next update night. Both need your PIN. If a drive is too full, both are off and the window says how much to free up. **Don't install it** takes your choice back.
+When Immich 4 is ready for your server, the **Updates** page shows it at Immich, with the button **About Immich 4…**. Its window says how long your photos are unavailable and how much room each drive needs, both measured on your server. **Update now** starts it at once. **Install at the next update night** starts it then. Both need your PIN. If a drive is too full, both are off and the window says how much to free up. **Don't install it** takes your choice back.
 
 This update is different because Immich 4 upgrades the photo database (from PostgreSQL 14 to 19), and Immich 3 can't read it after that. Your photos and videos are not changed. The page shows each step:
 
