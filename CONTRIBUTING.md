@@ -35,6 +35,42 @@ npx prettier@3.3.3 --check "dashboard/*.{js,css,html}" "setup-gui/*.{js,css,html
 
 `TMPDIR` must be outside `/home`: NekoServer refuses drives under `/home`, so tests that make drives there fail.
 
+## Making a release
+
+Releases are immutable. Once one is published, nobody can change its files or move its tag, and its number can never be used again. So everything is attached and looked at while the release is a draft. Nobody but the maintainers sees a draft, and no server is offered it.
+
+1. **Push the tag**, then make the draft. For a beta or a release candidate, add `--prerelease`:
+
+   ```bash
+   gh release create v2.1.0 --draft --verify-tag --title "NekoServer 2.1.0" --notes-file notes.md
+   ```
+
+2. **Start the Release files workflow** for that tag. It builds the background program, the archive and the install file, signs them and attaches them to the draft. It never publishes:
+
+   ```bash
+   gh workflow run release-files.yml --ref v2.1.0 -f tag=v2.1.0
+   ```
+
+3. **Look at the draft.** It needs five files: the program, its `.build.json`, the archive, `nekoserver-install.sh` and its `.sha256`. A draft's tag can still move, so check that these two show the same commit:
+
+   ```bash
+   gh release download v2.1.0 --pattern '*.build.json' --output - | grep '"commit"'
+   git ls-remote origin 'refs/tags/v2.1.0*'
+   ```
+
+   (For an annotated tag, it is the line that ends in `^{}`.)
+
+4. **Publish it**, then check GitHub's own signed record of the release:
+
+   ```bash
+   gh release edit v2.1.0 --draft=false
+   gh release verify v2.1.0
+   ```
+
+If the workflow stops half way, delete the files it attached to the draft and start it again. A mistake found after publishing needs a new release with a new number.
+
+To see the archive and the install file on your own computer, build the program (`python3 nekoserver/runtime/build.py`) and run `python3 nekoserver/release/build_installer.py --tag v<release> --runtime nekoserver/runtime/bin/nekoserver-runtime --out <folder>`. It uses the last commit, not your uncommitted changes.
+
 ## Guidelines
 
 - **Small, focused changes**, one pull request each, with a clear title and a short description of what and why.

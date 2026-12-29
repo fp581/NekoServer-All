@@ -4,8 +4,11 @@
 # "pre-release" mark has to agree, because anything that asks GitHub for the latest release
 # (an updater, say) gets the newest one not marked pre-release: a beta left unmarked would
 # be handed out as stable. This job marks each release as its tag says, and fails on a tag
-# that is neither (a typo such as "V0.41.0Beta" or "v0.38.1Bata"), so the release is fixed
-# before anyone takes it.
+# that is neither (a typo such as "V0.41.0Beta" or "v0.38.1Bata"), so it is
+# noticed before anyone takes the release.
+#
+# Publishing a draft starts this job (a draft itself does not). A published release is
+# immutable: this mark can still change, its tag and its files cannot.
 name: Release channel
 
 on:
@@ -33,7 +36,7 @@ jobs:
           elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             want=false
           else
-            echo "::error::Tag $TAG is neither a stable release (vX.Y.Z) nor a beta (vX.Y.Z-beta.N, vX.Y.Z-rc.N, or the older vX.Y.ZBeta and vX.Y.Z-beta); fix the tag (README.md, Release channels)"
+            echo "::error::Tag $TAG is neither a stable release (vX.Y.Z) nor a beta (vX.Y.Z-beta.N, vX.Y.Z-rc.N, or the older vX.Y.ZBeta and vX.Y.Z-beta) (README.md, Release channels). A published release keeps its tag: delete the release and make a new one with a new number."
             exit 1
           fi
           if [ "$MARKED" != "$want" ]; then

@@ -146,6 +146,8 @@ sudo rm /etc/nekoserver-control/pin.json
 cd NekoServer-All/nekoserver && sudo bash install.sh
 ```
 
+If you installed with the install file, your folder has [another name](README.md#your-nekoserver-folder).
+
 No PIN chosen during setup? Then the app controls stay off, and you can change fans and lights only on the server itself. To choose a PIN, run setup again in a terminal on the server: `sudo bash install.sh`.
 
 ## Restart or close apps

@@ -190,7 +190,8 @@ class CheckTests(unittest.TestCase):
         (self.root.parent / '.git').rmdir()
         result, said = self.check([release(bumped())])
         self.assertEqual((result, self.asked), (0, []))
-        self.assertIn(release_folder.PAGE, said)
+        self.assertIn('update it on the dashboard', said)
+        self.assertIn(f'{release_folder.PAGE}/tag/{bumped()} and run  bash nekoserver-install.sh', said)
 
     def test_the_copy_kept_on_the_ssd_is_never_offered_a_newer_release(self):
         (self.root / 'release-manifest.json').write_text('{}')
@@ -242,13 +243,22 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(release_folder.UNANSWERED, 11)
 
     def test_setup_never_puts_an_older_release_over_a_newer_one(self):
-        units, root = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        units, root = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()) / 'nekoserver'
+        root.mkdir()
         newer = bumped()
         for name in ('nekoserver-dashboard.service', 'nekoserver-backup.timer'):
             (units / name).write_text(f'ExecStart=/srv/installer/releases/{newer}/run\n')
         with mock.patch('sys.stderr', new_callable=io.StringIO) as said:
             self.assertEqual(release_folder.server_newer(root, units), 1)
         self.assertIn(f'already runs NekoServer {newer[1:]}', said.getvalue())
+        # Unpacked by the install file: that release's own install file, not git.
+        self.assertIn(f'{release_folder.PAGE}/tag/{newer}, then run  bash nekoserver-install.sh', said.getvalue())
+        self.assertNotIn('git', said.getvalue().replace(release_folder.PAGE, ''))
+        (root.parent / '.git').mkdir()
+        self.addCleanup((root.parent / '.git').rmdir)
+        with mock.patch('sys.stderr', new_callable=io.StringIO) as said:
+            release_folder.server_newer(root, units)
+        self.assertIn(f'git checkout {newer}', said.getvalue())
         # The copy kept on the SSD finishes a way back on purpose.
         (root / release_folder.BUNDLE_MANIFEST).write_text('{}')
         self.assertEqual(release_folder.server_newer(root, units), 0)

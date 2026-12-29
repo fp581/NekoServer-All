@@ -1,0 +1,164 @@
+# The files of a release, all made from its tag and attached while it is still a draft:
+#
+#   nekoserver-runtime-x86_64-linux-musl              the background program, ready-built
+#   nekoserver-runtime-x86_64-linux-musl.build.json   its build record (build.py writes it)
+#   nekoserver-<release>.tar.gz                       the release's files, and the checksum of
+#                                                     the program above
+#   nekoserver-install.sh                             what a person downloads and runs; it holds
+#                                                     the archive's checksum
+#   nekoserver-install.sh.sha256                      the install file's own checksum
+#
+# The program (1.2.8): compiling it took most of an upgrade's 13 minutes on a real server.
+# It is the static (musl) build, made the same way as CI's "Build runtime (static release)"
+# job. Setup (native_runtime.take_release_build) uses it only when the record names this
+# release and the static build, the program's checksum is the record's, and every source
+# file's checksum in the record is the one in the folder setup runs from. Otherwise it
+# compiles the program. The record also names this run and the commit it built.
+#
+# The install file (nekoserver/release/build_installer.py): its checksum covers the archive,
+# and the archive names the program, so a person who starts with it runs exactly the bytes
+# made in this run. The program goes from job to job inside the run, never by way of the
+# release page.
+#
+# Every file is signed with a GitHub artifact attestation, which says that this workflow
+# made it:
+#
+#   gh attestation verify nekoserver-install.sh --repo fp581/NekoServer-All \
+#     --signer-workflow fp581/NekoServer-All/.github/workflows/release-files.yml
+#
+# Releases are immutable: once one is published, GitHub lets nobody change its files or move
+# its tag. So a person makes the release as a draft, starts this workflow for its tag, looks
+# at the files and then publishes (CONTRIBUTING.md, "Making a release"). A draft starts no
+# workflow by itself.
+#
+# This only adds files to a draft that is there. It never makes, publishes or changes a
+# release, and it stops when the release is published already or has one of the files. The job
+# that may write runs no code from the repository.
+name: Release files
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag of the draft release to make the files for (vX.Y.Z)
+        required: true
+
+permissions: {}
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  runtime:
+    name: Static runtime for the release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # to check out the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-unknown-linux-musl
+      - name: A musl C compiler for the static build (SQLite, in the runtime, is C)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build (writes bin/ and build.json)
+        working-directory: nekoserver/runtime
+        run: python3 build.py
+      - name: Check it is the static build of this tag, and add where it was built
+        working-directory: nekoserver/runtime
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          COMMIT=$(git rev-parse HEAD) python3 - <<'EOF'
+          import json, os, sys
+          record = json.load(open('build.json'))
+          tag = os.environ['TAG']
+          if not record.get('static') or record.get('target') != 'x86_64-unknown-linux-musl':
+              sys.exit('not the static build')
+          if 'v' + record['version'] != tag:
+              sys.exit(f"the runtime says it is {record['version']}, the tag is {tag}")
+          record['built_by'] = {'run': os.environ['RUN'], 'commit': os.environ['COMMIT'], 'tag': tag}
+          with open('build.json', 'w') as out:
+              json.dump(record, out, indent=2)
+              out.write('\n')
+          EOF
+          ./bin/nekoserver-runtime --version
+          mkdir -p "$RUNNER_TEMP/assets"
+          cp bin/nekoserver-runtime "$RUNNER_TEMP/assets/nekoserver-runtime-x86_64-linux-musl"
+          cp build.json "$RUNNER_TEMP/assets/nekoserver-runtime-x86_64-linux-musl.build.json"
+          sha256sum "$RUNNER_TEMP/assets/"*
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: runtime
+          path: ${{ runner.temp }}/assets
+          if-no-files-found: error
+
+  # A job of its own, so that nothing the program's build ran can touch the archive.
+  installer:
+    name: The archive and the install file
+    needs: runtime
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # to check out the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ env.TAG }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: runtime
+          path: ${{ runner.temp }}/runtime
+      - name: Make them from the tag's files and the program built above
+        run: |
+          python3 nekoserver/release/build_installer.py --tag "$TAG" \
+            --runtime "$RUNNER_TEMP/runtime/nekoserver-runtime-x86_64-linux-musl" --out "$RUNNER_TEMP/installer"
+      - name: Check that bash can read the install file, and show the checksums
+        run: |
+          bash -n "$RUNNER_TEMP/installer/nekoserver-install.sh"
+          sha256sum "$RUNNER_TEMP/installer/"*
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: installer
+          path: ${{ runner.temp }}/installer
+          if-no-files-found: error
+
+  attach:
+    name: Sign the files and attach them to the draft
+    needs: [runtime, installer]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to see the draft and attach the files to it
+      id-token: write # to sign the attestation as this workflow
+      attestations: write # to store the attestation
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      # Each in a folder of its name: runtime/ and installer/.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - name: Check that the release is a draft without these files
+        run: |
+          draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)
+          if [ "$draft" != true ]; then
+            echo "::error::$TAG is published already, so its files can no longer change. Make a new release, as a draft (CONTRIBUTING.md, Making a release)."
+            exit 1
+          fi
+          attached=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+          for file in runtime/* installer/*; do
+            if grep -qxF "$(basename "$file")" <<< "$attached"; then
+              echo "::error::The draft $TAG already has $(basename "$file"). Delete the files of the earlier run from the draft, then start this workflow again."
+              exit 1
+            fi
+          done
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            runtime/*
+            installer/*
+      - name: Attach to the draft
+        run: gh release upload "$TAG" runtime/* installer/* --repo "$REPO"

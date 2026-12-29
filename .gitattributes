@@ -4,3 +4,4 @@ nekoserver/tests export-ignore
 nekoserver/lab export-ignore
 docs/media export-ignore
 .github export-ignore
+nekoserver/release export-ignore

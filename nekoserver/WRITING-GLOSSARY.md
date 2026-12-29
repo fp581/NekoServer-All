@@ -21,6 +21,7 @@ confirmation words and texts kept inside other apps are formats: they keep what 
 | setup | The guided setup, in the terminal and in its window | the installer, the wizard |
 | the setup window | Setup's page in a browser | |
 | report for a helper | The text about the server for the person who helps: **Make a report** on the Help page, or `sudo bash install.sh --report`. "The report" once it is named | support summary, diagnostic report |
+| the install file | `nekoserver-install.sh`, which a person downloads from the release page to install one release | the installer, the installer file |
 | setup tools | The programs setup installs before the apps | prerequisite packages, the programs setup needs |
 | NekoServer's background program | The compiled program that runs the tasks | the runtime |
 | the control service | The service that carries out what the dashboard asks for. "Can't reach the control service", never that it stopped | |

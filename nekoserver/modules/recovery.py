@@ -56,6 +56,9 @@ def bundle_files(project):
             project / 'runtime/THIRD-PARTY-NOTICES.md',
         )
     )
+    pinned = project / 'runtime' / native_runtime.PINNED_BUILD
+    if pinned.is_file():  # only in a folder the install file unpacked
+        files.append(pinned)
     files.extend((project / 'prowlarr-definitions').glob('*.yml'))  # what setup adds to Prowlarr's catalogue
     files.extend(p for p in (project / 'runtime/licenses').rglob('*') if p.is_file())
     return files

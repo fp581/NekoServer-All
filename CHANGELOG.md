@@ -20,6 +20,8 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **The alerts about the internet and name lookup have guides of their own**: what still works, what to try first, and a link to the repair by hand. Before, they opened a general guide about missing drives.
 - **The server check covers the internet check**: it says when the check that runs every 10 minutes is off or can't start. Before, the dashboard said nothing about the internet then.
 
+- **You can install NekoServer with one file.** Download `nekoserver-install.sh` from the release page and run `bash nekoserver-install.sh`, or use the one-line command in the README. The file checks that what it downloads is exactly that release, then starts setup. On a server that runs another release it changes nothing and says what to do. Installing with `git clone` works as before.
+- **A published release can no longer be changed.** From this release on, GitHub locks its files and its tag, and signs a record of them. The install guide says how to check your download against it.
 - **Setup checks the computer before it changes anything**: it shows what must be fixed first, what is good to know and what it is about to change, and waits for your yes. The full update on Arch and the repair of Debian's package sources now come after that yes. `sudo bash install.sh --readiness` runs only the check.
 
 ## v2.0.0-rc.16

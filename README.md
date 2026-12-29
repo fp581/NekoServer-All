@@ -38,6 +38,25 @@ Try it on a spare computer or a virtual machine first.
 
 ## Quick start
 
+1. Download **[nekoserver-install.sh](https://github.com/fp581/NekoServer-All/releases/latest/download/nekoserver-install.sh)**, the install file of the newest stable release.
+2. Open a terminal in the folder you saved it in and run:
+
+```bash
+bash nekoserver-install.sh
+```
+
+Or do both with one command:
+
+```bash
+curl -fLo nekoserver-install.sh https://github.com/fp581/NekoServer-All/releases/latest/download/nekoserver-install.sh && bash nekoserver-install.sh
+```
+
+If your Linux has no `curl` (Ubuntu Desktop, for example), put `wget -O` in place of `curl -fLo`.
+
+The file asks for your password, downloads the files of its own release, checks that they are exactly the ones the project released, and starts setup. You can read it before you run it, and [check where it came from](nekoserver/README.md#check-the-install-file-first).
+
+If you prefer git:
+
 ```bash
 git clone https://github.com/fp581/NekoServer-All.git
 cd NekoServer-All/nekoserver
@@ -46,7 +65,7 @@ sudo bash install.sh
 
 Setup first checks whether the computer is ready, and changes nothing until you say yes to what it found. Then it installs the tools it needs, asks what you want and shows you a review. It installs the apps you chose once you say yes. On a computer with a desktop, you can answer in the setup window in your browser or in the terminal. On a server without a screen, use the terminal. Allow about an hour.
 
-To look first, without installing anything, run `sudo bash install.sh --readiness`.
+To look first, without installing anything, run `sudo bash install.sh --readiness` in the folder made with `git clone`.
 
 New to the terminal, or `sudo` or `git` not working? **[The install manual](nekoserver/README.md#install)** walks through every step, and **[the setup guide](nekoserver/GUIDED-SETUP.md)** explains every page of setup.
 
