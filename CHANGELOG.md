@@ -34,6 +34,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The note about old backups is true for Immich's database copies**: they stay until you delete them, also after you restored one by hand.
 - **A backup is no longer called overdue while a change to your drives stops its schedule**: the Backups page says that the schedule is paused until the change is finished. A schedule that is off is called off, not overdue.
 - **The Alerts page no longer says "choose Retry" while your server works on a change to your drives**: while it finishes one by itself, the alert says so.
+- **The Drives page and Server health show the same free space for the system drive**: the small partitions your computer starts from no longer count.
 
 ## v2.0.0-rc.14
 
