@@ -11,7 +11,7 @@ import stat
 import string
 
 import setup_progress
-from translatable import as_given, filled
+from translatable import as_given, counted, filled, listed
 import questions
 from neko_common import (
     nextcloud_enabled,
@@ -638,6 +638,9 @@ def accounts_page(config, apps, others=(), backup=False):
 def collect(config, apps, prompt=input, password_prompt=getpass.getpass, output=print, allow_corrections=True):
     """Persist each answer before deployment; retain saved answers on retry."""
     value = load(config)
+    kept = logins_kept(value, apps)
+    if kept:
+        output(counted(len(kept), LOGINS_KEPT, apps=listed([APPS[app][0] for app in kept])))
     asking = (prompt, password_prompt, output)
     if allow_corrections:
         for app in apps:
@@ -663,6 +666,32 @@ def collect(config, apps, prompt=input, password_prompt=getpass.getpass, output=
             value['apps'][app] = new_login(config, app, value, asking, on_page=first)
             save(config, value)
     output('Logins saved privately. Setup never shows the passwords here or writes them to a log.')
+
+
+# The accounts page came before the drives were opened, and the apps drive already had logins.
+LOGINS_KEPT = {
+    'one': (
+        'The apps drive already has a saved login for {apps}. Setup keeps using it. The login from the accounts '
+        'page is not used.'
+    ),
+    'other': (
+        'The apps drive already has saved logins for {apps}. Setup keeps using them. The logins from the accounts '
+        'page are not used.'
+    ),
+}
+
+
+def logins_kept(value, apps):
+    """The apps whose saved login stays in use instead of another one from the accounts page of
+    this run: the page was asked before the storage step opened the apps drive."""
+    ahead = AHEAD.get('apps', {})
+    return [
+        app
+        for app in apps
+        if app in ahead
+        and app in value['apps']
+        and any(value['apps'][app][part] != ahead[app][part] for part in ('username', 'password'))
+    ]
 
 
 def made_for_you(config, apps, output=print):
@@ -962,7 +991,8 @@ def asked_mode(prompt, output):
         output('Type 1 or 2.')
 
 
-MADE_ON_PAGE = '  Created: username {username}, with a strong password. "Show login" shows it.'
+# Not "created": the apps drive, not open yet, may already have a login, which then stays (logins_kept).
+MADE_ON_PAGE = '  New login: username {username}, with a strong password. "Show login" shows it.'
 
 
 def login_ahead(config, app, mode, stored, prompt, password_prompt, output):
