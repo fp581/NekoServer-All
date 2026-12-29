@@ -349,10 +349,10 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
         'tests': [test for name, test in tests.items() if name not in in_apps],
         'attention': attention,
         'attention_note': list_note(attention),
-        # What waits for the person, and each group set up again with empty settings on the
-        # drive that replaced its lost one; apart from it, what finishes without them.
+        # What waits for the person, and what a rebuilt server does not have as before
+        # (wizard.after_a_rebuild); apart from it, what finishes without them.
         'waiting_note': list_note(waits),
-        'waiting': waits + [{'text': line, 'todo': '', 'retry': None} for line in wizard.started_empty_lines()],
+        'waiting': waits + [{'text': line, 'todo': '', 'retry': None} for line in wizard.after_a_rebuild(config)],
         'running': shown(running),
         # The optional extras left over: listed below, they hold nothing up.
         'optional': shown(optional),

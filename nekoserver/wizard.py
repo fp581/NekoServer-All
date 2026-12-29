@@ -1285,7 +1285,7 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     )
     show_steps(NOT_USED_HERE + ':', by_status['unavailable'], states, 'not used here', output)
     show_checkup(checkup, output)
-    for said in started_empty_lines():
+    for said in after_a_rebuild(config):
         output('\n' + said)
     if summary:
         for text in states_lines(summary, judged):
@@ -1424,6 +1424,32 @@ def started_empty_lines():
     import drive_table
 
     return [STARTED_EMPTY_SAID.format(what=said['what']) for said in drive_table.STARTED_EMPTY.values()]
+
+
+# The nightly music backup is off, but the backups' drive has music backups, as after installing
+# Linux again without the old settings file, which had it switched on.
+MUSIC_BACKUP_NOW_OFF = (
+    'Music backup: off, but there are music backups from before. New music is not backed up. To switch the nightly '
+    'music backup on, set "backup_enabled": true under "music" in my-config.json, then run  sudo bash install.sh  '
+    'again.'
+)
+MUSIC_BACKUP_LISTS = 'backups/music/snapshots'  # one file for each run (recovery_wizard.py MUSIC_BACKUP)
+
+
+def music_backup_now_off(config):
+    """Music is on this server and its nightly backup is not, though earlier ones are there."""
+    if not neko_common.media_group(config, 'music') or neko_common.music_backed_up(config):
+        return False
+    try:
+        return any(Path(config['media_mount']).joinpath(MUSIC_BACKUP_LISTS).glob('*.json'))
+    except (OSError, KeyError, TypeError):
+        return False
+
+
+def after_a_rebuild(config):
+    """What the end of setup says of a rebuilt server: groups set up again with empty settings,
+    and a music backup that is not on any more."""
+    return started_empty_lines() + ([MUSIC_BACKUP_NOW_OFF] if music_backup_now_off(config) else [])
 
 
 def found_said(found):

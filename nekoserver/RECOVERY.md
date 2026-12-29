@@ -56,6 +56,14 @@ One of the two drives is lost, and the other one is fine. (Both lost? See [the t
 
    A new apps drive needs at least 20 GB free. A media drive you kept may have less than the 50 GB free a new one needs: it already holds your files and backups, so setup says how much room is left and goes on. You do not have to delete anything first.
 
+**Linux is new too?** A new Linux does not have your old settings file, `my-config.json`. If you saved a copy, put it next to `install.sh` before you run setup, as [step 3 of replacing Linux](#replace-the-os-and-reattach-the-existing-store) shows: setup then keeps your choices. Without it, setup starts with new settings, and some backups you had switched on are off. Check these when setup is done, and switch on the ones you had:
+
+- the nightly **music backup** ([MUSIC.md](MUSIC.md#the-music-backup));
+- **Backup cards** ([BACKUP-CARDS.md](BACKUP-CARDS.md)) and **Family Nest** ([FAMILY-NEST.md](FAMILY-NEST.md)), both on setup's first page;
+- folders of your own that you had added to the server settings backup ([HOST-BACKUPS.md](HOST-BACKUPS.md)).
+
+An Extra drive is not used either until you press **Use this drive** for it on the dashboard's **Drives** page. Its files stay on it.
+
 **Then get your things back:**
 
 - **After a new apps drive, Immich:** albums, faces, people and family accounts were in its database on the apps drive. Setup starts Immich with an empty database, which shows none of your photos. Follow [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive), and take the weekly database copies from `/mnt/nekoserver-media/backups/immich-database/` instead of the USB drive. Photos you only upload again in the browser come back without their albums, and all in your own account.
