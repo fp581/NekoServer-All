@@ -53,6 +53,7 @@ ROOT = Path(__file__).resolve().parent
 # The list the dashboard's daily check reads (runtime/src/updates.rs RELEASES).
 RELEASES = 'https://api.github.com/repos/fp581/NekoServer-All/releases?per_page=30'
 PAGE = 'https://github.com/fp581/NekoServer-All/releases'
+INSTALL_FILE = 'nekoserver-install.sh'  # on each release's page (release/nekoserver-install.sh)
 TIME_LIMIT = 15
 UPDATED = 10  # install.sh: the folder changed, start again
 UNANSWERED = 11  # install.sh: nobody is there, so setup stops rather than wait another hour
@@ -169,6 +170,11 @@ def owner(root=ROOT):
         return None
 
 
+def is_clone(root):
+    """The folder was made with git clone, which keeps .git beside the nekoserver folder."""
+    return (root.parent / '.git').exists()
+
+
 def git(root, *args, run=subprocess.run, user=None):
     command = ['git', '-C', str(root), *args]
     if user and user != 'root' and os.geteuid() == 0:
@@ -241,10 +247,11 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
             f'{tag} was tried on this server and did not pass, so the server went back to its release. What it said: {failed}'
         )
     choices = '[y/N]' if failed else '[Y/n]'
-    if not (root.parent / '.git').exists():  # a clone keeps .git beside the nekoserver folder
+    if not is_clone(root):
         print(
-            f'This folder was not made with git clone, so it cannot be updated from here. Download {tag} '
-            f'from {PAGE}, then run  sudo bash install.sh  in its folder. Setup goes on with {VERSION} now.'
+            f'This folder was not made with git clone, so it cannot be updated from here. If NekoServer already runs '
+            f'on this server, update it on the dashboard (Updates, then NekoServer upgrade). If not, download '
+            f'{INSTALL_FILE} from {PAGE}/tag/{tag} and run  bash {INSTALL_FILE}. Setup goes on with {VERSION} now.'
         )
         return 0
     try:
@@ -268,6 +275,16 @@ def check(root=ROOT, ask=input, opener=urllib.request.urlopen, run=subprocess.ru
     return UPDATED if brought_up_to_date(root, tag, run) else 0
 
 
+def how_to_get(release, root):
+    """How to get the files of `release`: with git in a clone, else with its install file."""
+    if is_clone(root):
+        return (
+            f'Get {release} (git fetch --tags && git checkout v{release} in this folder, or download it from {PAGE}), '
+            'then run  sudo bash install.sh  there.'
+        )
+    return f'Download {INSTALL_FILE} from {PAGE}/tag/v{release}, then run  bash {INSTALL_FILE}.'
+
+
 def server_newer(root=ROOT, units=SYSTEMD_UNITS):
     """1 with the words said when the server runs a newer release than this folder holds
     (the one most of its services name, install_state.installed_version), else 0. The copy
@@ -281,8 +298,7 @@ def server_newer(root=ROOT, units=SYSTEMD_UNITS):
     newer = release_name(running)
     print(
         f'This server already runs NekoServer {newer}, and this folder holds the older {VERSION}: setup from here '
-        f'would put {VERSION} back. Get {newer} (git fetch --tags && git checkout v{newer} in this folder, or '
-        f'download it from {PAGE}), then run  sudo bash install.sh  there.',
+        f'would put {VERSION} back. {how_to_get(newer, root)}',
         file=sys.stderr,
     )
     return 1
