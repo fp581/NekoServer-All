@@ -78,6 +78,7 @@ from translatable import filled, listed, technical
 import host
 import installer
 import storage_jobs
+from release_folder import INSTALL_FILE, PAGE
 from modules import samba, tv
 from modules.maintenance import FINISHING
 
@@ -848,8 +849,9 @@ def upgrade_held(
         journal.unlink(missing_ok=True)
         out(f'NekoServer {tag} is installed and checked')
         out(
-            f'The NekoServer-All folder you downloaded still has the old release: run  git fetch --tags && git checkout {tag}  '
-            'there before you run  sudo bash install.sh  from it again.'
+            f'The folder you installed NekoServer from still has the old release. Before you run setup by hand again: in a '
+            f'folder made with git clone, run  git fetch --tags && git checkout {tag}. If you used {INSTALL_FILE}, download '
+            f'the new one from {PAGE}/tag/{tag} and run  bash {INSTALL_FILE}.'
         )
         return 0
     record('failed', journal, problem=problem)

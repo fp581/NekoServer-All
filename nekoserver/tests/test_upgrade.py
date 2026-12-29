@@ -409,7 +409,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.ran, [('nekoserver', 'neko', 'installing')])
         self.assertEqual(len(downloads), 1)  # the same download goes on: its runtime is built once
         self.assertIn(f'NekoServer {NEWER} is installed and checked', self.said)
+        # Both ways to install: a clone, and a folder without git.
         self.assertIn(f'git fetch --tags && git checkout {NEWER}', self.said[-1])
+        self.assertIn(f'/releases/tag/{NEWER} and run  bash nekoserver-install.sh', self.said[-1])
 
     def test_a_monthly_update_the_newer_release_cannot_finish_stops_the_upgrade(self):
         from modules.maintenance import FINISHING
