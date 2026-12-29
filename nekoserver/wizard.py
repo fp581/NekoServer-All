@@ -403,6 +403,8 @@ def show_first_page(config, output, more=False):
         indent = '     ' if extra.get('under') else ''
         output(f"{indent} [{'x' if on else ' '}] {number:2d}. {extra['title']}")
         output(indent + '        ' + extra['explanation'])
+        if extra.get('short_guide_said'):
+            output(indent + '        ' + extra['short_guide_said'])
     if folded:
         output('')
         chosen = [extra['title'] for _, extra, on in folded if on]
@@ -1368,6 +1370,7 @@ def show_end(config, data, plan, states, page, output):
         output(filled(PHONE_PAGE_LINE, page=technical(str(page))))
     if not waiting('dashboard'):
         show_dashboard(config, output)
+    show_guides(config, {step for step in plan if waiting(step)}, output)
     # Only where there is a player (modules/onboarding.witness_playback), and never asked
     # during the run: said here with how to try it, until someone says it played.
     if (
@@ -1379,6 +1382,15 @@ def show_end(config, data, plan, states, page, output):
         output('\nPlayback not tested yet: the apps are set up and their automatic checks passed, but nobody has')
         output('played a video yet. Play a film or show in Jellyfin once. Then, in the setup window, answer')
         output(filled('"{question}" on the finishing page.', question=test_asked('play_video')['question']))
+
+
+def show_guides(config, left, output):
+    """The short guides to what comes after setup; `left`: the steps that did not finish."""
+    import finish_guides
+
+    guide = finish_guides.family_nest(config, left)
+    for line in finish_guides.lines(guide) if guide else ():
+        output(line)
 
 
 def played(data):

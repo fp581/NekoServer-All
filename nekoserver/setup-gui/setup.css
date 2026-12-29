@@ -937,6 +937,17 @@ main > section {
   gap: 4px;
   min-width: 0;
 }
+.finish-guide {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* a guide's steps can name a long address: it wraps inside the card */
+.finish-guide li {
+  overflow-wrap: anywhere;
+}
+.guide-link {
+  color: var(--purple);
+  justify-self: start;
+}
 a.button {
   display: inline-block;
   text-decoration: none;

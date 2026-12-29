@@ -51,6 +51,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A restore from a Family Nest shows how far it is**: the Family Nest page shows how much is restored, for example "2.1 GB of 6.1 GB restored (34%).", and setup says the percentage while it waits. Before, both said only that the restore was running.
 - **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
 - **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
+- **Setup shows the way to the short Family Nest guide**: beside the Family Nest switch, and at the end of setup as five short steps with a link to the guide. The steps are left out once your Family Nest is in use.
 
 ## v2.0.0-rc.14
 

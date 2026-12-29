@@ -76,8 +76,6 @@ OWN_STEPS = {
     'backup_cards': ('backup_cards', 'dashboard'),
 }
 CONNECTING = ('gateway_lan', 'gateway_tailnet', 'app_backup', 'dashboard')
-# Where the guides are read on the web (the same files are beside setup on the server).
-GUIDES = 'https://github.com/fp581/NekoServer-All/blob/main/nekoserver/'
 TAILSCALE = 'https://login.tailscale.com/admin/machines'
 
 
@@ -173,7 +171,7 @@ def catalogue(config, not_here=None):
                 'needs': None if offered else needs_said(extra),
                 'not_here': (not_here or {}).get(extra['id']),
                 'choice': choice_of(extra, now, config),
-                'guide': GUIDES + extra['guide'] if extra.get('guide') else None,
+                'guide': explanations.GUIDES + extra['guide'] if extra.get('guide') else None,
             }
         )
     return {'items': items, 'remove': REMOVE}
@@ -642,7 +640,7 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         'plan': [],
         'said': [],
         'links': [],
-        'guide': GUIDES + extra['guide'] if extra.get('guide') else None,
+        'guide': explanations.GUIDES + extra['guide'] if extra.get('guide') else None,
     }
     held = hold_operation(OPERATION_LOCK)
     why = OPERATION_BUSY if held is None else busy(config)

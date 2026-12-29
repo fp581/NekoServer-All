@@ -473,6 +473,7 @@ class Window:
                     'needs_said': e.get('needs_said', ''),
                     'under': e.get('under', ''),
                     'small': e.get('small', ''),
+                    'short_guide': explanations.short_guide_link(e),
                 }
                 for e in explanations.EXTRAS
             ]

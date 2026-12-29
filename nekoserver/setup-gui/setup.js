@@ -263,6 +263,17 @@
     return 'extra' + (on ? ' on' : '') + away;
   }
 
+  /* A guide on the web, opened beside the setup window: {label, url}. */
+  function guideLink(link) {
+    return el('a', {
+      class: 'guide-link',
+      href: link.url,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      text: link.label + ' ↗'
+    });
+  }
+
   /* One card's own element: a line of the card it belongs to (finding and downloading,
      `parent`), or a card of its own. */
   function cardNode(extra, parent, input, caption) {
@@ -282,7 +293,8 @@
       el('h3', { text: extra.title }),
       el('div', { class: 'choice' }, caption, toggle),
       el('p', { text: extra.explanation }),
-      small
+      small,
+      extra.short_guide ? el('small', { class: 'card-small' }, guideLink(extra.short_guide)) : null
     );
   }
 
@@ -2385,8 +2397,19 @@
     );
   }
 
+  /* What to do next, as short numbered steps and the link to the whole guide. */
+  function guideCard(guide) {
+    return el(
+      'div',
+      { class: 'retry finish-guide' },
+      el('div', { class: 'row-title', text: guide.title }),
+      el('ol', { class: 'handoff-steps' }, ...guide.steps.map(step => el('li', { text: step }))),
+      guideLink(guide.link)
+    );
+  }
+
   /* The finishing page: a card for each app, what is left, the backups, the dashboard,
-     and how to come back later. */
+     the short guides, and how to come back later. */
   function buildFinish(page) {
     const cards = page.apps.map(appCard);
     const portal = page.portal
@@ -2460,6 +2483,7 @@
         )
       );
     }
+    more.push(...(page.guides || []).map(guideCard));
     if ((page.later || []).length) {
       more.push(
         el(

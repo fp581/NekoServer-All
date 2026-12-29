@@ -15,10 +15,11 @@ two never say different things.
 
 from urllib.parse import urlsplit
 
+import finish_guides
 import guided_setup
 import phone_guide
 import wizard
-from finish_states import tailscale_report
+from finish_states import STEP_ID, tailscale_report
 from neko_common import JOB_NAMES, with_stop
 from translatable import filled, technical
 
@@ -357,10 +358,23 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
         # The optional extras left over: listed below, they hold nothing up.
         'optional': shown(optional),
         'dashboard': dashboard_shown(config, pin_set, elsewhere),
+        'guides': guides_shown(config, steps_left(summary)),
         # The server's own secrets chosen on the accounts page, each with Show login.
         'secrets': secrets_shown(config),
         'later': later_shown(config),
     }
+
+
+def steps_left(summary):
+    """The setup steps that did not finish."""
+    items = [*summary.get('attention', []), *summary.get('pending', [])]
+    return {item['id'].removeprefix(STEP_ID) for item in items if item['id'].startswith(STEP_ID)}
+
+
+def guides_shown(config, left):
+    """The short guides to what comes after setup (finish_guides.py)."""
+    guide = finish_guides.family_nest(config, left)
+    return [guide] if guide else []
 
 
 def pending_split(pending):

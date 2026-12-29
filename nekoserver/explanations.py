@@ -95,6 +95,9 @@ PAGE_HINT = (
     'Backups, the dashboard and access through your private Tailscale network are always set up. '
     'If you switch something off later, it stops, and its data stays saved.'
 )
+# Where the guides are read on the web (the same files are beside setup on the server).
+GUIDES = 'https://github.com/fp581/NekoServer-All/blob/main/nekoserver/'
+READ_SHORT_GUIDE = 'Read the short guide'  # the dashboard's Family Nest page says the same
 PARTS = (
     ('apps', 'Apps'),
     ('extras', 'Optional extras'),
@@ -307,6 +310,9 @@ EXTRAS = (
         'requires': 'This server signed in to Tailscale, and a family member who runs NekoServer too.',
         'dashboard': 'add',
         'guide': 'FAMILY-NEST.md',
+        # Beside its switch: the window links the section, the terminal says where it is.
+        'short_guide': 'FAMILY-NEST.md#the-short-guide',
+        'short_guide_said': 'The steps are in FAMILY-NEST.md, "The short guide". The dashboard\'s Family Nest page links to it.',
         'installs': ('restic', 'openssl'),
     },
     {
@@ -363,6 +369,12 @@ def shown():
             order.append(extra)
             order += [sub for sub in inside if sub['under'] == extra['id']]
     return order
+
+
+def short_guide_link(extra):
+    """The link to an extra's short guide, {'label', 'url'}, or None when it has none."""
+    page = extra.get('short_guide')
+    return {'label': READ_SHORT_GUIDE, 'url': GUIDES + page} if page else None
 
 
 def extra_chosen(config, extra):

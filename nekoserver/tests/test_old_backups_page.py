@@ -11,7 +11,7 @@ from pathlib import Path
 
 from test_dashboard_page import page
 
-import add_apps
+import explanations
 
 ROOT = Path(__file__).resolve().parents[1]
 A = 'a' * 32
@@ -122,7 +122,7 @@ class OldBackupsTests(unittest.TestCase):
         guide, said = page(('guideFor', 'backups:old-kept'), ('guideShown', 'old_backups'))
         self.assertEqual(guide, 'old_backups')
         self.assertIn('select Delete old backups', said['words'])
-        self.assertEqual(said['links'], [add_apps.GUIDES + 'RECOVERY.md#backups-from-before-a-new-drive'])
+        self.assertEqual(said['links'], [explanations.GUIDES + 'RECOVERY.md#backups-from-before-a-new-drive'])
         self.assertIn('\n### Backups from before a new drive\n', (ROOT / 'RECOVERY.md').read_text())
 
     def test_the_alert_names_the_button_the_page_shows(self):
