@@ -56,6 +56,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **Add apps notices packages you installed yourself**: once the packages a card asks for are there, the card offers Add within a minute. Before, it went on refusing until setup ran again.
 - **Add apps shows the end of an add within seconds**: the page used to stay on an earlier step for up to a minute after setup had finished.
 - **Family Nest's card says what else comes with it**: on a server with Jellyfin or Navidrome, setup also gets Share your library ready, with a Tailscale machine of its own.
+- **A request to a page that is switched off names Add apps**: Family Nest and Backup cards still answered with setup's first page.
 
 ## v2.0.0-rc.14
 
