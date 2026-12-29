@@ -107,6 +107,16 @@ class MirrorStartTests(unittest.TestCase):
         self.assertIn('WantedBy=sysinit.target\n', timer)
         self.assertIn(['systemctl', 'reenable', server_os.MIRROR_START_TIMER], calls)
 
+    def test_the_name_lookup_is_repaired_before_each_start_of_tailscale(self):
+        calls, written, _ = self.install(None)
+        service = written[server_os.NAME_LOOKUP]
+        self.assertIn('Before=tailscaled.service\n', service)
+        self.assertIn('WantedBy=tailscaled.service\n', service)
+        self.assertIn('ExecStart=/rt/nekoserver-runtime name-lookup\n', service)
+        # Tailscale starts whatever becomes of it.
+        self.assertNotIn('RequiredBy=', service)
+        self.assertIn(['systemctl', 'reenable', server_os.NAME_LOOKUP], calls)
+
     def test_a_pc_without_mdadm_gets_none_and_loses_one_left_from_before(self):
         calls, written, removed = self.install(None, before={server_os.MIRROR_START, server_os.MIRROR_START_TIMER})
         self.assertNotIn(server_os.MIRROR_START, written)

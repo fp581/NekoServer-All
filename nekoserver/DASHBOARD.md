@@ -219,6 +219,7 @@ The drive becomes an **Extra drive** and is connected at every start. **Stop usi
 - A move cut off after its switch (the settings already name the new drive) is finished without deleting anything on the new drive. What the apps saved there stays, and so does a newer file there. Anything written on the old drive after the last copy is added, as the result says. A file it replaces is moved into a folder of its own at the top of that drive, never left beside your films or photos.
 - If the new drive is full, or a file cannot be copied, what was not added stays on the old drive, in the old copy the result names. The move is finished all the same: the apps start, and no later start stops them again for that move.
 - When a drive the change needs is not connected, the page names it and offers **Retry** and **Finish without that drive**. Use **Finish without that drive** only for a drive you have lost for good. It shows only while a drive is not connected. For a change that names no drive, the button is **Cancel this change**.
+- When a drive was unplugged during a change and is connected again, the page says that your server can't use it until you restart it. After the restart, NekoServer finishes the change or undoes it.
 - Some changes fail the same way every time, with all their drives there: an app that never stops, or a drive that stopped taking new files. Once a **Retry** could not finish such a change, the page also offers **Cancel this change**. NekoServer then stops trying, leaves your files where the settings say, and lists what is left.
 - **Retry** and a restart leave a result on the page, also when they stop. A full drive is always named as full: which drive, what the step needed and what is free.
 - **Finish without that drive** is refused while a mirror's new drive is being copied onto. The copy goes on by itself either way, and the change ends when the copy has finished.
@@ -329,7 +330,7 @@ Each device is counted on its own (by its Tailscale address, which Tailscale set
 After a restart (or a power cut):
 
 - the drives open, then **Docker** starts (it waits for both drives) and starts every app again;
-- **Tailscale** reconnects, with its phone addresses;
+- **Tailscale** reconnects, with its phone addresses. After a power cut, NekoServer first puts back the name lookup settings that Tailscale had replaced ([RECOVERY.md](RECOVERY.md#no-name-lookup-after-a-power-cut));
 - the **dashboard** starts, takes its first readings 15 seconds after boot and every minute after that, and restarts itself if it ever stops;
 - the **home network gateway** (the HTTPS addresses at home) starts once the drives and the network are there. If its start check refuses (the server's home address changed, say), it tries six times, about a minute, then stops and shows as stopped with an error. When the home address changed, NekoServer follows it by itself (`nekoserver-home-address.timer`): once the new address is still there a minute after it was first seen, setup is run again without questions and the gateway starts at the new address. With no home-network address at all (a cable out, the router off) nothing is changed, and the gateway comes back with the network.
 

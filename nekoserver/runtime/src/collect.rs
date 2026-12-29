@@ -306,7 +306,7 @@ fn mount_info(path: &Path, expected: Option<&str>, fstype: &str) -> Value {
 /// A drive pulled while the server runs leaves its mount behind, on a device that is
 /// gone. findmnt then has no UUID for it, which would read as another drive mounted in
 /// its place; it is away instead. `found`: findmnt's "UUID FSTYPE SOURCE" line.
-fn dead_mount(found: &str, exists: &dyn Fn(&Path) -> bool) -> bool {
+pub(crate) fn dead_mount(found: &str, exists: &dyn Fn(&Path) -> bool) -> bool {
     mount_fields(found).is_some_and(|(_, _, source)| {
         let device = source.split('[').next().unwrap_or("");
         device.starts_with("/dev/") && !exists(Path::new(device))
@@ -5242,6 +5242,31 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// What to do about a change that stopped half way.
+const STOPPED_CHANGE: &str = "Open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.";
+/// STOPPED_CHANGE, after a sentence for each drive the change needs that is away (`stuck`,
+/// as storage.rs gives it).
+fn stopped_change_detail(stuck: &Value) -> String {
+    let mut detail: Vec<String> = stuck["needs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(needed_drive_away)
+        .collect();
+    detail.push(STOPPED_CHANGE.to_string());
+    detail.join(" ")
+}
+/// Why a drive a stopped change needs can't be used now, None when it is there.
+fn needed_drive_away(need: &Value) -> Option<String> {
+    let said = match need["away"].as_str()? {
+        crate::storage::AWAY_RESTART => {
+            "{drive} is connected again, but your server can't use it until you restart it."
+        }
+        crate::storage::AWAY_OTHER => "A different drive is connected in place of {drive}.",
+        _ => "{drive} is not connected.",
+    };
+    Some(filled(said, &[("drive", &text(&need["words"]))]))
+}
 /// A Drives page or Media folders change that did not end well in the last three days,
 /// a Drives page change left unfinished, or an add whose card still shows it did not end
 /// well: their pages may well be closed (they say so), so it is said where problems are
@@ -5255,8 +5280,12 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
         .unwrap_or(&Value::Null);
     let r = &job["result"];
     if job["unfinished"] == true {
-        out.add(STORAGE_CHANGE.into(), "warning", "A change on the Drives page stopped half way".into(),
-            "Open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.");
+        out.add(
+            STORAGE_CHANGE.into(),
+            "warning",
+            "A change on the Drives page stopped half way".into(),
+            &stopped_change_detail(&job["stuck"]),
+        );
     } else if matches!(text(&r["state"]), "failed" | "problem" | "undone")
         && recent(&r["finished_at"])
     {
@@ -6757,6 +6786,21 @@ mod change_alert_tests {
             raised(stuck),
             ["A change on the Drives page stopped half way"]
         );
+        // The drive that is away is named first: its folder has no alert of its own while
+        // nothing is stored on it yet.
+        let needing = |away: Value| {
+            stopped_change_detail(&json!({"needs": [
+                {"place": "media", "words": "Media drive", "away": null},
+                {"place": "d3", "words": "Extra drive d3", "away": away}]}))
+        };
+        assert_eq!(needing(Value::Null), STOPPED_CHANGE);
+        for (away, said) in [
+            ("missing", "Extra drive d3 is not connected. Open"),
+            ("other", "A different drive is connected in place of Extra drive d3. Open"),
+            ("restart", "Extra drive d3 is connected again, but your server can't use it until you restart it. Open"),
+        ] {
+            assert!(needing(json!(away)).starts_with(said), "{away}");
+        }
         let media = json!({"generated_at": 1e6, "media_change": {"state": "partial", "message": "x", "at": 1e6}});
         assert_eq!(
             raised(media),

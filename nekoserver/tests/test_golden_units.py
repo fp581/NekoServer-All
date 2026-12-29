@@ -345,6 +345,7 @@ def rendered(cfg, facts, tmp):
     for path, text in server_os.files(cfg, journald=Path(tmp) / 'no-journald.conf').items():
         out[dropin_name(path)] = text
     out[server_os.DRIVE_UNIT] = server_os.drive_unit(lib('os'), server_os.drive_devices(cfg, run=escaping_run))
+    out[server_os.NAME_LOOKUP] = server_os.name_lookup_unit(lib('os'))
     out['os-drives.json'] = as_json(tmp, native_runtime.storage_config(cfg))
     if server_os.on_a_nas(cfg):
         out.update(server_os.nas_watch_units(lib('os')))

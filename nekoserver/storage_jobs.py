@@ -814,6 +814,28 @@ def away(config, place):
     return AWAY_WORDS[why].format(drive=place_words(place), root=root)
 
 
+def left_behind(config, place):
+    """The folder of the drive `place` when that drive was pulled and only its dead mount is left
+    there, else None. `away` does not call that away: a job at work must then stop with its journal
+    kept, so the next start, with the dead mount gone, undoes it whole."""
+    from neko_common import mount_left_behind
+
+    if away(config, place):
+        return None
+    root = root_of(config, place)
+    return root if mount_left_behind(root) else None
+
+
+def let_go_of_dead_mounts(job, places):
+    """The mount each pulled drive of `places` left behind taken away, as drive_return.rs remount
+    does: the drive is then away for every step, and none stops on its input/output errors."""
+    for root in filter(None, (left_behind(job.config, place) for place in places)):
+        try:
+            run(['umount', '-l', str(root)])
+        except RuntimeError as error:
+            job.out(f'The old connection at {root} could not be closed: {error}')
+
+
 def need(job, *places):
     """Each drive the next step reads or writes is there, or Away: checked before a job
     starts and again before each write, as a drive can go away in the middle of a job."""
@@ -5130,7 +5152,7 @@ def stuck_advice(config, saved):
     places = cut_places(config, saved)
     if not places:
         return STUCK_NO_DRIVE_ADVICE
-    if any(away(config, p) for p in places):
+    if any(away(config, p) or left_behind(config, p) for p in places):
         return STUCK_ADVICE
     return STUCK_TRIED_ADVICE if saved.get('tried_again') else STUCK_HERE_ADVICE
 
@@ -5223,6 +5245,7 @@ def give_up(job, stuck):
         cut = Job(stuck['request'], job.config, job.settings_files, job.state, job.folder, job.out)
         undo = stuck.get('undo') or {}
         places = cut_places(job.config, stuck)
+        let_go_of_dead_mounts(job, places)
         if places and not any(away(job.config, place) for place in places) and not stuck.get('tried_again'):
             # With every drive there, Try again finishes the change with what the apps wrote at
             # the new place: Cancel this change is for one that Try again could not finish.

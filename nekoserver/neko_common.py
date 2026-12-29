@@ -1757,6 +1757,13 @@ def mounted_uuid(folder):
     return words[-1] if words else ''  # the top mount, the one paths reach
 
 
+def mount_left_behind(folder):
+    """Whether only the mount of a drive that was pulled is left at `folder`: Linux keeps it, on a
+    device that is gone (collect.rs dead_mount says the same for the dashboard)."""
+    source = (findmnt('SOURCE', folder) or '').split('[')[0]
+    return source.startswith('/dev/') and not os.path.exists(source)
+
+
 def drive_away(config, place):
     """None when the drive `place` ("ssd", "media" or an Extra drive's name) is there: the
     filesystem the settings name, mounted at its folder. "missing" when nothing is mounted
