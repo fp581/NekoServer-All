@@ -1390,6 +1390,11 @@ pub fn run(a: &Args) -> Result<()> {
             "The dashboard's Tailscale name is not valid. Run setup again: sudo bash install.sh",
         )),
     };
+    let Some(owners) = owner::logins(&a.value("owners", "")) else {
+        return Err(Error::new(
+            "The list of people who may see the dashboard is not valid. Run setup again: sudo bash install.sh",
+        ));
+    };
     let listener = listener(port)?;
     let server = Arc::new(Server {
         assets,
@@ -1401,7 +1406,7 @@ pub fn run(a: &Args) -> Result<()> {
         door: Door::new(
             CONNECTION_TABLES.iter().map(PathBuf::from).collect(),
             PathBuf::from(owner::TAILSCALE),
-            vec![],
+            owners,
         ),
         prefs: match a.value("prefs", "").as_str() {
             "" => None,

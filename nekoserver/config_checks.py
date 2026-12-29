@@ -269,7 +269,7 @@ SETTINGS_BEYOND_TEMPLATE = {
     'music': ('backup_time', 'your_login'),
     'networking': ('allow_tailnet_to_lan', 'lan_cidr', 'lan_ip'),
     'gateway': ('lan_ports',),
-    'dashboard': ('remote',),
+    'dashboard': ('remote', 'owners'),
     'subtitles': ('languages',),
 }
 # Groups whose keys are names you choose (a step, a profile, a drive): not checked.

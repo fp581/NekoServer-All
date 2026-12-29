@@ -186,6 +186,7 @@ fn entry() -> Result<()> {
             "public-host",
             "control",
             "prefs",
+            "owners",
         ],
         "control" => vec![
             "restore",

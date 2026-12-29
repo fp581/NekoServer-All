@@ -141,6 +141,17 @@ impl Door {
     }
 }
 
+/// The logins of `--owners`, separated by commas ("" for none); None when one is not a login.
+pub fn logins(given: &str) -> Option<Vec<String>> {
+    if given.is_empty() {
+        return Some(vec![]);
+    }
+    given
+        .split(',')
+        .map(|login| plain_login(login).then(|| login.to_string()))
+        .collect()
+}
+
 /// A Host that names this computer to itself.
 fn own_name(host: &[u8]) -> bool {
     host.starts_with(b"127.0.0.1:") || host.starts_with(b"localhost:")
@@ -345,6 +356,21 @@ pub(crate) mod tests {
         let mut tagged = sam;
         tagged["Node"]["Tags"] = json!(["tag:tv"]);
         assert!(!owned(&server(), &tagged, &logins));
+    }
+
+    #[test]
+    fn the_named_logins_are_read_whole_or_not_at_all() {
+        assert_eq!(logins(""), Some(vec![]));
+        assert_eq!(
+            logins("sam@example.com,kim@github"),
+            Some(vec![
+                "sam@example.com".to_string(),
+                "kim@github".to_string()
+            ])
+        );
+        for wrong in ["sam@example.com,", ",", "sam @example.com"] {
+            assert_eq!(logins(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

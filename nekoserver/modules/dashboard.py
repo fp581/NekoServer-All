@@ -109,8 +109,28 @@ LIGHTING_UNITS = (OPENRGB, PROXY_SOCKET, PROXY)
 I2C_MODULES = Path('/etc/modules-load.d/nekoserver-i2c.conf')
 
 
+# A Tailscale login: an e-mail address, or a name at the service it signs in with
+# (amy@github). It goes into the service's definition, so nothing else is taken.
+TAILSCALE_LOGIN = re.compile(r'[A-Za-z0-9._+-]{1,100}@[A-Za-z0-9.-]{1,99}')
+MOST_OWNERS = 20
+
+
+def owner_logins(cfg):
+    """The Tailscale logins that may see the dashboard beside the server's own account
+    ("owners" under "dashboard")."""
+    logins = cfg.get('dashboard', {}).get('owners', [])
+    good = isinstance(logins, list) and len(logins) <= MOST_OWNERS
+    if not good or not all(isinstance(login, str) and TAILSCALE_LOGIN.fullmatch(login) for login in logins):
+        raise RuntimeError(
+            f'"owners" under "dashboard" in my-config.json must be a list of up to {MOST_OWNERS} Tailscale logins, such as '
+            '["sam@example.com"]. Setup stops until it is fixed.'
+        )
+    return logins
+
+
 def options(cfg):
     values = cfg.get('dashboard', {})
+    owner_logins(cfg)  # refused before anything is changed
     port = values.get('port', DASHBOARD_DEFAULT_PORT)
     interval = values.get('interval_seconds', 60)
     smart = values.get('smart_interval_seconds', 1800)
@@ -641,7 +661,7 @@ def lighting_units(proxyd):
 PREFS = 'nekoserver-dashboard-prefs'  # where the dashboard keeps each person's theme
 
 
-def units(data, code, config, port, interval, public=None, control=False):
+def units(data, code, config, port, interval, public=None, control=False, owners=()):
     serve = str(code / "nekoserver-runtime") + " serve"
     collect = str(code / "nekoserver-runtime") + " collect"
     common = 'NoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nPrivateTmp=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
@@ -684,6 +704,8 @@ def units(data, code, config, port, interval, public=None, control=False):
         # /var/lib/private, and the name in /var/lib is a link to it). Before --port: the
         # line ends with the port and the phone's address, which setup reads back.
         + f' --prefs /var/lib/private/{PREFS}'
+        # The logins that count as the owner beside the server's own Tailscale account.
+        + (' --owners ' + ','.join(owners) if owners else '')
         + f' --status /run/nekoserver-dashboard/status.json --port {port}'
         + (' --public-host ' + public if public else '')
         + f'\nStateDirectory={PREFS}\nStateDirectoryMode=0700'
@@ -1401,7 +1423,7 @@ def run(ctx):
     public = tailnet_name(cfg, public_host_of(installed_unit()))
     control, lighting = control_options(cfg)
     # The control service always runs: app controls need it even with fan control off.
-    definitions = units(data, code, config, port, interval, public, True)
+    definitions = units(data, code, config, port, interval, public, True, owner_logins(cfg))
     # The settings file setup runs from (the Media folders page saves its changes there too).
     settings = setup_file(data, getattr(ctx, 'original_config_path', None))
     nest = nest_enabled(cfg)

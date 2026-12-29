@@ -1072,6 +1072,28 @@ class RemoteAccessLaterTests(unittest.TestCase):
                 self.assertFalse(dashboard.refresh_public_host({}, logs.append, path))
 
 
+class OwnerLoginsTests(unittest.TestCase):
+    PLACES = (Path('/srv/n'), Path('/usr/local/lib/x'), Path('/etc/x.json'), 8787, 60)
+
+    def test_the_named_owners_reach_the_web_service(self):
+        cfg = {'dashboard': {'owners': ['sam@example.com', 'kim@github']}}
+        logins = dashboard.owner_logins(cfg)
+        web = dashboard.units(*self.PLACES, 'neko.tail1234.ts.net', owners=logins)[dashboard.SERVICE]
+        self.assertIn(' --owners sam@example.com,kim@github ', web)
+        # The line still ends with the port and the phone's address, which setup reads back.
+        self.assertIn(' --port 8787 --public-host neko.tail1234.ts.net\n', web)
+        self.assertEqual(dashboard.public_host_of(web), 'neko.tail1234.ts.net')
+        # Nobody named: only the server's own account, and nothing in the definition.
+        self.assertEqual(dashboard.owner_logins({}), [])
+        self.assertNotIn('--owners', dashboard.units(*self.PLACES)[dashboard.SERVICE])
+
+    def test_anything_but_a_list_of_logins_stops_setup(self):
+        wrong = ('sam@example.com', ['sam'], [7], ['a@b c'], ['a@b\nExecStartPre=/x'], ['a%n@b'], ['a@b'] * 21, None)
+        for owners in wrong:
+            with self.subTest(owners=owners), self.assertRaisesRegex(RuntimeError, '"owners" under "dashboard"'):
+                dashboard.options({'dashboard': {'owners': owners}})
+
+
 class TailscaleLookupTests(unittest.TestCase):
     def test_a_passing_tailscale_failure_keeps_the_phone_address(self):
         from unittest import mock
