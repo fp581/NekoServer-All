@@ -143,6 +143,17 @@ class OriginTests(unittest.TestCase):
         self.assertEqual(backup_origin.kept(self.config)[1], 0)
         self.assertTrue(said[0].startswith('4 backups from before the drive change (4.0 GB) are kept'), said)
         self.assertIn('Nothing was changed.', said)
+        self.assertNotIn(backup_origin.IMMICH_STAYS, said)
+
+    def test_the_terminal_says_that_a_restore_never_ends_the_stay_of_immichs_copies(self):
+        reports = Path(self.config['data_mount']) / 'reports/jobs'
+        reports.mkdir(parents=True)
+        row = {'count': 1, 'bytes': 1_000_000_000, 'origins': [OLD]}
+        (reports / 'database.json').write_text(json.dumps({'old_backups': {'immich': {'/hdd/x': row}}}))
+        said = []
+        with mock.patch('neko_common.read_settings', return_value=self.config):
+            self.assertEqual(backup_origin.main([], out=said.append), 0)
+        self.assertIn(backup_origin.IMMICH_STAYS, said)
 
 
 if __name__ == '__main__':

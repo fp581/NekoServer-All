@@ -188,6 +188,13 @@ KEPT_SAID = {
     ),
 }
 
+# The kind only a person restores, by hand (origin.rs RESTORED_BY_HAND): no restore ends its stay.
+RESTORED_BY_HAND = 'immich'
+IMMICH_STAYS = (
+    "Immich's database copies stay until you allow deleting them, also after you restore one, because NekoServer "
+    "can't tell that you did."
+)
+
 
 def main(argv=None, ask=input, out=print):
     import argparse
@@ -207,6 +214,8 @@ def main(argv=None, ask=input, out=print):
         out('No backups from before a drive change are saved, so there is nothing to delete.')
         return 0
     out(counted(count, KEPT_SAID, size=f'{size / 1e9:.1f}'))
+    if RESTORED_BY_HAND in found:
+        out(IMMICH_STAYS)
     if not args.release:
         out('To allow deleting them: sudo python3 backup_origin.py --config my-config.json --release')
         return 0

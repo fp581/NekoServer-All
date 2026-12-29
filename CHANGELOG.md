@@ -31,6 +31,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A short wait is said in seconds**: an app that does not answer before an update is reported "not ready after 30 seconds", not "after 0 minutes".
 - **The daily check's log no longer calls a beta the newest stable release**: it names the release your server runs, and says that your channel has no newer one.
 - **App updates that could not start at night say which hours they need**, and no longer guess that the night ended while other tasks ran.
+- **The note about old backups is true for Immich's database copies**: they stay until you delete them, also after you restored one by hand.
 
 ## v2.0.0-rc.14
 

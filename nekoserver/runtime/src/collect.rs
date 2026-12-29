@@ -3,6 +3,7 @@ pub(crate) use crate::common::APPS;
 use crate::{
     backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
+    origin::RESTORED_BY_HAND,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
 };
@@ -1841,16 +1842,16 @@ fn old_backups(cfg: &Value, ok: bool, look: bool) -> Value {
     let apps = kinds.keys().any(|kind| kind != "host");
     let forms = match (apps, host) {
         (true, true) => Forms::new(
-            "{count} backup from before the apps drive was replaced or Linux was installed again ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
-            "{count} backups from before the apps drive was replaced or Linux was installed again ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+            "{count} backup from before the apps drive was replaced or Linux was installed again ({size}) is still stored next to the new ones.",
+            "{count} backups from before the apps drive was replaced or Linux was installed again ({size}) are still stored next to the new ones.",
         ),
         (false, true) => Forms::new(
-            "{count} backup from before Linux was installed again ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
-            "{count} backups from before Linux was installed again ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+            "{count} backup from before Linux was installed again ({size}) is still stored next to the new ones.",
+            "{count} backups from before Linux was installed again ({size}) are still stored next to the new ones.",
         ),
         _ => Forms::new(
-            "{count} backup from before the apps drive was replaced ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
-            "{count} backups from before the apps drive was replaced ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+            "{count} backup from before the apps drive was replaced ({size}) is still stored next to the new ones.",
+            "{count} backups from before the apps drive was replaced ({size}) are still stored next to the new ones.",
         ),
     };
     let words = counted(
@@ -1861,7 +1862,39 @@ fn old_backups(cfg: &Value, ok: bool, look: bool) -> Value {
             &crate::usb_app_settings::size_said(u128::from(bytes)),
         )],
     );
+    let words = sentences([words.as_str(), &old_backups_stay(count, &kinds)]);
     json!({"count": count, "bytes": bytes, "kinds": kinds, "words": words})
+}
+/// Whether a restore can end the hold of any of these kinds of old backups
+/// (origin.rs RESTORED_BY_HAND).
+fn restore_lets_go(kinds: &serde_json::Map<String, Value>) -> bool {
+    kinds.keys().any(|kind| kind != RESTORED_BY_HAND)
+}
+/// How long the old backups of these `kinds` stay.
+fn old_backups_stay(count: u64, kinds: &serde_json::Map<String, Value>) -> String {
+    if !restore_lets_go(kinds) {
+        return counted(
+            count,
+            &Forms::new(
+                "It stays until you choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
+                "They stay until you choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+            ),
+            &[],
+        );
+    }
+    let stay = counted(
+        count,
+        &Forms::new(
+            "It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
+            "They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+        ),
+        &[],
+    );
+    if kinds.contains_key(RESTORED_BY_HAND) {
+        sentences([stay.as_str(), "Immich's database copies stay until you delete them, also after you restore one, because NekoServer can't tell that you did."])
+    } else {
+        stay
+    }
 }
 /// The dashboard's row for one job of `jobs_of`.
 fn job_row(
@@ -5015,12 +5048,17 @@ fn old_backup_alerts(out: &mut Alerts, s: &Value) {
     if held["count"].as_u64().unwrap_or(0) == 0 {
         return;
     }
+    let by_menu = held["kinds"].as_object().is_none_or(restore_lets_go);
     out.add(
         "backups:old-kept".into(),
         "warning",
         "Your backups from before the drive change are still stored".into(),
         &filled(
-            "{kept} When you no longer need them, press Delete old backups on the Backups page, or run this in the NekoServer folder: sudo python3 backup_origin.py --release. To restore from them first, use the recovery menu: sudo bash install.sh --recover. Its lists mark them as from before the drive change.",
+            if by_menu {
+                "{kept} When you no longer need them, press Delete old backups on the Backups page, or run this in the NekoServer folder: sudo python3 backup_origin.py --release. To restore from them first, use the recovery menu: sudo bash install.sh --recover. Its lists mark them as from before the drive change."
+            } else {
+                "{kept} When you no longer need them, press Delete old backups on the Backups page, or run this in the NekoServer folder: sudo python3 backup_origin.py --release. RECOVERY.md shows how to restore an Immich database copy, under \"Rebuild Immich from the USB drive\"."
+            },
             &[("kept", &text(&held["words"]))],
         ),
     );
@@ -6820,6 +6858,32 @@ mod old_backups_tests {
         crate::origin::release(&data, "nextcloud", &[old]).unwrap();
         assert_eq!(old_backups(&cfg, true, true)["count"], 0);
         let _ = fs::remove_dir_all(data);
+    }
+    /// Immich's database copies are restored by hand, which NekoServer cannot see: the page
+    /// never says that restoring one ends their stay, nor that the recovery menu does it.
+    #[test]
+    fn immichs_database_copies_stay_until_they_are_deleted() {
+        let kinds = |names: &[&str]| -> serde_json::Map<String, Value> {
+            names.iter().map(|k| (k.to_string(), json!({}))).collect()
+        };
+        let alone = old_backups_stay(4, &kinds(&[RESTORED_BY_HAND]));
+        assert!(
+            alone.starts_with("They stay until you choose to delete them."),
+            "{alone}"
+        );
+        let both = old_backups_stay(4, &kinds(&["apps", RESTORED_BY_HAND]));
+        assert!(both.contains("until you restore from them"), "{both}");
+        assert!(
+            both.contains("Immich's database copies stay until you delete them"),
+            "{both}"
+        );
+        let apps = old_backups_stay(1, &kinds(&["apps"]));
+        assert!(!apps.contains("Immich"), "{apps}");
+        let mut out = Alerts::default();
+        let held = json!({"count": 4, "words": alone, "kinds": kinds(&[RESTORED_BY_HAND])});
+        old_backup_alerts(&mut out, &json!({"old_backups": held}));
+        let detail = text(&out.0[0]["detail"]);
+        assert!(!detail.contains("--recover"), "{detail}");
     }
 }
 #[cfg(test)]
