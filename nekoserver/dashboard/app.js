@@ -13556,6 +13556,7 @@ function drivesOutcomeBox(job) {
 const AWAY_SAID = {
   missing: '{drive}: not connected',
   other: '{drive}: a different drive is connected in its place',
+  restart: '{drive}: connected again, but your server can’t use it until you restart it',
   here: '{drive}: connected'
 };
 function stuckNeeds(stuck) {
@@ -13566,7 +13567,8 @@ function stuckNeeds(stuck) {
         drive: text(n.words, n.place)
       })
     ),
-    away: needs.filter(n => n.away).map(n => text(n.words, n.place)),
+    away: needs.filter(n => n.away && n.away !== 'restart').map(n => text(n.words, n.place)),
+    restart: needs.filter(n => n.away === 'restart').map(n => text(n.words, n.place)),
     named: needs.length > 0
   };
 }
@@ -13583,7 +13585,7 @@ function stuckBox(job) {
     button(FINISH['data-retry'][2], () => finishStuck('data-retry'), 'button small'),
     'data-retry'
   );
-  again.disabled = needs.away.length > 0;
+  again.disabled = needs.away.length + needs.restart.length > 0;
   actions.append(again);
   // Cancel this change also once a Retry could not finish it with every drive there
   // (storage_jobs.py give_up, stuck_advice).
@@ -13611,6 +13613,16 @@ function stuckBox(job) {
               'Plug {drives} back in (the same drives), then press Retry. Press Finish without that drive only if you have lost one of them for good. What is done so far stays done, and NekoServer then says what is left.'
           },
           { drives: listed(needs.away) }
+        )
+      )
+    );
+  }
+  if (needs.restart.length) {
+    nodes.push(
+      hint(
+        filled(
+          'Restart your server, so it can use {drives} again. As it starts, NekoServer finishes the change or undoes it.',
+          { drives: listed(needs.restart) }
         )
       )
     );

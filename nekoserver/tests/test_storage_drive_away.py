@@ -85,6 +85,19 @@ class ProbeTests(unittest.TestCase):
         with self.findmnt(0, 'd3-uuid\nanother-uuid\n'):
             self.assertEqual(neko_common.mounted_uuid('/srv/x'), 'another-uuid')
 
+    def test_a_pulled_drive_leaves_only_its_mount_behind(self):
+        """Linux keeps the mount of a drive that was pulled, on a device that is gone."""
+        for source, behind in (
+            ('/dev/neko-test-pulled1', True),
+            ('/dev/neko-test-pulled1[/@data]', True),
+            ('/dev/null', False),
+            ('nas:/volume1/media', False),
+        ):
+            with self.subTest(source=source), self.findmnt(0, source + '\n'):
+                self.assertIs(neko_common.mount_left_behind('/srv/x'), behind)
+        with self.findmnt(1, ''):
+            self.assertIs(neko_common.mount_left_behind('/srv/x'), False)
+
     def test_the_system_disk_and_one_drive_layouts_are_there(self):
         modules = str(Path(__file__).resolve().parents[1] / 'modules')
         sys.path.insert(0, modules)
@@ -560,6 +573,29 @@ class AtTheStartTests(Jobs):
         self.assertIn('press Retry first', last_result(self.root)['message'])
         self.assertIsNotNone(saved_journal(self.root))
         self.assertEqual(self.saved()['locations']['photos'], 'd3')
+
+    def test_a_change_whose_drive_was_pulled_is_let_go_without_that_drive(self):
+        """The page calls a pulled drive not connected and offers Finish without that drive (storage.rs
+        away_in), so the job must take it: the mount the drive left behind goes first."""
+        journal(self.root, 'move', 'copy', {'kind': 'photos', 'to': 'd3'}, here='media', to='d3')
+        d3 = self.root / 'drives/d3'
+        waits = saved_journal(self.root)
+        asked = []
+
+        def umount(argv, **_):
+            asked.append(argv)
+            self.unplug('d3')
+            return ''
+
+        with (
+            mock.patch.object(neko_common, 'mount_left_behind', lambda folder: Path(folder) == d3),
+            mock.patch.object(storage_jobs, 'run', umount),
+        ):
+            self.assertIn('Finish without that drive', storage_jobs.stuck_advice(self.config, waits))
+            self.run_job('give_up')
+        self.assertEqual(asked[0], ['umount', '-l', str(d3)])
+        self.assertIsNone(saved_journal(self.root))
+        self.assertIn('stopped trying to finish the change', last_result(self.root)['message'])
 
     def test_a_given_up_delete_waits_for_its_drive_and_is_done_once_it_is_back(self):
         gone = self.root / f'drives/d3/nekoserver-deleting-photos-{ID}'

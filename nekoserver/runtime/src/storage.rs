@@ -429,11 +429,18 @@ pub(crate) fn stuck_in(cfg: &Value, journal: &Value, table: &str, by_uuid: &Path
         "committed": journal["committed"] == true, "needs": needs,
         "tried_again": journal["tried_again"] == true})
 }
-/// Why the drive `place` is away: "missing" (nothing mounted at its folder, or no such
-/// drive), "other" (another filesystem there), None when it is there.
+/// Why a drive is away: nothing at its folder, or its device is gone.
+const AWAY_MISSING: &str = "missing";
+/// Another filesystem is at its folder.
+pub(crate) const AWAY_OTHER: &str = "other";
+/// Pulled and connected again: Linux still holds the old connection until a restart.
+pub(crate) const AWAY_RESTART: &str = "restart";
+/// Why the drive `place` is away (one of the AWAY_ words above), None when it is there. A
+/// drive pulled while the server runs stays in the mount table, so its device is looked at
+/// too (collect.rs dead_mount).
 fn away_in(cfg: &Value, place: &str, table: &str, by_uuid: &Path) -> Option<&'static str> {
     let Some(root) = common::drive_folder(cfg, place) else {
-        return Some("missing");
+        return Some(AWAY_MISSING);
     };
     let key = match place {
         "ssd" => "data_ssd",
@@ -445,13 +452,21 @@ fn away_in(cfg: &Value, place: &str, table: &str, by_uuid: &Path) -> Option<&'st
         .filter(|u| !u.is_empty())
     else {
         // A layout that names no filesystem for it needs its folder.
-        return (!root.is_dir()).then_some("missing");
+        return (!root.is_dir()).then_some(AWAY_MISSING);
     };
     let Some(entry) = common::mount_table_entry_in(table, &root, by_uuid) else {
-        return Some("missing");
+        return Some(AWAY_MISSING);
     };
+    if crate::collect::dead_mount(&entry, &Path::exists) {
+        let connected_again = by_uuid.join(uuid).exists();
+        return Some(if connected_again {
+            AWAY_RESTART
+        } else {
+            AWAY_MISSING
+        });
+    }
     let now = entry.split(' ').next().unwrap_or("");
-    (!now.is_empty() && now != uuid).then_some("other")
+    (!now.is_empty() && now != uuid).then_some(AWAY_OTHER)
 }
 /// The drive whose folder holds `path`, the deepest one.
 fn place_holding(cfg: &Value, path: &Path) -> Option<String> {
@@ -900,6 +915,43 @@ mod tests {
         fs::write(state.join("state/journal.json"), "{}").unwrap();
         assert_eq!(s.job_with(&cfg)["stuck"]["needs"], json!([]));
         let _ = fs::remove_dir_all(&state);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A drive pulled while the server runs stays in the mount table, on a device that is
+    /// gone: it is not connected. Plugged in again, it gets a new device name, and the old
+    /// mount stays dead until a restart.
+    #[test]
+    fn a_drive_pulled_during_a_move_is_not_called_connected() {
+        let root = crate::testkit::temp_dir().join(format!("neko-pulled-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let by_uuid = root.join("by-uuid");
+        fs::create_dir_all(&by_uuid).unwrap();
+        let cfg = json!({"data_mount": "/srv/nekoserver", "media_mount": "/mnt/nekoserver-media",
+            "storage": {"d3": {"uuid": "cccc"}}});
+        let on = |device: &str| {
+            format!("37 30 253:49 / /mnt/nekoserver-drives/d3 rw - ext4 {device} rw\n")
+        };
+        let pulled = on("/dev/neko-test-pulled1");
+        assert_eq!(
+            away_in(&cfg, "d3", &pulled, &by_uuid),
+            Some(AWAY_MISSING),
+            "pulled"
+        );
+        let device = root.join("vde1");
+        fs::write(&device, b"").unwrap();
+        std::os::unix::fs::symlink(&device, by_uuid.join("cccc")).unwrap();
+        assert_eq!(
+            away_in(&cfg, "d3", &pulled, &by_uuid),
+            Some(AWAY_RESTART),
+            "connected again, the old mount still there"
+        );
+        let mounted = on(&device.to_string_lossy());
+        assert_eq!(
+            away_in(&cfg, "d3", &mounted, &by_uuid),
+            None,
+            "after the restart"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
