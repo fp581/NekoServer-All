@@ -6333,6 +6333,13 @@ fn load_candidate(
     let mut immich_files = None;
     let source = match saved["immich_release"].as_str() {
         Some(tag) => {
+            // Never back to a release the server runs already or has passed: an earlier
+            // Immich can't read the database of a later one.
+            let env = immich_env(data)?;
+            let installed = release_files::release_of(&env).and_then(immich_version);
+            if immich_version(tag) <= installed {
+                return Ok(None);
+            }
             // The new release's compose file, with today's .env (and graphics file)
             // naming the new release.
             let files = work.join("immich-candidate");
@@ -6344,7 +6351,7 @@ fn load_candidate(
                 0o600,
             )?;
             let major = immich_major(tag).unwrap_or_default();
-            let env = release_files::env_for(&immich_env(data)?, tag, major, data);
+            let env = release_files::env_for(&env, tag, major, data);
             common::atomic(&files.join(".env"), env.as_bytes(), 0o600)?;
             keep_additions(&current, &files)?;
             immich_files = Some(files.clone());
@@ -8600,7 +8607,7 @@ pub(crate) mod tests {
         assert!(check.find("let looked_up = deferred.is_empty();").unwrap() < skip);
         assert!(
             skip < check
-                .find("crate::updates::forget(data, &mut pending, name)?")
+                .find("crate::updates::forget_same_major(data, &mut pending, name)?")
                 .unwrap()
         );
     }
@@ -8682,8 +8689,9 @@ pub(crate) mod tests {
         assert!(security.contains("crate::system_update::Kind::Security,"));
         assert!(gave_up.contains("lock_given_up(e, \"the next update night\")"));
         // The resume runs once the locks are held, and its failure is reported too.
-        let resume = &body[body.find("if let Err(e) = resume(").unwrap()..];
-        assert!(resume[..resume.find("\n    }\n").unwrap()].ends_with("return reported(e);"));
+        let resume = &body[body.find("let put_right = resume(&cfgpath, &cfg)").unwrap()..];
+        let failed = &resume[resume.find("if let Err(e) = put_right {").unwrap()..];
+        assert!(failed[..failed.find("\n    }\n").unwrap()].ends_with("return reported(e);"));
         assert!(body.contains("backup::execute_with(Some(&data), \"updates\", &cfgpath, || {\n            Err::<backup::Outcome, _>(why)"));
     }
     #[test]
@@ -10498,19 +10506,19 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&root);
         let data = root.join("ssd");
         fs::create_dir_all(data.join("compose/immich")).unwrap();
-        fs::write(data.join("compose/immich/.env"), "IMMICH_VERSION=v2.5.0\n").unwrap();
+        fs::write(data.join("compose/immich/.env"), "IMMICH_VERSION=v4.0.1\n").unwrap();
         let sig = "0123abcd";
         let folder = crate::updates::candidate_folder(&data, "immich", sig);
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             folder.join("candidate.json"),
-            json!({"format": "neko-update-candidate-v1", "app": "immich", "images": {}, "immich_release": "v3.0.1"}).to_string(),
+            json!({"format": "neko-update-candidate-v1", "app": "immich", "images": {}, "immich_release": "v3.4.4"}).to_string(),
         )
         .unwrap();
         let found = json!({"format": "neko-pending-updates-v1",
-            "apps": {"immich": [{"sig": sig, "version": "v3.0.1", "first_seen": 1.0}]}});
+            "apps": {"immich": [{"sig": sig, "version": "v3.4.4", "first_seen": 1.0}]}});
         crate::updates::save_pending(&data, &found).unwrap();
-        // The major's approval was taken back since the check: nothing is installed.
+        // Immich went past this version since the check: nothing is installed.
         let cfg = json!({"media_mount": "/mnt/m", "maintenance": {}});
         let said = install_due(
             &root.join("config.json"),
@@ -11152,11 +11160,12 @@ pub(crate) mod tests {
         let source = include_str!("maintenance.rs");
         let room = &source[source.find("fn room(").unwrap()..];
         assert!(room.contains("common::same_filesystem(data, media)"));
-        // An app kept on another drive: that drive too, for its rollback copy only, without
-        // the reserve and without removing snapshots that are not on it.
+        // An app kept on another drive: that drive too, for its rollback copy (and the
+        // upgraded database of Immich's next major) only, without the reserve and without
+        // removing snapshots that are not on it.
         let room = &room[..room.find("\n}\n").unwrap()];
         assert!(room.contains("common::installed_base(cfg, &names[0])?"));
-        assert!(room.contains("app_bytes.saturating_add(1 << 30),"));
+        assert!(room.contains("app_bytes.saturating_add(1 << 30).saturating_add(more_ssd),"));
         assert!(room.contains("let reserve = if own_drive {\n            0\n"));
         assert!(
             room.find("if have < wanted && own_drive {").unwrap()

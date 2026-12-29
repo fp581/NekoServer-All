@@ -287,7 +287,8 @@ pub(crate) fn forget_all_but(data: &Path, pending: &mut Value, names: &[String])
     Ok(())
 }
 /// After `sig` was installed: the app runs its version, and it and every version found
-/// before it are done with.
+/// before it are done with; so is every version of an earlier Immich major, whenever it was
+/// found, since it can't read the database of the one installed.
 pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     let _held = hold(data)?;
     let mut found = pending(data);
@@ -301,7 +302,9 @@ pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
         .and_then(|c| c["first_seen"].as_f64())
         .unwrap_or(f64::MAX);
     let (done, left): (Vec<Value>, Vec<Value>) = list.into_iter().partition(|c| {
-        c["first_seen"].as_f64().unwrap_or(0.0) <= at && !waits_beside(&found, app, c)
+        let before = c["first_seen"].as_f64().unwrap_or(0.0) <= at;
+        let passed = app == "immich" && major_of(c) < major_of(&found["installed"][app]);
+        passed || (before && !waits_beside(&found, app, c))
     });
     for c in done {
         remove_candidate(data, app, c["sig"].as_str().unwrap_or(""))?;
@@ -835,6 +838,10 @@ mod tests {
         record(&data, &mut found, "radarr", ("cccccccc", &major), NOW, 7).unwrap();
         forget_same_major(&data, &mut found, "radarr").unwrap();
         assert!(found["apps"]["radarr"].is_null());
+        // A later fix of Immich 3, found after Immich 4: it goes too once Immich 4 runs.
+        let later = Version::label("v3.4.5");
+        record(&data, &mut found, "immich", ("dddddddd", &later), NOW, 7).unwrap();
+        save_pending(&data, &found).unwrap();
         installed(&data, "immich", "aaaaaaaa").unwrap();
         assert!(sigs(&pending(&data)).is_empty());
         let _ = fs::remove_dir_all(&data);
