@@ -1,4 +1,4 @@
-# The files added to each published release, all made from its tag:
+# The files of a release, all made from its tag and attached while it is still a draft:
 #
 #   nekoserver-runtime-x86_64-linux-musl              the background program, ready-built
 #   nekoserver-runtime-x86_64-linux-musl.build.json   its build record (build.py writes it)
@@ -26,24 +26,27 @@
 #   gh attestation verify nekoserver-install.sh --repo fp581/NekoServer-All \
 #     --signer-workflow fp581/NekoServer-All/.github/workflows/release-files.yml
 #
-# It only adds files to a release that is there. It never makes, publishes or changes a
-# release, and a release's files are never replaced: a second run for the same tag fails at
-# the upload. The job that may write runs no code from the repository.
+# Releases are immutable: once one is published, GitHub lets nobody change its files or move
+# its tag. So a person makes the release as a draft, starts this workflow for its tag, looks
+# at the files and then publishes (CONTRIBUTING.md, "Making a release"). A draft starts no
+# workflow by itself.
+#
+# This only adds files to a draft that is there. It never makes, publishes or changes a
+# release, and it stops when the release is published already or has one of the files. The job
+# that may write runs no code from the repository.
 name: Release files
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: The release tag to make the files for (vX.Y.Z)
+        description: The tag of the draft release to make the files for (vX.Y.Z)
         required: true
 
 permissions: {}
 
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  TAG: ${{ inputs.tag }}
 
 jobs:
   runtime:
@@ -125,27 +128,37 @@ jobs:
           if-no-files-found: error
 
   attach:
-    name: Sign the files and attach them to the release
+    name: Sign the files and attach them to the draft
     needs: [runtime, installer]
     runs-on: ubuntu-24.04
     permissions:
-      contents: write # to attach the files to the release
+      contents: write # to see the draft and attach the files to it
       id-token: write # to sign the attestation as this workflow
       attestations: write # to store the attestation
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
     steps:
       # Each in a folder of its name: runtime/ and installer/.
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - name: Check that the release is a draft without these files
+        run: |
+          draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)
+          if [ "$draft" != true ]; then
+            echo "::error::$TAG is published already, so its files can no longer change. Make a new release, as a draft (CONTRIBUTING.md, Making a release)."
+            exit 1
+          fi
+          attached=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
+          for file in runtime/* installer/*; do
+            if grep -qxF "$(basename "$file")" <<< "$attached"; then
+              echo "::error::The draft $TAG already has $(basename "$file"). Delete the files of the earlier run from the draft, then start this workflow again."
+              exit 1
+            fi
+          done
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
             runtime/*
             installer/*
-      # The install file last: once it is on the page, everything it downloads is there.
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          gh release upload "$TAG" runtime/* --repo "$REPO"
-          gh release upload "$TAG" installer/*.tar.gz installer/nekoserver-install.sh.sha256 --repo "$REPO"
-          gh release upload "$TAG" installer/nekoserver-install.sh --repo "$REPO"
+      - name: Attach to the draft
+        run: gh release upload "$TAG" runtime/* installer/* --repo "$REPO"

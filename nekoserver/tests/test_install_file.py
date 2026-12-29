@@ -328,8 +328,8 @@ class InstallFileTests(Folder):
 
 
 class WorkflowTests(unittest.TestCase):
-    """.github/workflows/release-files.yml adds files to a release; it never makes, changes or
-    replaces one, and the job that may write runs nothing of the repository's."""
+    """.github/workflows/release-files.yml adds files to a draft release; it never makes,
+    publishes or changes one, and the job that may write runs nothing of the repository's."""
 
     def setUp(self):
         self.text = (ROOT.parent / '.github/workflows/release-files.yml').read_text()
@@ -338,7 +338,8 @@ class WorkflowTests(unittest.TestCase):
         )
 
     def test_it_only_adds_files(self):
-        self.assertEqual(set(re.findall(r'gh release (\w+)', self.text)), {'upload'})
+        self.assertEqual(set(re.findall(r'gh release (\w+)', self.text)), {'view', 'upload'})
+        self.assertNotIn('gh api', self.text)
         self.assertNotIn('--clobber', self.text)
 
     def test_only_the_job_without_the_repository_may_write(self):
@@ -354,16 +355,62 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('actions/download-artifact', self.installer)
         self.assertNotIn('gh release', self.installer)
 
-    def test_the_install_file_is_attached_after_what_it_downloads(self):
-        uploads = re.findall(r'gh release upload "\$TAG" (.*?) --repo', self.attach)
-        self.assertEqual(
-            uploads,
-            [
-                'runtime/*',
-                'installer/*.tar.gz installer/nekoserver-install.sh.sha256',
-                'installer/nekoserver-install.sh',
-            ],
-        )
+    def test_only_a_person_starts_it(self):
+        # A published release takes no more files, and a draft fires no event.
+        triggers = self.start.split('\non:\n')[1].split('\npermissions:')[0]
+        self.assertEqual(re.findall(r'(?m)^  (\w+):', triggers), ['workflow_dispatch'])
+
+    FILES = ('runtime/program', 'runtime/program.build.json', 'installer/nekoserver-install.sh')
+
+    def guard(self, answer):
+        """The step before the signing, run for real with `answer` as gh's (a shell script)."""
+        name = '      - name: Check that the release is a draft without these files\n        run: |\n'
+        before, after = self.attach.split(name)
+        self.assertNotIn('actions/attest@', before)
+        script = re.match(r'(?:          .*\n)+', after)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            for file in self.FILES:
+                path = Path(folder, file)
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+            gh = Path(folder, 'gh')
+            gh.write_text('#!/bin/sh\n' + answer)
+            gh.chmod(0o755)
+            return subprocess.run(
+                ['bash', '-e', '-c', script],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                env={'PATH': f'{folder}:{os.environ["PATH"]}', 'TAG': 'v9.8.7', 'REPO': 'someone/else'},
+            )
+
+    @staticmethod
+    def release(draft, *names):
+        listed = ' '.join(names)
+        return f'case "$*" in *isDraft*) echo {draft} ;; *) printf "%s\\n" {listed} ;; esac\n'
+
+    def test_a_draft_without_the_files_gets_them(self):
+        for names in ((), ('notes.txt', 'nekoserver-install.sh.old')):
+            result = self.guard(self.release('true', *names))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('gh release upload "$TAG" runtime/* installer/* --repo "$REPO"', self.attach)
+
+    def test_a_published_release_stops_it(self):
+        result = self.guard(self.release('false'))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('::error::v9.8.7 is published already', result.stdout)
+
+    def test_a_draft_that_has_one_of_the_files_stops_it(self):
+        for file in self.FILES:
+            name = file.split('/')[1]
+            result = self.guard(self.release('true', 'notes.txt', name))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f'::error::The draft v9.8.7 already has {name}.', result.stdout)
+
+    def test_no_release_stops_it(self):
+        result = self.guard('echo "release not found" >&2\nexit 1\n')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('release not found', result.stderr)
 
 
 if __name__ == '__main__':
