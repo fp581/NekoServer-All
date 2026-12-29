@@ -488,7 +488,7 @@ COLLECT_UNIT = 'nekoserver-dashboard-collect.service'
 
 def fresh_readings(run=None):
     """The dashboard's readings taken now, not at the next minute: asked for by a job of the
-    Drives or Media folders page as it ends. The page shows what the last reading found, so
+    Drives, Media folders or Add apps page as it ends. The page shows what the last reading found, so
     without this it would show the drives as they were before the job for up to a minute
     (a disk just connected missing after "Look again", or "Delete the old copy" offered for
     a copy "Move back" had just put back in use). Not waited for, and nothing is wrong when

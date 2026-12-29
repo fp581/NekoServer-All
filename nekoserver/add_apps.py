@@ -47,6 +47,7 @@ from neko_common import (
     atomic_json,
     checked_settings,
     ensure_directory,
+    fresh_readings,
     hold_operation,
     immich_wanted,
     read_settings,
@@ -781,6 +782,9 @@ def main(argv=None):
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         print(f'The add stopped: {exc}', file=sys.stderr)
         return 1
+    finally:
+        # Without them the page shows the step setup was on for up to a minute after its end.
+        fresh_readings()
     # What happened is in the report the page shows; the service itself ends well.
     return 0
 

@@ -756,6 +756,20 @@ class AddRunTests(unittest.TestCase):
         (self.data / 'reports/jobs/add.json').write_text(json.dumps({'item': 'media_music', 'status': 'running'}))
         self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': ['media_music']})
 
+    def test_an_add_that_ends_asks_for_fresh_readings_for_the_page(self):
+        """Otherwise the page went on saying "Step 25 of 36" for up to a minute after setup's end,
+        however the add ended."""
+        endings = ((None, 0), (RuntimeError('cut off'), 1))
+        for problem, code in endings:
+            with (
+                self.subTest(problem=problem),
+                mock.patch.object(add_apps.os, 'geteuid', return_value=0),
+                mock.patch.object(add_apps, 'add', side_effect=problem),
+                mock.patch.object(add_apps, 'fresh_readings') as asked,
+            ):
+                self.assertEqual(add_apps.main(['run', 'media_music', '--config', str(ROOT / 'config.json')]), code)
+                asked.assert_called_once_with()
+
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}
 

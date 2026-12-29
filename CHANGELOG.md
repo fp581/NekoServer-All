@@ -54,6 +54,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **Family Nest can be added from the dashboard on Arch before restic is installed**: setup then downloads restic from its makers. The card used to refuse the add.
 - **Add apps says that Arch may need a restart**: when an extra needs a new package, its card says that a new Linux kernel makes setup stop until you restart the server.
 - **Add apps notices packages you installed yourself**: once the packages a card asks for are there, the card offers Add within a minute. Before, it went on refusing until setup ran again.
+- **Add apps shows the end of an add within seconds**: the page used to stay on an earlier step for up to a minute after setup had finished.
 
 ## v2.0.0-rc.14
 
