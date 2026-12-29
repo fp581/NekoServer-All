@@ -1476,10 +1476,37 @@ fn drive_not_mounted_in(fstab: &str, table: &str, path: &Path) -> Option<PathBuf
         })
 }
 
+/// Whether `folder` is below one of NekoServer's own drives (the apps drive, the media
+/// drive or an Extra drive) that is mounted now: what restic writes there lands on that
+/// drive, never on the system disk beside it.
+fn on_own_drive(settings: &Value, folder: &Path) -> bool {
+    let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    on_own_drive_in(settings, &table, folder)
+}
+fn on_own_drive_in(settings: &Value, table: &str, folder: &Path) -> bool {
+    let own = |place: &Path| {
+        place.parent() == Some(Path::new(common::EXTRA_MOUNTS))
+            || ["data_mount", "media_mount"]
+                .iter()
+                .any(|key| settings[*key].as_str().map(Path::new) == Some(place))
+    };
+    let mounted = |place: &Path| {
+        common::mount_table_entry_in(table, place, Path::new("/dev/disk/by-uuid"))
+            .is_some_and(|found| !common::waits_for_first_use(&found))
+    };
+    // A link on the way could lead off the drive.
+    common::safe(folder).is_ok()
+        && folder
+            .ancestors()
+            .skip(1)
+            .any(|place| own(place) && mounted(place))
+}
+
 /// The folders of a backup that may go back to their own places on a new server (setup's
 /// "restore from a Family Nest"), and those left out. A file already there is kept
 /// (restore_into), so a folder still on a drive that survived is not restored a second time.
-pub fn original_places(paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+/// `settings`: the nest's, which name the apps drive and the media drive.
+pub fn original_places(settings: &Value, paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
     let (mut kept, mut left_out) = (Vec::new(), Vec::new());
     for path in paths {
         let folder = Path::new(path);
@@ -1499,37 +1526,17 @@ pub fn original_places(paths: &[String]) -> Result<(Vec<String>, Vec<String>)> {
         // Its folder's parent missing, or its drive not mounted: the drive it lived on (or
         // the account) is not on this server now. Restored in its place, restic would write
         // it onto the system disk and could fill it, so it is left out, and the other
-        // folders still go back.
-        if folder.parent().is_some_and(Path::is_dir) && drive_not_mounted(folder).is_none() {
+        // folders still go back. On NekoServer's own drives a missing parent says nothing: a
+        // new drive has no photos/ or cloud/ yet, because setup makes them after this
+        // restore. restic makes them, with the owner and mode the backup holds of them.
+        let has_place = folder.parent().is_some_and(Path::is_dir) || on_own_drive(settings, folder);
+        if has_place && drive_not_mounted(folder).is_none() {
             kept.push(path.clone());
         } else {
             left_out.push(path.clone());
         }
     }
     Ok((kept, left_out))
-}
-
-/// The media drive's backups folder, made when a restore point brings back what the apps
-/// need (ALWAYS) and the drive is mounted but has no such folder yet (a new drive): without
-/// it those folders would be left out as on a drive this server does not have.
-fn make_backups_folder(place: &Place, paths: &[String]) -> Result<()> {
-    let media = place.settings["media_mount"]
-        .as_str()
-        .or(place.settings["data_mount"].as_str())
-        .unwrap_or("");
-    let Ok(media) = common::mount_path(media) else {
-        return Ok(());
-    };
-    let wanted = paths.iter().any(|path| {
-        ALWAYS
-            .iter()
-            .any(|(folder, _)| Path::new(path) == media.join(folder))
-    });
-    let backups = media.join("backups");
-    if wanted && !backups.exists() && common::mounted(&media) {
-        common::directory(&backups, 0o700)?;
-    }
-    Ok(())
 }
 
 /// One restic restore of `includes` from `snapshot` into `target`, each file checked as
@@ -1778,8 +1785,7 @@ pub fn restore(place: &Place) -> Result<()> {
         let cut_off = |p: &String| again && filled.contains(&json!(p));
         let rewrite = |p: &String| cut_off(p) && !changed.contains(&json!(p));
         let (target, place_words) = if request["original"] == true {
-            make_backups_folder(place, &paths)?;
-            (paths, left_out) = original_places(&paths)?;
+            (paths, left_out) = original_places(&place.settings, &paths)?;
             not_here = not_here_words(&left_out, cut_off);
             let too_big;
             (paths, too_big) = fitting(&restic, &invite, &snapshot, &paths)?;
@@ -1948,13 +1954,13 @@ fn changed_words(paths: &[String], changed: impl Fn(&String) -> bool) -> Option<
 }
 
 /// What setup's restore into the folders' own places says of the folders it left out
-/// (`left_out`, on a drive or in an account this server does not have): nothing when
+/// (`left_out`, their drive or the folder they were in not on this server): nothing when
 /// there are none.
 fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> Vec<String> {
     let mut not_here = Vec::new();
     if !left_out.is_empty() {
         not_here.push(filled(
-            "These folders were not restored, because they were on a drive or in an account your server doesn't have: {folders}. Restore them on the Family Nest page, into a folder you choose.",
+            "These folders were not restored, because the drive or the folder they were in is not on your server: {folders}. Restore them on the Family Nest page, into a folder you choose.",
             &[("folders", &Technical(listed(left_out, How::And)))],
         ));
     }
@@ -3681,7 +3687,10 @@ mod tests {
         // A folder that is still there (its drive survived) goes back in its place too,
         // never beside it a second time: restic keeps every file already there.
         let paths = [root.join("Photos"), full].map(|p| p.display().to_string());
-        assert_eq!(original_places(&paths).unwrap(), (paths.to_vec(), vec![]));
+        assert_eq!(
+            original_places(&json!({}), &paths).unwrap(),
+            (paths.to_vec(), vec![])
+        );
         std::fs::remove_dir_all(&root).unwrap();
         // A backup naming a system folder (only a made-up one could) is never restored.
         for system in [
@@ -3691,7 +3700,10 @@ mod tests {
             "/var/spool/cron",
             "/home/a/../../etc",
         ] {
-            assert!(original_places(&[system.to_string()]).is_err(), "{system}");
+            assert!(
+                original_places(&json!({}), &[system.to_string()]).is_err(),
+                "{system}"
+            );
         }
         // A folder of a drive (or an account) this server does not have, its parent
         // missing, is left out rather than restored onto the system disk; the others
@@ -3699,7 +3711,7 @@ mod tests {
         let elsewhere = "/home/an-old-user-not-here/Documents".to_string();
         let both = [elsewhere.clone(), "/tmp/Photos".to_string()];
         assert_eq!(
-            original_places(&both).unwrap(),
+            original_places(&json!({}), &both).unwrap(),
             (vec!["/tmp/Photos".to_string()], vec![elsewhere])
         );
     }
@@ -3717,6 +3729,52 @@ mod tests {
         // An fstab folder written with a trailing slash is the same folder.
         assert_eq!(away("/mnt/photos/Album"), None);
         assert_eq!(away("/home/anna/Restored"), None);
+    }
+
+    /// A new media drive has none of the folders the apps' folders are in: setup makes them
+    /// after this restore. Their drive is what counts, and only NekoServer's own drives do.
+    #[test]
+    fn a_folder_on_a_mounted_drive_of_nekoserver_has_its_place_before_its_parents_are_made() {
+        let media =
+            crate::testkit::temp_dir().join(format!("nest-own-drive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&media);
+        std::fs::create_dir_all(&media).unwrap();
+        std::os::unix::fs::symlink("/", media.join("link")).unwrap();
+        let settings = json!({"data_mount": "/srv/nekoserver", "media_mount": media});
+        let system =
+            "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n41 22 8:3 / /home rw - ext4 /dev/sda3 rw\n";
+        let table = format!(
+            "{system}42 22 8:17 / {} rw - ext4 /dev/sdb1 rw\n43 22 8:33 / /mnt/nekoserver-drives/d3 rw - ext4 /dev/sdc1 rw\n44 22 0:50 / /mnt/nekoserver-drives/d4 rw - autofs systemd-1 rw\n",
+            media.display()
+        );
+        let has_place = |table: &str, folder: &Path| on_own_drive_in(&settings, table, folder);
+        let photos = media.join("photos/immich-library");
+        assert!(has_place(&table, &photos));
+        let films = Path::new("/mnt/nekoserver-drives/d3/media/movies");
+        assert!(has_place(&table, films));
+        // The drive not mounted: only its empty mount folder on the system disk is there.
+        assert!(!has_place(system, &photos));
+        assert!(!has_place(system, films));
+        let leads_off = media.join("link/photos/immich-library");
+        // A share that is not mounted yet, a drive with no part in NekoServer, an app folder
+        // whose drive is away, and a link that leads off the drive.
+        for other in [
+            Path::new("/mnt/nekoserver-drives/d4/media/movies"),
+            Path::new("/home/an-old-user-not-here/Documents"),
+            Path::new("/srv/nekoserver/photos/immich-library"),
+            leads_off.as_path(),
+        ] {
+            assert!(!has_place(&table, other), "{}", other.display());
+        }
+        // Named by the settings but not mounted, it is left out, and the folder whose parent
+        // is there goes back as before.
+        let (away, here) = (photos.display().to_string(), media.join("Family Documents"));
+        let here = here.display().to_string();
+        assert_eq!(
+            original_places(&settings, &[away.clone(), here.clone()]).unwrap(),
+            (vec![here], vec![away])
+        );
+        std::fs::remove_dir_all(&media).unwrap();
     }
 
     #[test]
