@@ -921,11 +921,9 @@ LAST_RUN = 'last-run.json'  # which list stands for the newest run (runtime inve
 STAMP = re.compile(r'^\d{8}T\d{6}Z$')
 
 
-def list_gap(root, listed):
-    """The date of the newest backup run when the newest list does not cover it (that
-    run was cut off part-way, or its list could not be written: its note still says
-    "pending"), else None. An old backup with no note: its newest list is taken as its
-    newest run."""
+def last_run(root, listed):
+    """(the date of the newest backup run, whether the newest list covers it) as that run's
+    note says, or None for a backup with no note that can be read (an old one)."""
     note = Path(root) / INVENTORY_DIR / LAST_RUN
     try:
         value = json.loads(note.read_text()) if note.is_file() and not note.is_symlink() else None
@@ -937,8 +935,24 @@ def list_gap(root, listed):
     if not isinstance(at, str) or not STAMP.match(at):
         return None
     newest = listed[0][0].name if listed else None
-    complete = value.get('state', 'complete') == 'complete' and value.get('list') == newest
-    return None if newest is not None and complete else readable(at)
+    covered = newest is not None and value.get('state', 'complete') == 'complete' and value.get('list') == newest
+    return readable(at), covered
+
+
+def list_gap(root, listed):
+    """The date of the newest backup run when the newest list does not cover it (that
+    run was cut off part-way, or its list could not be written: its note still says
+    "pending"), else None. An old backup with no note: its newest list is taken as its
+    newest run."""
+    date, covered = last_run(root, listed) or (None, True)
+    return None if covered else date
+
+
+def dated_by_last_run(root, listed):
+    """`listed` with the newest list dated by the newest run it covers: a run that finds the
+    files of the list before it writes no new one, and is the last backup all the same."""
+    date, covered = last_run(root, listed) or (None, False)
+    return [(listed[0][0], date), *listed[1:]] if covered else listed
 
 
 INVENTORY_FORMATS = ('neko-inventory-v1', 'neko-inventory-v2')
@@ -1420,7 +1434,7 @@ def choose_files(sources, prompt, output, ledger_root=None, other=None, report=N
     checked = Checked(ledger_root, other)
     checked.report = report
     chosen = Files(sources, checked)
-    listed = inventories(ledger_root) if ledger_root else []
+    listed = dated_by_last_run(ledger_root, inventories(ledger_root)) if ledger_root else []
     scope = restore_scope(listed, prompt, output, list_gap(ledger_root, listed) if ledger_root else None)
     if scope is None:
         return None
@@ -2302,7 +2316,7 @@ def restore_passwords(config, prompt, output):
 
 
 def list_time(run):
-    """When a password list (a "<time>-<number>" folder) was made, in seconds."""
+    """When a password list or a monthly snapshot (a "<time>-<number>" folder) was made, in seconds."""
     return run_time(Path(run).name.split('-')[0]) / 1e6
 
 
@@ -2604,6 +2618,7 @@ def restore_monthly(config, prompt, output):
     if not runs:
         output('There is no complete monthly snapshot on the media drive yet.')
         return
+    runs = backup_origin.marked(config, 'monthly', runs, list_time)
     run = choose('Which monthly snapshot? The newest is first.', [(p, d) for p, d in runs], prompt, output)
     if run is None:
         return
@@ -2637,6 +2652,7 @@ def restore_monthly(config, prompt, output):
     with part_way(target, output):
         done = tool('monthly-recovery.py', *args)
     if done:
+        backup_origin.restored_from(config, 'monthly', run, list_time(run))
         try:
             sealed = json.loads((Path(run) / MANIFEST).read_text()).get('password_files') != 'unencrypted_in_data_tar'
         except (OSError, ValueError, AttributeError):

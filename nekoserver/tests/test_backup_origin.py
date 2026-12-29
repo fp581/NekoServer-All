@@ -95,6 +95,32 @@ class OriginTests(unittest.TestCase):
         backup_origin.restored_from(self.config, 'passwords', mine, 1_800_000_000.0)
         self.assertEqual(backup_origin.released(self.config, 'passwords')[1], set())
 
+    def test_a_monthly_snapshot_from_before_is_marked_and_a_restore_lets_the_old_ones_go(self):
+        self.drive(NEW)
+        run = Path(self.config['media_mount']) / recovery_wizard.MONTHLY_DIR / '1700000000000000-1'
+        run.mkdir(parents=True)
+        (run / 'manifest.json').write_text(json.dumps({'origin': OLD, 'apps': ['sonarr']}))
+        (run / 'restore-tests.json').write_text('{}')
+        for finished, let_go in ((False, set()), (True, {OLD})):
+            labels = []
+
+            def pick(question, runs, *_, labels=labels):
+                labels.extend(label for _, label in runs)
+                return runs[0][0]
+
+            with (
+                self.subTest(finished=finished),
+                mock.patch.object(recovery_wizard, 'choose', side_effect=pick),
+                mock.patch.object(recovery_wizard, 'restore_target', return_value=Path(self.tmp.name) / 'restored/x'),
+                mock.patch.object(recovery_wizard, 'app_versions', return_value=(False, 'none')),
+                mock.patch.object(recovery_wizard, 'review', return_value=True),
+                mock.patch.object(recovery_wizard, 'make_home'),
+                mock.patch.object(recovery_wizard, 'tool', return_value=finished),
+            ):
+                recovery_wizard.restore_monthly(self.config, None, lambda *_: None)
+            self.assertTrue(labels[0].endswith(backup_origin.BEFORE_DRIVE), labels)
+            self.assertEqual(backup_origin.released(self.config, 'monthly')[1], let_go)
+
     def test_the_host_origin_is_the_runtimes(self):
         machine = Path(self.tmp.name) / 'machine-id'
         machine.write_text('0123456789abcdef0123456789abcdef\n')
@@ -117,6 +143,17 @@ class OriginTests(unittest.TestCase):
         self.assertEqual(backup_origin.kept(self.config)[1], 0)
         self.assertTrue(said[0].startswith('4 backups from before the drive change (4.0 GB) are kept'), said)
         self.assertIn('Nothing was changed.', said)
+        self.assertNotIn(backup_origin.IMMICH_STAYS, said)
+
+    def test_the_terminal_says_that_a_restore_never_ends_the_stay_of_immichs_copies(self):
+        reports = Path(self.config['data_mount']) / 'reports/jobs'
+        reports.mkdir(parents=True)
+        row = {'count': 1, 'bytes': 1_000_000_000, 'origins': [OLD]}
+        (reports / 'database.json').write_text(json.dumps({'old_backups': {'immich': {'/hdd/x': row}}}))
+        said = []
+        with mock.patch('neko_common.read_settings', return_value=self.config):
+            self.assertEqual(backup_origin.main([], out=said.append), 0)
+        self.assertIn(backup_origin.IMMICH_STAYS, said)
 
 
 if __name__ == '__main__':

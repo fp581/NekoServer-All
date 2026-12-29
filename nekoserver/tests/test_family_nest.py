@@ -2,6 +2,7 @@
 keys plugged in or typed, and the restore point chosen, without root or a real nest."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import json
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import explanations  # noqa: E402
 import questions  # noqa: E402
 from modules import family_nest  # noqa: E402
 
@@ -203,8 +205,6 @@ class RestorePointTests(unittest.TestCase):
     def test_setup_run_again_waits_for_a_restore_still_at_work(self):
         """Ctrl+C stopped setup while the restore ran; the server is paired by then, and
         setup run again waits for the restore before the apps start."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = self.paired_folder(folder)
             (folder / 'client' / 'restore.json').write_text(json.dumps({'state': 'running', 'original': True}))
@@ -220,8 +220,6 @@ class RestorePointTests(unittest.TestCase):
     def test_a_paired_server_missing_its_backed_up_folders_is_offered_the_restore(self):
         """A new disk for Linux, the app SSD kept: the folders that lived on the old disk
         can go back into their own places."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = self.paired_folder(folder)
             new_linux = {'SETTINGS': folder / 'not-in-etc-yet.json'}
@@ -242,11 +240,146 @@ class RestorePointTests(unittest.TestCase):
                 self.setup_run(ctx, folder, write_units=mock.Mock(side_effect=OSError), **new_linux)
             self.assertIs(config['family_nest']['restore_offered'], False)
 
+    def review_asks(self, config):
+        """The review, before the approval, says that setup stops for the restore question."""
+        asked = dict(explanations.review(config))['Setup stops to ask you']
+        return explanations.ASKED_DURING['family_nest'] in asked
+
+    def run_asks(self, config):
+        """The setup step, run with a person there, asks the restore question."""
+        ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
+        commands = {
+            'native_runtime': mock.Mock(),
+            'restic_program': mock.Mock(return_value='restic'),
+            'write_units': mock.Mock(),
+        }
+        with (
+            mock.patch.multiple(family_nest, verify_storage=mock.Mock(), check_units=mock.Mock(), **commands),
+            mock.patch.object(family_nest, 'offer_restore') as offered,
+            mock.patch.object(family_nest, 'backup_service'),
+            mock.patch.object(family_nest, 'switched_off'),
+            mock.patch.object(family_nest, 'tailscale_address', return_value=(None, None)),
+            mock.patch.object(family_nest.subprocess, 'run'),
+            mock.patch.object(family_nest.guided_setup, 'interactive', return_value=True),
+            mock.patch.dict(sys.modules, {'host': mock.Mock()}),
+            mock.patch('modules.dashboard.restart_control'),
+        ):
+            family_nest.run(ctx)
+        return offered.called
+
+    def server(self, answered, linux_kept=True, apps_kept=True, **nest):
+        """The settings of a server with Family Nest on, its drives under a folder of the test."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        data = root / 'apps'
+        settings = root / 'etc' / 'nest.json'
+        self.enterContext(
+            mock.patch.multiple(
+                family_nest, SETTINGS=settings, NEST={**family_nest.NEST, 'mounts': str(root / 'slots')}
+            )
+        )
+        if linux_kept:
+            settings.parent.mkdir()
+            settings.write_text('{}')
+        if apps_kept:
+            for part in ('auth', 'client', 'private'):
+                (data / family_nest.NEST['folder'] / part).mkdir(parents=True)
+        section = {'enabled': True, 'restore_offered': answered, **nest}
+        return {'data_mount': str(data), 'family_nest': section}
+
+    def pair(self, config, folders=()):
+        folder = family_nest.nest_folder(config)
+        (folder / 'private' / 'client.json').write_text('{}')
+        (folder / 'client' / 'settings.json').write_text(json.dumps({'folders': [str(path) for path in folders]}))
+        return config
+
+    def assert_asks(self, config, asks):
+        """The review and the step agree (the review first, as in setup)."""
+        self.assertIs(self.review_asks(config), asks)
+        self.assertIs(self.run_asks(config), asks)
+
+    def test_a_new_apps_drive_on_the_old_linux_asks_the_question_again(self):
+        config = self.server(answered=True, apps_kept=False)
+        self.assert_asks(config, True)
+        # Not answered yet (setup was stopped): asked at the next run too, and not once answered.
+        self.assert_asks(config, True)
+        config['family_nest']['restore_offered'] = True
+        self.assert_asks(config, False)
+
+    def test_connected_on_the_dashboard_after_a_new_apps_drive_it_is_not_asked(self):
+        config = self.server(answered=True, apps_kept=False)
+        self.assert_asks(config, True)
+        for part in ('client', 'private'):
+            (family_nest.nest_folder(config) / part).mkdir()
+        self.assert_asks(self.pair(config), False)
+
+    def test_setup_again_on_a_healthy_server_does_not_ask(self):
+        self.assert_asks(self.pair(self.server(answered=True)), False)
+        self.assert_asks(self.pair(self.server(answered=None)), False)  # connected on the dashboard
+
+    def test_a_new_linux_asks_when_a_backed_up_folder_is_missing(self):
+        config = self.server(answered=True, linux_kept=False)
+        self.assert_asks(self.pair(config, [Path(config['data_mount']) / 'gone']), True)
+        self.assert_asks(self.server(answered=None, linux_kept=False, apps_kept=False), True)
+
+    def restored(self, left_out=(), original=True):
+        """A paired server whose last restore has completed, with these folders left out."""
+        config = self.pair(self.server(answered=True))
+        self.last_restore(config, left_out, original)
+        return config
+
+    def last_restore(self, config, left_out=(), original=True):
+        result = {'state': 'completed', 'original': original, 'left_out': list(left_out)}
+        (family_nest.nest_folder(config) / 'client' / family_nest.RESTORE_RESULT).write_text(json.dumps(result))
+
+    def test_a_restore_that_left_folders_out_asks_again_until_all_are_back(self):
+        config = self.restored(left_out=['/mnt/away/Photos'])
+        self.assert_asks(config, True)
+        # Not restored at that run either (the nest was away, say): asked at the next one too.
+        self.assert_asks(config, True)
+        # Restored again, as offer_restore does it: marked as offered, and nothing left out.
+        config['family_nest']['restore_offered'] = True
+        self.last_restore(config)
+        self.assert_asks(config, False)
+        self.assert_asks(config, False)
+
+    def test_a_restore_that_left_folders_out_is_not_asked_about_after_a_no(self):
+        config = self.restored(left_out=['/mnt/away/Photos'])
+        self.assert_asks(config, True)
+        ctx = SimpleNamespace(log=mock.Mock(), config=config)
+        with (
+            mock.patch.object(family_nest, 'restore_running', return_value=False),
+            mock.patch.object(family_nest.questions, 'yes_no', return_value=False),
+            mock.patch.object(family_nest.guided_setup, 'save_settings'),
+        ):
+            family_nest.offer_restore(ctx, '/bin/runtime')
+        self.assert_asks(config, False)
+
+    def test_folders_left_out_are_asked_about_also_after_a_restore_on_the_dashboard(self):
+        config = self.restored(left_out=['/mnt/away/Photos'])
+        ctx = SimpleNamespace(log=mock.Mock(), config=config)
+        with mock.patch.object(family_nest.guided_setup, 'save_settings'):
+            family_nest.said_how_it_ended(ctx, {'state': 'completed', 'left_out': ['/mnt/away/Photos']})
+        self.last_restore(config, original=False)
+        self.assert_asks(config, True)
+
+    def test_a_complete_restore_or_one_of_the_dashboard_is_not_asked_about(self):
+        self.assert_asks(self.restored(), False)
+        self.assert_asks(self.restored(left_out=['/a'], original=False), False)
+
+    def test_a_server_that_does_not_use_a_nest_is_not_asked(self):
+        self.assert_asks(self.server(answered=True), False)  # answered no, never connected
+        self.assert_asks(self.server(answered=None, apps_kept=False, enabled=False), False)
+        self.assert_asks(self.server(answered=None, apps_kept=False, client=False), False)
+
+    def test_the_review_knows_another_apps_drive_is_chosen_while_the_old_one_is_still_in_place(self):
+        config = self.pair(self.server(answered=True))
+        config['storage'] = {'data_ssd': {'uuid': 'old'}}
+        with mock.patch.dict('drive_table.ROLES_ASKED', {'data_ssd': 'new'}):
+            self.assertTrue(self.review_asks(config))
+
     def test_no_backup_runs_before_the_restore_question_is_answered(self):
         """The timer's first backup would list a snapshot of only the surviving folders as
         the newest restore point, so it starts after the restore question."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = self.paired_folder(folder)
             chosen = {'folders': [str(folder / 'Documents')]}
@@ -282,17 +415,20 @@ class RestorePointTests(unittest.TestCase):
     def test_a_restore_that_left_folders_out_is_said_as_restored_in_part(self):
         said = []
         ctx = SimpleNamespace(log=said.append, config={})
-        family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Not restored: /a.', 'left_out': ['/a']})
+        in_part = {'state': 'completed', 'message': 'Not restored: /a.', 'left_out': ['/a']}
+        with mock.patch.object(family_nest.guided_setup, 'save_settings'):
+            family_nest.said_how_it_ended(ctx, in_part)
         family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Restored into /b.'})
         self.assertIn('some folders were left out', said[0])
+        # The message says when the backups wait, so setup never says that they go on.
+        self.assertNotIn('Backups to the nest go on', said[0])
+        self.assertIn('Backups to the nest go on', said[1])
         self.assertNotIn('in part', said[1])
         self.assertNotIn('same folders', ' '.join(said))
 
     def test_a_folder_missing_on_a_server_that_kept_its_linux_is_not_a_new_server(self):
         """A backed-up folder renamed, or a USB disk unplugged, on a server that has run for
         months: setup does not ask the new-server restore question at every run."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = self.paired_folder(folder)
             chosen = {'folders': [str(folder / 'Pictures/2024')]}
@@ -306,8 +442,6 @@ class RestorePointTests(unittest.TestCase):
     def test_a_folder_on_a_drive_that_is_away_is_not_offered_for_restore(self):
         """The media drive is unplugged and its empty mount folder is still there: a restore
         of a folder on it would be written onto the system disk, so it is not offered."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = self.paired_folder(folder)
             media = folder / 'media-mount'
@@ -323,8 +457,6 @@ class RestorePointTests(unittest.TestCase):
     def test_a_restore_that_did_not_finish_stops_setup_and_is_offered_again(self):
         """Setup's restore into the folders' own places failed while nobody waited (a power
         cut): setup run again stops before the apps start, and asks about the restore again."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -364,8 +496,6 @@ class RestorePointTests(unittest.TestCase):
             self.assertFalse(family_nest.unfinished_restore(folder))
 
     def test_a_retried_restore_reuses_the_pairing_and_stops_setup_while_the_nest_is_away(self):
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -389,8 +519,6 @@ class RestorePointTests(unittest.TestCase):
     def test_a_nest_that_does_not_answer_at_the_first_try_is_offered_again(self):
         """Pairing worked but the nest did not answer: the next setup run asks again, so the
         folders can still go back into their own places."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -411,8 +539,6 @@ class RestorePointTests(unittest.TestCase):
         self.assertIn('setup offers the restore again', said[-1])
 
     def test_a_retried_restore_skipped_at_the_restore_point_stops_setup(self):
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -450,31 +576,31 @@ class RestorePointTests(unittest.TestCase):
     def test_a_nest_with_nothing_to_restore_ends_the_unfinished_restore(self):
         """A retry against a nest with no backups yet ends setup's old restore, so later
         setup runs do not stop at it."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
             (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'ok'}))
             (folder / 'client' / 'snapshots.json').write_text(json.dumps({'snapshots': []}))
             (folder / 'client' / 'restore-original.json').write_text('{}')
+            in_part = {'state': 'completed', 'original': True, 'left_out': ['/a']}
+            (folder / 'client' / 'restore.json').write_text(json.dumps(in_part))
             ctx = SimpleNamespace(log=mock.Mock(), config={'family_nest': {'restore_offered': False}})
             with (
                 mock.patch.object(family_nest, 'nest_folder', return_value=folder),
                 mock.patch.object(family_nest, 'paired', return_value=True),
+                mock.patch.object(family_nest, 'restore_running', return_value=False),
                 mock.patch.object(family_nest, 'job'),
                 mock.patch.object(family_nest.questions, 'yes_no', return_value=True),
                 mock.patch.object(family_nest.guided_setup, 'save_settings'),
             ):
                 family_nest.offer_restore(ctx, '/bin/runtime')
             self.assertFalse(family_nest.unfinished_restore(folder))
+            self.assertFalse(family_nest.restored_in_part(folder))
         self.assertIs(ctx.config['family_nest']['restore_offered'], True)
 
     def test_a_nest_still_away_after_its_first_try_lets_setup_go_on(self):
         """The nest did not answer at the first run, so no restore started: the apps run on
         the folders by now, and a nest still away does not stop setup."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -494,8 +620,6 @@ class RestorePointTests(unittest.TestCase):
         self.assertIn('setup offers the restore again', said[-1])
 
     def test_a_dashboard_restore_does_not_hide_setups_unfinished_one(self):
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -511,8 +635,6 @@ class RestorePointTests(unittest.TestCase):
         self.assertIs(ctx.config['family_nest']['restore_offered'], False)
 
     def test_setup_does_not_restore_while_the_dashboards_restore_runs(self):
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -538,8 +660,6 @@ class RestorePointTests(unittest.TestCase):
         self.assertIn('Setup stops here', said[-1])
 
     def test_a_dashboard_restore_into_a_new_folder_does_not_hold_setup(self):
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -557,8 +677,6 @@ class RestorePointTests(unittest.TestCase):
                 self.assertEqual(ctx.config, {'family_nest': {}})
 
     def test_setup_waits_for_the_restore_and_says_how_it_goes(self):
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -577,11 +695,16 @@ class RestorePointTests(unittest.TestCase):
             self.assertEqual(ended['state'], 'completed')
             self.assertTrue(any('still restoring' in line for line in said))
 
+    def test_setup_says_how_much_is_restored(self):
+        self.assertEqual(family_nest.restored_so_far(None), '')
+        progress = {'percent': 0.349, 'bytes_done': 349, 'total_bytes': 1000, 'part': 1, 'parts': 1}
+        self.assertEqual(family_nest.restored_so_far(progress), ' 34% restored.')
+        progress.update(part=2, parts=2)
+        self.assertEqual(family_nest.restored_so_far(progress), ' Part 2 of 2: 34% restored.')
+
     def test_a_restore_job_that_is_gone_ends_the_wait(self):
         """The restore job was killed (or never started), leaving restore.json 'running':
         setup stops waiting instead of waiting for ever."""
-        import json
-
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             (folder / 'client').mkdir()
@@ -671,8 +794,6 @@ class SetupAgainTests(unittest.TestCase):
     Family Nest off unmounts its slots."""
 
     def test_the_nest_keeps_its_last_address_when_tailscale_is_down(self):
-        import json
-
         folder = Path(tempfile.mkdtemp())
         saved = folder / 'settings.json'
         saved.write_text(json.dumps({'host': {'enabled': True, 'address': '100.1.2.3', 'host_name': 'gran'}}))

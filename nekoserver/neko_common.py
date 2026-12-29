@@ -46,7 +46,7 @@ def command_failed(argv, said):
     )
 
 
-VERSION = '2.0.0-rc.14'
+VERSION = '2.0.0-rc.15'
 
 # "Europe/London", and the one-word zones zoneinfo also ships ("Japan", "CET", "UTC").
 TIMEZONE_PATTERN = re.compile(r'[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*')
@@ -1755,6 +1755,13 @@ def mounted_uuid(folder):
         return None  # findmnt finds nothing mounted there
     words = found.stdout.split()
     return words[-1] if words else ''  # the top mount, the one paths reach
+
+
+def mount_left_behind(folder):
+    """Whether only the mount of a drive that was pulled is left at `folder`: Linux keeps it, on a
+    device that is gone (collect.rs dead_mount says the same for the dashboard)."""
+    source = (findmnt('SOURCE', folder) or '').split('[')[0]
+    return source.startswith('/dev/') and not os.path.exists(source)
 
 
 def drive_away(config, place):

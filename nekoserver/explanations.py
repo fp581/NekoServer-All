@@ -470,7 +470,7 @@ ASKED_DURING = {
     'assistant': 'Which AI model to use',
     'download_vpn': "Where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
     'phone': 'Signing in to Tailscale, and setting up your phone',
-    # Asked right after Tailscale and the drives: a new home answers "No, this is a new home".
+    # Asked right after Tailscale and the drives, when the step's own rule says so (asked_during).
     'family_nest': 'Whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
 }
 # The phone's line on a server already signed in to Tailscale: only the phone is asked.
@@ -519,7 +519,7 @@ def review(config):
         if extra['part'] in ('extras', 'storage') and now[extra['id']] and offered(config, extra)
     ]
     left_out = left_out_titles(now)
-    asked = [asked_words(key) for key in ASKED_DURING if key not in now or counts(now, key)]
+    asked = [asked_words(key) for key in ASKED_DURING if asked_during(config, now, key)]
     if neko_common.media_group(config, 'downloads'):
         # Only with the download apps: asking for sources needs Prowlarr running.
         asked.append(SOURCES_ASKED)
@@ -536,6 +536,17 @@ def review(config):
 
 
 LEFT_OUT = '{app} (if this server has it, it stops and its data stays saved)'
+
+
+def asked_during(config, now, key):
+    """Setup stops to ask about this part, with the switches as they stand (`now`)."""
+    if key in now and not counts(now, key):
+        return False
+    if key == 'family_nest':
+        from modules import family_nest
+
+        return family_nest.restore_asked(config, new_apps_drive=APPS_DRIVE_ROLE in drives_changed(config))
+    return True
 
 
 def asked_words(key):
@@ -588,8 +599,9 @@ FIRST_HAPPENS = 'Setup takes about an hour. It installs the apps, makes an accou
 RECOVER_COMMAND = 'sudo bash install.sh --recover'
 # Said instead of UPDATE_KEEPS when the storage page chose another drive for a role that had one:
 # setup never copies between drives, so what was on the old one is not on it.
+APPS_DRIVE_ROLE = 'data_ssd'
 NEW_DRIVE_HAPPENS = {
-    'data_ssd': (
+    APPS_DRIVE_ROLE: (
         'The apps drive is a different one now, and setup copies nothing to it from the old one: the apps start with new '
         'accounts and settings. To restore the old ones after setup, open the recovery menu:  {command}'
     ),

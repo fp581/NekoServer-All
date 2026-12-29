@@ -164,6 +164,12 @@ class BackupKeyStepTests(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def first_step(self):
+        from modules import system
+
+        with mock.patch.object(system.selinux_policy, 'setup'):
+            system.run(types.SimpleNamespace(config={}, apply=True, log=self.logs.append))
+
     def test_the_password_chosen_ahead_makes_the_key_without_a_question(self):
         account_store.AHEAD['backup'] = CHOSEN
         setup_progress.enable()
@@ -178,6 +184,25 @@ class BackupKeyStepTests(unittest.TestCase):
         self.assertEqual(self.logs, [backup_secrets.MADE_AHEAD])
         self.assertNotIn('backup', account_store.AHEAD)  # not kept once used
         self.assertNotIn(CHOSEN, json.dumps(self.logs) + json.dumps(setup_progress.events()))
+
+    def test_the_first_step_makes_the_key_so_a_run_that_stops_later_does_not_ask_again(self):
+        account_store.AHEAD['backup'] = CHOSEN
+        with mock.patch.object(backup_secrets, 'create_key') as made:
+            self.first_step()
+            self.first_step()
+        made.assert_called_once_with(CHOSEN, backup_secrets.KEY_DIR)
+        self.assertEqual(self.logs.count(backup_secrets.MADE_AHEAD), 1)
+        self.logs.clear()
+        # The monthly backups step of the same run does not call it a password from before.
+        with mock.patch.object(backup_secrets, 'configured', return_value=True):
+            maintenance.backup_key(self.ctx)
+        self.assertEqual(self.logs, [])
+
+    def test_a_key_the_first_step_cannot_make_is_left_to_the_backups_step(self):
+        account_store.AHEAD['backup'] = CHOSEN
+        with mock.patch.object(backup_secrets, 'create_key', side_effect=RuntimeError('openssl')):
+            account_store.make_backup_key(self.ctx.log)
+        self.assertEqual((account_store.AHEAD['backup'], self.logs), (CHOSEN, []))
 
     def test_a_key_made_ahead_really_opens_with_that_password(self):
         said = []

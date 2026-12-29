@@ -235,10 +235,17 @@ USB_LOCK = Path('/run/nekoserver-photo-backup.lock')
 
 def usb_room(uuid, pairs, fstype='ext4', lock=USB_LOCK):
     """(free bytes, bytes still to copy) on the USB drive, or None if it is not attached
-    or busy. A drive that is not open anywhere is opened read-only, measured and closed
+    or busy (look_on_usb): its numbers are changing then, and the next setup run measures
+    it."""
+    return look_on_usb(uuid, fstype, lambda root: measure(root, pairs), lock)
+
+
+def look_on_usb(uuid, fstype, look, lock=USB_LOCK):
+    """What `look` finds on the USB drive, given its folder; None if the drive is not attached
+    or busy. A drive that is not open anywhere is opened read-only, looked at and closed
     again; nothing on it is changed. While the weekly copy (or a restore from the drive)
     uses it, it is left alone: a read-only mount of it would make the weekly copy's own
-    mount fail, and its numbers are changing anyway. The next setup run measures it."""
+    mount fail."""
     device = Path('/dev/disk/by-uuid') / uuid
     if not uuid or not device.exists():
         return None
@@ -252,13 +259,13 @@ def usb_room(uuid, pairs, fstype='ext4', lock=USB_LOCK):
         os.close(fd)
         return None
     try:
-        return measure_usb(uuid, pairs, fstype)
+        return opened_usb(uuid, fstype, look)
     finally:
         os.close(fd)
 
 
-def measure_usb(uuid, pairs, fstype):
-    """usb_room's measurement, with the USB lock held."""
+def opened_usb(uuid, fstype, look):
+    """look_on_usb's look, with the USB lock held."""
     try:
         found = subprocess.run(
             ['findmnt', '-n', '-o', 'TARGET', '--source', BY_UUID + uuid],
@@ -269,7 +276,7 @@ def measure_usb(uuid, pairs, fstype):
         )
         targets = found.stdout.split('\n') if found.returncode == 0 else []
         if targets and targets[0].strip():
-            return measure(Path(targets[0].strip()), pairs)
+            return look(Path(targets[0].strip()))
         with tempfile.TemporaryDirectory(prefix='neko-usb-') as folder:
             opened = subprocess.run(
                 usb_mount_command(fstype, False, BY_UUID + uuid, folder),
@@ -280,7 +287,7 @@ def measure_usb(uuid, pairs, fstype):
             if opened.returncode:
                 return None
             try:
-                return measure(Path(folder), pairs)
+                return look(Path(folder))
             finally:
                 subprocess.run(['umount', folder], capture_output=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -329,6 +336,40 @@ LESS_ROOM = {
         'soon: a drive of {better} GB or more is recommended for the apps, your files and the backups together.'
     ),
 }
+# A media drive kept from before (a rebuild) with less room than a new one needs: said, and
+# setup goes on, because it is this home's own files that fill it.
+KEPT_SHORT = {
+    'media': (
+        'The media drive has only {free} free. It already holds files or backups from before, so setup goes on with it. '
+        'When it is full, new files and backups cannot be saved. Free up space on it soon, or move files to another drive '
+        "on the dashboard's Drives page."
+    ),
+    'one': (
+        'The one drive of this server has only {free} free. It already holds files or backups from before, so setup goes on '
+        'with it. When it is full, new files and backups cannot be saved. Free up space on it soon, or add a second drive '
+        "and move files to it on the dashboard's Drives page."
+    ),
+}
+
+
+def media_kept(config):
+    """The media drive holds this home's files or backups already: files in the folders the
+    storage step knows them by (storage.kept_location), the photo archive, or the backups."""
+    from backup_plan import COUNTED
+    from modules import storage
+
+    media = Path(config['media_mount'])
+    backups = [archive_folder(config), *(media / folder for _, folder in COUNTED.values())]
+    return any('media' in storage.kept_location(config, what) for what, _ in storage.WHERE) or any(
+        storage.has_files(folder) for folder in backups
+    )
+
+
+def least_to_go_on(name, minimum, kept):
+    """The free space (GiB) setup stops below. The media drive's part of the minimum is room
+    for files a kept drive (`kept`) already holds; the apps' part is always needed, for the
+    app images setup downloads next."""
+    return minimum - HDD[0] if kept and name in KEPT_SHORT else minimum
 
 
 def assess(
@@ -340,15 +381,19 @@ def assess(
     unarchived=awaiting_archive,
     same=None,
     named=None,
+    kept_short=None,
 ):
     """Return (problems that stop the install, warnings worth confirming). The USB copies
     are compared by size and date, as the weekly copy does; reading every photo on both
     drives is the monthly checksum check's job. `same`: whether two folders are on one
     filesystem (same_filesystem). `named`: a list given to be filled with the drive each
     warning is about, in the warnings' order: what the question asked before the approval
-    is compared by (the free space it says changes a little as files are written)."""
+    is compared by (the free space it says changes a little as files are written).
+    `kept_short`: a list given to be filled with what is said, never asked, about a kept
+    drive with less room than a new one needs (KEPT_SHORT)."""
     data, media = Path(config['data_mount']), Path(config['media_mount'])
     named = [] if named is None else named
+    kept_short = [] if kept_short is None else kept_short
     stop, warn = [], []
     from neko_common import drive_holds
 
@@ -362,10 +407,14 @@ def assess(
         # counted once, against what both need together.
         both = (SSD[0] + HDD[0], SSD[1] + HDD[1])
         checks = (('one', data, both, ''),)
+    kept = media_kept(config)
     for name, path, (minimum, recommended), purpose in checks:
         space = free(path)
-        if space < minimum * GIB:
-            stop.append(filled(TOO_LITTLE[name], free=gib(space), least=minimum, purpose=purpose))
+        least = least_to_go_on(name, minimum, kept)
+        if space < least * GIB:
+            stop.append(filled(TOO_LITTLE[name], free=gib(space), least=least, purpose=purpose))
+        elif space < minimum * GIB:
+            kept_short.append(filled(KEPT_SHORT[name], free=gib(space)))
         # The recommendation is a drive size as sold (500 GB is 465 GiB, less once
         # formatted): an empty drive of that size passes, so a new "500 GB" HDD is never
         # warned about as too small.
@@ -458,8 +507,13 @@ def installed(config):
     return (Path(config.get('data_mount', '/srv/nekoserver')) / 'docker-engine').is_dir()
 
 
+def say(ctx, line):
+    """One line of this step in the log, named as its own."""
+    ctx.log('Drive space: ' + line)
+
+
 MEASURING = (
-    'Drive space: setup adds up the size of your photos and Nextcloud files. With many files this can take a few minutes. '
+    'setup adds up the size of your photos and Nextcloud files. With many files this can take a few minutes. '
     'You do not need to press anything.'
 )
 
@@ -471,7 +525,7 @@ def said_measuring(ctx):
     try:
         folders = (photo_library(ctx.config), archive_folder(ctx.config), cloud_files(ctx.config))
         if any(Path(folder).is_dir() and any(Path(folder).iterdir()) for folder in folders):
-            ctx.log(MEASURING)
+            say(ctx, MEASURING)
     except (OSError, KeyError, TypeError, RuntimeError, ValueError):
         pass  # nothing to add up that can be named: the check itself says what it finds
 
@@ -598,33 +652,28 @@ def accepted_ahead(config, named):
 
 def run(ctx, prompt=input, output=print):
     if not ctx.apply:
-        ctx.log('Drive space: setup checks it once the drives are chosen.')
+        say(ctx, 'setup checks it once the drives are chosen.')
         return
     rerun = installed(ctx.config)
     said_measuring(ctx)
-    named = []
-    stop, warn = assess(ctx.config, named=named)
-    if rerun:
-        # The minimums are for a new install. Afterwards the drives fill with your own
-        # photos and files; say so, but never block the rest of a re-run.
-        for line in stop + warn:
-            ctx.log('Drive space: ' + line)
-        if not (stop or warn):
-            ctx.log('Drive space: every drive has enough.')
-        return
-    if stop:
+    named, kept_short = [], []
+    stop, warn = assess(ctx.config, named=named, kept_short=kept_short)
+    for line in kept_short:
+        say(ctx, line)
+    # The minimums are for a new install. Afterwards the drives fill with your own
+    # photos and files; say so, but never block the rest of a re-run.
+    if stop and not rerun:
         raise RuntimeError(' '.join(stop))
-    if not warn:
-        ctx.log('Drive space: every drive has enough.')
+    for line in stop + warn:
+        say(ctx, line)
+    if not (stop or warn or kept_short):
+        say(ctx, 'every drive has enough.')
+    if rerun or not warn:
         return
-    for line in warn:
-        ctx.log('Drive space: ' + line)
     if accepted_ahead(ctx.config, named):
-        ctx.log('Drive space: you chose on the storage page to go on with this.')
+        say(ctx, 'you chose on the storage page to go on with this.')
         return
-    if not guided_setup.interactive(ctx):
-        return
-    if asked_to_go_on(warn, prompt, output):
+    if not guided_setup.interactive(ctx) or asked_to_go_on(warn, prompt, output):
         return
     return {
         'status': 'needs_setup',

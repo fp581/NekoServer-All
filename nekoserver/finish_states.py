@@ -597,6 +597,14 @@ def chosen_apps(config, links=None, home=None):
     return found
 
 
+def tailscale_report(data):
+    """The Tailscale step's report of the apps' addresses; {} while this Linux has not finished
+    joining Tailscale, as after installing Linux again: the report is then the old Linux's."""
+    if step_states(data, None).get('tailscale', 'success') != 'success':
+        return {}
+    return read_object(below(data, 'reports', 'gateway-tailnet.json'))
+
+
 def home_links(config, report):
     """{app: its home-network address, 'portal': the at-home app menu's} from the home
     gateway's report: only when it says it is set up, and only at a home-network address."""
@@ -915,7 +923,7 @@ def collect(config, plan, read=None, since=None):
     read = read or {}
     data = app_drive(config)
     home = home_links(config, read_object(below(data, 'reports', 'gateway-lan.json')))
-    links = read_object(below(data, 'reports', 'gateway-tailnet.json')).get('links')
+    links = tailscale_report(data).get('links')
     apps = chosen_apps(config, links, home)
 
     def asked(name, default):

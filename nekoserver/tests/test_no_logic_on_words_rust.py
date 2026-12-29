@@ -67,6 +67,7 @@ ALLOWED = {
     'maintenance.rs: PERMANENT': LC_ALL_C + " (Docker's and curl's own words, read in Error::program_said only)",
     'maintenance.rs: TRANSIENT': LC_ALL_C + " (Docker's and curl's own words, read in Error::program_said only)",
     'maintenance.rs: shown_version': "docker's own '<no value>' for a missing label",
+    'name_lookup.rs: TAILSCALES_MARK': "the first line of the file Tailscale writes (not translated), pinned",
     'nest/check.rs: RESTIC_DAMAGE': "restic's own words for damage (no output for programs before 0.18), pinned",
     'nest/client.rs: restore_problems': "restic's own output (X9), presentation only",
     'nest/client.rs: restore_reason': "restic's own output (X9), presentation only",

@@ -1266,8 +1266,9 @@ def watch_libraries_of(client, values, path, on_share):
         media_libraries.scan_every_hour(client)
 
 
-def jellyfin_library(client, config, entry, kind, apply, how):
-    """Jellyfin's library for one folder: there already, or made and read back."""
+def jellyfin_library(client, config, entry, kind, apply, how, asked_for):
+    """Jellyfin's library for one folder: there already, or made and read back. The name of
+    one Jellyfin is asked to add goes into `asked_for`."""
     name, check_name = library_name(entry), f"jellyfin:existing:{entry['slot']}"
     ready_row(config, entry, how)
     path = container_path(entry['holds'], entry['slot'])
@@ -1285,7 +1286,8 @@ def jellyfin_library(client, config, entry, kind, apply, how):
         raise media_libraries.SetupRequired(NAME_TAKEN.format(app='Jellyfin', name=name))
     if not apply:
         return media_libraries.row(check_name, 'needs_setup', media_libraries.LIBRARY_NOT_MADE)
-    asked = {'name': name, 'collectionType': kind, 'paths': path, 'refreshLibrary': 'true'}
+    asked = {'name': name, 'collectionType': kind, 'paths': path, **media_libraries.NO_SCAN_YET}
+    asked_for.append(name)
     media_libraries.ask_for_library(client, asked, lambda: there(media_libraries.folders(client)))
     if not there(media_libraries.folders(client)):
         raise RuntimeError(filled(media_libraries.LIBRARY_NOT_KEPT, app='Jellyfin'))
@@ -1299,7 +1301,7 @@ def jellyfin_libraries(client, config, apply=False, **how):
     where Jellyfin sees it (/data/existing/movies). `client`: a media_libraries.Client
     signed in as administrator. Nothing is made while the folder is away. Rows as
     media_libraries.row gives them."""
-    rows = []
+    rows, asked_for = [], []
     for entry in extras(config):
         kind = category_of(entry['holds'])[2]
         if kind is None:
@@ -1307,9 +1309,12 @@ def jellyfin_libraries(client, config, apply=False, **how):
         check_name = f"jellyfin:existing:{entry['slot']}"
         rows.append(
             library_row(
-                check_name, lambda entry=entry, kind=kind: jellyfin_library(client, config, entry, kind, apply, how)
+                check_name,
+                lambda entry=entry, kind=kind: jellyfin_library(client, config, entry, kind, apply, how, asked_for),
             )
         )
+    if asked_for:
+        media_libraries.scan_new_libraries(client)
     try:
         rows += jellyfin_left_over(client, config, apply)
     except (RuntimeError, ValueError, TypeError, KeyError):

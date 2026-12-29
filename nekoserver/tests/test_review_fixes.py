@@ -2241,51 +2241,13 @@ class OnboardingFailureTests(unittest.TestCase):
 
 
 class LibraryScanTests(unittest.TestCase):
-    def test_a_new_library_is_scanned_at_once(self):
-        # Files imported before the library existed would otherwise wait for Jellyfin's
-        # 12-hourly scheduled scan.
+    def test_the_new_libraries_are_scanned_once_all_are_added(self):
+        """Jellyfin 12.4 on a 4-core computer gives a new library its ID only once a running
+        scan is done. So no scan starts between Movies and TV Shows, and one starts after
+        them: files already there would otherwise wait up to 12 hours for the scheduled one."""
         import media_libraries
 
-        made = []
-
-        class Fake:
-            def __init__(self):
-                self.headers = {}
-
-            def call(self, endpoint, method='GET', payload=None):
-                if endpoint == '/System/Info/Public':
-                    return {'Id': 'server', 'StartupWizardCompleted': True}
-                if endpoint == '/Users/AuthenticateByName':
-                    return {'AccessToken': 't', 'User': {'Policy': {'IsAdministrator': True}}}
-                if endpoint.startswith('/Library/VirtualFolders?'):
-                    made.append(endpoint)
-                    return {}
-                if endpoint == '/Library/VirtualFolders':
-                    return [
-                        {
-                            'Locations': ['/data/' + e.split('paths=%2Fdata%2F')[1].split('&')[0]],
-                            'CollectionType': 'movies' if 'movies' in e else 'tvshows',
-                            'ItemId': str(i),
-                        }
-                        for i, e in enumerate(made)
-                    ]
-                return {}
-
-        with tempfile.TemporaryDirectory() as media:
-            for category in ('movies', 'tv'):
-                (Path(media) / 'library' / category).mkdir(parents=True)
-            results, _, ids = media_libraries.jellyfin(Fake(), media, True, lambda _: 'admin', lambda _: 'pw')
-        self.assertEqual(len(ids), 2, results)
-        self.assertTrue(all('refreshLibrary=true' in e for e in made))
-
-    def test_a_library_added_while_a_scan_runs_is_scanned_too(self):
-        """In Jellyfin 12.4 a library added while a library scan runs starts no scan of its
-        own (LibraryManager.StartScanInBackground), and the running scan passes it over. Setup
-        adds Movies, whose scan may still run, then TV Shows: the shows must not wait 12 hours
-        for the next scan."""
-        import media_libraries
-
-        jellyfin = {'made': [], 'scan_running': False, 'looked_through': []}
+        made, posted = [], []
 
         class Jellyfin:
             def __init__(self):
@@ -2298,35 +2260,50 @@ class LibraryScanTests(unittest.TestCase):
                     return {'Id': 'server', 'StartupWizardCompleted': True}
                 if path == '/Users/AuthenticateByName':
                     return {'AccessToken': 't', 'User': {'Policy': {'IsAdministrator': True}}}
+                if method == 'POST':
+                    posted.append((path, asked.get('name'), asked.get('refreshLibrary')))
                 if path == '/Library/VirtualFolders' and method == 'POST':
-                    jellyfin['made'].append(asked)
-                    if not jellyfin['scan_running']:  # a scan starts, and is still running for the next
-                        jellyfin['scan_running'] = True
-                        jellyfin['looked_through'].append(asked['name'])
+                    made.append(asked)
                     return {}
                 if path == '/Library/VirtualFolders':
                     return [
                         {
-                            'Name': a['name'],
-                            'Locations': [a['paths']],
-                            'CollectionType': a['collectionType'],
-                            'ItemId': 'id-' + a['name'],
+                            'Name': m['name'],
+                            'Locations': [m['paths']],
+                            'CollectionType': m['collectionType'],
+                            'ItemId': 'id-' + m['name'],
                         }
-                        for a in jellyfin['made']
+                        for m in made
                     ]
-                if path.startswith('/Items/') and path.endswith('/Refresh') and method == 'POST':
-                    self.refreshed = asked
-                    jellyfin['looked_through'].append(urllib.parse.unquote(path.split('/')[2]).removeprefix('id-'))
-                    return {}
                 return {}
 
-        client = Jellyfin()
+        def run(media):
+            return media_libraries.jellyfin(Jellyfin(), media, True, lambda _: 'admin', lambda _: 'pw')
+
         with tempfile.TemporaryDirectory() as media:
             for category in ('movies', 'tv'):
                 (Path(media) / 'library' / category).mkdir(parents=True)
-            media_libraries.jellyfin(client, media, True, lambda _: 'admin', lambda _: 'pw')
-        self.assertIn('TV Shows', jellyfin['looked_through'])
-        self.assertEqual(client.refreshed['metadataRefreshMode'], 'Default')
+            results, _, ids = run(media)
+            self.assertEqual(ids, ['id-Movies', 'id-TV Shows'], results)
+            self.assertEqual(
+                posted,
+                [
+                    ('/Library/VirtualFolders', 'Movies', 'false'),
+                    ('/Library/VirtualFolders', 'TV Shows', 'false'),
+                    ('/Library/Refresh', None, None),
+                ],
+            )
+            posted.clear()
+            run(media)  # both there already: nothing added, nothing scanned
+            self.assertEqual(posted, [])
+
+    def test_a_scan_jellyfin_refuses_is_said_and_stops_nothing(self):
+        import media_libraries
+
+        client, said = mock.Mock(), []
+        client.call.side_effect = media_libraries.AppUnavailable('jellyfin')
+        media_libraries.scan_new_libraries(client, said.append)
+        self.assertEqual(said, [media_libraries.NEW_FILES_LATER])
 
     def test_a_library_jellyfin_is_slow_to_add_is_waited_for(self):
         """While Jellyfin 12.4 scans, adding a library can take longer than setup waits for a

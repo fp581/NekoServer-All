@@ -85,7 +85,7 @@ The first backup starts by itself. After that, backups run every day at the time
 
 | What you see | What to do |
 | --- | --- |
-| **Failed to accept invite** (Tailscale) | You may be signed in to another Tailscale account. Switch to the one your server uses and open the link again. |
+| **Failed to accept invite** (Tailscale) | Check that you are signed in to your own Tailscale account (the one your server uses), not the one that shared the server. Then open the link again. |
 | **Step 1 is missing** | The Tailscale share isn't accepted yet. Open the link in line 1, accept it, then select **Test the connection** again. |
 | The Tailscale link has expired or was already used | Ask Home A for a new link for the same **`-nest`** machine. Unused links stop working after 30 days. [Tailscale's help on sharing](https://tailscale.com/docs/features/sharing) |
 | **The nest is offline** | Ask Home A to check that their server is on and connected to the internet. Backups try again by themselves. |
@@ -240,7 +240,14 @@ Machines** link to check.
 3. Under **What is backed up, and when**, put one folder per line and choose **Every day at**
    a time (or **Only when I press Back up now**). If you like, set an **Upload speed limit
    (Mbps)**, so the backup leaves room on your internet. Press **Save settings**.
-4. **Save the Recovery Kit** (next section). Then press **Back up now** for the first backup.
+4. **Save the Recovery Kit** (next section).
+
+The first backup starts by itself, within about ten minutes of your server reaching the nest,
+or at the time you chose if that is still to come today. It does not wait for you to choose
+folders or save the Recovery Kit. Without folders, it holds only what the apps need (see
+[What a backup does](#what-a-backup-does)). To back up your folders before the next daily
+backup, press **Back up now** once you have saved them. If you chose **Only when I press
+Back up now**, no backup starts by itself.
 
 ## More than one nest
 
@@ -532,6 +539,9 @@ the page refreshes. If the nest's clean-up deletes the backup you chose, the car
 and waits for you to choose another.
 Restored files always go into a new or empty folder, so nothing on the server is
 overwritten. Every file is checked as it is written.
+While the restore runs, the card shows how much is restored, for example `2.1 GB of 6.1 GB
+restored (34%).` Once everything is restored, it says that the files are being checked. That
+can take a while too.
 The new folder is open to every user of the server. Each file in it keeps its own owner
 and permissions, as it had when it was backed up.
 A restore whose files would not fit on that folder's drive, with 2 GB to spare, is
@@ -590,7 +600,7 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    app passwords. You load Immich's database copy by hand: RECOVERY.md says how. The new
    server's nightly backups keep these copies, as backups from before a new drive, until you
    restore from them or delete them on the Backups page (**Delete old backups**). Setup waits
-   for the restore and says how long it has run, so the apps start with their files in place.
+   for the restore and says how long it has run and how much is restored, so the apps start with their files in place.
    Ctrl+C stops setup there and lets the restore go on in the background. The dashboard's
    Family Nest page says when it has finished. Running `sudo bash install.sh` again then
    starts the apps (if you run it before that, it waits for the restore first). A restore
@@ -606,13 +616,21 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    Until then they wait, and **Back up now** waits too. The Family Nest page and the alerts say
    so. Run `sudo bash install.sh` to finish the restore, or choose **Continue without restoring** there. A
    folder left out (no room, or its drive not here) keeps the backups waiting too, so they
-   cannot push out its only copy. Restore it from the Family Nest page into a folder on a
-   drive with room, then choose **Start new backups**.
+   cannot push out its only copy. Connect its drive or make room, then run `sudo bash
+   install.sh` and choose **Restore from Family Nest** again: it goes back into its own place.
+   Or restore it from the Family Nest page into a folder on a drive with room, then choose
+   **Start new backups**. It stays in the list of folders to back
+   up. While it is missing or empty on this server, the page and the alerts say so.
 
 Some folders are left out, and the others restored: a folder whose place is not on the new
 server (the home folder of an old Linux user name, or a drive that is not connected), or a
 folder that does not fit on its drive. Setup names the folders left out and goes on.
-Restore those from the dashboard into a folder you choose.
+The next `sudo bash install.sh` asks the restore question again. Once the drive is connected
+or has room, choose **Restore from Family Nest**: the folders left out go back into their own
+places, and no file already there is overwritten. A file you deleted since the first restore
+comes back too. Setup asks at each run until a restore leaves nothing out, or until you choose
+**Continue without restoring**. Or restore those folders from the dashboard into a folder you
+choose.
 A folder left out that a cut-off try was writing into may still hold a half-written
 file. Once its drive is connected again, restore it into a new folder and keep that copy.
 
@@ -621,9 +639,13 @@ Setup asks the same question when a folder chosen for the backups is missing on 
 Linux. It asks on that new Linux only, until you answer it. A folder renamed or a USB disk
 unplugged later, on a server that kept its Linux, does not bring the question back.
 
-When the nest did not answer, or the restore did not finish, the next `sudo bash
-install.sh` asks again. If you chose **Continue without restoring**, or **Skip the restore** at the list of backups,
-setup does not ask again. The dashboard can also connect with the kit (**Invite or Recovery Kit**) and
+A new apps drive, with the drive for Linux kept: the connection to the nest was on the old
+apps drive. So setup asks the question again, also when you answered it before.
+
+When the nest did not answer, or the restore did not finish or left folders out, the next
+`sudo bash install.sh` asks again. If you chose **Continue without restoring**, or **Skip the
+restore** at the list of backups the first time, setup does not ask again until the server
+gets a new drive as above. The dashboard can also connect with the kit (**Invite or Recovery Kit**) and
 restore, but only **into a new folder** of your choice, never into the folders' own places.
 Copy the files back yourself afterwards, then choose **Start new backups**.
 

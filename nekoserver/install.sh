@@ -28,6 +28,15 @@ worth_retrying() {
     grep -qE "$stale_pattern" "$log"
   fi
 }
+# The longest one refresh of the package lists may take, in seconds (host.py allows its own
+# as long): without name lookup, apt-get can wait for ever for an answer.
+lists_limit=1200
+limited=() # what retrying runs its command with; refresh_lists puts its time limit here
+# timeout's exit codes for a command it stopped, or had to kill.
+out_of_time() {
+  local code=$1
+  ((${#limited[@]} && (code == 124 || code == 137)))
+}
 retrying() {
   local program="$1" attempt=1 waited=0 code output broken off='its line under /etc/apt/sources.list.d/'
   output=$(mktemp)
@@ -36,23 +45,26 @@ retrying() {
     # In English, as host.py runs them: the patterns above read what they say, and on a
     # PC in German apt would say "Fehlschlag beim Holen von" instead.
     {
-      LC_ALL=C LANGUAGE=C "$@" 2>&1 | tee "$output"
+      LC_ALL=C LANGUAGE=C "${limited[@]}" "$@" 2>&1 | tee "$output"
       code=${PIPESTATUS[0]}
     } || true
-    if ((code != 0 && waited < 600)) && grep -qiE "$busy_pattern" "$output"; then
+    if ((code != 0 && waited < 600)) && ! out_of_time "$code" && grep -qiE "$busy_pattern" "$output"; then
       ((waited)) || echo 'Another program is installing or updating packages; waiting for it to finish (up to 10 minutes)...'
       sleep 20
       waited=$((waited + 20))
       continue
     fi
-    if ((attempt == 3)) || ! worth_retrying "$code" "$output"; then
+    if ((attempt == 3)) || out_of_time "$code" || ! worth_retrying "$code" "$output"; then
       break
     fi
     echo "The package source did not answer; trying again in 20 seconds ($((attempt + 1)) of 3)..."
     sleep 20
     attempt=$((attempt + 1))
   done
-  if ((code == 0)) && grep -qE "$stale_pattern" "$output"; then
+  if out_of_time "$code"; then
+    echo "Refreshing the package lists took more than $((lists_limit / 60)) minutes, so setup stopped it and goes on with the lists from before, which may be out of date. If installing fails next, check that this server is online, then run setup again."
+    code=0
+  elif ((code == 0)) && grep -qE "$stale_pattern" "$output"; then
     # apt says "Hit:" or "Get:" for each source that answered: with none, none did.
     if grep -qE '^(Hit|Get):' "$output"; then
       echo 'Some package sources could not be reached (the lines above say which); going on with their lists from before.'
@@ -111,6 +123,43 @@ zypper_run() {
   fi
   rm -f -- "$output"
   return "$code"
+}
+# Refreshes the package lists only; upgrading the rest of the system stays your own routine.
+# (Arch has no such step: it refreshes with its full update.)
+refresh_lists() {
+  local waited=0 limited=(timeout --kill-after=60)
+  # At a terminal, Ctrl+C must still reach the package manager.
+  [[ ! -t 0 ]] || limited+=(--foreground)
+  limited+=("$lists_limit")
+  case "$family" in
+    debian)
+      # Debian and Ubuntu also refresh the lists themselves now and then (apt-daily),
+      # holding the lists' lock a minute or two: apt-get waits for dpkg's lock, not for
+      # that one.
+      while apt_lists_busy && ((waited < 600)); do
+        ((waited)) || echo 'The system is refreshing its package lists itself; waiting for it to finish (up to 10 minutes)...'
+        sleep 5
+        waited=$((waited + 5))
+      done
+      echo 'Refreshing the package lists (apt-get update).'
+      retrying apt-get "${apt_wait[@]}" update
+      ;;
+    fedora | rhel)
+      echo 'Refreshing the package lists (dnf makecache).'
+      retrying dnf -q makecache
+      ;;
+    suse)
+      # zypper_run waits for another zypper or YaST, up to 10 minutes, instead of
+      # failing at once.
+      echo 'Refreshing the package lists (zypper refresh).'
+      zypper_run --quiet refresh
+      ;;
+    arch) ;; # nothing to do: it refreshes with its full update
+    *)
+      echo "Setup cannot refresh the package lists: it does not know the system family '$family'." >&2
+      return 1
+      ;;
+  esac
 }
 # Nothing has pacman's lock open: libalpm, which pacman and the graphical updaters use,
 # keeps it open while it works, so a lock no program has open was left by a pacman that
@@ -456,29 +505,12 @@ if "$apply"; then
       # no Python yet, it is said as soon as it is installed (below).
       python3 "$ROOT/capabilities.py" preflight || exit 1
     fi
-    if [[ "$family" == debian ]]; then
-      # Debian and Ubuntu: refresh the package lists only and install just what is
-      # needed. Upgrading the rest of the system stays your own routine.
-      # They also refresh the lists themselves now and then (apt-daily), holding the
-      # lists' lock a minute or two: apt-get waits for dpkg's lock, not for that one.
-      waited=0
-      while apt_lists_busy && ((waited < 600)); do
-        ((waited)) || echo 'The system is refreshing its package lists itself; waiting for it to finish (up to 10 minutes)...'
-        sleep 5
-        waited=$((waited + 5))
-      done
-      echo 'Refreshing the package lists (apt-get update).'
-      retrying apt-get "${apt_wait[@]}" update
-    elif [[ "$family" == fedora || "$family" == rhel ]]; then
-      # Fedora and RHEL: refresh the package lists only, as on Debian; upgrading the
-      # rest of the system stays your own routine.
-      echo 'Refreshing the package lists (dnf makecache).'
-      retrying dnf -q makecache
-    elif [[ "$family" == suse ]]; then
-      # openSUSE: the same (zypper_run waits for another zypper or YaST, up to 10
-      # minutes, instead of failing at once).
-      echo 'Refreshing the package lists (zypper refresh).'
-      zypper_run --quiet refresh
+    if [[ "$family" != arch ]]; then
+      # Install just what is needed. A run from the dashboard (an upgrade, a drive change,
+      # an app added) refreshes the lists only when a package is missing (below): most need
+      # none, and after a power cut during a move the apps are off until this run ends.
+      # (Before the apps' packages, host.py or the package manager refreshes them itself.)
+      [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]] || refresh_lists
     elif [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
       # An upgrade of NekoServer started from the dashboard (upgrade.py) leaves the
       # system alone: Arch updates only as a whole, and that is a system update of its
@@ -583,6 +615,7 @@ if "$apply"; then
     packages+=("${certificates[@]}")
   fi
   if ((${#packages[@]})); then
+    [[ -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]] || refresh_lists
     printf 'Checking repository availability for missing prerequisites: %s\n' "${packages[*]}"
     # Check the complete set before changing anything.
     if [[ "$family" == debian ]]; then

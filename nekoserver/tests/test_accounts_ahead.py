@@ -181,6 +181,33 @@ class AheadTests(unittest.TestCase):
             account_store.AHEAD.clear()
             self.assertEqual(account_store.other(config, 'dashboard_pin'), '12345678')
 
+    def test_a_login_the_apps_drive_already_has_is_said_to_stay_in_use(self):
+        """Linux installed again, the apps drive kept: the accounts page made new logins before
+        that drive was open. The saved ones stay, and setup says so."""
+        config = settings(self.folder)
+        entry = {'state': 'verified', 'allow_create': False, 'source': 'generate'}
+        saved = {**entry, 'username': 'neko_old@server.invalid', 'password': 'o' * 32}
+        new = {**entry, 'username': 'neko_new@server.invalid', 'password': 'n' * 32}
+        never = mock.Mock(side_effect=AssertionError('asked'))
+        with mock.patch.object(account_store, 'check_parent'), mock.patch.object(account_store, 'private'):
+            account_store.save(config, {'format': 1, 'mode': 'generate', 'apps': {'immich': saved}})
+            account_store.AHEAD.update(mode='generate', apps={'immich': new}, others={})
+            account_store.collect(config, ['immich'], never, never, self.said.append)
+            self.assertEqual(account_store.load(config)['apps']['immich']['username'], saved['username'])
+            self.assertEqual(len(self.said), 1)
+            self.assertIn('already has a saved login for Immich administrator', self.said[0])
+            # The step run again after it saved this run's own logins: nothing was replaced.
+            account_store.AHEAD['apps'] = {'immich': dict(saved)}
+            account_store.collect(config, ['immich'], never, never, self.said.append)
+        self.assertEqual(len(self.said), 1)
+
+    def test_the_accounts_page_does_not_say_a_login_is_created(self):
+        account_store.ask_ahead(
+            settings(self.folder), prompt=lambda q='': '1', password_prompt=mock.Mock(), output=self.said.append
+        )
+        made = next(line for line in self.said if 'with a strong password' in line)
+        self.assertTrue(made.startswith('  New login: username '))
+
     def test_a_pin_asked_again_and_left_empty_is_no_longer_shown(self):
         """With the PIN file removed to choose a new PIN (DASHBOARD.md) and the new one left
         empty, the dashboard has no PIN, and "Show login" no longer shows the old one."""

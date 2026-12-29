@@ -400,6 +400,18 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(sorted(i['id'] for i in failed), ['job:weekly', 'timer:weekly'])
         self.assertEqual([i['id'] for i in late], ['job:weekly'])  # overdue with its schedule on
 
+    def test_a_schedule_paused_by_a_change_to_the_drives_is_not_off(self):
+        """A change to the drives stops every schedule and starts it again at its end: the
+        collector says so ("paused"), and no page calls the schedule off."""
+        off = {'installed': True, 'active': False, 'known': True}
+        weekly = {'id': 'weekly', 'name': 'Weekly', 'status': 'pass', 'last_success': 1000.0, 'timer': off}
+        paused, stopped = page(
+            ('collectIssues', status(backups=[{**weekly, 'paused': True}])),
+            ('collectIssues', status(backups=[weekly])),
+        )
+        self.assertEqual([i['id'] for i in paused], [])
+        self.assertEqual([i['id'] for i in stopped], ['timer:weekly'])
+
     def test_a_timer_systemd_was_too_busy_to_tell_about_is_not_off(self):
         """When systemd answers too slowly, the collector sends the timer as not known
         ("known": false). Home then lists no "schedule is off", Backups stays "All OK" and the card
@@ -540,6 +552,12 @@ class DashboardPageTests(unittest.TestCase):
         self.assertIn('id="hero-greeting">Welcome home.<', html)
         app = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn("$('hero-greeting').hidden = professional();", app)
+
+    def test_the_backups_page_says_that_own_folders_are_not_backed_up(self):
+        html = ' '.join((ROOT / 'dashboard/index.html').read_text().split())
+        self.assertIn(
+            'folders you made yourself on a drive are not backed up, unless you chose them for a backup', html
+        )
 
     def test_the_usb_copy_says_the_app_settings_come_back_too(self):
         """The weekly USB copy carries the newest app settings; its card on the Backups page
@@ -1137,6 +1155,18 @@ class PhoneLayoutTests(unittest.TestCase):
         css = (ROOT / 'dashboard/style.css').read_text()
         phone = css[css.index('@media (max-width: 700px)') :]
         self.assertNotIn('.chips { flex-wrap: nowrap', phone)
+
+    def test_the_vpn_cards_fields_fit_a_phone(self):
+        # In one column of the two on a phone, its file and login fields were cut off.
+        css = (ROOT / 'dashboard/style.css').read_text()
+
+        def rule(selector):
+            return css.split('\n' + selector + ' {')[1].split('}')[0]
+
+        cards = ':is(.streaming-key, .download-vpn)'
+        self.assertIn('grid-column: 1 / -1;', rule('.app-grid ' + cards))
+        self.assertIn('min-width: 0;', rule(cards + ' .field'))
+        self.assertIn('max-width: 100%;', rule(cards + ' .field input'))
 
     def test_a_greyed_out_menu_items_note_stays_readable(self):
         # Every disabled button is half see-through, which leaves a note under it too faint to
@@ -1972,6 +2002,17 @@ class WhatShouldIDoTests(unittest.TestCase):
         }
         answers = page(*(('guideFor', i) for i in ids))
         self.assertEqual(dict(zip(ids, answers)), ids)
+
+    def test_the_monthly_check_is_never_called_a_backup(self):
+        done = time.time() - 3600
+        check, never, backup = page(
+            ('lastCompleted', {'id': 'maintenance', 'last_success': done}),
+            ('lastCompleted', {'id': 'maintenance'}),
+            ('lastCompleted', {'id': 'archive', 'last_success': done}),
+        )
+        self.assertTrue(check.startswith('Last completed run: '), check)
+        self.assertEqual(never, 'No run has completed yet.')
+        self.assertTrue(backup.startswith('Last completed backup: '), backup)
 
     def test_an_overdue_app_check_is_one_item(self):
         """The server's "media-stale" alert and the page's own item for the same overdue

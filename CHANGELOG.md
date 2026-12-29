@@ -4,7 +4,62 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.15
+
+The fixes from the disaster tests of rc.14: a rebuild from a Family Nest onto new drives brings back the photos and Nextcloud's files, setup asks about that restore again when only the system drive survived, a kept media drive that is nearly full no longer stops a rebuild, a drive that was pulled out is no longer called connected, and a power cut no longer leaves a change to your drives stuck or the server without name lookup.
+
 - **The Family Nest guide starts with a short guide for both homes**: what the home that stores the backups does, one message to send, and what the home that backs up does. The details follow below it.
+- **Your apps come back after a power cut during a move, also when your server cannot reach the package sources**: finishing the move no longer refreshes the package lists when there is nothing to install, and any refresh during setup stops after 20 minutes and goes on with the lists from before.
+- **The Drives page says when your server is finishing a change by itself**: after a restart it shows "Finishing now" instead of offering a Retry that was refused.
+- **The advice after a Retry that failed can be followed**: it no longer sends you to "Scan for drives", which is off while a change waits to be finished. It says when to restart your server instead.
+- **The recovery menu dates your last backup correctly** when that backup found nothing new to save. It used to show the date of an earlier one.
+- **A rebuild goes on when the media drive you kept is nearly full**: setup no longer refuses it for having less than the 50 GB free a new media drive needs. It says how much room is left instead.
+- **Setup offers the Family Nest restore again when the apps drive is new**, also when Linux and the settings file survived: before, its review said that it would ask, and then it started the apps empty without asking. The review now lists this question only when setup really asks it.
+- **The alert about backups from before a drive change has its own guide**: how to check that nothing is missing, how to restore from these backups and how to delete them. Before, it opened a general guide about missing drives.
+- **The Family Nest and Backup cards pages lead to Add apps when they are switched off**, with a button. They name setup only when Add apps cannot add them.
+- **The VPN card on the Apps page fits a phone**: its fields for the file and the login are no longer cut off.
+- **The monthly check's card on the Backups page says "Last completed run"**, not "Last completed backup": that check copies no photos or files.
+- **The Family Nest page links the short guide at the top.**
+- **The Family Nest page says where your restored files are**: inside the folder you chose, each file is under its full old path.
+- **The Family Nest page says when a changed upload limit applies**: from the next backup. It adds that a lower limit is easier on a small or old computer that stores your backups.
+- **The Family Nest page no longer asks you to switch off key expiry when it is off already.** It says that it is off.
+- **A new space for a family member starts at 100 GB**, or at half of the free room when that is less. Before, it could take all the room there was. The page says that you can make a space bigger later, but not smaller.
+- **The Family Nest page says "Your unlock has run out" only when you had unlocked it.** Otherwise it asks for your PIN.
+- **Setup says that Immich waits for its photos after a new media drive.** Before, it said that Immich's account was not set up yet, although the account was there.
+- **Bazarr no longer reports a problem about its allowed host names**: when setup first connects Bazarr, it tells it the names its page is opened under. If you open Bazarr under a name of your own, SUBTITLES.md says where to add it.
+- **On a server without a desktop, setup gives the right reason for making no shortcuts.** Before, it spoke of a TV.
+- **A monthly snapshot you restored from counts as restored**: the recovery menu marks the ones from before a drive change, and the note about old backups goes away after the restore. RECOVERY.md says that a database copy you restore by hand does not count.
+- **RECOVERY.md says when to close the USB backup drive** if you opened it by hand on a server without a desktop.
+- **The Family Nest guide says when the first backup starts**: by itself, also before you choose folders or save the Recovery Kit. It also says which account to use when Tailscale refuses the invite.
+- **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
+- **A rebuild from a Family Nest brings your photos and Nextcloud's files back onto a new drive**: setup left them out and said that your server didn't have their drive, although the drive was connected. If a folder is still left out, it stays in the list of folders to back up, and setup no longer says both that your backups wait and that they go on.
+- **A short wait is said in seconds**: an app that does not answer before an update is reported "not ready after 30 seconds", not "after 0 minutes".
+- **The daily check's log no longer calls a beta the newest stable release**: it names the release your server runs, and says that your channel has no newer one.
+- **App updates that could not start at night say which hours they need**, and no longer guess that the night ended while other tasks ran.
+- **The note about old backups is true for Immich's database copies**: they stay until you delete them, also after you restored one by hand.
+- **A backup is no longer called overdue while a change to your drives stops its schedule**: the Backups page says that the schedule is paused until the change is finished. A schedule that is off is called off, not overdue.
+- **The Alerts page no longer says "choose Retry" while your server works on a change to your drives**: while it finishes one by itself, the alert says so.
+- **The Drives page and Server health show the same free space for the system drive**: the small partitions your computer starts from no longer count.
+- **A drive pulled out during a change is no longer shown as connected**: the Drives page and the alert say that it is not connected, or that your server needs a restart when you have connected it again.
+- **Your server can look up names on the internet again after a power cut**: Tailscale could leave it without a name server, so setup hung and updates failed. NekoServer now puts the original settings back before Tailscale starts. RECOVERY.md has the repair by hand for older releases.
+- **Setup says so when it keeps the logins you already have**: when you install Linux again and keep the apps drive, the accounts page no longer calls the new logins "Created". Once the drive is open, setup names the apps whose saved logins stay in use.
+- **Setup lists the apps' Tailscale addresses only when your server is signed in to Tailscale.** After installing Linux again, its end showed the addresses from before. It now says how to sign in, and the finishing page leaves these addresses out too.
+- **RECOVERY.md gives the commands to save your settings file before you replace Linux, and to put it back**: only the administrator can open that file, so copying it needs `sudo`.
+- **Setup asks for the backup password only once**, also when it stops part way, as it does at Docker after you install Linux again.
+- **After a rebuild, setup offers an app's old login in the same run**, when you restored the list of app passwords before it. Before, it took two or three runs. Only an app that is still starting needs another run, and its line says so.
+- **RECOVERY.md's steps for setting the Immich version work on a new Linux**: they say where the settings file comes from, when to stop setup so it stays, and give the commands. They also say that the version must be set before setup installs Immich.
+- **Setup says when the music backup is off although there are music backups from before**, as after installing Linux again without the old settings file. RECOVERY.md names the backups to check after such a rebuild, and how to keep your old choices.
+- **The Backups page and the guides say that folders you made yourself on a drive are not backed up**, for example one on the media drive, and what to do to have them backed up.
+- **RECOVERY.md says how to clear lost songs from Navidrome's lists** after a new media drive, as it did for Jellyfin's films.
+- **APP-BACKUPS.md says what to do when an app does not start again with "file exists"** after you put its settings back: restart the server.
+- **A restore from a Family Nest shows how far it is**: the Family Nest page shows how much is restored, for example "2.1 GB of 6.1 GB restored (34%).", and setup says the percentage while it waits. Before, both said only that the restore was running.
+- **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
+- **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
+- **After a rebuild, setup installs the Immich version your newest database copy was made with**, from the media drive, the USB backup drive or a Family Nest restore, and says so. You no longer have to set it in the settings file; a version you set there yourself is still used.
+- **Setup no longer fails to add the TV Shows library while Jellyfin looks through many films**, as could happen on a computer with 4 processor cores. It now adds Movies and TV Shows first and then has Jellyfin look through both. The same goes for libraries of your own folders.
+- **When a restore from a Family Nest left folders out, setup asks about it again**: connect their drive or make room, run setup again and choose Restore from Family Nest, and they go back to their original places. Before, the Family Nest page said to do this, but setup did not ask. It stops asking once every folder is back, or when you choose to continue without restoring.
+- **The Family Nest page says at once when a restore has ended.** Before, it could say "A restore is running" for up to 10 minutes more.
+- **RECOVERY.md says what to do in Tailscale before you sign in a new Linux on the same PC**: remove the old machine first, so your server keeps its name and the apps' addresses on your phones stay the same.
 
 ## v2.0.0-rc.14
 

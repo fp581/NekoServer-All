@@ -39,6 +39,7 @@ from neko_common import (
 DEPENDENCIES = ['dashboard']
 DESCRIPTION = 'Desktop shortcuts for the dashboard, the web browser, Steam and your apps'
 MANAGED = 'X-NekoServer-Managed=true'
+NO_DESKTOP = 'This server has no desktop, so there is no place for shortcuts. You open every app in a browser on your other devices.'
 # Debian's own Firefox is called firefox-esr there.
 BROWSERS = (
     'firefox',
@@ -399,7 +400,7 @@ def run(ctx):
             'Desktop shortcuts: none, because this server has no desktop. You open every app in a browser on your other '
             'devices.'
         )
-        return {'status': 'unavailable', 'reason': tv.NO_DESKTOP}
+        return {'status': 'unavailable', 'reason': NO_DESKTOP}
     try:
         user, home = tv.desktop_user(ctx.config)
     except (KeyError, RuntimeError) as exc:

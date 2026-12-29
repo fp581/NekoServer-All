@@ -80,7 +80,7 @@ pub(crate) fn apps(data: &Path) -> Result<Origin> {
     if path.exists() {
         // Damaged: a new id. Backups of the one lost are held, never deleted, and told.
         println!("{}", filled(
-            "NekoServer couldn't read the apps drive's record of which drive it is ({file}), so it gets a new one. Backups made before are kept until you restore from them or delete them.",
+            "NekoServer couldn't read the apps drive's record of which drive it is ({file}), so it gets a new one. Backups made before are kept until you restore from them or delete them. Immich's database copies are kept until you delete them.",
             &[("file", &Technical(path.display()))],
         ));
     }
@@ -281,12 +281,17 @@ impl Held {
         ))
     }
     /// "2 backups from before the apps drive was replaced (3.1 GB) are kept until you
-    /// restore from them or say on the dashboard that they may go".
+    /// restore from them or say on the dashboard that they may go" (RESTORED_BY_HAND: only
+    /// until you say so).
     pub(crate) fn kept_words(&self, count: usize, bytes: u128) -> String {
         let forms = match self.kind {
             "host" => Forms::new(
                 "{count} backup from before Linux was installed again ({size}) is kept until you restore from it, or until you press Delete old backups on the Backups page",
                 "{count} backups from before Linux was installed again ({size}) are kept until you restore from them, or until you press Delete old backups on the Backups page",
+            ),
+            RESTORED_BY_HAND => Forms::new(
+                "{count} backup from before the apps drive was replaced ({size}) is kept until you press Delete old backups on the Backups page",
+                "{count} backups from before the apps drive was replaced ({size}) are kept until you press Delete old backups on the Backups page",
             ),
             _ => Forms::new(
                 "{count} backup from before the apps drive was replaced ({size}) is kept until you restore from it, or until you press Delete old backups on the Backups page",
@@ -319,6 +324,9 @@ impl Held {
 
 /// The apps' kinds of backups, which record the apps drive's origin.
 const APPS_KINDS: [&str; 4] = ["apps", "nextcloud", "immich", "passwords"];
+/// The kind only a person restores, by hand (Immich's database copies, RECOVERY.md):
+/// NekoServer cannot tell when that was done, so no restore ends their hold.
+pub(crate) const RESTORED_BY_HAND: &str = "immich";
 thread_local! {
     /// The held backups of the apps' kinds this job works with (`working_for_apps`).
     static JOB: RefCell<Vec<Held>> = const { RefCell::new(vec![]) };
@@ -422,6 +430,20 @@ pub(crate) mod tests {
         for root in [one, other, copied] {
             let _ = fs::remove_dir_all(root);
         }
+    }
+
+    /// No restore ends the hold of Immich's database copies, so none is promised.
+    #[test]
+    fn immichs_database_copies_are_kept_until_they_are_deleted() {
+        let now = Origin {
+            id: "a".repeat(32),
+            since: LONG_AGO,
+        };
+        let data = Path::new("/nonexistent");
+        let said = |kind| Held::new(kind, now.clone(), data).kept_words(2, 1_000_000_000);
+        assert!(!said(RESTORED_BY_HAND).contains("restore"));
+        assert!(said(RESTORED_BY_HAND).contains("Delete old backups"));
+        assert!(said("apps").contains("until you restore from them"));
     }
 
     /// The record says when the drive came into being, on every build: 0 would make every

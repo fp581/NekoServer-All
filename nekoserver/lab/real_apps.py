@@ -205,8 +205,9 @@ def set_up_jellyfin(root):
     check(True, 'Jellyfin first-run steps done; signed in as its administrator')
     media_libraries.ensure_readiness_key(jellyfin, root)
     check(media_libraries.readiness_key_path(root).read_text().strip() != '', "NekoServer's Jellyfin key saved")
-    # Setup's own library step: Movies, then TV Shows. The films make Jellyfin's scan of
-    # Movies still run while TV Shows is added, as with a person's many films.
+    # Setup's own library step: Movies, then TV Shows. The runner has 4 processor cores, where
+    # Jellyfin adds no library while it scans another, and its scan of the films can take
+    # minutes: a step that scans Movies before TV Shows is added can fail here.
     traced = TracedClient('jellyfin')
     results, _server, _ids = media_libraries.jellyfin(
         traced, root, True, lambda _: ADMIN['Username'], lambda _: ADMIN['Pw']
@@ -380,6 +381,8 @@ def bazarr_kept(bazarr):
     settings = bazarr.call(bazarr_setup.SETTINGS_API)
     providers = sorted(settings['general'].get('enabled_providers') or [])
     check(providers == sorted(bazarr_setup.PROVIDERS), 'the sources that need no account are on', providers)
+    names = settings['general'].get('allowed_hosts')
+    check(names == list(bazarr_setup.PAGE_NAMES), "Bazarr's page answers only under this server's own names", names)
     check(settings['backup'].get('frequency') == bazarr_setup.BACKUPS_OFF, "Bazarr's own weekly backup is off")
     return ours
 

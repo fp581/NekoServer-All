@@ -564,6 +564,15 @@ class PowerCutTests(Jobs):
         self.assertEqual(argv[-3:], ['finish', f'--config={self.settings[0]}', f'--config={self.settings[1]}'])
         self.assertTrue(saved_journal(self.root)['committed'])
 
+    def test_the_page_is_told_that_the_finish_is_at_work(self):
+        self.cut('start', True)
+        self.assertEqual(self.resume(), 0)
+        result = last_result(self.root)
+        self.assertEqual((result['state'], result['message']), ('working', storage_jobs.FINISHING))
+        # A finish that could not be started is not said to be at work.
+        self.assertEqual(self.resume(mock.Mock(side_effect=RuntimeError('no systemd-run'))), 1)
+        self.assertEqual(last_result(self.root)['state'], 'failed')
+
     def test_the_finish_copies_again_what_was_written_meanwhile_and_retires_the_old_folders(self):
         self.files(self.root / 'ssd/photos/immich-library', **{'x.jpg': 'one', 'late.jpg': 'meanwhile'})
         self.files(self.root / 'media/photos/immich-library', **{'x.jpg': 'one'})

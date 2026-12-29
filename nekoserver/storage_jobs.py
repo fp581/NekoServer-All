@@ -814,6 +814,28 @@ def away(config, place):
     return AWAY_WORDS[why].format(drive=place_words(place), root=root)
 
 
+def left_behind(config, place):
+    """The folder of the drive `place` when that drive was pulled and only its dead mount is left
+    there, else None. `away` does not call that away: a job at work must then stop with its journal
+    kept, so the next start, with the dead mount gone, undoes it whole."""
+    from neko_common import mount_left_behind
+
+    if away(config, place):
+        return None
+    root = root_of(config, place)
+    return root if mount_left_behind(root) else None
+
+
+def let_go_of_dead_mounts(job, places):
+    """The mount each pulled drive of `places` left behind taken away, as drive_return.rs remount
+    does: the drive is then away for every step, and none stops on its input/output errors."""
+    for root in filter(None, (left_behind(job.config, place) for place in places)):
+        try:
+            run(['umount', '-l', str(root)])
+        except RuntimeError as error:
+            job.out(f'The old connection at {root} could not be closed: {error}')
+
+
 def need(job, *places):
     """Each drive the next step reads or writes is there, or Away: checked before a job
     starts and again before each write, as a drive can go away in the middle of a job."""
@@ -5107,6 +5129,21 @@ STUCK_NO_DRIVE_ADVICE = STUCK_HERE_ADVICE + (
 )
 
 
+# Said before those when a system error stopped it. Never "Scan for drives": the page and the control
+# service take no scan while a change waits to be finished (storage.rs start).
+STUCK_DRIVE_ADVICE = (
+    'A drive that suddenly cannot be written to is often read-only after a disk error. Check the drive (its cable, '
+    'and its health on this page). If it was unplugged and is connected again now, restart your server, so it can '
+    'use the drive again. '
+)
+
+
+def stuck_drive_advice(error):
+    """What to do about the drive when `error` is a system error (its file could not be read or
+    written), else nothing."""
+    return STUCK_DRIVE_ADVICE if isinstance(error, OSError) else ''
+
+
 def stuck_advice(config, saved):
     """What the page says of a change waiting to be finished, naming only the buttons the page shows
     for it: "Finish without that drive" while a drive of it is away, "Cancel this change" for one that
@@ -5115,7 +5152,7 @@ def stuck_advice(config, saved):
     places = cut_places(config, saved)
     if not places:
         return STUCK_NO_DRIVE_ADVICE
-    if any(away(config, p) for p in places):
+    if any(away(config, p) or left_behind(config, p) for p in places):
         return STUCK_ADVICE
     return STUCK_TRIED_ADVICE if saved.get('tried_again') else STUCK_HERE_ADVICE
 
@@ -5146,8 +5183,7 @@ def retry(job):
             job.result(
                 'failed',
                 f'Trying again stopped, and the change is still not finished. {trouble_words(error, job.config)}',
-                (READ_ONLY_ADVICE.format(drive='the drive') + ' ' if isinstance(error, OSError) else '')
-                + STUCK_TRIED_ADVICE,
+                stuck_drive_advice(error) + STUCK_TRIED_ADVICE,
             )
             return 1
 
@@ -5209,6 +5245,7 @@ def give_up(job, stuck):
         cut = Job(stuck['request'], job.config, job.settings_files, job.state, job.folder, job.out)
         undo = stuck.get('undo') or {}
         places = cut_places(job.config, stuck)
+        let_go_of_dead_mounts(job, places)
         if places and not any(away(job.config, place) for place in places) and not stuck.get('tried_again'):
             # With every drive there, Try again finishes the change with what the apps wrote at
             # the new place: Cancel this change is for one that Try again could not finish.
@@ -5561,8 +5598,7 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
         job.result(
             'failed',
             f'Finishing the change at the start stopped, and it is not finished yet. {trouble_words(error, config)}',
-            (READ_ONLY_ADVICE.format(drive='the drive') + ' ' if isinstance(error, OSError) else '')
-            + stuck_advice(config, saved),
+            stuck_drive_advice(error) + stuck_advice(config, saved),
         )
         return 1
 
@@ -5595,11 +5631,20 @@ def resumed(config, settings_files, state=None, folder=None, out=print, hand_off
     return 0
 
 
+# Said from the start's hand-over until the finish after Docker ends, when its result replaces it.
+FINISHING = (
+    'A change to your drives stopped half way, and NekoServer is finishing or undoing it now. You do not need to do '
+    'anything. If it has stopped any apps for this, it starts them again at the end. This page then says how it '
+    'went.'
+)
+
+
 def committed_finished(job, saved, settings_files, hand_off):
     """A committed job finished once what must come before Docker is done: one that copies or
     mounts handed to the finish after Docker (`hand_off`), the others finished here."""
     if job.action in ('move', 'back', 'use', 'release', 'mirror_add'):
         if hand_off:
+            job.result('working', FINISHING)
             hand_to_finish(settings_files)
         return
     finish_cut_off(job, saved, by=AT_START if hand_off else BY_TRY_AGAIN)

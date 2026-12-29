@@ -111,7 +111,9 @@ class NulByteTests(unittest.TestCase):
 
     def test_no_release_folders_and_no_library_folder(self):
         self.assertEqual(native_runtime.release_folders(Path(NUL)), [])
-        found, library_id, on_share = media_libraries.jellyfin_library(None, NUL, False, 'movies', 'Movies', 'movies')
+        found, library_id, on_share = media_libraries.jellyfin_library(
+            None, NUL, False, 'movies', 'Movies', 'movies', []
+        )
         self.assertEqual(
             (found, library_id, on_share),
             (

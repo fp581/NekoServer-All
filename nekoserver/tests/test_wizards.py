@@ -751,6 +751,29 @@ class FinishingScreenTests(unittest.TestCase):
         self.assertIn('account-setup.py show', text)
         self.assertIn('--recover', text)
 
+    def test_without_tailscale_the_old_addresses_are_not_shown(self):
+        """Linux installed again: the apps drive still has the old Linux's Tailscale addresses."""
+        reason = 'This server is not signed in to Tailscale yet. Run  sudo bash install.sh  again to sign it in.'
+        for status in ('needs_setup', 'failed'):
+            states = {'storage': {'status': 'success'}, 'tailscale': {'status': status, 'reason': reason}}
+            _, text = self.screen(states)
+            self.assertNotIn('ts.net', text)
+            self.assertIn('  Anywhere: not yet. ' + reason, text)
+            self.assertIn('https://192.168.1.20:8442/', text)
+
+    def test_a_music_backup_that_is_off_is_said_when_there_are_backups_from_before(self):
+        lists = self.data / wizard.MUSIC_BACKUP_LISTS
+        self.config.update(media_mount=str(self.data), music={'backup_enabled': False})
+        _, text = self.screen({'storage': {'status': 'success'}})
+        self.assertNotIn(wizard.MUSIC_BACKUP_NOW_OFF, text)  # never had one
+        lists.mkdir(parents=True)
+        (lists / '1798490289000000-12.json').write_text('{}')
+        _, text = self.screen({'storage': {'status': 'success'}})
+        self.assertIn(wizard.MUSIC_BACKUP_NOW_OFF, text)
+        self.config['music']['backup_enabled'] = True
+        _, text = self.screen({'storage': {'status': 'success'}})
+        self.assertNotIn(wizard.MUSIC_BACKUP_NOW_OFF, text)
+
     def test_the_dashboard_address_uses_its_configured_port(self):
         _, text = self.screen({'storage': {'status': 'success'}})
         self.assertIn('http://127.0.0.1:8787', text)
@@ -982,6 +1005,58 @@ class CapacityTests(unittest.TestCase):
         self.assertTrue(stop and 'apps drive has only 10 GB free' in stop[0])
         stop, _ = self.assess(500, 30)
         self.assertTrue(stop and 'media drive' in stop[0])
+
+    def rebuilt(self, holds, free, same=False):
+        """The step's log for a new apps drive and a media drive with a file in its folder
+        `holds` (None: an empty drive). `free`: GB on (apps, media). No answer is given: a
+        question would fail the test."""
+        with tempfile.TemporaryDirectory() as folder:
+            data, media = Path(folder) / 'apps', Path(folder) / 'media'
+            for drive in (data, media):
+                drive.mkdir()
+            if holds:
+                (media / holds).mkdir(parents=True)
+                (media / holds / 'file').write_text('x')
+            ctx = Ctx({'data_mount': str(data), 'media_mount': str(media), 'photos': {}})
+            room = {str(data): free[0] * GIB, str(media): free[1] * GIB}
+            with (
+                mock.patch.object(capacity.shutil, 'disk_usage', side_effect=lambda p: mock.Mock(free=room[str(p)])),
+                mock.patch.object(capacity, 'same_filesystem', return_value=same),
+                mock.patch('guided_setup.interactive', return_value=True),
+            ):
+                capacity.run(ctx, prompt=answers(), output=lambda s: None)
+            return ctx.logs
+
+    def test_a_kept_media_drive_is_not_refused_for_the_room_a_new_one_needs(self):
+        for holds in (
+            'cloud/files',
+            'library/movies',
+            'photos/immich-library',
+            'photos/archive',
+            'backups/media-applications',
+            'backups/host-user',
+        ):
+            with self.subTest(holds):
+                logs = self.rebuilt(holds, (500, 39))
+                self.assertTrue(any('The media drive has only 39 GB free. It already holds' in s for s in logs), logs)
+                self.assertNotIn('Drive space: every drive has enough.', logs)
+
+    def test_a_media_drive_without_nekoserver_files_keeps_the_minimum(self):
+        for holds in (None, 'holiday', 'backups/laptop'):
+            with self.subTest(holds), self.assertRaisesRegex(RuntimeError, 'needs at least 50 GB'):
+                self.rebuilt(holds, (500, 39))
+
+    def test_a_new_apps_drive_keeps_its_minimum_beside_a_kept_media_drive(self):
+        with self.assertRaisesRegex(RuntimeError, 'The apps drive has only 10 GB free'):
+            self.rebuilt('cloud/files', (10, 39))
+
+    def test_one_kept_drive_still_needs_the_room_for_the_apps(self):
+        logs = self.rebuilt('cloud/files', (39, 39), same=True)
+        self.assertTrue(any('The one drive of this server has only 39 GB free' in s for s in logs), logs)
+        with self.assertRaisesRegex(RuntimeError, 'needs at least 20 GB'):
+            self.rebuilt('cloud/files', (10, 10), same=True)
+        with self.assertRaisesRegex(RuntimeError, 'needs at least 70 GB'):
+            self.rebuilt(None, (39, 39), same=True)
 
     def test_below_recommended_warns(self):
         stop, warn = self.assess(60, 300)

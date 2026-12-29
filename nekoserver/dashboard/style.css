@@ -1242,12 +1242,17 @@ details.more summary span {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
   gap: 14px;
 }
-/* The TMDB key streaming in Jellyfin needs (streamingKeyCard): across the whole row. */
-.app-grid .streaming-key {
+/* The TMDB key streaming in Jellyfin needs (streamingKeyCard) and the download VPN (vpnCard):
+   across the whole row, with fields that shrink to the card on a phone. */
+.app-grid :is(.streaming-key, .download-vpn) {
   grid-column: 1 / -1;
 }
-.streaming-key .field {
+:is(.streaming-key, .download-vpn) .field {
   flex: 1 1 16rem;
+  min-width: 0;
+}
+:is(.streaming-key, .download-vpn) .field input {
+  max-width: 100%;
 }
 .app-card {
   border: 1px solid var(--line);

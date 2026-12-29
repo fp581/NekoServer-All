@@ -3,6 +3,7 @@ pub(crate) use crate::common::APPS;
 use crate::{
     backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
+    origin::RESTORED_BY_HAND,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
 };
@@ -305,7 +306,7 @@ fn mount_info(path: &Path, expected: Option<&str>, fstype: &str) -> Value {
 /// A drive pulled while the server runs leaves its mount behind, on a device that is
 /// gone. findmnt then has no UUID for it, which would read as another drive mounted in
 /// its place; it is away instead. `found`: findmnt's "UUID FSTYPE SOURCE" line.
-fn dead_mount(found: &str, exists: &dyn Fn(&Path) -> bool) -> bool {
+pub(crate) fn dead_mount(found: &str, exists: &dyn Fn(&Path) -> bool) -> bool {
     mount_fields(found).is_some_and(|(_, _, source)| {
         let device = source.split('[').next().unwrap_or("");
         device.starts_with("/dev/") && !exists(Path::new(device))
@@ -1751,6 +1752,17 @@ fn utc_seconds(shown: &str) -> Option<f64> {
 fn scheduled(key: &str) -> bool {
     !matches!(key, "upgrade" | "system_updates" | "system_updates_monthly")
 }
+/// A schedule that does not run now, switched off or gone, as systemd says (timer_of).
+fn schedule_off(timer: &Value) -> bool {
+    timer["known"] == true && timer["active"] != true
+}
+/// `schedule_off`, but not gone.
+fn set_up_but_off(timer: &Value) -> bool {
+    schedule_off(timer) && timer["installed"] == true
+}
+/// What a backup that worked says while its schedule is paused (JobSeen::paused).
+const PAUSED_BY_A_CHANGE: &str =
+    "Its schedule is paused until the change to your drives is finished. Then it runs at its usual times again.";
 /// A schedule that stopped while its job is still wanted: switched off, or gone after it
 /// had run. None while it is in place (or systemd could not be asked).
 fn schedule_stopped(timer: &Value, known: bool, ever_ran: bool) -> Option<String> {
@@ -1841,16 +1853,16 @@ fn old_backups(cfg: &Value, ok: bool, look: bool) -> Value {
     let apps = kinds.keys().any(|kind| kind != "host");
     let forms = match (apps, host) {
         (true, true) => Forms::new(
-            "{count} backup from before the apps drive was replaced or Linux was installed again ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
-            "{count} backups from before the apps drive was replaced or Linux was installed again ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+            "{count} backup from before the apps drive was replaced or Linux was installed again ({size}) is still stored next to the new ones.",
+            "{count} backups from before the apps drive was replaced or Linux was installed again ({size}) are still stored next to the new ones.",
         ),
         (false, true) => Forms::new(
-            "{count} backup from before Linux was installed again ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
-            "{count} backups from before Linux was installed again ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+            "{count} backup from before Linux was installed again ({size}) is still stored next to the new ones.",
+            "{count} backups from before Linux was installed again ({size}) are still stored next to the new ones.",
         ),
         _ => Forms::new(
-            "{count} backup from before the apps drive was replaced ({size}) is still stored next to the new ones. It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
-            "{count} backups from before the apps drive was replaced ({size}) are still stored next to the new ones. They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+            "{count} backup from before the apps drive was replaced ({size}) is still stored next to the new ones.",
+            "{count} backups from before the apps drive was replaced ({size}) are still stored next to the new ones.",
         ),
     };
     let words = counted(
@@ -1861,7 +1873,39 @@ fn old_backups(cfg: &Value, ok: bool, look: bool) -> Value {
             &crate::usb_app_settings::size_said(u128::from(bytes)),
         )],
     );
+    let words = sentences([words.as_str(), &old_backups_stay(count, &kinds)]);
     json!({"count": count, "bytes": bytes, "kinds": kinds, "words": words})
+}
+/// Whether a restore can end the hold of any of these kinds of old backups
+/// (origin.rs RESTORED_BY_HAND).
+fn restore_lets_go(kinds: &serde_json::Map<String, Value>) -> bool {
+    kinds.keys().any(|kind| kind != RESTORED_BY_HAND)
+}
+/// How long the old backups of these `kinds` stay.
+fn old_backups_stay(count: u64, kinds: &serde_json::Map<String, Value>) -> String {
+    if !restore_lets_go(kinds) {
+        return counted(
+            count,
+            &Forms::new(
+                "It stays until you choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
+                "They stay until you choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+            ),
+            &[],
+        );
+    }
+    let stay = counted(
+        count,
+        &Forms::new(
+            "It stays until you restore from it or choose to delete it. It takes space on the backup drives, and nothing deletes it before then.",
+            "They stay until you restore from them or choose to delete them. They take space on the backup drives, and nothing deletes them before then.",
+        ),
+        &[],
+    );
+    if kinds.contains_key(RESTORED_BY_HAND) {
+        sentences([stay.as_str(), "Immich's database copies stay until you delete them, also after you restore one, because NekoServer can't tell that you did."])
+    } else {
+        stay
+    }
 }
 /// The dashboard's row for one job of `jobs_of`.
 fn job_row(
@@ -1951,6 +1995,9 @@ struct JobSeen {
     success: Value,
     start: Value,
     timer: Value,
+    /// Its schedule is stopped by NekoServer itself: a change to the drives is at work or
+    /// waits to be finished, which stops every schedule until its end.
+    paused: bool,
     stale: bool,
     /// From when on a restore test of it counts (backup_here::tests_count_from).
     tests_from: Option<f64>,
@@ -2033,6 +2080,7 @@ impl JobSeen {
             !(earlier.is_some() && SAID_BY_THE_DRIVE.contains(&key))
                 && job_overdue(weekly, ran, installed, &timer, now, max)
         };
+        let paused = crate::storage::JOURNAL.exists() && scheduled(key) && set_up_but_off(&timer);
         JobSeen {
             key,
             unit,
@@ -2041,7 +2089,8 @@ impl JobSeen {
             success,
             start,
             timer,
-            stale,
+            paused,
+            stale: stale && !paused,
             tests_from,
             earlier: earlier.map(|earlier| {
                 let drive = match key {
@@ -2065,7 +2114,7 @@ impl JobSeen {
             now,
         );
         let state = if unrun.is_some() { "fail" } else { state };
-        let stopped = if ["fail", "running"].contains(&state) {
+        let stopped = if self.paused || ["fail", "running"].contains(&state) {
             None
         } else {
             schedule_stopped(
@@ -2075,7 +2124,8 @@ impl JobSeen {
             )
         };
         let state = if stopped.is_some() { "stale" } else { state };
-        let reason = unrun.or(stopped).or_else(|| {
+        let waits = (self.paused && status == "pass").then(|| PAUSED_BY_A_CHANGE.to_string());
+        let reason = unrun.or(stopped).or(waits).or_else(|| {
             if let (Some((_, drive)), "unknown" | "running") = (&self.earlier, status) {
                 return Some(no_backup_here(self.key, drive, self.stale));
             }
@@ -2123,6 +2173,9 @@ impl JobSeen {
         // upgrade's schedule as off after every upgrade that worked).
         if !scheduled(key) {
             row["scheduled"] = json!(false);
+        }
+        if self.paused {
+            row["paused"] = json!(true);
         }
         if let Some(drive) = away {
             row["blocked"] = json!(blocked_words(key, drive));
@@ -3728,6 +3781,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     vpn_alerts(&mut out, s);
     old_backup_alerts(&mut out, s);
     streaming_key_alerts(&mut out, s);
+    finishing_alert(&mut out, s);
     change_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
@@ -3891,7 +3945,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                     &[("who", &who)],
                 ),
                 &filled(
-                    "The nest at {who} has backups of your home from before your server was paired with it. The newest is from {newest}. New backups would push them out during the clean-up of old backups, so none are made. Restore what you need first: restore folders on the Family Nest page, or run setup again and choose Restore from Family Nest: sudo bash install.sh. If you don't need them, press Start new backups on the Family Nest page.",
+                    "The nest at {who} has backups of your home from before your server was paired with it. The newest is from {newest}. New backups would push them out during the clean-up of old backups, so none are made. Restore what you need first. Run setup again on your server (sudo bash install.sh). If it asks about a restore, choose Restore from Family Nest. If it doesn't ask, restore the folders on the Family Nest page. If you don't need these backups, press Start new backups on the Family Nest page.",
                     &[("who", &who), ("newest", &newest.chars().take(10).collect::<String>())],
                 ),
             );
@@ -4844,6 +4898,8 @@ fn job_state_title(j: &Value, away: bool) -> &'static str {
     }
     match text(&j["status"]) {
         "fail" => "{job} failed",
+        // It may have run today: only its next runs are missing.
+        "stale" if schedule_off(&j["timer"]) => "{job}: its schedule is off",
         "stale" => "{job} is overdue",
         _ => "{job} finished only in part",
     }
@@ -5015,12 +5071,17 @@ fn old_backup_alerts(out: &mut Alerts, s: &Value) {
     if held["count"].as_u64().unwrap_or(0) == 0 {
         return;
     }
+    let by_menu = held["kinds"].as_object().is_none_or(restore_lets_go);
     out.add(
         "backups:old-kept".into(),
         "warning",
         "Your backups from before the drive change are still stored".into(),
         &filled(
-            "{kept} When you no longer need them, press Delete old backups on the Backups page, or run this in the NekoServer folder: sudo python3 backup_origin.py --release. To restore from them first, use the recovery menu: sudo bash install.sh --recover. Its lists mark them as from before the drive change.",
+            if by_menu {
+                "{kept} When you no longer need them, press Delete old backups on the Backups page, or run this in the NekoServer folder: sudo python3 backup_origin.py --release. To restore from them first, use the recovery menu: sudo bash install.sh --recover. Its lists mark them as from before the drive change."
+            } else {
+                "{kept} When you no longer need them, press Delete old backups on the Backups page, or run this in the NekoServer folder: sudo python3 backup_origin.py --release. RECOVERY.md shows how to restore an Immich database copy, under \"Rebuild Immich from the USB drive\"."
+            },
             &[("kept", &text(&held["words"]))],
         ),
     );
@@ -5181,6 +5242,31 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// What to do about a change that stopped half way.
+const STOPPED_CHANGE: &str = "Open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.";
+/// STOPPED_CHANGE, after a sentence for each drive the change needs that is away (`stuck`,
+/// as storage.rs gives it).
+fn stopped_change_detail(stuck: &Value) -> String {
+    let mut detail: Vec<String> = stuck["needs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(needed_drive_away)
+        .collect();
+    detail.push(STOPPED_CHANGE.to_string());
+    detail.join(" ")
+}
+/// Why a drive a stopped change needs can't be used now, None when it is there.
+fn needed_drive_away(need: &Value) -> Option<String> {
+    let said = match need["away"].as_str()? {
+        crate::storage::AWAY_RESTART => {
+            "{drive} is connected again, but your server can't use it until you restart it."
+        }
+        crate::storage::AWAY_OTHER => "A different drive is connected in place of {drive}.",
+        _ => "{drive} is not connected.",
+    };
+    Some(filled(said, &[("drive", &text(&need["words"]))]))
+}
 /// A Drives page or Media folders change that did not end well in the last three days,
 /// a Drives page change left unfinished, or an add whose card still shows it did not end
 /// well: their pages may well be closed (they say so), so it is said where problems are
@@ -5188,11 +5274,18 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
 fn change_alerts(out: &mut Alerts, s: &Value) {
     let now = s["generated_at"].as_f64().unwrap_or(0.0);
     let recent = |at: &Value| at.as_f64().is_some_and(|at| now - at < 3.0 * 86400.0);
-    let job = &s["storage_job"];
+    // Nobody has to act on a change at work, and Retry is refused meanwhile.
+    let job = Some(&s["storage_job"])
+        .filter(|job| job["working"] != true && !finishing_change(job))
+        .unwrap_or(&Value::Null);
     let r = &job["result"];
     if job["unfinished"] == true {
-        out.add(STORAGE_CHANGE.into(), "warning", "A change on the Drives page stopped half way".into(),
-            "Open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.");
+        out.add(
+            STORAGE_CHANGE.into(),
+            "warning",
+            "A change on the Drives page stopped half way".into(),
+            &stopped_change_detail(&job["stuck"]),
+        );
     } else if matches!(text(&r["state"]), "failed" | "problem" | "undone")
         && recent(&r["finished_at"])
     {
@@ -5247,6 +5340,29 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// Whether the server finishes a Drives page change that stopped half way by itself, after a
+/// start: the change's result then says so (storage_jobs.py FINISHING; app.js
+/// finishingChange is the page's same rule).
+fn finishing_change(job: &Value) -> bool {
+    job["unfinished"] == true
+        && job["working"] != true
+        && job["result"]["state"] == "working"
+        && !text(&job["result"]["message"]).is_empty()
+}
+/// Said on the page while the server finishes a change by itself, as apps may be off for it.
+/// It has no phone label (notify.rs): there is nothing to do.
+fn finishing_alert(out: &mut Alerts, s: &Value) {
+    if finishing_change(&s["storage_job"]) {
+        out.add(
+            STORAGE_FINISHING.into(),
+            "warning",
+            "A change on the Drives page is being finished now".into(),
+            "The change stopped half way, and NekoServer is finishing or undoing it now. You do not need to do anything. If it has stopped any apps for this, it starts them again at the end. The Drives page then says how it went.",
+        );
+    }
+}
+/// The alert of a Drives page change the server is finishing by itself.
+const STORAGE_FINISHING: &str = "drives:finishing";
 /// The alerts of a Drives page and a Media folders change that did not end well (notify.rs
 /// gives them their phone labels).
 pub(crate) const STORAGE_CHANGE: &str = "drives:change";
@@ -6670,6 +6786,21 @@ mod change_alert_tests {
             raised(stuck),
             ["A change on the Drives page stopped half way"]
         );
+        // The drive that is away is named first: its folder has no alert of its own while
+        // nothing is stored on it yet.
+        let needing = |away: Value| {
+            stopped_change_detail(&json!({"needs": [
+                {"place": "media", "words": "Media drive", "away": null},
+                {"place": "d3", "words": "Extra drive d3", "away": away}]}))
+        };
+        assert_eq!(needing(Value::Null), STOPPED_CHANGE);
+        for (away, said) in [
+            ("missing", "Extra drive d3 is not connected. Open"),
+            ("other", "A different drive is connected in place of Extra drive d3. Open"),
+            ("restart", "Extra drive d3 is connected again, but your server can't use it until you restart it. Open"),
+        ] {
+            assert!(needing(json!(away)).starts_with(said), "{away}");
+        }
         let media = json!({"generated_at": 1e6, "media_change": {"state": "partial", "message": "x", "at": 1e6}});
         assert_eq!(
             raised(media),
@@ -6677,6 +6808,30 @@ mod change_alert_tests {
         );
         assert!(crate::notify::label_of(STORAGE_CHANGE).is_some());
         assert!(crate::notify::label_of(MEDIA_CHANGE).is_some());
+    }
+    /// A change at work keeps its journal ("unfinished") and needs nobody; one the server
+    /// finishes by itself after a start is said so, without the Retry it would refuse.
+    #[test]
+    fn a_change_the_server_is_finishing_itself_offers_no_retry() {
+        let raised = |working: bool, message: &str| {
+            let s = json!({"generated_at": 1e6, "storage_job": {"working": working, "unfinished": true,
+                "result": {"state": "working", "message": message}}});
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| [STORAGE_CHANGE, STORAGE_FINISHING].contains(&text(&a["id"])))
+                .map(|a| (text(&a["id"]).to_string(), text(&a["detail"]).to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert!(raised(true, "").is_empty());
+        let finishing = raised(false, "NekoServer is finishing it now.");
+        assert_eq!(finishing.len(), 1);
+        assert_eq!(finishing[0].0, STORAGE_FINISHING);
+        assert!(!finishing[0].1.contains("Retry"), "{finishing:?}");
+        assert!(crate::notify::label_of(STORAGE_FINISHING).is_none());
+        // Cut off with nothing at work: Retry is the way on.
+        assert_eq!(raised(false, "")[0].0, STORAGE_CHANGE);
     }
     /// The last add that did not end well (last_add) is said too while its card shows it,
     /// whatever add was refused since; once the card is installed, the alert goes.
@@ -6820,6 +6975,32 @@ mod old_backups_tests {
         crate::origin::release(&data, "nextcloud", &[old]).unwrap();
         assert_eq!(old_backups(&cfg, true, true)["count"], 0);
         let _ = fs::remove_dir_all(data);
+    }
+    /// Immich's database copies are restored by hand, which NekoServer cannot see: the page
+    /// never says that restoring one ends their stay, nor that the recovery menu does it.
+    #[test]
+    fn immichs_database_copies_stay_until_they_are_deleted() {
+        let kinds = |names: &[&str]| -> serde_json::Map<String, Value> {
+            names.iter().map(|k| (k.to_string(), json!({}))).collect()
+        };
+        let alone = old_backups_stay(4, &kinds(&[RESTORED_BY_HAND]));
+        assert!(
+            alone.starts_with("They stay until you choose to delete them."),
+            "{alone}"
+        );
+        let both = old_backups_stay(4, &kinds(&["apps", RESTORED_BY_HAND]));
+        assert!(both.contains("until you restore from them"), "{both}");
+        assert!(
+            both.contains("Immich's database copies stay until you delete them"),
+            "{both}"
+        );
+        let apps = old_backups_stay(1, &kinds(&["apps"]));
+        assert!(!apps.contains("Immich"), "{apps}");
+        let mut out = Alerts::default();
+        let held = json!({"count": 4, "words": alone, "kinds": kinds(&[RESTORED_BY_HAND])});
+        old_backup_alerts(&mut out, &json!({"old_backups": held}));
+        let detail = text(&out.0[0]["detail"]);
+        assert!(!detail.contains("--recover"), "{detail}");
     }
 }
 #[cfg(test)]
@@ -8346,6 +8527,43 @@ mod os_tests {
         // Its schedule on, whatever this computer's systemd has (none on CI: "gone").
         job.timer = json!({"installed": true, "active": true});
         assert_eq!(job.verdict(now).0, "partial");
+        let _ = fs::remove_dir_all(&data);
+    }
+    /// The schedules a change to the drives stopped are paused, not off: a backup that worked
+    /// is neither called overdue nor sent to setup, which the change would refuse. A schedule
+    /// off for another reason still is, but the job is not called overdue for it.
+    #[test]
+    fn a_schedule_paused_by_a_change_to_the_drives_is_no_overdue_backup() {
+        let data = crate::testkit::temp_dir().join(format!("neko-paused-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(data.join("reports/jobs")).unwrap();
+        let cfg = json!({"data_mount": data.to_string_lossy()});
+        let now = 1_000_000.0;
+        let saved = json!({"status": "pass", "last_success": now - 100.0});
+        fs::write(
+            data.join("reports/jobs/applications.json"),
+            saved.to_string(),
+        )
+        .unwrap();
+        let of = ("applications", "nekoserver-app-backup", 172800.0);
+        let mut job = JobSeen::read(&cfg, (now, true, true), of);
+        job.timer = json!({"known": true, "installed": true, "active": false});
+        job.paused = true;
+        assert_eq!(
+            job.verdict(now),
+            ("pass", Some(PAUSED_BY_A_CHANGE.to_string()))
+        );
+        let mut row = json!({});
+        job.mark(&mut row, "pass", None);
+        assert_eq!(row["paused"], true);
+        job.paused = false;
+        let (state, reason) = job.verdict(now);
+        assert_eq!(state, "stale");
+        assert!(reason.unwrap().starts_with("Its schedule is off."));
+        let off = json!({"status": "stale", "timer": job.timer});
+        assert_eq!(job_state_title(&off, false), "{job}: its schedule is off");
+        let late = json!({"status": "stale", "timer": {"known": true, "active": true}});
+        assert_eq!(job_state_title(&late, false), "{job} is overdue");
         let _ = fs::remove_dir_all(&data);
     }
     /// The USB drive taken away: the weekly copy finds it missing. That is a warning that

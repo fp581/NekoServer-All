@@ -96,6 +96,10 @@ account (above) gives Bazarr a second source for Hebrew.
 Bazarr is a management app, like Sonarr and Radarr: its page opens only on the server itself
 (`http://127.0.0.1:6767`), never from the home network or from Tailscale. Setup makes its login, as for Sonarr.
 
+When setup connects Bazarr for the first time, it also tells Bazarr to answer only under those names, `127.0.0.1` and
+`localhost`. If you open Bazarr under a name of your own, add that name in Bazarr first: **Settings**, **General**,
+**Allowed hosts**. Later setup runs leave that list as it is.
+
 ## Backups and updates
 
 Bazarr's settings and its list of what it found are in NekoServer's nightly app backup and the monthly

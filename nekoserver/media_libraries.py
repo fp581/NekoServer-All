@@ -241,6 +241,16 @@ def new_library_options():
     return {'LibraryOptions': dict(WATCHED)}
 
 
+# Jellyfin gives a new library its ID only after work that waits its turn behind a running
+# scan: on a computer with 4 processor cores it scans one library at a time, however long that
+# takes (Jellyfin 12.4, LimitedConcurrencyLibraryScheduler). So setup adds all the libraries of
+# a step first, without a scan, and then has them scanned together (scan_new_libraries).
+NO_SCAN_YET = {'refreshLibrary': 'false'}
+NEW_FILES_LATER = (
+    'Jellyfin: the files in the new libraries appear when Jellyfin next looks for new files. To see them now, open '
+    'Dashboard, Libraries in Jellyfin and choose "Scan All Libraries".'
+)
+
 # How long Jellyfin may take to add a library while it is busy (below).
 ADDING_WAIT = 120
 # A library setup asked an app for that is not in its list, and one that is not asked for yet
@@ -257,9 +267,9 @@ NOT_ADDED_IN_TIME = {
 
 def ask_for_library(client, asked, added):
     """Jellyfin's "add a library" call (`asked`: its query, "name" among it). A busy
-    Jellyfin (starting again, or scanning the library made just before) can take longer
-    than a call is waited for (12 seconds) and goes on adding it, so `added()` is asked
-    until it finds the library."""
+    Jellyfin (starting again, or in a scan of its own) can take longer than a call is
+    waited for (12 seconds) and goes on adding it, so `added()` is asked until it finds the
+    library."""
     try:
         client.call('/Library/VirtualFolders?' + urllib.parse.urlencode(asked), 'POST', new_library_options())
     except AppUnavailable:
@@ -283,7 +293,7 @@ def found_yet(added):
 
 def add_library(client, category, name, kind):
     """Add the library and return it as Jellyfin lists it."""
-    asked = {'name': name, 'collectionType': kind, 'paths': '/data/' + category, 'refreshLibrary': 'true'}
+    asked = {'name': name, 'collectionType': kind, 'paths': '/data/' + category, **NO_SCAN_YET}
     ask_for_library(client, asked, lambda: matching(folders(client), category, name, kind))
     existing = matching(folders(client), category, name, kind)
     if not existing:
@@ -291,30 +301,14 @@ def add_library(client, category, name, kind):
     return existing
 
 
-def scan_new_library(client, library, log=print):
-    """Jellyfin looks through a library setup has just made, so the files already in it
-    are listed now. Adding a library starts a library scan only when none is running
-    (Jellyfin 12.4, LibraryManager.StartScanInBackground: "an active scan already
-    handles library structure changes"); but a scan already running, of the library
-    made just before or Jellyfin's own, read the list of libraries before this one was
-    added and passes it over until the next scheduled scan, 12 hours later. A refresh of
-    the library itself (POST /Items/{id}/Refresh) goes in Jellyfin's refresh queue, apart
-    from the scan, and looks through its folder (ProviderManager.RefreshCollectionFolderChildren)."""
-    query = urllib.parse.urlencode(
-        {
-            'metadataRefreshMode': 'Default',
-            'imageRefreshMode': 'Default',
-            'replaceAllMetadata': 'false',
-            'replaceAllImages': 'false',
-        }
-    )
+def scan_new_libraries(client, log=print):
+    """Jellyfin looks through its libraries, the ones setup has just added among them, so the
+    files already there are listed now and not at its next scheduled scan, up to 12 hours
+    later (what its "Scan All Libraries" does). A scan already running is started again."""
     try:
-        client.call(f'/Items/{urllib.parse.quote(str(library["ItemId"]))}/Refresh?' + query, 'POST')
+        client.call('/Library/Refresh', 'POST')
     except RuntimeError:
-        log(
-            f'Jellyfin: the files of the new library "{library.get("Name", "")}" appear when Jellyfin next looks for new files. '
-            'To see them now, open Dashboard, Libraries in Jellyfin and scan it.'
-        )
+        log(NEW_FILES_LATER)
 
 
 WATCHED_HERE = 'Jellyfin: new films and episodes in the library "{library}" now appear as soon as they arrive.'
@@ -393,9 +387,10 @@ JELLYFIN_ROW = 'jellyfin:'  # a Jellyfin library's row: jellyfin:movies, jellyfi
 SEERR_LIBRARY_ROW = 'seerr:library:'  # a library's row in Seerr, by its Jellyfin id
 
 
-def jellyfin_library(client, media, apply, category, name, kind):
+def jellyfin_library(client, media, apply, category, name, kind, asked_for):
     """One of Jellyfin's libraries (films or shows), found or made on its folder of the
-    media drive: (its row, its id once it is there, whether it is on a network share)."""
+    media drive: (its row, its id once it is there, whether it is on a network share). The name
+    of one Jellyfin is asked to add goes into `asked_for`."""
     try:
         host = safe_path(Path(media) / 'library' / category)
         if '\x00' in str(host):  # names no folder (realpath would raise on it)
@@ -423,8 +418,8 @@ def jellyfin_library(client, media, apply, category, name, kind):
                 on_share,
             )
         if not existing:
+            asked_for.append(name)
             existing = add_library(client, category, name, kind)
-            scan_new_library(client, existing)
         if apply:
             watch_library(client, existing, on_share=on_share)
         return row(JELLYFIN_ROW + category, 'pass'), str(existing['ItemId']), on_share
@@ -451,13 +446,16 @@ def jellyfin(client, media, apply, username, password):
     sign_in(client, user, password('Jellyfin administrator password: '))
     results = [row('jellyfin:administrator', 'pass')]
     ids = []
+    asked_for = []
     shared = False
     for category, name, kind in LIBRARIES:
-        result, library_id, on_share = jellyfin_library(client, media, apply, category, name, kind)
+        result, library_id, on_share = jellyfin_library(client, media, apply, category, name, kind, asked_for)
         results.append(result)
         if library_id is not None:
             ids.append(library_id)
         shared = shared or on_share
+    if asked_for:
+        scan_new_libraries(client)
     if apply and shared:
         try:
             scan_every_hour(client)

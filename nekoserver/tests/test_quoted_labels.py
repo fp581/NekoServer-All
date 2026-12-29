@@ -96,6 +96,7 @@ ELSEWHERE = {
     'I AGREE': "a package's own answer (a format)",
     'Report a vulnerability': "GitHub's Security tab",
     'Quick Connect': "Jellyfin's sign-in screen on a TV",
+    'Scan All Libraries': "Jellyfin's Dashboard, Libraries",
     'Create user': "Immich's Users page",
     'Reset password': "Immich's page of a user",
     'Edit': "Nextcloud's Accounts page",

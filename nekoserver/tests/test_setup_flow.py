@@ -128,7 +128,7 @@ class PreflightTests(unittest.TestCase):
         script = (Path(installer.ROOT) / 'install.sh').read_text()
         first = script.index('capabilities.py" preflight')
         self.assertLess(first, script.index('pacman -Syu --noconfirm'))  # before the system update
-        self.assertLess(first, script.index('zypper_run --quiet refresh'))
+        self.assertLess(first, script.index('|| refresh_lists'))  # the first call, not the function
         self.assertLess(first, script.index('host.py" bootstrap'))
         second = script.rindex('capabilities.py" preflight')
         self.assertLess(script.index('runtime/build.py'), second)

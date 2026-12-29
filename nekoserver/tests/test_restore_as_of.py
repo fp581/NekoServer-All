@@ -171,6 +171,14 @@ class RestoreAsOfTests(Restoring):
             ).encode(),
         )
 
+    def test_a_run_that_found_the_same_files_is_the_last_backup(self):
+        """A run with nothing new writes no list of its own; its note names the list it matches."""
+        self.last_run('20261108T030000Z', '20261101T030000Z.json.gz')
+        _, out = self.restore('1', '1', '1', 'yes')
+        self.assertIn('As of the last backup (2026-11-08 03:00 UTC)', out)
+        self.assertIn('you had at the backup of 2026-11-08 03:00 UTC', out)
+        self.assertNotIn('2026-11-01', out)
+
     def test_a_run_cut_off_after_copying_files_makes_the_menu_warn(self):
         # The run noted itself as pending, copied later.txt and was cut off before any list.
         self.write(self.tree / 'alice/files/later.txt', b'later')

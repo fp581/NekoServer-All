@@ -298,7 +298,7 @@ class BusyUsbTests(unittest.TestCase):
             try:
                 with (
                     mock.patch.object(capacity.Path, 'exists', return_value=True),
-                    mock.patch.object(capacity, 'measure_usb') as measure,
+                    mock.patch.object(capacity, 'opened_usb') as measure,
                 ):
                     self.assertIsNone(capacity.usb_room('aaaa-1111', [], 'ext4', lock=lock))
                     measure.assert_not_called()
@@ -306,7 +306,7 @@ class BusyUsbTests(unittest.TestCase):
                 os.close(held)
             with (
                 mock.patch.object(capacity.Path, 'exists', return_value=True),
-                mock.patch.object(capacity, 'measure_usb', return_value=(1, 2)) as measure,
+                mock.patch.object(capacity, 'opened_usb', return_value=(1, 2)) as measure,
             ):
                 self.assertEqual(capacity.usb_room('aaaa-1111', [], 'ext4', lock=lock), (1, 2))
 

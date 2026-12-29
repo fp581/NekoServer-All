@@ -48,7 +48,7 @@ How to answer:
 Setup installs its **setup tools** (the programs it needs itself), and looks for a ready-made NekoServer background program that matches this release. If there is none, or it fails its check, setup builds the program on the server.
 
 - The terminal shows a lot of text. You don't need to read it.
-- On Arch, the whole system is updated first.
+- On Arch, the whole system is updated first, each time you run setup. If that installs a new Linux kernel, setup stops and asks you to restart the server. Restart it, then run `sudo bash install.sh` again. This can also happen when you run setup only to add an extra.
 - There is no setup window yet during this part.
 
 If it stops with an error here, it says what went wrong. Most often it is the internet connection, or a website your network blocks. Fix that, then run `sudo bash install.sh` again.
@@ -181,6 +181,8 @@ Once setup has started, it measures the drives again. It goes on without asking 
 
 If a drive is too small (less than 20 GB free on the apps drive, or 50 GB on the media drive), setup stops. Free up space on that drive and run `sudo bash install.sh` again. To use a different drive instead, open `my-config.json` (in the same folder as `install.sh`) and find the `"storage"` part. Delete the line `"uuid": "…",` under `"data_ssd"` (the apps drive) or `"media_hdd"` (the media drive). Save the file and run `sudo bash install.sh` again. It then asks for that drive again.
 
+A media drive you kept from before is different. It already holds files or backups from your server, so setup does not stop when it has less than 50 GB free. Setup says how much room is left and goes on. Free up space on it soon, or move files to another drive on the dashboard's **Drives** page. The apps drive always needs its 20 GB, because setup downloads the apps to it. If one drive holds both, those 20 GB must be free on it.
+
 ### 6. App passwords
 
 This page comes before the review, right after the drives and the backup times. Every app gets its own administrator login. The server gets a dashboard PIN, a password for the shared folders and, on a first install, a backup password. Setup asks:
@@ -251,7 +253,7 @@ In the setup window the phone is **one page**. It has a card for each app, with 
 3. **Signing in.** The terminal shows the app's username. To see its password, open a **second terminal** on the server (Ctrl+Alt+T) and run the command the step shows, for example:
 
    ```bash
-   sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/account-setup.py show jellyfin
+   sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.15/account-setup.py show jellyfin
    ```
 
    It shows the username and password on the server's screen, with a QR code you can scan with the phone to copy the password. Press Enter to hide it again. (Your server may store its files somewhere other than `/srv/nekoserver`, so copy the command exactly as the step shows it.)
@@ -279,7 +281,7 @@ Only the ones you switched on on the first page. Nothing else depends on them. F
 
 ### 14. The backup password
 
-Monthly backups lock the list of app passwords with a **backup password**. You choose it on the accounts page before the review ([step 6](#6-app-passwords)) and type it twice (8 characters or more; your login password is fine too). This step makes the backup key with it, and asks nothing. **Write it down somewhere safe**: you need it to get the password list back from a backup. You are asked only this once. Only when it was not chosen there (typed wrong three times, or a run that did not show the accounts page) does this step ask for it, twice.
+Monthly backups lock the list of app passwords with a **backup password**. You choose it on the accounts page before the review ([step 6](#6-app-passwords)) and type it twice (8 characters or more; your login password is fine too). Setup makes the backup key with it before it installs the apps, so a run that stops later does not ask again. **Write it down somewhere safe**: you need it to get the password list back from a backup. You are asked only this once. Only when it was not chosen there (typed wrong three times, or a run that did not show the accounts page) does this step ask for it, twice.
 
 **Forgot it?** The password lists already in your backups cannot be opened without it, and nobody can open them for you. While the server still works, the logins themselves are not lost: `account-setup.py show` still shows each app's login ([Seeing an app's password](#seeing-an-apps-password)). Choose a new backup password for the backups from now on. In a terminal in the NekoServer folder, run:
 
@@ -335,7 +337,7 @@ Your app passwords are saved on the server, and only the administrator can read 
 **Any time later**, to see one app's login on the screen (with a QR code for your phone), run this in a terminal:
 
 ```bash
-sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/account-setup.py show
+sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.15/account-setup.py show
 ```
 
 It lists the saved logins. Type a number to show one. Press Enter to hide it again (the screen is cleared), and press Enter on the list to stop. To go straight to one app, add its name: `show jellyfin`, `show immich`, `show seerr`, `show nextcloud`, or `show navidrome` for music (on a server set up before 0.50.0 the phones' music login is `show navidrome_listener`; the tool says which is which). Check that nobody else can see your screen first.

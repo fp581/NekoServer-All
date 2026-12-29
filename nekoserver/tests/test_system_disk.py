@@ -182,6 +182,10 @@ class RoomTests(unittest.TestCase):
     def test_the_room_of_one_filesystem_is_counted_once_for_both_roles(self):
         config = {**MOUNTS}
         gb = capacity.GIB
+        # MOUNTS are the usual folders: what this PC may hold there is not looked at.
+        new_drives = mock.patch.object(capacity, 'media_kept', return_value=False)
+        new_drives.start()
+        self.addCleanup(new_drives.stop)
         with mock.patch.object(capacity, 'same_filesystem', return_value=True):
             stop, _ = capacity.assess(
                 config, free=lambda path: 60 * gb, used=lambda path: 0, usb_space=lambda *a, **k: None

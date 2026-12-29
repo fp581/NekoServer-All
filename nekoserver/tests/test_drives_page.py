@@ -413,6 +413,7 @@ class DrivesPageTests(unittest.TestCase):
             {'place': 'media', 'words': 'Media drive', 'away': None},
             {'place': 'd3', 'words': 'Extra drive d3', 'away': 'missing'},
             {'place': 'd4', 'words': 'Extra drive d4', 'away': 'other'},
+            {'place': 'd5', 'words': 'Extra drive d5', 'away': 'restart'},
         ]
         said = page(('stuckNeeds', {'needs': needs}), ('stuckNeeds', None))
         self.assertEqual(
@@ -422,12 +423,14 @@ class DrivesPageTests(unittest.TestCase):
                     'Media drive: connected',
                     'Extra drive d3: not connected',
                     'Extra drive d4: a different drive is connected in its place',
+                    'Extra drive d5: connected again, but your server can’t use it until you restart it',
                 ],
                 'away': ['Extra drive d3', 'Extra drive d4'],
+                'restart': ['Extra drive d5'],
                 'named': True,
             },
         )
-        self.assertEqual(said[1], {'lines': [], 'away': [], 'named': False})
+        self.assertEqual(said[1], {'lines': [], 'away': [], 'restart': [], 'named': False})
         # "Cancel this change" for a job that names no drive is not about a lost drive.
         lost, let_go, again = page(
             ('stuckWords', ['data-give-up', True]),
@@ -878,6 +881,40 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertIn(['dialog-go', True], said['windowControls'])
         self.assertIn(['data-retry', True], said['controls'], 'Try again waits for the drive')
         self.assertTrue(said['window'].startswith('Do this only if you have lost that drive for good.'))
+
+    def test_a_change_the_server_is_finishing_itself_is_said_so_without_a_retry(self):
+        finishing = {
+            'working': False,
+            'unfinished': True,
+            'result': {'state': 'working', 'message': storage_jobs.FINISHING},
+            'stuck': {'job': 'move', 'needs': [{'place': 'd3', 'words': 'Extra drive d3', 'away': None}]},
+        }
+        answer = {'ok': True, 'looked_at': NOW, 'look': {'disks': [], 'away': []}, 'storage_job': finishing}
+        flow = {'status': {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []}, 'answer': answer,
+                'steps': []}  # fmt: skip
+        [said] = page(('drivesFlow', flow))
+        self.assertIn('Finishing now', said['page'])
+        self.assertIn('NekoServer is finishing or undoing it now', said['page'])
+        self.assertNotIn('when your server next starts', said['page'])
+        self.assertNotIn('data-retry', [key for key, _ in said['controls']])
+
+    def test_a_drive_pulled_and_connected_again_asks_for_a_restart(self):
+        """Linux holds the old connection until a restart, so neither a Retry nor plugging the drive in
+        helps, and the drive is not lost."""
+        needs = [{'place': 'd3', 'words': 'Extra drive d3', 'away': 'restart'}]
+        waiting = {
+            'working': False,
+            'unfinished': True,
+            'result': {'state': 'failed', 'message': 'Not finished.'},
+            'stuck': {'job': 'move', 'needs': needs},
+        }
+        answer = {'ok': True, 'looked_at': NOW, 'look': {'disks': [], 'away': []}, 'storage_job': waiting}
+        flow = {'status': {'generated_at': NOW, 'disks': [], 'data_kinds': [], 'arrays': []}, 'answer': answer,
+                'steps': []}  # fmt: skip
+        [said] = page(('drivesFlow', flow))
+        self.assertIn('Restart your server, so it can use Extra drive d3 again.', said['page'])
+        self.assertNotIn('back in', said['page'])
+        self.assertNotIn('Finish without that drive', said['page'])
 
     def test_cancel_this_change_comes_once_a_try_again_failed_with_every_drive_here(self):
         """The fourth review (903): a change that fails the same way every time (an app that never

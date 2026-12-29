@@ -219,6 +219,28 @@ class NestMachineTests(unittest.TestCase):
         self.assertIn('Its Tailscale address is 100.110.79.102.', card['words'])
         self.assertIn('runs only the backup service', card['words'])
 
+    def test_disable_key_expiry_is_asked_for_only_until_it_is_off(self):
+        ask = 'choose Disable key expiry'
+
+        def machines(suffix='nest', **login):
+            return [{'suffix': suffix, 'login': {'state': 'Running', **login}}]
+
+        off, on, other, unknown = page(
+            *(
+                ('nestMachine', {'machine': self.ON, 'machines': said})
+                for said in (
+                    machines(days_left=None),
+                    machines(days_left=170),
+                    machines('library', days_left=None),
+                    None,
+                )
+            )
+        )
+        self.assertNotIn(ask, off['words'])
+        self.assertIn('Its key expiry is switched off, so it stays signed in.', off['words'])
+        for card in (on, other, unknown):
+            self.assertIn(ask, card['words'])
+
     def test_a_slot_invited_at_the_nest_machine_needs_one_step(self):
         slot = {'name': 'Amy', 'login': 'amy@example.org', 'policy': RULE, 'own_machine': True, 'usage': {}}
         [help_] = page(('nestReach', {'host': {'machine': self.ON, 'host_name': 'nekotest'}, 'slot': slot}))

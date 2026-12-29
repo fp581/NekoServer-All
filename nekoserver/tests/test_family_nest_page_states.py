@@ -8,9 +8,13 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import shutil
 import time
 import unittest
+from pathlib import Path
 
 from test_dashboard_page import page
 
+import add_apps
+
+ROOT = Path(__file__).resolve().parents[1]
 NOW = int(time.time())
 FOUND = {'count': 4, 'newest': '2026-11-02T03:00:00Z', 'id': 'ab' * 32}
 
@@ -121,6 +125,34 @@ class HeldBackupsTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
+class PageUnlockTests(unittest.TestCase):
+    STATUS = {'nest': {'enabled': True}}
+    LOCKED = {'ok': False, 'error': 'E43', 'message': 'Enter your dashboard PIN'}
+
+    def look(self, *looks):
+        [said] = page(('nestPage', {'status': self.STATUS, 'looks': [list(each) for each in looks]}))
+        return said['words']
+
+    def test_a_page_never_unlocked_asks_for_the_pin_and_says_nothing_ran_out(self):
+        said = self.look((False, self.LOCKED))
+        self.assertIn('This page needs your PIN', said)
+        self.assertNotIn('run out', said)
+
+    def test_a_page_that_showed_the_nest_says_the_unlock_ran_out(self):
+        opened = {'ok': True, 'client': None, 'host': None}
+        self.assertIn('Your unlock has run out', self.look((False, opened), (True, self.LOCKED)))
+
+
+class ShortGuideTests(unittest.TestCase):
+    def test_the_page_links_the_short_guide_which_is_there(self):
+        page_top = (
+            (ROOT / 'dashboard/index.html').read_text().split('<!-- FAMILY NEST -->')[1].split('id="nest-page"')[0]
+        )
+        self.assertIn(f'href="{add_apps.GUIDES}FAMILY-NEST.md#the-short-guide"', page_top)
+        self.assertIn('\n## The short guide\n', (ROOT / 'FAMILY-NEST.md').read_text())
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
 class KitTests(unittest.TestCase):
     def test_each_way_of_keeping_the_kit_is_said_with_its_day(self):
         cases = {
@@ -197,6 +229,13 @@ class PointsAndUsageTests(unittest.TestCase):
         self.assertIn('from before your server was connected', said)
         self.assertIn('dated in the future, check your server’s clock', said)
         self.assertLess(said.index('from before your server was connected'), said.index('dated in the future'))
+
+    def test_a_completed_restore_says_where_in_the_new_folder_the_files_are(self):
+        where = 'each file is under its full old path'
+        done = {'state': 'completed', 'target': '/srv/Restored', 'message': 'Restore completed.'}
+        self.assertIn(where, flow('nestRestoreCard', nest(restore=done))['page'])
+        for other in ({**done, 'original': True}, {'state': 'running'}, {'state': 'failed'}, {}):
+            self.assertNotIn(where, flow('nestRestoreCard', nest(restore=other))['page'], other)
 
     def test_the_slot_use_says_at_least_and_full_never_a_bare_percentage(self):
         at_least = {'bytes': 45e9, 'quota_gb': 100, 'percent': 45.0, 'nearly_full': False, 'at_least': True}
@@ -344,6 +383,12 @@ class LabelTests(unittest.TestCase):
         self.assertIn(['Delete old backups now', False], keeper['buttons'])
         self.assertIn('Deletes the backups beyond the numbers to keep, in every space.', keeper['page'])
 
+    def test_a_new_space_is_offered_a_modest_size_and_said_never_to_shrink(self):
+        rooms = {None: 100, 1000: 100, 149: 74, 1: 1, 0: 1}
+        self.assertEqual(page(*(('newSpaceSize', room) for room in rooms)), list(rooms.values()))
+        for host in ({'slots': []}, {'slots': [], 'room_gb': 149}):
+            self.assertIn('bigger later, but not smaller', flow('nestNewSlotCard', host)['page'])
+
     def test_pairing_says_connect_and_use_the_new_invite(self):
         [first, again] = page(
             ('nestPair', {'c': {}, 'invite': 'NEST1-x'}), ('nestPair', {'c': nest(), 'invite': 'NEST1-x'})
@@ -388,6 +433,11 @@ class SpaceAndStopWordsTests(unittest.TestCase):
         self.assertNotIn('they read back exactly', said)
         self.assertIn('all of them are read every 12 weeks', said)
 
+    def test_the_upload_limit_says_when_a_change_applies_and_whom_it_spares(self):
+        said = flow('nestSettingsCard', nest())['page']
+        self.assertIn('A changed limit applies from the next backup', said)
+        self.assertIn('easier on a small or old computer that stores your backups', said)
+
     def test_stopping_a_nest_says_what_stays_what_goes_and_what_continues(self):
         more = nest(id='n2', nest={'from': 'Aunt May', 'quota_gb': 50})
         card = flow('nestForgetCard', more)
@@ -403,6 +453,34 @@ class SpaceAndStopWordsTests(unittest.TestCase):
             'nestForgetCard', more, [('press', 'Stop sending backups'), ('press', 'dialog-go')], ['nest-forget']
         )
         self.assertEqual(done['sent'], [['nest-forget', {'nest': 'n2'}]])
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class RestoreProgressTests(unittest.TestCase):
+    """How far a running restore is (nest/client.rs restore_progress)."""
+
+    def said(self, state='running', **more):
+        progress = {'percent': 0.349, 'bytes_done': 2.1e9, 'total_bytes': 6.1e9, 'part': 1, 'parts': 1, **more}
+        restore = {'state': state, 'message': 'Restoring.', 'progress': progress}
+        # A size never breaks from its unit: the space between them is a hard one.
+        return page(('nestRestore', nest(restore=restore)))[0].replace('\xa0', ' ')
+
+    def test_a_running_restore_says_how_much_is_restored(self):
+        said = self.said()
+        self.assertIn('2.1 GB of 6.1 GB restored (34%).', said)
+        self.assertNotIn('Part ', said)
+
+    def test_a_restore_in_parts_names_the_part_its_figure_is_for(self):
+        self.assertIn('Part 2 of 2:', self.said(part=2, parts=2))
+
+    def test_once_all_is_restored_it_says_the_files_are_checked(self):
+        said = self.said(percent=1, bytes_done=6.1e9)
+        self.assertIn('All 6.1 GB restored. Checking the files now.', said)
+        self.assertNotIn('%', said)
+
+    def test_no_figure_before_there_is_one_or_after_the_end(self):
+        self.assertNotIn('restored', self.said(percent=None))
+        self.assertNotIn('2.1 GB', self.said(state='failed'))
 
 
 if __name__ == '__main__':

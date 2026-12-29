@@ -446,6 +446,51 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('still did not answer after 3 tries, so setup stopped here', result.stderr)
         self.assertIn('Check that this server is online', result.stderr)
 
+    # A refresh that never ends (no name lookup): the package manager and a helper of its
+    # own, which holds its output open, both sit idle.
+    HANGS = (
+        '#!/bin/sh\necho "{name} $*" >> "$LOG"\n'
+        "case \"$*\" in *{refresh}*) echo \"Temporary failure resolving 'download.docker.com'\"; "
+        'sleep 300 & sleep 300;; esac\nexit 0\n'
+    )
+
+    def test_a_refresh_of_the_package_lists_that_never_ends_is_stopped(self):
+        for use, name, refresh in (
+            (self.use_debian, 'apt-get', 'update'),
+            (self.use_fedora, 'dnf', 'makecache'),
+            (self.use_suse, 'zypper', 'refresh'),
+        ):
+            with self.subTest(name):
+                (self.root / 'bin/pacman').touch()
+                use()
+                (self.root / 'bin' / name).write_text(self.HANGS.format(name=name, refresh=refresh))
+                result, log = self.run_script(self.root, replace=[('lists_limit=1200', 'lists_limit=1')])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('goes on with the lists from before', result.stdout)
+                self.assertNotIn('trying again', result.stdout)
+                self.assertEqual(log.count(refresh), 1)
+                self.assertIn('START --wizard', log)
+                (self.root / 'bin' / name).unlink()
+
+    def test_a_run_from_the_dashboard_refreshes_the_lists_only_to_install_a_package(self):
+        """The finish of a move after a power cut runs setup with the apps off: with nothing to
+        install, it never waits for the package sources."""
+        self.use_debian()
+        with mock.patch.dict(os.environ, {'NEKOSERVER_KEEP_SYSTEM': '1'}):
+            result, log = self.run_script(self.root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('APT-GET', log)
+            self.assertIn('START --wizard', log)
+            tool = self.root / 'bin/neko-test-tool'
+            apt = self.root / 'bin/apt-get'
+            apt.write_text(
+                '#!/bin/sh\necho "APT-GET $*" >> "$LOG"\n'
+                f'case "$*" in *install*) ln -s /bin/true "{tool}";; esac\nexit 0\n'
+            )
+            result, log = self.run_script(self.root, replace=[("'curl:curl'", "'curl:curl neko-test-tool'")])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(log.index('--force-confold update'), log.index('install -y'))
+
     def test_any_other_apt_failure_stops_at_once(self):
         self.use_debian()
         self.flaky_apt(

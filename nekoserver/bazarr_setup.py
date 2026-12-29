@@ -57,6 +57,10 @@ PROFILE_NAME = 'NekoServer'
 # video file, Subvault (English, shows) and YIFY (films, many languages). Sources behind
 # Cloudflare are left out.
 PROVIDERS = ('wizdom', 'embeddedsubtitles', 'subvault', 'yifysubtitles')
+# The only names Bazarr's page is opened under: its port is published on 127.0.0.1 alone
+# (compose/bazarr.yaml). With the list empty, Bazarr answers under any name and says so in
+# its health list (bazarr/app/host_check.py).
+PAGE_NAMES = ('127.0.0.1', 'localhost')
 # Bazarr's own weekly backup of its settings and database is switched off: NekoServer's
 # nightly app backup and the monthly snapshot copy its whole data folder already
 # (APP-BACKUPS.md), so its zips would only be a third copy on the same SSD.
@@ -176,10 +180,12 @@ def source_fields(apps, keys):
 
 
 def first_fields():
-    """What the first run sends besides: the sources that need no account, and Bazarr's
-    own weekly backup switched off (BACKUPS_OFF)."""
+    """What the first run sends besides: the sources that need no account, the names its page
+    answers under, and Bazarr's own weekly backup switched off (BACKUPS_OFF). Never on a
+    later run: a person may reach Bazarr under a name of their own by then."""
     return [
         *(('settings-general-enabled_providers', name) for name in PROVIDERS),
+        *(('settings-general-allowed_hosts', name) for name in PAGE_NAMES),
         ('settings-backup-frequency', BACKUPS_OFF),
     ]
 

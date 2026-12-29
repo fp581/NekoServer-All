@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import guided_setup
 import phone_guide
 import wizard
-from install_state import below, read_object
+from finish_states import tailscale_report
 from neko_common import JOB_NAMES, with_stop
 from translatable import filled, technical
 
@@ -298,7 +298,7 @@ def dashboard_shown(config, pin_set, elsewhere=False):
 
 def tailscale_dashboard(config):
     """The dashboard's Tailscale address, as the Tailscale step wrote it, or ''."""
-    report = read_object(below(wizard.data_folder(config), 'reports', 'gateway-tailnet.json'))
+    report = tailscale_report(wizard.data_folder(config))
     links = report.get('links') if report.get('status') == 'configured' else None
     found = links.get('dashboard') if isinstance(links, dict) else None
     return found if isinstance(found, str) and found.startswith('https://') else ''
@@ -349,10 +349,10 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
         'tests': [test for name, test in tests.items() if name not in in_apps],
         'attention': attention,
         'attention_note': list_note(attention),
-        # What waits for the person, and each group set up again with empty settings on the
-        # drive that replaced its lost one; apart from it, what finishes without them.
+        # What waits for the person, and what a rebuilt server does not have as before
+        # (wizard.after_a_rebuild); apart from it, what finishes without them.
         'waiting_note': list_note(waits),
-        'waiting': waits + [{'text': line, 'todo': '', 'retry': None} for line in wizard.started_empty_lines()],
+        'waiting': waits + [{'text': line, 'todo': '', 'retry': None} for line in wizard.after_a_rebuild(config)],
         'running': shown(running),
         # The optional extras left over: listed below, they hold nothing up.
         'optional': shown(optional),
