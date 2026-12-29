@@ -1346,6 +1346,11 @@ def main(argv=None):
         action='store_true',
         help='Finish a monthly update an earlier release left unfinished, with this release (sudo bash install.sh --finish-update)',
     )
+    mode.add_argument(
+        '--report',
+        action='store_true',
+        help='Make a report for the person who helps you, when the dashboard does not open (needs sudo)',
+    )
     parser.add_argument(
         '--apply',
         action='store_true',
@@ -1362,6 +1367,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.finish_update:
         return finish_update()
+    if args.report:
+        import help_report
+
+        return help_report.main()
     if not (args.wizard or args.recover):
         args.config = settings_for(args, parser)
     if args.config:

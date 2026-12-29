@@ -364,6 +364,7 @@ A shortcut you changed or made yourself with the same name is not replaced. To l
 | `sudo bash install.sh` | The guided setup of everything (the same as `--wizard`). |
 | `sudo bash install.sh --recover` | The recovery menu: get things back from your backups ([Backups](#backups)). |
 | `sudo bash install.sh --finish-update` | Finishes an app update or monthly check that an earlier release left unfinished. Setup says so when it is needed. |
+| `sudo bash install.sh --report` | Makes a report for the person who helps you, for when the dashboard does not open. It shows the whole report and saves it in the folder you are in. It leaves out passwords, addresses, names and file names; read it before you send it. |
 | `bash install.sh --check` | Only looks: checks that your settings file is valid and lists the steps. Nothing is changed, and no password is needed. |
 | `bash install.sh --dry-run` | Only looks: shows what a run would do. Nothing is changed. |
 | `sudo bash install.sh --module NAME --apply` | Runs one step (a module, such as `dashboard` or `notifications`) and the steps it needs. |
