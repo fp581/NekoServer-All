@@ -5040,11 +5040,11 @@ def retried_or_given_up(job, stuck):
 
 def under_the_lock(job):
     """A change run under the operation lock, once nothing else is at work."""
-    from neko_common import OPERATION_LOCK, hold_operation
+    from neko_common import OPERATION_BUSY, OPERATION_LOCK, hold_operation
 
     held = hold_operation(OPERATION_LOCK)
     if held is None:
-        job.result('failed', FACTS.get('busy', ANOTHER_JOB), TRY_LATER)
+        job.result('failed', OPERATION_BUSY + '.', TRY_LATER)
         return 1
     job.held = held  # a Btrfs rebuild lets go of it once committed (let_go_of_operation)
     with held:
@@ -5105,8 +5105,7 @@ def nightly_at_work(config):
     return held_lock_reason([(migrate.recovery_lock(config), NIGHTLY_AT_WORK), (capacity.USB_LOCK, NIGHTLY_AT_WORK)])
 
 
-# Said when another job holds the operation lock (FACTS names it, from the control service).
-ANOTHER_JOB = 'Another change is running right now.'
+# Said after OPERATION_BUSY, when another job holds the operation lock.
 TRY_LATER = 'Try again later.'
 STUCK_WORDS = 'A change on the Drives page stopped half way, and it is not finished yet.'
 STUCK_ADVICE = (
@@ -5165,11 +5164,11 @@ def retry(job):
     leaves them running. However it ends, it leaves a result; one that leaves the change
     unfinished keeps the note it made in the journal first (tried_again), which opens Cancel this
     change (give_up) while every drive is there."""
-    from neko_common import OPERATION_LOCK, hold_operation
+    from neko_common import OPERATION_BUSY, OPERATION_LOCK, hold_operation
 
     held = hold_operation(OPERATION_LOCK)
     if held is None:
-        job.result('failed', FACTS.get('busy', ANOTHER_JOB), TRY_LATER)
+        job.result('failed', OPERATION_BUSY + '.', TRY_LATER)
         return 1
     with held:
         # Noted first: a Try again that does not finish the change, whichever way it ends,
@@ -5235,11 +5234,11 @@ def give_up(job, stuck):
     it the settings stay as the switch wrote them, and what it could not do is said (and
     done later when it needs a drive that is away). Every way it ends is said in the
     result; the caller's exit code is 1 for each (the job was not done)."""
-    from neko_common import OPERATION_LOCK, hold_operation
+    from neko_common import OPERATION_BUSY, OPERATION_LOCK, hold_operation
 
     held = hold_operation(OPERATION_LOCK)
     if held is None:
-        job.result('failed', FACTS.get('busy', ANOTHER_JOB), TRY_LATER)
+        job.result('failed', OPERATION_BUSY + '.', TRY_LATER)
         return
     with held:
         cut = Job(stuck['request'], job.config, job.settings_files, job.state, job.folder, job.out)
@@ -6165,7 +6164,7 @@ def finish(config, settings_files, state=None, folder=None, out=print, sleep=tim
 
 def finish_waited(job, saved, sleep):
     """finish's work: the operation lock waited for, then the finish."""
-    from neko_common import OPERATION_LOCK, hold_operation
+    from neko_common import OPERATION_BUSY, OPERATION_LOCK, hold_operation
 
     for _ in range(FINISH_LOCK_TRIES):
         held = hold_operation(OPERATION_LOCK)
@@ -6174,7 +6173,7 @@ def finish_waited(job, saved, sleep):
             with held:
                 return finish_held(job, saved)
         sleep(10)
-    job.result('failed', FACTS.get('busy', ANOTHER_JOB), 'NekoServer tries again at the next start.')
+    job.result('failed', OPERATION_BUSY + '.', 'NekoServer tries again at the next start.')
     return 1
 
 

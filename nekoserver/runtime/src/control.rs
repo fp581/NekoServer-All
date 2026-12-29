@@ -1720,25 +1720,8 @@ fn apps_held(op: &str, request: &Value, operation_lock: &Path) -> Option<Value> 
     let changes =
         CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op) || NEST_LIBRARY.contains(&op);
     let looks = op == "app_media_change" && request["change"] == "look";
-    (changes && !looks && assist::held(operation_lock)).then(|| {
-        let (code, units) = common::probe(
-            &[
-                "systemctl",
-                "list-units",
-                "--no-legend",
-                "--state=active,activating",
-                "nekoserver-add@*",
-                "nekoserver-media-folders.service",
-                "nekoserver-media-overflow.service",
-                "nekoserver-upgrade@*",
-                "nekoserver-upgrade-resume.service",
-                "nekoserver-storage.service",
-                "nekoserver-restore.service",
-            ],
-            10,
-        );
-        refuse("E47", held_words(if code == 0 { &units } else { "" }))
-    })
+    (changes && !looks && assist::held(operation_lock))
+        .then(|| refuse("E47", &held_words(&assist::operation_units())))
 }
 
 /// The Family Nest page's requests that write into Jellyfin, Navidrome and Seerr.
@@ -1777,23 +1760,17 @@ fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
 }
 
 /// What a refused app change says: the job holding the operation lock, named from the
-/// units systemd lists as running (`units`), with the page that shows how far it is; or
-/// another job, such as a drive move.
-fn held_words(units: &str) -> &'static str {
-    if units.contains(":remove") {
-        "Nothing was changed. An app is being removed right now. Try again when it is done. The Add apps page shows its progress."
-    } else if units.contains("nekoserver-add@") {
-        "Nothing was changed. An app is being added right now. Try again when it is done. The Add apps page shows its progress."
-    } else if units.contains("nekoserver-media-") {
-        "Nothing was changed. A change from the Media folders page is still running. Copying files into the library can take hours. Try again when it is done. The Media folders page shows its progress."
-    } else if units.contains("nekoserver-upgrade") {
-        "Nothing was changed. NekoServer is upgrading right now. Try again when it is done. The NekoServer upgrade section of the Updates page shows its progress."
-    } else if units.contains("nekoserver-restore") && !units.contains("nekoserver-storage") {
-        // The Restore page's looks run in the same unit, also during a Drives change.
-        "Nothing was changed. A restore from a backup is running right now. Try again when it is done. The Restore page shows its progress."
-    } else {
-        "Nothing was changed. A change to your drives, or another NekoServer task, is running right now. Try again when it is done."
-    }
+/// units systemd lists as running (`units`), with the page that shows how far it is
+/// (assist::operation_words).
+fn held_words(units: &str) -> String {
+    let (job, shown) = assist::operation_words(units);
+    let said = [
+        "Nothing was changed.",
+        job,
+        "Try again when it is done.",
+        shown,
+    ];
+    sentences(said.into_iter().filter(|part| !part.is_empty()))
 }
 
 /// The same for Ask Neko's approved repairs that change an app, as the control each one
@@ -5725,6 +5702,10 @@ mod held_words_tests {
                 "NekoServer is upgrading",
             ),
             ("nekoserver-restore.service", "A restore from a backup"),
+            (
+                "nekoserver-dashboard-owners.service",
+                "A change of who can see the dashboard",
+            ),
             (
                 "nekoserver-storage.service nekoserver-restore.service",
                 "A change to your drives",

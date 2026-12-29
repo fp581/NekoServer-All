@@ -1569,7 +1569,8 @@ pub static SETUP_LOCK: std::sync::LazyLock<&str> = std::sync::LazyLock::new(|| {
         .as_str()
         .expect("shared.json names the setup lock")
 });
-/// Held by an upgrade or a move to a new drive while it runs (Python takes it).
+/// Held by every job that changes the server while it runs (Python takes it:
+/// neko_common.OPERATION_BUSY names them).
 pub static OPERATION_LOCK: std::sync::LazyLock<&str> = std::sync::LazyLock::new(|| {
     SHARED["operation_lock"]
         .as_str()
@@ -1578,10 +1579,10 @@ pub static OPERATION_LOCK: std::sync::LazyLock<&str> = std::sync::LazyLock::new(
 /// How a job begins its message when it gave way to setup. Not a failure: the job ends
 /// without an error (main.rs), so no alert is sent, and it runs at its next time.
 pub const POSTPONED: &str = "Postponed: setup is running";
-/// The same for a nightly job that gave way to a change on the Drives or Media folders
-/// page, an upgrade or a drive move: no failure, it runs at its next time.
+/// The same for a nightly job that gave way to a job that holds the operation lock: no
+/// failure, it runs at its next time.
 pub const POSTPONED_FOR_WORK: &str =
-    "Postponed: a change on the Drives or Media folders page, a restore, an upgrade or a drive move is running";
+    "Postponed: an app being added or removed, a change on the Drives or Media folders page, a restore, an upgrade or a drive move is at work";
 pub fn postponed(e: &Error) -> bool {
     e.is(ErrorKind::Postponed)
 }
@@ -1660,7 +1661,7 @@ fn lock_wait_giving_way(
                     &[("postponed", &POSTPONED)],
                 )),
                 Holder::Work => Error::of(ErrorKind::Postponed, &filled(
-                    "{postponed}. The Drives, Media folders, Restore or Updates page shows it. This task did not fail: it runs at its next time",
+                    "{postponed}. The Add apps, Drives, Media folders, Restore or Updates page shows it. This task did not fail: it runs at its next time",
                     &[("postponed", &POSTPONED_FOR_WORK)],
                 )),
                 Holder::Other => still_held(path, max),
@@ -1670,7 +1671,7 @@ fn lock_wait_giving_way(
             let who = match holder {
                 Holder::Setup => "setup (sudo bash install.sh)".to_string(),
                 Holder::Work => {
-                    "a change on the Drives or Media folders page, a restore, an upgrade or a drive move"
+                    "an app being added or removed, a change on the Drives or Media folders page, a restore, an upgrade or a drive move"
                         .to_string()
                 }
                 Holder::Other => self::holder(path),

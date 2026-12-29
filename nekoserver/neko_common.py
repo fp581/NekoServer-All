@@ -467,8 +467,8 @@ SETUP_LOCK = Path(SHARED['setup_lock'])
 # terminal. In /run: a restart lets it go. OPERATION_BUSY is said when it is held.
 OPERATION_LOCK = Path(SHARED['operation_lock'])
 OPERATION_BUSY = (
-    'Another task that changes this server is running (adding an app, a Drives page or Media folders change, '
-    'a drive check, a drive move, a restore or an upgrade)'
+    'Another task that changes this server is running (adding or removing an app, a Drives page or Media folders change, '
+    'a change of who can see the dashboard, a drive check, a drive move, a restore or an upgrade)'
 )
 
 

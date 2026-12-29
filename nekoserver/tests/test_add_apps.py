@@ -803,7 +803,7 @@ class AddRunTests(unittest.TestCase):
             row = add_apps.add('tv', True, self.settings, out=said.append, setup=mock.Mock())
         self.assertEqual(row['status'], 'refused')
         self.assertEqual(self.report(), {'item': 'media_music', 'status': 'running'})
-        self.assertIn('adding an app', said[0])
+        self.assertIn('adding or removing an app', said[0])
 
     def test_setup_stopped_after_six_hours_says_the_step_it_was_on(self):
         def setup(project, settings, account, log_file, profile):
