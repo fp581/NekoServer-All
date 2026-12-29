@@ -76,6 +76,8 @@ DUMP = re.compile(r'nextcloud-\d{8}T\d{6}Z\.sql', re.ASCII)  # ASCII: \d is [0-9
 CHUNK = 1 << 20
 LOOKED_AT = 3  # the newest monthly snapshots looked at; older ones are older than these anyway
 READY_WAIT = 1800
+DATABASE_WAIT = 600  # a slow drive takes minutes to make a new database
+DATABASE_ASKED_EVERY = 2
 # Nextcloud's own command for a server whose files or database are older than what synced
 # computers hold: at their next sync they upload what the server lacks and keep both copies of
 # what differs, instead of deleting and replacing their own files.
@@ -96,10 +98,20 @@ COMPUTERS_NOT_TOLD = (
     'Nextcloud could not be told to protect the files on your synced computers ({why}), so setup stopped before it '
     'refreshed the file list. Run  sudo bash install.sh  again.'
 )
+RESTORE_FAILED = (
+    'Setup could not bring Nextcloud back from the backup of {date}. The apps drive was put back as it was, and your files '
+    'and the backup are still there. Try again first: choose "Retry this step", or run  sudo bash install.sh  again. What '
+    'went wrong: {why}.'
+)
 DAMAGED = (
     'The Nextcloud backup on the media drive (of {dates}) is damaged: a file of it does not match its checksum, so it '
     'was not brought back'
 )
+
+
+class TryAgain(str):
+    """What `offered` says when bringing Nextcloud back failed: the next try may work, so the
+    refusal opens with it and names an empty Nextcloud last (modules/nextcloud.py)."""
 
 
 class Backup:
@@ -434,10 +446,7 @@ def offered(ctx, app, ask=None, interactive=None, run=None):
     try:
         restore(ctx, backup, ids, app, run or subprocess.run)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        return False, (
-            f'Bringing Nextcloud back from the backup of {backup.date} did not work ({exc}). The apps drive was put back '
-            'as it was'
-        )
+        return False, TryAgain(RESTORE_FAILED.format(date=backup.date, why=str(exc).rstrip('.')))
     return True, None
 
 
@@ -675,6 +684,31 @@ def pins_kept(data, base, run, log):
     return False
 
 
+def database_started(base, run):
+    """Waits until the database answers over the network. The Postgres image makes a new
+    database with a server that answers only inside its container, on its socket, then stops
+    that one and starts the real one. Its health check asks on the socket, so it can call the
+    first one healthy, and a copy loaded then would lose its server."""
+    asked = base + [
+        'exec',
+        '-T',
+        'database',
+        'pg_isready',
+        '-q',
+        '-h',
+        '127.0.0.1',
+        '-U',
+        'nextcloud',
+        '-d',
+        'postgres',
+    ]
+    deadline = time.monotonic() + DATABASE_WAIT
+    while run(asked, capture_output=True, timeout=DATABASE_WAIT, check=False).returncode:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f'its database did not start within {DATABASE_WAIT // 60} minutes')
+        time.sleep(DATABASE_ASKED_EVERY)
+
+
 def database_loaded(base, user, dump, run):
     """The database copy loaded as Nextcloud's own database user (made first when the
     database has none: role_sql) into a new database, which takes the place of the one
@@ -816,6 +850,7 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         ctx.log('Nextcloud: its settings, program and database are back on the apps drive. Starting it.')
         checked_run(base + ['up', '-d', '--wait', 'database'], 1800, 'Nextcloud\'s database (docker compose up)')
         if dump:
+            database_started(base, run)
             database_loaded(base, user, dump, run)
         downloaded(base, ctx.log)
         computers_keep_their_files(base, run, started=False)

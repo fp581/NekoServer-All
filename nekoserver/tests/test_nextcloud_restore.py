@@ -341,6 +341,9 @@ class YesRestoresTests(unittest.TestCase):
             self.assertIn(' run --rm -T -u www-data --entrypoint php nextcloud occ ', said[told[0]])
             pulled = next(i for i, c in enumerate(said) if c.endswith(' pull'))
             self.assertTrue(load < pulled < told[0] < up)
+            # And the copy is loaded only once the database answers over the network.
+            answers = next(i for i, c in enumerate(said) if ' pg_isready ' in c)
+            self.assertTrue(database < answers < load)
             self.assertEqual(server.calls[load][1], server.dump.read_bytes())
             self.assertTrue(any('RENAME TO nextcloud' in c for c in said))
             self.assertEqual(server.tree(server.files), files_before)
@@ -398,6 +401,27 @@ class NoKeepsTheRefusalTests(unittest.TestCase):
             # It never points to a section a first-time user cannot follow.
             self.assertNotIn('restore it from its backup (RECOVERY.md)', str(refused.exception))
             self.assertIn('The apps drive or the media drive broke', str(refused.exception))
+
+
+class TryAgainFirstTests(unittest.TestCase):
+    def test_after_a_failed_try_the_refusal_opens_with_trying_again_and_ends_with_an_empty_nextcloud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            restored, said = server.offer(fail='nextcloud_restoring --single-transaction')
+            self.assertFalse(restored)
+            with (
+                mock.patch.object(nextcloud, 'resolve_image', side_effect=AssertionError('not reached')),
+                self.assertRaises(RuntimeError) as refused,
+            ):
+                nextcloud.first_install(
+                    server.ctx, {}, None, 'auto', (server.data / 'compose/nextcloud', None, None, None), said
+                )
+            told = str(refused.exception)
+            self.assertTrue(told.startswith('Setup could not bring Nextcloud back from the backup of '), told)
+            self.assertLess(told.index('Try again first: choose "Retry this step"'), told.index('did not load'))
+            self.assertLess(told.index('did not load'), told.index('start with a new, empty one'))
+            self.assertIn(f'sudo mv {server.files} {server.files}.before', told)
+            self.assertNotIn('Nextcloud is not set up yet', told)
 
 
 class YoungServerTests(unittest.TestCase):
@@ -632,7 +656,7 @@ class OlderPythonTests(unittest.TestCase):
                     with python_without_the_filter() if old else contextlib.nullcontext():
                         restored, said = server.offer()
                     self.assertFalse(restored)
-                    self.assertIn('did not work', said)
+                    self.assertIn('Setup could not bring Nextcloud back', said)
                     self.assertEqual(list(server.data.iterdir()), [])
                     self.assertFalse((Path(tmp) / 'evil').exists())
 
@@ -669,6 +693,7 @@ class FailedStepTests(unittest.TestCase):
             return {'installed': True, 'maintenance': True}
 
         for case, kw in (
+            ('the database never starts', {'fail': 'pg_isready'}),
             ('the database copy does not load', {'fail': 'nextcloud_restoring --single-transaction'}),
             ('synced computers cannot be told', {'fail': 'maintenance:data-fingerprint'}),
             ('Nextcloud does not start', {'up': broken_up}),
@@ -681,10 +706,10 @@ class FailedStepTests(unittest.TestCase):
                 (server.data / 'appdata/nextcloud/html').mkdir(parents=True)
                 (server.data / 'compose/nextcloud').mkdir(parents=True)
                 ssd_before, files_before = server.tree(server.data), server.tree(server.files)
-                with mock.patch.object(nextcloud_restore, 'READY_WAIT', 0):
+                with mock.patch.multiple(nextcloud_restore, READY_WAIT=0, DATABASE_WAIT=0):
                     restored, said = server.offer(**kw)
                 self.assertFalse(restored)
-                self.assertIn('did not work', said)
+                self.assertIn('Setup could not bring Nextcloud back', said)
                 self.assertIn('The apps drive was put back as it was', said)
                 self.assertEqual(server.tree(server.data), ssd_before)
                 self.assertEqual(server.tree(server.files), files_before)
