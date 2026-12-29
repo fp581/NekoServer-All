@@ -56,6 +56,7 @@ The fixes from the disaster tests of rc.14: a rebuild from a Family Nest onto ne
 - **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
 - **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
 - **After a rebuild, setup installs the Immich version your newest database copy was made with**, from the media drive, the USB backup drive or a Family Nest restore, and says so. You no longer have to set it in the settings file; a version you set there yourself is still used.
+- **Setup no longer fails to add the TV Shows library while Jellyfin looks through many films**, as could happen on a computer with 4 processor cores. It now adds Movies and TV Shows first and then has Jellyfin look through both. The same goes for libraries of your own folders.
 
 ## v2.0.0-rc.14
 

@@ -844,6 +844,9 @@ class MountTests(unittest.TestCase):
         existing_media.guard(config, 'movies', **self.pc.how())
 
 
+SCAN_ALL = '/Library/Refresh'
+
+
 class Jellyfin:
     """Jellyfin's library API, as far as it is used."""
 
@@ -854,6 +857,8 @@ class Jellyfin:
         self.calls.append((method, endpoint))
         if method == 'GET':
             return self.libraries
+        if endpoint == SCAN_ALL:
+            return {}
         query = {name: values[0] for name, values in urllib.parse.parse_qs(endpoint.split('?')[1]).items()}
         made = {'Name': query['name'], 'Locations': [query['paths']], 'ItemId': '9'}
         self.libraries.append({**made, 'CollectionType': query['collectionType']})
@@ -873,7 +878,10 @@ class LibraryTests(unittest.TestCase):
         ours = {'Name': 'Movies', 'Locations': ['/data/movies'], 'CollectionType': 'movies', 'ItemId': '1'}
         client = Jellyfin([ours])
         self.assertEqual(self.libraries(client), [{'check': 'jellyfin:existing:movies', 'status': 'pass'}])
-        (posted,) = [endpoint for method, endpoint in client.calls if method == 'POST']
+        # Added without a scan, which would hold up the next one; scanned after.
+        posted, scan = [endpoint for method, endpoint in client.calls if method == 'POST']
+        self.assertIn('refreshLibrary=false', posted)
+        self.assertEqual(scan, SCAN_ALL)
         self.assertIn('paths=%2Fdata%2Fexisting%2Fmovies', posted)
         self.assertIn('collectionType=movies', posted)
         self.assertIn('name=Movies+%28your+folder%29', posted)
@@ -888,7 +896,7 @@ class LibraryTests(unittest.TestCase):
         class Slow(Jellyfin):
             def call(self, endpoint, method='GET', payload=None):
                 super().call(endpoint, method, payload)
-                if method == 'POST':
+                if method == 'POST' and endpoint != SCAN_ALL:
                     raise media_libraries.AppUnavailable('jellyfin')  # it goes on adding it
                 return self.libraries
 

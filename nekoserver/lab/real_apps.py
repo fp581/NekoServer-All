@@ -205,8 +205,9 @@ def set_up_jellyfin(root):
     check(True, 'Jellyfin first-run steps done; signed in as its administrator')
     media_libraries.ensure_readiness_key(jellyfin, root)
     check(media_libraries.readiness_key_path(root).read_text().strip() != '', "NekoServer's Jellyfin key saved")
-    # Setup's own library step: Movies, then TV Shows. The films make Jellyfin's scan of
-    # Movies still run while TV Shows is added, as with a person's many films.
+    # Setup's own library step: Movies, then TV Shows. The runner has 4 processor cores, where
+    # Jellyfin adds no library while it scans another, and its scan of the films can take
+    # minutes: a step that scans Movies before TV Shows is added can fail here.
     traced = TracedClient('jellyfin')
     results, _server, _ids = media_libraries.jellyfin(
         traced, root, True, lambda _: ADMIN['Username'], lambda _: ADMIN['Pw']
