@@ -17,9 +17,10 @@ from pathlib import Path
 from test_integration import RELEASES
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'release'))
+sys.path[:0] = [str(ROOT), str(ROOT / 'release')]
 
 import build_installer  # noqa: E402
+import native_runtime  # noqa: E402
 
 RELEASE = '9.8.7'
 UBUNTU = 'PRETTY_NAME="Ubuntu 24.04.3 LTS"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n'
@@ -77,7 +78,9 @@ class Folder(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.repository = made_up_release(Path(folder.name) / 'repository')
         cls.built = Path(folder.name) / 'built'
-        build_installer.build('v' + RELEASE, cls.built, cls.repository)
+        cls.runtime = Path(folder.name) / 'nekoserver-runtime'
+        cls.runtime.write_bytes(b'the program')
+        build_installer.build('v' + RELEASE, cls.runtime, cls.built, cls.repository)
         cls.archive = cls.built / f'nekoserver-{RELEASE}.tar.gz'
 
     def setUp(self):
@@ -88,7 +91,7 @@ class Folder(unittest.TestCase):
 
 class BuildTests(Folder):
     def test_the_same_commit_gives_the_same_bytes(self):
-        build_installer.build('v' + RELEASE, self.root, self.repository)
+        build_installer.build('v' + RELEASE, self.runtime, self.root, self.repository)
         for path in self.built.iterdir():
             self.assertEqual((self.root / path.name).read_bytes(), path.read_bytes(), path.name)
         self.assertEqual(len(list(self.root.iterdir())), 3)
@@ -110,18 +113,25 @@ class BuildTests(Folder):
             names = bundle.getnames()
             self.assertFalse([m.name for m in bundle.getmembers() if m.mode & 0o022])
         self.assertIn(f'NekoServer-{RELEASE}/nekoserver/install.sh', names)
-        self.assertFalse([name for name in names if '/release' in name])
+        self.assertFalse([name for name in names if '/release/' in name])
+
+    def test_the_archive_pins_the_background_program_where_setup_looks(self):
+        with tarfile.open(self.archive) as bundle:
+            bundle.extractall(self.root, filter='data')
+        root = self.root / f'NekoServer-{RELEASE}/nekoserver/runtime'
+        self.assertEqual(native_runtime.pinned_checksum(root), hashlib.sha256(b'the program').hexdigest())
+        self.assertEqual(build_installer.RUNTIME, native_runtime.RELEASE_BINARY)
 
     def test_a_tag_of_another_release_is_refused(self):
         with self.assertRaisesRegex(SystemExit, 'the tag is v9.8.8, but the files say they are 9.8.7'):
-            build_installer.build('v9.8.8', self.root, self.repository)
+            build_installer.build('v9.8.8', self.runtime, self.root, self.repository)
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_what_is_not_committed_is_left_out(self):
         changed = self.root / 'repository'
         shutil.copytree(self.repository, changed)
         (changed / 'nekoserver/install.sh').write_text('changed\n')
-        build_installer.build('v' + RELEASE, self.root / 'out', changed)
+        build_installer.build('v' + RELEASE, self.runtime, self.root / 'out', changed)
         self.assertEqual((self.root / 'out' / self.archive.name).read_bytes(), self.archive.read_bytes())
 
 
@@ -318,27 +328,42 @@ class InstallFileTests(Folder):
 
 
 class WorkflowTests(unittest.TestCase):
-    """.github/workflows/release-installer.yml adds files to a release; it never makes,
-    changes or replaces one, and the job that may write runs nothing of the repository's."""
+    """.github/workflows/release-files.yml adds files to a release; it never makes, changes or
+    replaces one, and the job that may write runs nothing of the repository's."""
 
     def setUp(self):
-        self.text = (ROOT.parent / '.github/workflows/release-installer.yml').read_text()
-        self.build, self.attach = self.text.split('\n  attach:\n')
+        self.text = (ROOT.parent / '.github/workflows/release-files.yml').read_text()
+        self.start, self.runtime, self.installer, self.attach = re.split(
+            r'\n  (?:runtime|installer|attach):\n', self.text
+        )
 
     def test_it_only_adds_files(self):
         self.assertEqual(set(re.findall(r'gh release (\w+)', self.text)), {'upload'})
         self.assertNotIn('--clobber', self.text)
 
     def test_only_the_job_without_the_repository_may_write(self):
-        self.assertNotIn(': write', self.build)
+        for job in (self.start, self.runtime, self.installer):
+            self.assertNotIn(': write', job)
         self.assertNotIn('actions/checkout', self.attach)
         self.assertNotIn('python', self.attach)
 
+    def test_the_program_is_built_before_the_archive_that_pins_it(self):
+        self.assertIn('needs: runtime\n', self.installer)
+        self.assertIn('needs: [runtime, installer]\n', self.attach)
+        # The very bytes that job built, not what lies on the release page.
+        self.assertIn('actions/download-artifact', self.installer)
+        self.assertNotIn('gh release', self.installer)
+
     def test_the_install_file_is_attached_after_what_it_downloads(self):
         uploads = re.findall(r'gh release upload "\$TAG" (.*?) --repo', self.attach)
-        self.assertEqual(len(uploads), 2)
-        self.assertIn('.tar.gz', uploads[0])
-        self.assertEqual(uploads[1], 'nekoserver-install.sh')
+        self.assertEqual(
+            uploads,
+            [
+                'runtime/*',
+                'installer/*.tar.gz installer/nekoserver-install.sh.sha256',
+                'installer/nekoserver-install.sh',
+            ],
+        )
 
 
 if __name__ == '__main__':

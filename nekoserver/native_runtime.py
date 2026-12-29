@@ -65,12 +65,16 @@ def build_needed(project, run=subprocess.run):
 
 # ---- The runtime the release build made, downloaded instead of compiled ----------------
 # Each published release carries the static runtime CI built from its tag, with its build
-# record (.github/workflows/release-runtime.yml). Compiling it here takes most of an
+# record (.github/workflows/release-files.yml). Compiling it here takes most of an
 # upgrade's 13 minutes; the download takes seconds. It is used only when its record says
 # it was built from exactly the sources in this folder (each file's checksum), for this
 # release and as the static build, and the binary is the one the record describes and
 # runs here. Anything else, or no download, and it is compiled here as before. The
 # trust is the same as for the release's own files: both come from the project's GitHub.
+# A folder the install file unpacked also holds the checksum of the one program that was
+# released with it (release/build_installer.py): no other download is used there. A git
+# clone and an upgrade's download have no such file.
+PINNED_BUILD = 'release-build.sha256'
 RELEASE_DOWNLOAD = 'https://github.com/fp581/NekoServer-All/releases/download/v{version}/{name}'
 RELEASE_BINARY = 'nekoserver-runtime-x86_64-linux-musl'
 RELEASE_RECORD = RELEASE_BINARY + '.build.json'
@@ -98,10 +102,21 @@ def record_problem(root, record):
     return None
 
 
-def binary_problem(record, blob):
-    """Why the downloaded program is not the one its record describes, or None."""
-    if hashlib.sha256(blob).hexdigest() != record.get('binary_sha256') or blob[:6] != b'\x7fELF\x02\x01':
+def pinned_checksum(root):
+    """The checksum of the program released with this folder's files, None when the folder
+    names none. A file that names none that can be read gives one nothing matches."""
+    path = root / PINNED_BUILD
+    return path.read_text(errors='replace').partition(' ')[0] if path.exists() else None
+
+
+def binary_problem(root, record, blob):
+    """Why the downloaded program is not the one its record describes, or not the one this
+    folder names (pinned_checksum), or None."""
+    checksum = hashlib.sha256(blob).hexdigest()
+    if checksum != record.get('binary_sha256') or blob[:6] != b'\x7fELF\x02\x01':
         return 'the download is damaged or is another program'
+    if pinned_checksum(root) not in (None, checksum):
+        return 'the download is not the program that was released with these files'
     return None
 
 
@@ -135,7 +150,7 @@ def take_release_build(project, get=fetch, run=subprocess.run, say=print):
         problem = record_problem(root, record)
         if problem is None:
             blob = get(url(RELEASE_BINARY), "Downloading NekoServer's background program", LARGEST_RUNTIME, timeout=600)
-            problem = binary_problem(record, blob)
+            problem = binary_problem(root, record, blob)
     except (RuntimeError, OSError, ValueError) as exc:
         problem, offline = f'it could not be downloaded. {without_stop(exc)}', True
     if problem is None:

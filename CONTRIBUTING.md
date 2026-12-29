@@ -36,7 +36,7 @@ npx prettier@3.3.3 --check "dashboard/*.{js,css,html}" "setup-gui/*.{js,css,html
 
 ## The files of a release
 
-Publishing a release starts two workflows that add files to it: **Release runtime** (the ready-built background program) and **Release installer** (the install file and the archive it downloads). Neither makes or publishes a release. To see what the second one makes, run `python3 nekoserver/release/build_installer.py --tag v<release> --out <folder>`. It uses the last commit, not your uncommitted changes.
+Publishing a release starts the **Release files** workflow. It adds the ready-built background program, the archive and the install file to that release. It never makes or publishes a release. To see the archive and the install file yourself, build the program (`python3 nekoserver/runtime/build.py`) and run `python3 nekoserver/release/build_installer.py --tag v<release> --runtime nekoserver/runtime/bin/nekoserver-runtime --out <folder>`. It uses the last commit, not your uncommitted changes.
 
 ## Guidelines
 

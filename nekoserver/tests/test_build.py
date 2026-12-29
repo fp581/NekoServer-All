@@ -587,6 +587,31 @@ class ReleaseBuildTests(unittest.TestCase):
             self.assertEqual(list((self.root / 'bin').iterdir()), [], why)
         self.progress.assert_not_called()
 
+    def pin(self, checksum):
+        (self.root / self.native.PINNED_BUILD).write_text(f'{checksum}  {self.native.RELEASE_BINARY}\n')
+
+    def test_the_program_the_install_file_pinned_is_used(self):
+        self.pin(hashlib.sha256(self.BINARY).hexdigest())
+        self.assertTrue(self.take(self.get()))
+        self.assertEqual((self.root / 'bin/nekoserver-runtime').read_bytes(), self.BINARY)
+
+    def test_another_program_than_the_pinned_one_is_refused_though_its_record_agrees(self):
+        # Program and record both replaced on the release page: each agrees with the other.
+        other = self.BINARY + b'swapped'
+        record = {**self.record, 'binary_sha256': hashlib.sha256(other).hexdigest()}
+        for checksum in (hashlib.sha256(self.BINARY).hexdigest(), '', 'damaged'):
+            with self.subTest(checksum):
+                self.pin(checksum)
+                self.assertIs(self.take(self.get(record=record, binary=other)), False)
+                self.assertIn('not the program that was released with these files', self.said[-1])
+                self.assertIn('setup compiles the program here', self.said[-1])
+                self.assertFalse((self.root / 'build.json').exists())
+                self.assertEqual(list((self.root / 'bin').iterdir()), [])
+
+    def test_without_a_pin_the_record_decides(self):
+        self.assertIsNone(self.native.pinned_checksum(self.root))
+        self.assertTrue(self.take(self.get()))
+
     def test_the_program_is_not_downloaded_when_the_record_is_of_other_sources(self):
         other = {**self.record, 'source_sha256': {**self.record['source_sha256'], 'src/main.rs': '0' * 64}}
         self.assertFalse(self.take(self.get(record=other)))
@@ -600,7 +625,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(list((self.root / 'bin').iterdir()), [])
 
     def test_ci_publishes_what_setup_downloads(self):
-        workflow = (ROOT.parent / '.github/workflows/release-runtime.yml').read_text()
+        workflow = (ROOT.parent / '.github/workflows/release-files.yml').read_text()
         self.assertIn(self.native.RELEASE_BINARY, workflow)
         self.assertIn(self.native.RELEASE_RECORD, workflow)
         self.assertIn(self.native.TARGET, workflow)

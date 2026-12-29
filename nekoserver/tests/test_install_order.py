@@ -2123,6 +2123,13 @@ class KeptCopyTests(unittest.TestCase):
         self.assertTrue(any('the earlier one is at ' + str(aside[0]) in line for line in self.logged), self.logged)
         self.assertTrue(self.recovery.own_untouched(dest))
 
+    def test_the_kept_copy_is_held_to_the_same_background_program(self):
+        # Only a folder the install file unpacked names one (native_runtime.PINNED_BUILD).
+        name = 'runtime/release-build.sha256'
+        self.assertFalse((self.preserve() / name).exists())
+        (self.project / name).write_text('abc  nekoserver-runtime\n')
+        self.assertEqual((self.preserve() / name).read_text(), 'abc  nekoserver-runtime\n')
+
     def test_a_task_never_finds_the_kept_copy_half_filled_while_another_build_replaces_it(self):
         """A timer's task runs this copy's programs (media_locations.py, which reads
         runtime/src/shared.json): while setup puts another build of the same version in its

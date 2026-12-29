@@ -112,7 +112,7 @@ This is optional. The file is plain text: `less nekoserver-install.sh` shows it 
 
   ```bash
   gh attestation verify nekoserver-install.sh --repo fp581/NekoServer-All \
-    --signer-workflow fp581/NekoServer-All/.github/workflows/release-installer.yml
+    --signer-workflow fp581/NekoServer-All/.github/workflows/release-files.yml
   ```
 
 #### Install with git instead

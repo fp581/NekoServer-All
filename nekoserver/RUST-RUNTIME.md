@@ -56,7 +56,7 @@ Reapply the affected modules after an OS replacement to restore OS-side services
 
 ## The release's ready-built runtime
 
-Every published release from 1.2.8 on carries the static runtime that CI built from its tag (`.github/workflows/release-runtime.yml`), with its build record:
+Every published release from 1.2.8 on carries the static runtime that CI built from its tag (`.github/workflows/release-files.yml`), with its build record:
 
 - `nekoserver-runtime-x86_64-linux-musl`, the program;
 - `nekoserver-runtime-x86_64-linux-musl.build.json`, its record, as `build.py` writes it, plus `built_by`: the CI run and the commit it built.
@@ -66,9 +66,10 @@ When the release folder has no runtime yet, `install.sh` (`native_runtime.py tak
 1. the record names this release and the static musl build;
 2. the program's SHA-256 is the record's;
 3. the record lists exactly the source files this folder has, and each file's SHA-256 is the record's (so the program was built from these very sources);
-4. the program starts here and names this release.
+4. in a folder the install file unpacked, the program's SHA-256 is also the one in `runtime/release-build.sha256`. The archive brings that file, and the install file's own checksum covers it;
+5. the program starts here and names this release.
 
-Then the program and the record go in `runtime/bin/` and `runtime/build.json`, as a build on the server would put them, and nothing is compiled. If the download fails or any check does not pass, setup says which in one line and compiles the runtime as before. A folder from `git pull` of a commit that is not a release has other sources than any release's record, so it is always compiled. The download is trusted as far as the release's own files are: both come from the project's GitHub. A release's files are never replaced: a second run of the job for the same tag fails at the upload.
+Then the program and the record go in `runtime/bin/` and `runtime/build.json`, as a build on the server would put them, and nothing is compiled. If the download fails or any check does not pass, setup says which in one line and compiles the runtime as before. A folder from `git pull` of a commit that is not a release has other sources than any release's record, so it is always compiled. In a `git clone` and in an upgrade from the dashboard, the download is trusted as far as the release's own files are: both come from the project's GitHub. A release's files are never replaced: a second run of the job for the same tag fails at the upload.
 
 While the runtime is compiled as root (by an upgrade, say), `build.py` writes how far it is to `/run/nekoserver-upgrade-progress.json` (shared.json `upgrade_progress`): the crates compiled of those Cargo.lock holds for this build (`cargo metadata --filter-platform`). The dashboard's **NekoServer upgrade** tab shows it during an upgrade; a build without a terminal also says it in its log every tenth of the way. At a terminal, cargo's own progress bar says it.
 
