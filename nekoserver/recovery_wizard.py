@@ -1163,6 +1163,14 @@ def restore_scope(listed, prompt, output, newest_run=None):
     if not listed:
         output(NO_INVENTORY)
         return 'everything', None, None
+    options, older, earlier = scopes(listed, newest_run, output)
+    pick = choose('Which files?', options, prompt, output)
+    return scope_picked(pick, listed, older, earlier, (prompt, output))
+
+
+def scopes(listed, newest_run, output):
+    """What "Which files?" offers for these lists: (its choices, the older list a damaged
+    newest one points to, the last list with files when the newest names none). Asks nothing."""
     damaged = not newest_run and read_inventory(listed[0][0]) is None
     earlier = newest_with_files(listed) if not (newest_run or damaged) else None
     options, older = scope_options(listed, newest_run, damaged, earlier, output)
@@ -1170,8 +1178,7 @@ def restore_scope(listed, prompt, output, newest_run=None):
         options.append(('date', 'As of an earlier backup: choose the date'))
     if not (newest_run or damaged):
         options.append(('everything', 'Everything ever saved, also files you deleted or renamed'))
-    pick = choose('Which files?', options, prompt, output)
-    return scope_picked(pick, listed, older, earlier, (prompt, output))
+    return options, older, earlier
 
 
 def scope_options(listed, newest_run, damaged, earlier, output):
@@ -1424,18 +1431,30 @@ class Files:
         return count - len(checked.damaged)
 
 
-def choose_files(sources, prompt, output, ledger_root=None, other=None, report=None):
-    """Section 1 for files: the files you had at a backup (when the backup lists them;
-    recommended), else everything ever kept, in its newest version or in every version.
-    Every file will be checked against the checksum ledger at `ledger_root`; `other`:
-    where else these files are backed up, if anywhere; `report`: where damaged and
-    missing copies are published for the repair option (Checked.report). Returns the
-    choice (Files), or None when you went back. Nothing is written."""
+def files_of(sources, ledger_root=None, other=None, report=None):
+    """The files of a backup, nothing chosen yet (Files). Every file will be checked against
+    the checksum ledger at `ledger_root`; `other`: where else these files are backed up, if
+    anywhere; `report`: where damaged and missing copies are published for the repair
+    option (Checked.report)."""
     checked = Checked(ledger_root, other)
     checked.report = report
-    chosen = Files(sources, checked)
-    listed = dated_by_last_run(ledger_root, inventories(ledger_root)) if ledger_root else []
-    scope = restore_scope(listed, prompt, output, list_gap(ledger_root, listed) if ledger_root else None)
+    return Files(sources, checked)
+
+
+def backup_lists(ledger_root):
+    """(a backup's dated lists of the files you had, newest first; the date of a newer run
+    that has no list, or None)."""
+    listed = dated_by_last_run(ledger_root, inventories(ledger_root))
+    return listed, list_gap(ledger_root, listed)
+
+
+def choose_files(chosen, prompt, output):
+    """Section 1 for files (`chosen`: files_of): the files you had at a backup (when the
+    backup lists them; recommended), else everything ever kept, in its newest version or in
+    every version. Returns the choice, or None when you went back. Nothing is written."""
+    ledger_root = chosen.checked.root
+    listed, newest_run = backup_lists(ledger_root) if ledger_root else ([], None)
+    scope = restore_scope(listed, prompt, output, newest_run)
     if scope is None:
         return None
     if scope[0] == 'as_of' and chosen.as_of(scope[1:], output):
@@ -1471,14 +1490,12 @@ USB_COPY_PASSWORD = (
 )
 
 
-def files_approved(config, what, source, chosen, target, untouched, prompt, output):
-    """Section 2 for a restore of files; True once approved. `untouched`: the live files
-    that stay as they are. A restore with no room where it goes stops here, before the
-    question. What this backup lost is listed for the repair option whatever the answer
-    (after it: nothing is written before)."""
+def files_rows(what, source, chosen, target, untouched):
+    """The review of a restore of files, line by line. `untouched`: the live files that stay
+    as they are. A restore with no room where it goes stops here."""
     size = chosen.size()
     ensure_room(standing_folder(target), size, RESTORE)
-    rows = [
+    return [
         ('Restore', what),
         ('From', source),
         (WHICH_FILES, chosen.which()),
@@ -1489,6 +1506,12 @@ def files_approved(config, what, source, chosen, target, untouched, prompt, outp
         ('Overwritten', f'nothing. {untouched}'),
         APPS_KEEP_RUNNING,
     ]
+
+
+def files_approved(config, rows, chosen, target, prompt, output):
+    """Section 2 for a restore of files (`rows`: files_rows); True once approved. What this
+    backup lost is listed for the repair option whatever the answer (after it: nothing is
+    written before)."""
     approved = review(rows, prompt, output)
     chosen.checked.publish(MISSING, chosen.lost)
     if not approved:
@@ -1748,20 +1771,28 @@ def part_way(target, output):
             mark.unlink(missing_ok=True)
 
 
-def name_incomplete(config, output):
-    """When the menu starts: every folder under restored/ that a restore left marked as
-    incomplete (killed, a power cut) is named, with the words Ctrl+C says. Nothing is
-    deleted but a mark whose folder is gone already."""
+def incomplete_folders(home):
+    """Every folder in `home` that a restore left marked as incomplete (killed, a power
+    cut). Nothing is deleted but a mark whose folder is gone already."""
     try:
-        marks = sorted(restore_home(config).glob('*' + INCOMPLETE))
+        marks = sorted(Path(home).glob('*' + INCOMPLETE))
     except OSError:
-        return
+        return []
+    found = []
     for mark in marks:
         folder = mark.with_name(mark.name[: -len(INCOMPLETE)])
         if os.path.lexists(folder):
-            output(PART_WAY.format(target=folder))
+            found.append(folder)
         else:
             mark.unlink(missing_ok=True)
+    return found
+
+
+def name_incomplete(config, output):
+    """When the menu starts: every folder under restored/ that is incomplete is named, with
+    the words Ctrl+C says."""
+    for folder in incomplete_folders(restore_home(config)):
+        output(PART_WAY.format(target=folder))
 
 
 @contextlib.contextmanager
@@ -1827,15 +1858,43 @@ def photo_backups(places, found, output):
     return sources
 
 
+def photo_archive(config):
+    """The photo copy's folder on the media drive."""
+    return Path(config['media_mount']) / config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
+
+
+def photo_places(config, usb):
+    """Where photos are backed up: ({name: its words}, {name: its folder, or None})."""
+    archive = photo_archive(config)
+    places = {
+        'hdd': f'The media drive: the photo copy in {archive}',
+        'usb': f'The USB backup drive: the weekly USB copy in {usb}',
+    }
+    return places, {'hdd': archive if archive.is_dir() else None, 'usb': usb}
+
+
+def photo_files(config, where, base):
+    """The photos of the backup at `base` (`where`: hdd or usb), nothing chosen yet (Files)."""
+    sources = [('upload', base / 'upload'), ('library', base / 'library')]
+    # What a file that became a folder (or back) replaced, kept at the archive's top.
+    if (base / REPLACED).is_dir() and not (base / REPLACED).is_symlink():
+        sources.append((REPLACED_FOLDER, base / REPLACED))
+    return files_of(
+        sources,
+        ledger_root=base,
+        other='the USB backup drive' if where == 'hdd' else 'the media drive',
+        report=functools.partial(note_findings, config, 'archive' if where == 'hdd' else 'usb_photos'),
+    )
+
+
+def photos_untouched(config):
+    """The review's words for the photos that stay as they are."""
+    return f'Your Immich library ({photo_library(config)}) stays as it is.'
+
+
 def restore_photos(config, prompt, output):
-    media = Path(config['media_mount'])
-    archive = media / config.get('photos', {}).get('archive_dir', ARCHIVE_DIR)
     with usb_if_free(config, output) as usb:
-        places = {
-            'hdd': f'The media drive: the photo copy in {archive}',
-            'usb': f'The USB backup drive: the weekly USB copy in {usb}',
-        }
-        found = {'hdd': archive if archive.is_dir() else None, 'usb': usb}
+        places, found = photo_places(config, usb)
         sources = photo_backups(places, found, output)
         if not sources:
             output(
@@ -1845,26 +1904,13 @@ def restore_photos(config, prompt, output):
         where = choose('Which backup of your photos?', sources, prompt, output)
         if where is None:
             return
-        base = archive if where == 'hdd' else usb
-        sources = [('upload', base / 'upload'), ('library', base / 'library')]
-        # What a file that became a folder (or back) replaced, kept at the archive's top.
-        if (base / REPLACED).is_dir() and not (base / REPLACED).is_symlink():
-            sources.append((REPLACED_FOLDER, base / REPLACED))
-        section = 'archive' if where == 'hdd' else 'usb_photos'
-        chosen = choose_files(
-            sources,
-            prompt,
-            output,
-            ledger_root=base,
-            other='the USB backup drive' if where == 'hdd' else 'the media drive',
-            report=functools.partial(note_findings, config, section),
-        )
+        chosen = choose_files(photo_files(config, where, found[where]), prompt, output)
         target = restore_target(config, f'photos-{stamp()}', prompt, output, usb) if chosen else None
         if target is None:
             output(NOTHING_RESTORED)
             return
-        untouched = f'Your Immich library ({photo_library(config)}) stays as it is.'
-        if not files_approved(config, MENU[0][1], places[where], chosen, target, untouched, prompt, output):
+        rows = files_rows(MENU[0][1], places[where], chosen, target, photos_untouched(config))
+        if not files_approved(config, rows, chosen, target, prompt, output):
             return
         count, latest, checked = chosen.copy(target, output), chosen.latest, chosen.checked
         report_restore(checked, target, output)
@@ -2071,6 +2117,20 @@ def cloud_sources(usb, user):
     return sources
 
 
+def cloud_files_of(config, usb, user):
+    """The user's files in the weekly USB copy, nothing chosen yet (Files). The USB drive
+    holds the only copy of Nextcloud files: no "other backup"."""
+    report = functools.partial(note_findings, config, 'usb_nextcloud')
+    return files_of(cloud_sources(usb, user), ledger_root=usb / 'nextcloud', report=report)
+
+
+def cloud_rows(config, usb, user, chosen, target):
+    """The review of a restore of `user`'s Nextcloud files (files_rows)."""
+    source = f'The USB backup drive: the weekly USB copy of {user}\'s files in {usb / "nextcloud" / user}'
+    untouched = f'The files in Nextcloud now ({cloud_files(config)}) stay as they are.'
+    return files_rows(f'{MENU[1][1]} of {user}', source, chosen, target, untouched)
+
+
 def restore_cloud(config, prompt, output):
     with Usb(config) as usb:
         users = cloud_users(usb) if usb else []
@@ -2081,22 +2141,13 @@ def restore_cloud(config, prompt, output):
         user = choose('Whose Nextcloud files?', [(u, u) for u in users], prompt, output)
         if user is None:
             return
-        sources = cloud_sources(usb, user)
-        # The USB drive holds the only copy of Nextcloud files: no "other backup".
-        chosen = choose_files(
-            sources,
-            prompt,
-            output,
-            ledger_root=usb / 'nextcloud',
-            report=functools.partial(note_findings, config, 'usb_nextcloud'),
-        )
+        chosen = choose_files(cloud_files_of(config, usb, user), prompt, output)
         target = restore_target(config, f'nextcloud-{user}-{stamp()}', prompt, output, usb) if chosen else None
         if target is None:
             output(NOTHING_RESTORED)
             return
-        source = f'The USB backup drive: the weekly USB copy of {user}\'s files in {usb / "nextcloud" / user}'
-        untouched = f'The files in Nextcloud now ({cloud_files(config)}) stay as they are.'
-        if not files_approved(config, f'{MENU[1][1]} of {user}', source, chosen, target, untouched, prompt, output):
+        rows = cloud_rows(config, usb, user, chosen, target)
+        if not files_approved(config, rows, chosen, target, prompt, output):
             return
         count, latest, checked = chosen.copy(target, output), chosen.latest, chosen.checked
         report_restore(checked, target, output)
@@ -2303,13 +2354,18 @@ def usb_password_lists(usb):
     ]
 
 
+def password_lists(config, usb):
+    """(path, label) of every password list there is, newest first."""
+    runs = newest_first(password_snapshots(config) + usb_password_lists(usb))
+    return backup_origin.marked(config, 'passwords', runs, list_time)
+
+
 def restore_passwords(config, prompt, output):
     """Every password list there is, newest first: the HDD's (the monthly snapshots' and
     setup's) and the USB drive's copies, when it is plugged in: a newer list on the USB
     drive is offered even when the HDD has lists too."""
-    hdd = password_snapshots(config)
     with usb_if_free(config, output) as usb:
-        runs = newest_first(hdd + usb_password_lists(usb))
+        runs = password_lists(config, usb)
         if runs:
             return restore_password_list(config, runs, prompt, output)
     output('No password list was found on the media drive, nor on the USB backup drive (or it is not plugged in).')
@@ -2320,8 +2376,50 @@ def list_time(run):
     return run_time(Path(run).name.split('-')[0]) / 1e6
 
 
+def password_rows(run, label, target):
+    """The review of a restore of the password list in `run` (made `label`)."""
+    return [
+        ('Restore', MENU[2][1]),
+        ('From', f'{run} (made {label})'),
+        ('Into', f'{target} (a new folder that only the administrator, root, can open)'),
+        (
+            'Password',
+            'it asks for the backup password of the server that made this list, the one chosen in its setup. On a '
+            'rebuilt server, that is the old password, not a new one chosen since. For lists made before 0.28.5, '
+            'it is the sudo password you had then'
+            if is_sealed(run)
+            else 'none is asked: this list was saved without a backup key',
+        ),
+        ('Overwritten', 'nothing. No app\'s password changes. The list is only unpacked for you to read.'),
+        APPS_KEEP_RUNNING,
+    ]
+
+
+def is_sealed(run):
+    """The password list in `run` is encrypted for the backup password."""
+    return (Path(run) / SEALED).is_file()
+
+
+def unpack_password_list(config, run, target, output, unseal):
+    """The approved password list, unpacked into the new folder `target`: why nothing was
+    restored, or None. `unseal(run, target, out=output)` opens an encrypted one."""
+    if is_sealed(run):
+        with part_way(target, output):
+            unseal(run, target, out=output)
+    else:
+        # Only bytes that match the checksum recorded when the snapshot was made are
+        # taken out: a changed byte would change a password.
+        target.mkdir(mode=0o700)
+        with part_way(target, output):
+            problem = take_out_checked(run, 'data', PASSWORD_FILES, target, APP_PASSWORD_FILES)
+        if problem:
+            shutil.rmtree(target)
+            return problem + ' Nothing was restored. Use another monthly snapshot.'
+    backup_origin.restored_from(config, 'passwords', run, list_time(run))
+    return None
+
+
 def restore_password_list(config, runs, prompt, output):
-    runs = backup_origin.marked(config, 'passwords', runs, list_time)
     run = choose('Which password list? The newest is first.', [(p, d) for p, d in runs], prompt, output)
     if run is None:
         return
@@ -2331,46 +2429,18 @@ def restore_password_list(config, runs, prompt, output):
     if target is None:
         output(NOTHING_RESTORED)
         return
-    sealed = (run / SEALED).is_file()
-    rows = [
-        ('Restore', MENU[2][1]),
-        ('From', f'{run} (made {dict(runs)[run]})'),
-        ('Into', f'{target} (a new folder that only the administrator, root, can open)'),
-        (
-            'Password',
-            'it asks for the backup password of the server that made this list, the one chosen in its setup. On a '
-            'rebuilt server, that is the old password, not a new one chosen since. For lists made before 0.28.5, '
-            'it is the sudo password you had then'
-            if sealed
-            else 'none is asked: this list was saved without a backup key',
-        ),
-        ('Overwritten', 'nothing. No app\'s password changes. The list is only unpacked for you to read.'),
-        APPS_KEEP_RUNNING,
-    ]
-    if not review(rows, prompt, output):
+    if not review(password_rows(run, dict(runs)[run], target), prompt, output):
         output(NOTHING_RESTORED)
-        return
-    if not sealed:
-        # Only bytes that match the checksum recorded when the snapshot was made are
-        # taken out: a changed byte would change a password.
-        target.mkdir(mode=0o700)
-        with part_way(target, output):
-            problem = take_out_checked(run, 'data', PASSWORD_FILES, target, APP_PASSWORD_FILES)
-        if problem:
-            shutil.rmtree(target)
-            output(problem + ' Nothing was restored. Use another monthly snapshot.')
-            return
-        backup_origin.restored_from(config, 'passwords', run, list_time(run))
-        say(output, *password_list_done(target))
         return
     import backup_secrets
 
     # Asked here, not by backup_secrets.py run as a program of its own, so the password
     # question reaches the setup window too, not only the terminal.
-    with part_way(target, output):
-        backup_secrets.asked_restore(run, target, out=output)
-    backup_origin.restored_from(config, 'passwords', run, list_time(run))
-    say(output, *password_list_done(target))
+    problem = unpack_password_list(config, run, target, output, backup_secrets.asked_restore)
+    if problem:
+        output(problem)
+    else:
+        say(output, *password_list_done(target))
 
 
 def password_list_done(target):
@@ -2450,9 +2520,12 @@ def night_restored(kind, run, target):
     ]
 
 
+APP_NIGHTS = 'backups/media-applications'  # the nightly app backups, on the HDD
+
+
 def restore_night(config, kind, prompt, output, usb):
     folder, script, label = (
-        ('backups/media-applications', 'app-recovery.py', 'app settings')
+        (APP_NIGHTS, 'app-recovery.py', 'app settings')
         if kind == 'apps'
         else ('backups/host-user', 'host-recovery.py', 'Steam and Samba settings')
     )
@@ -2500,19 +2573,30 @@ def restore_night(config, kind, prompt, output, usb):
         say(output, *night_restored(kind, run, target))
 
 
-def restore_sealed_night(copy, target, script, output):
-    """The USB drive's copy of a night's app settings: opened with the backup password
-    into a private folder beside `target`, then restored from there by the same tool and
-    checks as a night on the HDD (every file against the night's own manifest). The
-    opened copy is removed afterwards, whatever happened."""
-    import backup_secrets
+OPENING = '-opening'  # the end of the hidden folder a sealed night is opened in
 
-    opened = unused(Path(target).parent / f'.{Path(target).name}-opening')
+
+@contextlib.contextmanager
+def opened_night(copy, target, output, unseal):
+    """The USB drive's copy of a night's app settings, opened by `unseal(copy, folder,
+    out=output)` into a private folder beside `target`: that folder, a night like one on the
+    HDD. It is removed afterwards, whatever happened."""
+    opened = unused(Path(target).parent / f'.{Path(target).name}{OPENING}')
     try:
-        backup_secrets.asked_open_app_settings(copy, opened, out=output)
-        return tool(script, 'restore', '--snapshot', str(opened), '--destination', str(target), '--preserve-owners')
+        unseal(copy, opened, out=output)
+        yield opened
     finally:
         shutil.rmtree(opened, ignore_errors=True)
+
+
+def restore_sealed_night(copy, target, script, output):
+    """The USB drive's copy of a night's app settings: opened with the backup password, then
+    restored by the same tool and checks as a night on the HDD (every file against the
+    night's own manifest)."""
+    import backup_secrets
+
+    with opened_night(copy, target, output, backup_secrets.asked_open_app_settings) as opened:
+        return tool(script, 'restore', '--snapshot', str(opened), '--destination', str(target), '--preserve-owners')
 
 
 MUSIC_BACKUP = 'backups/music'  # the nightly music backup on the HDD (runtime music_backup.rs)

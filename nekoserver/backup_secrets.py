@@ -346,11 +346,15 @@ def restore_password():
 def asked_restore(snapshot, destination, out=print):
     """restore, with the backup password asked through getpass, so the setup window asks
     it too while it watches the prompts (the recovery menu calls this in its own process)."""
+    return said_plainly(restore, snapshot, destination, restore_password(), out)
+
+
+def said_plainly(opening, source, folder, password, out=print):
+    """`opening` (restore or open_app_settings) with `password`. A folder on a read-only or
+    full drive is said as one plain line, with what to do, not as a traceback."""
     try:
-        return restore(snapshot, destination, restore_password(), out=out)
+        return opening(source, folder, password, out=out)
     except OSError as exc:
-        # A folder on a read-only or full drive: said as one plain line, with what to do,
-        # not as a traceback.
         raise RuntimeError(NOT_WRITTEN.format(reason=without_stop(snapshot_restore.failure_reason(exc)))) from None
 
 
@@ -533,10 +537,7 @@ def open_app_settings(copy, into, password, key_dir=KEY_DIR, out=print):
 def asked_open_app_settings(copy, into, out=print):
     """open_app_settings, with the backup password asked as asked_restore asks it (the
     recovery menu's "App settings, from a nightly backup", for the USB drive's copy)."""
-    try:
-        return open_app_settings(copy, into, restore_password(), out=out)
-    except OSError as exc:
-        raise RuntimeError(NOT_WRITTEN.format(reason=without_stop(snapshot_restore.failure_reason(exc)))) from None
+    return said_plainly(open_app_settings, copy, into, restore_password(), out)
 
 
 def main():
