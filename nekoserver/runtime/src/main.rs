@@ -39,6 +39,7 @@ mod os_policy;
 mod preferences;
 mod report;
 mod report_filter;
+mod restore;
 mod serve;
 mod shared_folders;
 mod startup;

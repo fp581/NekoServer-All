@@ -20,6 +20,7 @@ It does **not** install Linux, and setup **never formats a drive**. You prepare 
 | **Immich** | Back up and browse photos and videos from your phone | Apps drive |
 | **Nextcloud** | Your own private cloud drive (like Google Drive) | Media drive |
 | **Dashboard** | One page for your apps, backups, drives and live hardware: processor, graphics, temperatures, fans, network. Fan curves, fan groups and RGB lighting (OpenRGB) too. Works on phone and tablet, installable as an app | |
+| **Restore page** | On the dashboard: get photos, files, the list of app passwords or an app's settings back from a backup, by date, into a new folder ([DASHBOARD.md](DASHBOARD.md#restore)) | |
 | **Tailscale** | Use your apps from anywhere, privately, on your own devices | |
 
 Seerr, Sonarr, Radarr, Bazarr, Lidarr, Prowlarr and qBittorrent come with **Also find and download new ones**, a switch inside Films and shows and inside Music. It is on unless you switch it off. Switched off, you get Jellyfin or Navidrome alone. You don't have to use these apps: Jellyfin, Immich and Navidrome play and show your own files without them.

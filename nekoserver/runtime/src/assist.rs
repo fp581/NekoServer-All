@@ -1137,7 +1137,10 @@ pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Opti
         return Some(SETUP_RUNNING.into());
     }
     if held(operation_lock) {
-        return Some("A NekoServer upgrade or a move to a new drive is running.".into());
+        return Some(
+            "A NekoServer upgrade, a move to a new drive or a restore from a backup is running."
+                .into(),
+        );
     }
     if let Some(job) = apps::waits_for(apps::Change::Apps(None), &apps::journals()) {
         return Some(job);
@@ -2687,7 +2690,7 @@ pub(crate) mod tests {
         let said = job_blocked(&lock, &|_| false);
         assert_eq!(
             said.as_deref(),
-            Some("A NekoServer upgrade or a move to a new drive is running.")
+            Some("A NekoServer upgrade, a move to a new drive or a restore from a backup is running.")
         );
         drop(held_open);
         assert_eq!(job_blocked(&lock, &|_| false), None);

@@ -1,0 +1,8 @@
+[Unit]
+Description=NekoServer restore from a backup (from the dashboard)
+RequiresMountsFor=/srv/nekoserver
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.16/restore_page.py run --config /srv/nekoserver/installer/releases/v2.0.0-rc.16/config.json --request /run/nekoserver-control/restore/request.json

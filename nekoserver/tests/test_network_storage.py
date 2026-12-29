@@ -16,6 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import neko_common  # noqa: E402
 import host  # noqa: E402
 from modules import network_storage as nas  # noqa: E402
 from modules import storage  # noqa: E402
@@ -1035,7 +1036,7 @@ class ReadOnlyCheckTests(unittest.TestCase):
         self.lock = None  # a drive move or an upgrade holds the operation lock
         self.check([])
         self.assertEqual(self.calls, [])
-        self.assertIn('a drive move or an upgrade)', self.said[-1])
+        self.assertIn(neko_common.OPERATION_BUSY, self.said[-1])
         self.lock = contextlib.nullcontext()
         self.busy = 'A NekoServer task is running (nekoserver-photo-backup.service)'
         self.check(['y'])
@@ -1290,8 +1291,6 @@ class LocationTests(unittest.TestCase):
         self.assertIn('The apps drive holds another folder of these files too', '\n'.join(ctx.lines))
 
     def test_every_path_follows_the_choice(self):
-        import neko_common
-
         config = {'data_mount': '/srv/nekoserver', 'media_mount': '/mnt/nekoserver-media'}
         self.assertEqual(str(neko_common.photo_library(config)), '/srv/nekoserver/photos/immich-library')
         self.assertEqual(str(neko_common.cloud_files(config)), '/mnt/nekoserver-media/cloud/files')

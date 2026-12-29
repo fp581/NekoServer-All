@@ -43,6 +43,9 @@
           <a class="nav" href="#backups" data-route="backups"
             ><span class="nav-icon" aria-hidden="true">♡</span><span class="nav-text">Backups</span></a
           >
+          <a class="nav" href="#restore" data-route="restore"
+            ><span class="nav-icon" aria-hidden="true">↺</span><span class="nav-text">Restore</span></a
+          >
           <a class="nav" href="#hardware" data-route="hardware"
             ><span class="nav-icon" aria-hidden="true">▥</span><span class="nav-text">Hardware</span></a
           >
@@ -253,6 +256,7 @@
                 backup.
               </p>
             </div>
+            <a class="button small" href="#restore">Open Restore</a>
             <button class="button small secondary" type="button" data-guide="recovery">Open recovery guide</button>
           </header>
           <div id="protection" class="protection"></div>
@@ -260,6 +264,20 @@
           <div id="old-backups"></div>
           <div id="integrity" class="row-list"></div>
           <div id="restore-status"></div>
+        </section>
+
+        <!-- RESTORE -->
+        <section class="panel" data-page="restore" aria-labelledby="page-title">
+          <header class="section-head">
+            <div>
+              <p>
+                Get photos, files, passwords or app settings back from a backup. They always go into a new folder, so
+                nothing you have now is replaced.
+              </p>
+            </div>
+          </header>
+          <div id="restore-now"></div>
+          <div id="restore-form"><p class="empty">Waiting for your server’s status.</p></div>
         </section>
 
         <!-- HARDWARE -->

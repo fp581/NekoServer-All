@@ -548,6 +548,9 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     if crate::storage::is_op(op) {
         copy_fields(&mut request, body, &STORAGE_FIELDS);
     }
+    if op == crate::restore::START {
+        copy_fields(&mut request, body, &crate::restore::FIELDS);
+    }
     if let Some(t) = token {
         request["token"] = json!(t);
     }
@@ -1091,6 +1094,9 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("mirror-add", "app_mirror_add"),
     ("data-retry", "app_data_retry"),
     ("data-give-up", "app_data_give_up"),
+    // The Restore page (restore.rs): what is there now, and one job.
+    ("restore-state", crate::restore::STATE),
+    ("restore-start", crate::restore::START),
     ("cards-list", "cards_list"),
     ("cards-enrol", "cards_enrol"),
     ("cards-write", "cards_write"),
@@ -2556,6 +2562,22 @@ pub(crate) mod tests {
             let request = seen(&reply);
             assert_eq!(request["op"], op, "{reply}");
             assert_eq!(request["to"], "d3", "{reply}");
+        }
+        // The Restore page's job reaches it with its fields; its look at the state has none.
+        for (path, op, job) in [
+            ("restore-start", "app_restore_start", Some("look")),
+            ("restore-state", "app_restore_state", None),
+        ] {
+            let reply = post(
+                &format!("/api/control/{path}"),
+                &local,
+                &here,
+                "X-Neko-Token: t\r\n",
+                r#"{"job":"look"}"#,
+            );
+            let request = seen(&reply);
+            assert_eq!(request["op"], op, "{reply}");
+            assert_eq!(request["job"].as_str(), job, "{reply}");
         }
         assert!(post("/api/control/media-delete", &local, &here, "", "{}").contains("\"E40\""));
         // Coded refusals keep their HTTP status.
