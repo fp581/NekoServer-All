@@ -56,7 +56,16 @@ password files sealed for a backup key (setup at a terminal makes none, so they 
 `data.tar`), setup finding the Immich and Nextcloud releases itself when GitHub's limit for
 the runner's shared address is nearly used up (the lab then pins the releases setup would
 find, looked up with the job's token), an upgrade with
-these apps, or the gateways, Tailscale and Samba (not in its steps). Before a commit is handed in, CI's steps are run
+these apps, or the gateways, Tailscale and Samba (not in its steps).
+`lab/immich_upgrade.py fresh` and `no-cache` also want Immich 4 there with its cache folder
+made by NekoServer, and that folder left out of the monthly snapshot.
+Its **Immich 3 to Immich 4** job (`real-immich-upgrade`) sets up a server on the newest Immich 3
+and puts photos in an album (`lab/immich_upgrade.py` says what each step checks). The update
+check must find Immich 4 and leave Immich 3 running. Then Update now is made to fail after the
+database was really upgraded (a photo file changes while the new Immich is checked): Immich 3
+must run again on PostgreSQL 14 with every photo and the album, and nothing may try again by
+itself. A second Update now must end with Immich 4 and the same photos. It does not prove: a
+large library or database, a power cut during the upgrade, or a drive that fills up. Before a commit is handed in, CI's steps are run
 locally with CI's own versions (ruff 0.16.8, the pinned Rust). Everything here simulates the
 hardware. It holds the unit suites, the golden-file tests (the setup window and dashboard
 page harnesses `tests/setup_window_harness.mjs` and `tests/dashboard_harness.mjs`, the
