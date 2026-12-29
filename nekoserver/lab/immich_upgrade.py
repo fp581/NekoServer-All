@@ -41,6 +41,13 @@ from pathlib import Path
 import real_home
 from real_setup import HERE, SETTINGS, check, finished
 
+# NekoServer's own modules, beside this folder.
+sys.path.insert(0, str(HERE))
+import account_setup  # noqa: E402
+import account_store  # noqa: E402
+import neko_common  # noqa: E402
+from modules import photos  # noqa: E402
+
 OLD_MAJOR, NEW_MAJOR = 3, 4
 OLD_POSTGRES, NEW_POSTGRES = '14', '19'
 ALBUM = 'Summer by the sea'
@@ -59,9 +66,6 @@ def write_config():
     config['media_apps'] = dict.fromkeys(config['media_apps'], False) | {'photos': True}
     config['nextcloud']['enabled'] = False
     config['profiles']['media'] = [s for s in config['profiles']['media'] if s not in ('nextcloud', 'music')]
-    sys.path.insert(0, str(HERE))
-    from modules import photos
-
     config['photos']['immich_version'] = photos.newest_fix_release(OLD_MAJOR, real_home.with_token)
     SETTINGS.write_text(json.dumps(config, indent=2) + '\n')
     print('Immich', config['photos']['immich_version'], 'will be installed')
@@ -69,9 +73,6 @@ def write_config():
 
 def immich(config):
     """Immich's API, signed in with the login setup saved for it."""
-    import account_setup
-    import account_store
-
     entry = account_store.get(config, 'immich')
     client = account_setup.Client('immich')
     login = {'email': entry['username'], 'password': entry['password']}
@@ -81,6 +82,12 @@ def immich(config):
 
 def database(config):
     return Path(config['data_mount']) / 'appdata/immich/postgres'
+
+
+def postgres_at(folder):
+    """The PostgreSQL that made the database in `folder`; None when there is none."""
+    made = folder / 'PG_VERSION'
+    return made.read_text().strip() if made.is_file() else None
 
 
 def cache(config):
@@ -97,8 +104,8 @@ def runs_immich(config, major):
 def fresh():
     config = real_home.settings()
     runs_immich(config, NEW_MAJOR)
-    version = database(config) / NEW_POSTGRES / 'PG_VERSION'
-    check(version.is_file(), f'its database is PostgreSQL {NEW_POSTGRES}')
+    version = postgres_at(database(config) / NEW_POSTGRES)
+    check(version == NEW_POSTGRES, f'its database is PostgreSQL {NEW_POSTGRES}', version)
     check((cache(config) / '.nekoserver-cache').is_file(), f'its cache folder is {cache(config)}, made by NekoServer')
     server = subprocess.run(
         ['docker', 'inspect', '--format', '{{json .Mounts}}', 'immich_server'],
@@ -236,8 +243,6 @@ def change_a_photo_file(library, done):
 
 
 def undone_update():
-    import neko_common
-
     config = real_home.settings()
     library, done = neko_common.photo_library(config), threading.Event()
     watcher = threading.Thread(target=change_a_photo_file, args=(library, done))
@@ -254,7 +259,7 @@ def undone_update():
     check('photo files changed' in record.get('reason', ''), 'for the reason the lab made', record.get('reason'))
     changed.unlink(missing_ok=True)
     runs_immich(config, OLD_MAJOR)
-    version = (database(config) / 'PG_VERSION').read_text().strip()
+    version = postgres_at(database(config))
     check(version == OLD_POSTGRES, f'the database is PostgreSQL {OLD_POSTGRES} again', version)
     photos_there(config, 'after the undo')
     aside = list(database(config).parent.parent.glob('immich.neko-failed-*/postgres/*/PG_VERSION'))
@@ -275,7 +280,7 @@ def finished_update():
     runs_immich(config, NEW_MAJOR)
     photos_there(config, 'after the update')
     folder = database(config)
-    version = (folder / NEW_POSTGRES / 'PG_VERSION').read_text().strip()
+    version = postgres_at(folder / NEW_POSTGRES)
     check(version == NEW_POSTGRES, f'the database is PostgreSQL {NEW_POSTGRES}', version)
     earlier = folder / f'{OLD_POSTGRES}.bak'
     check(not earlier.exists(), 'the earlier database is not left beside it')

@@ -490,6 +490,7 @@ jobs:
           sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
           sudo journalctl -u 'nekoserver-update*' -n 200 --no-pager || true
           sudo ls -la /srv/nekoserver/appdata /srv/nekoserver/appdata/immich/postgres || true
+          sudo cat /srv/nekoserver/backups/updates/immich-major.json || true
           df -h / || true
           docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
           for name in $(docker ps -a --format '{{.Names}}' | grep immich); do
