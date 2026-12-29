@@ -339,6 +339,8 @@ def phone_confirmed(ctx, earlier, result):
 def run(ctx):
     if gateway_tools.no_apps(ctx.config):
         ctx.log(gateway_tools.NO_APP_SAID)
+        if ctx.apply:
+            gateway_tools.forget_app_routes(ctx.config, ctx.log)
         return None
     gateway_tools.selected(ctx.config)
     if not ctx.apply:

@@ -1,0 +1,11 @@
+[Unit]
+Description=NekoServer finish removing an app a power cut stopped
+RequiresMountsFor=/srv/nekoserver
+After=docker.service nekoserver-app-resume.service nekoserver-host-resume.service nekoserver-maintenance-resume.service nekoserver-upgrade-resume.service
+ConditionPathExists=/srv/nekoserver/installer/adds/removing.json
+[Service]
+Type=exec
+UMask=0077
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.16/add_apps.py resume --config /srv/nekoserver/installer/releases/v2.0.0-rc.16/config.json
+[Install]
+WantedBy=multi-user.target

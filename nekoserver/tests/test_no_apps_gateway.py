@@ -2,8 +2,11 @@
 fails with "No app for the gateway" and leaves setup "almost ready"."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import importlib
+import json
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -33,15 +36,87 @@ class NoAppsTests(unittest.TestCase):
             with (
                 mock.patch.object(gateway_tools, 'configure', side_effect=AssertionError('configured')),
                 forget as gone,
+                mock.patch.object(step, 'forget_addresses', create=True) as home,
+                mock.patch.object(gateway_tools, 'forget_app_routes') as routes,
             ):
                 self.assertIsNone(step.run(ctx))
             if name.endswith('gateway_lan'):
                 gone.assert_called_once()  # no home addresses: nothing follows a change of them
+                home.assert_called_once()
+            else:
+                routes.assert_called_once()
             self.assertIn('No app that you open from other devices is set up', said[0])
 
     def test_one_app_or_a_list_of_ones_own_is_not_skipped(self):
         self.assertFalse(gateway_tools.no_apps({**NONE, 'nextcloud': {'enabled': True}}))
         self.assertFalse(gateway_tools.no_apps({**NONE, 'gateway': {'services': ['jellyfin']}}))
+
+
+class LastAppRemovedTests(unittest.TestCase):
+    """The last app with an address switched off: no address is left that leads to it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.config = {**NONE, 'data_mount': str(self.root)}
+        self.said = []
+
+    def keep(self, path, value):
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(json.dumps(value))
+
+    def kept(self, path):
+        return json.loads((self.root / path).read_text())
+
+    def test_the_apps_tailscale_routes_go_and_the_dashboards_stays(self):
+        host = 'neko.tail1234.ts.net'
+        ours = gateway_tools.desired(host, ['jellyfin', 'immich'], 'http://127.0.0.1:8099')
+        theirs = {'TCP': {'9000': {'HTTPS': True}}, 'Web': {host + ':9000': {'Handlers': {}}}}
+        state = {k: {**ours[k], **theirs[k]} for k in ('TCP', 'Web')}
+        self.keep(
+            'gateway/tailnet-owned.json', {'format': 'neko-tailnet-owned-v1', 'status': 'configured', 'owned': ours}
+        )
+        links = {'jellyfin': 'https://a/', 'immich': 'https://b/', 'dashboard': 'https://c/'}
+        self.keep(gateway_tools.TAILNET_REPORT, {'services': ['jellyfin', 'immich'], 'links': links})
+        off = []
+        with (
+            mock.patch.object(gateway_tools, 'serve_state', return_value=state),
+            mock.patch.object(gateway_tools, 'route_off', off.append),
+            mock.patch.object(gateway_tools.recovery_tools, 'lock', return_value=contextlib.nullcontext()),
+        ):
+            self.assertTrue(gateway_tools.forget_app_routes(self.config, self.said.append))
+            self.assertEqual(off, ['8443', '8445'])
+            # A second run finds nothing left to do.
+            self.assertFalse(gateway_tools.forget_app_routes(self.config, self.said.append))
+        self.assertEqual(list(self.kept('gateway/tailnet-owned.json')['owned']['TCP']), ['8448'])
+        report = self.kept(gateway_tools.TAILNET_REPORT)
+        self.assertEqual((report['services'], report['links']), ([], {'dashboard': 'https://c/'}))
+        self.assertIn('Tailscale addresses of your apps are off', self.said[0])
+
+    def test_a_server_without_tailscale_routes_asks_tailscale_nothing(self):
+        with mock.patch.object(gateway_tools, 'serve_state', side_effect=AssertionError('asked')):
+            self.assertFalse(gateway_tools.forget_app_routes(self.config, self.said.append))
+
+    def test_the_home_gateway_is_stopped_and_its_service_and_report_go(self):
+        from modules import gateway_lan
+
+        units = self.root / 'units'
+        units.mkdir()
+        unit = units / gateway_tools.GATEWAY_LAN_UNIT
+        self.keep(gateway_tools.LAN_REPORT, {'services': ['jellyfin']})
+        ctx = types.SimpleNamespace(config=self.config, log=self.said.append)
+        ran = []
+        with mock.patch.object(gateway_lan, 'SYSTEMD_UNITS', units):
+            unit.write_text('[Unit]\nDescription=Someone else\n')
+            gateway_lan.forget_addresses(ctx, run=lambda argv, **_: ran.append(argv))
+            self.assertTrue(unit.is_file())  # not NekoServer's: not touched
+            self.assertEqual(ran, [])
+            unit.write_text(gateway_tools.unit({'data_mount': '/s', 'media_mount': '/m'}, Path('/c'), Path('/t')))
+            gateway_lan.forget_addresses(ctx, run=lambda argv, **_: ran.append(argv))
+        self.assertFalse(unit.exists())
+        self.assertFalse((self.root / gateway_tools.LAN_REPORT).exists())
+        self.assertEqual(ran[0], ['systemctl', 'disable', '--now', gateway_tools.GATEWAY_LAN_UNIT])
 
 
 class GatewayRestartTests(unittest.TestCase):

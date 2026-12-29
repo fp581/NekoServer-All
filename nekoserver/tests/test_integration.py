@@ -1245,9 +1245,9 @@ class NextcloudOffTests(unittest.TestCase):
             ):
                 self.assertIsNone(nextcloud.run(ctx))
             self.assertEqual(len(calls), 1)
-            self.assertEqual(calls[0][-1], 'stop')
+            self.assertEqual(calls[0][-1], 'down')  # as every other app: never with volumes
             self.assertIn('neko-nextcloud', calls[0])
-            self.assertNotIn('down', calls[0])  # containers stopped, never removed with their data
+            self.assertTrue((folder / 'compose.yaml').is_file() and (folder / '.env').is_file())
             self.assertTrue(any('Nextcloud is switched off and stopped. Your files' in m for m in ctx.logs))
 
     def test_it_is_stopped_only_under_the_maintenance_lock(self):
@@ -1281,7 +1281,7 @@ class NextcloudOffTests(unittest.TestCase):
             journal = Path(data) / 'maintenance-resume.json'
             with mock.patch.object(nextcloud, 'compose_image_override', return_value=[]):
                 nextcloud.stop_installed(Ctx(data), lambda args: events.append(args[-1]), hold, journal)
-                self.assertEqual(events, ['locked', 'stop', 'released'])
+                self.assertEqual(events, ['locked', 'down', 'released'])
                 # An unfinished update would start Nextcloud again when it resumes: refuse.
                 journal.write_text('{}')
                 events.clear()

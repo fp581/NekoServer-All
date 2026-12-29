@@ -357,11 +357,37 @@ BY_HAND = {
     'seerr': (
         ('jellyfin',),
         (
-            'Seerr is no longer one of your apps, but two plugins in Jellyfin still send requests to it. In Jellyfin, open '
+            'Seerr is no longer one of your apps, but two plugins in Jellyfin may still send requests to it. In Jellyfin, open '
             'Dashboard, Plugins: switch Seerr off in Jellyfin Enhanced, and clear the Seerr address in the Streamyfin plugin.'
         ),
     ),
 }
+
+
+def seerr_let_go(ctx, factory=None):
+    """Jellyfin's two plugins that ask Seerr for films no longer do, signed in with Jellyfin's
+    saved login. False when that could not be done: the person is then told how
+    (BY_HAND). Adding Seerr again connects both again."""
+    import jellyfin_requests
+    import media_libraries
+    import streamyfin_plugin
+
+    client = None
+    try:
+        login = account_store.get(ctx.config, 'jellyfin', verified=True)
+        if not login:
+            return False
+        client = (factory or media_libraries.Client)('jellyfin')
+        media_libraries.sign_in(client, login['username'], login['password'])
+        changed = [jellyfin_requests.disconnect(client), streamyfin_plugin.clear_address(client)]
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError):
+        return False
+    finally:
+        if client is not None:
+            client.close()
+    if any(changed):
+        ctx.log('Jellyfin no longer sends requests to Seerr, because Seerr is no longer one of your apps.')
+    return True
 
 
 def remove_stale(ctx, release, config):
@@ -377,7 +403,8 @@ def remove_stale(ctx, release, config):
     compose = Path(ctx.config['data_mount']) / 'compose'
     removed = [a for a in CONNECTED if a not in services and (compose / a / 'compose.yaml').is_file()]
     for app, (users, what) in BY_HAND.items():
-        if app not in services and (compose / app / 'compose.yaml').is_file() and set(users) & set(services):
+        gone = app not in services and (compose / app / 'compose.yaml').is_file()
+        if gone and set(users) & set(services) and not (app == 'seerr' and seerr_let_go(ctx)):
             ctx.log(what)
     if not removed:
         return

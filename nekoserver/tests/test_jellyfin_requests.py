@@ -106,6 +106,27 @@ class Clock:
         self.now += seconds
 
 
+class SeerrRemovedTests(unittest.TestCase):
+    def test_its_search_is_switched_off_and_the_rest_of_the_plugin_stays(self):
+        jellyfin = Jellyfin(plugin='Active', settings={**WANTED, 'CustomSplashText': 'mine'})
+        self.assertTrue(jellyfin_requests.disconnect(jellyfin))
+        self.assertEqual(jellyfin.settings, {**WANTED, 'CustomSplashText': 'mine', 'JellyseerrEnabled': False})
+        self.assertFalse(jellyfin_requests.disconnect(jellyfin))  # done: nothing more to change
+        # Seerr added again: connect puts it back as it was.
+        with (
+            mock.patch.object(jellyfin_requests, 'seerr_key', return_value='seerr-key'),
+            mock.patch.object(jellyfin_requests, 'refresh_page'),
+        ):
+            jellyfin_requests.connect(jellyfin, '/srv/n', True, log=lambda _: None)
+        self.assertEqual(jellyfin.settings, {**WANTED, 'CustomSplashText': 'mine'})
+
+    def test_a_seerr_of_the_persons_own_and_a_missing_plugin_are_left_alone(self):
+        own = {**WANTED, 'JellyseerrUrls': 'http://192.168.1.9:5055'}
+        for jellyfin in (Jellyfin(plugin='Active', settings=own), Jellyfin(), Jellyfin(plugin='Disabled')):
+            self.assertFalse(jellyfin_requests.disconnect(jellyfin))
+            self.assertEqual(jellyfin.changes, [])
+
+
 class SearchAndRequestTests(unittest.TestCase):
     def setUp(self):
         patch = mock.patch.object(jellyfin_requests, 'seerr_key', return_value='seerr-key')

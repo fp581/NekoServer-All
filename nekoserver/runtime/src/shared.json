@@ -269,7 +269,22 @@
     },
     "report": "reports/jobs/add.json",
     "log": "installer/adds/add.log",
-    "format": "neko-add-v1"
+    "format": "neko-add-v1",
+    "remove": {
+      "_about": "Taking an app away again (remove_apps.py), by the same page and the same `unit`: its instance is `<item>:<word>`, or `<item>:<together>` when the person chose to remove the apps that need it with it. `items` are the ones that are apps. `journal` is on the apps drive while a removal is at work: `resume_unit` carries one on that a power cut stopped.",
+      "items": [
+        "media_photos",
+        "media_movies",
+        "movies_downloads",
+        "media_music",
+        "music_downloads",
+        "nextcloud"
+      ],
+      "word": "remove",
+      "together": "remove-together",
+      "journal": "installer/adds/removing.json",
+      "resume_unit": "nekoserver-remove-resume.service"
+    }
   },
   "setup_lock": "/run/nekoserver-setup.lock",
   "operation_lock": "/run/nekoserver-operation.lock",

@@ -697,6 +697,8 @@ QUIET = frozenset(
         'nekoserver-streaming-sync.service',
         # It runs nothing: it only stops Bazarr when an older release is put back.
         'nekoserver-subtitles-guard.service',
+        # It only waits, then starts the add service; stopped, the next start does it.
+        'nekoserver-remove-resume.service',
     }
 )
 

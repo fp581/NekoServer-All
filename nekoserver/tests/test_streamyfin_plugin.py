@@ -75,6 +75,21 @@ class StreamyfinTests(unittest.TestCase):
             jellyfin, self.root, apply, log=self.said.append, clock=lambda: 0, sleep=lambda s: None, **more
         )
 
+    def test_seerr_removed_clears_the_address_nekoserver_gave_and_no_other(self):
+        jellyfin = Jellyfin(settings={'other': 1, streamyfin_plugin.SEERR_URL: {'locked': True, 'value': SEERR}})
+        self.assertTrue(streamyfin_plugin.clear_address(jellyfin))
+        self.assertEqual(
+            jellyfin.config['settings'], {'other': 1, streamyfin_plugin.SEERR_URL: {'locked': True, 'value': ''}}
+        )
+        self.assertFalse(streamyfin_plugin.clear_address(jellyfin))
+        own = Jellyfin(settings={streamyfin_plugin.SEERR_URL: {'locked': False, 'value': 'https://seerr.example.org'}})
+        self.assertFalse(streamyfin_plugin.clear_address(own))
+        self.assertFalse(streamyfin_plugin.clear_address(Jellyfin(installed=False)))
+        # Seerr added again: its address is given again.
+        self.addresses()
+        self.connect(jellyfin)
+        self.assertEqual(jellyfin.config['settings'][streamyfin_plugin.SEERR_URL]['value'], SEERR)
+
     def test_it_is_installed_from_its_own_repository_and_jellyfin_restarted(self):
         jellyfin = Jellyfin(installed=False)
         [row] = self.connect(jellyfin)

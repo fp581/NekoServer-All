@@ -401,10 +401,45 @@ class RemovedAppConnectionTests(unittest.TestCase):
             (Path(d) / 'compose/seerr').mkdir(parents=True)
             (Path(d) / 'compose/seerr/compose.yaml').write_text('services: {}\n')
             ctx = mock.Mock(config={'data_mount': d, 'media': {'services': ['jellyfin']}}, log=mock.Mock())
-            onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
-        said = ' '.join(str(call.args[0]) for call in ctx.log.call_args_list)
-        self.assertIn('Seerr is no longer one of your apps', said)
-        self.assertIn('Streamyfin plugin', said)
+            with mock.patch.object(onboarding, 'seerr_let_go', return_value=False):
+                onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
+            said = ' '.join(str(call.args[0]) for call in ctx.log.call_args_list)
+            self.assertIn('Seerr is no longer one of your apps', said)
+            self.assertIn('Streamyfin plugin', said)
+            # Setup took both connections away itself: nothing is left for the person.
+            ctx.log.reset_mock()
+            with mock.patch.object(onboarding, 'seerr_let_go', return_value=True):
+                onboarding.remove_stale(ctx, Path(d) / 'release', Path(d) / 'config.json')
+            ctx.log.assert_not_called()
+
+    def test_jellyfin_is_told_by_itself_that_seerr_is_gone(self):
+        """Signed in with Jellyfin's saved login; a Jellyfin that does not answer, or no saved
+        login, leaves it to the person."""
+        import account_store
+        import jellyfin_requests
+        import media_libraries
+        import streamyfin_plugin
+        from modules import onboarding
+
+        ctx = mock.Mock(config={'data_mount': '/srv/n'}, log=mock.Mock())
+        client = mock.Mock()
+        with (
+            mock.patch.object(account_store, 'get', return_value={'username': 'a', 'password': 'b'}) as login,
+            mock.patch.object(media_libraries, 'sign_in'),
+            mock.patch.object(jellyfin_requests, 'disconnect', return_value=True) as disconnect,
+            mock.patch.object(streamyfin_plugin, 'clear_address', return_value=False),
+        ):
+            self.assertTrue(onboarding.seerr_let_go(ctx, lambda app: client))
+            self.assertIn('no longer sends requests to Seerr', ctx.log.call_args.args[0])
+            client.close.assert_called_once()
+            ctx.log.reset_mock()
+            disconnect.return_value = False  # nothing left to take away: nothing said
+            self.assertTrue(onboarding.seerr_let_go(ctx, lambda app: client))
+            disconnect.side_effect = RuntimeError('Jellyfin did not answer')
+            self.assertFalse(onboarding.seerr_let_go(ctx, lambda app: client))
+            login.return_value = None
+            self.assertFalse(onboarding.seerr_let_go(ctx, lambda app: client))
+            ctx.log.assert_not_called()
 
     def test_an_app_whose_group_was_switched_off_counts_as_taken_out(self):
         """Music switched off at a later setup run: Lidarr is stopped but stays in
