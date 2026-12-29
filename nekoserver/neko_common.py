@@ -486,21 +486,26 @@ def hold_operation(lock=None, wait=False):
 COLLECT_UNIT = 'nekoserver-dashboard-collect.service'
 
 
+def start_aside(unit, run=None):
+    """Ask systemd to start `unit`, and go on without waiting for it. Nothing is wrong when it can
+    not be asked: the unit has a timer that starts it later."""
+    import subprocess
+
+    try:
+        (run or subprocess.run)(
+            ['systemctl', 'start', '--no-block', unit], capture_output=True, timeout=15, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def fresh_readings(run=None):
     """The dashboard's readings taken now, not at the next minute: asked for by a job of the
     Drives, Media folders or Add apps page as it ends. The page shows what the last reading found, so
     without this it would show the drives as they were before the job for up to a minute
     (a disk just connected missing after "Look again", or "Delete the old copy" offered for
-    a copy "Move back" had just put back in use). Not waited for, and nothing is wrong when
-    it can not be asked."""
-    import subprocess
-
-    try:
-        (run or subprocess.run)(
-            ['systemctl', 'start', '--no-block', COLLECT_UNIT], capture_output=True, timeout=15, check=False
-        )
-    except (OSError, subprocess.SubprocessError):
-        pass
+    a copy "Move back" had just put back in use)."""
+    start_aside(COLLECT_UNIT, run)
 
 
 def json_object(path):

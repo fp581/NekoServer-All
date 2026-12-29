@@ -4,6 +4,7 @@ the result, and puts the previous release back when anything fails."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import datetime
+import inspect
 import io
 import json
 import os
@@ -1530,7 +1531,20 @@ class UpgradeReportTests(unittest.TestCase):
             self.assertEqual(upgrade.service_code(code, self.journal), 0)
         self.journal.write_text('{}')  # the record is still there: it needs you
         self.assertEqual(upgrade.service_code(2, self.journal), 2)
-        self.assertIn('return service_code(reported(', (ROOT / 'upgrade.py').read_text())
+        self.assertIn('return service_code(code)', (ROOT / 'upgrade.py').read_text())
+
+    def test_an_upgrade_that_passed_looks_for_app_updates_once(self):
+        """An app the release brought (Bazarr) was missing on the Updates page until the next daily
+        check. Put back or refused, no app is new, and nothing more is started."""
+        started = []
+        for code in (1, 2):
+            upgrade.look_for_app_updates(code, started.append)
+        self.assertEqual(started, [])
+        upgrade.look_for_app_updates(0, started.append)
+        self.assertEqual(started, ['nekoserver-update-check.service'])
+        # Only once the report is written and the upgrade's record is gone.
+        main = inspect.getsource(upgrade.main)
+        self.assertLess(main.index('upgrade(args.tag'), main.index('look_for_app_updates(code)'))
 
     def test_an_upgrade_cut_off_while_it_downloaded_is_not_reported_as_passed(self):
         """A record left at "downloading" (a restart during the download), then
