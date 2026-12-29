@@ -257,43 +257,20 @@ pub fn tick(place: &Place) -> Result<()> {
     // waits for a person, so it is a failure. What the status said before the hold is kept
     // in before_hold and comes back once the hold ends.
     if let Some(hold) = backup_held(place) {
-        let state = if hold.waits_for_a_person() {
-            "failed"
-        } else {
-            "waiting_retry"
-        };
-        if status["hold"] != hold.id() || status["state"] != state {
-            if status.get("before_hold").is_none() {
-                status["before_hold"] = before_hold(&status);
-            }
-            status["state"] = json!(state);
-            held(&mut status, hold);
+        if begin_hold(&mut status, hold) {
             write(&place.client_file("status.json"), &status)?;
         }
         return Ok(());
     }
     let settings = read(&place.client_file("settings.json"));
     let mut asked = place.client_file("run-now").exists();
-    let ended = match status.as_object_mut().and_then(|f| f.remove("before_hold")) {
-        Some(before) => Some(before),
-        None if waits_for_a_person(&status) => Some(before_hold(&status)),
-        None => None,
-    };
-    if let Some(before) = ended {
+    let waited_for_a_person = waits_for_a_person(&status);
+    if end_hold(&mut status) {
         // Once setup's restore was answered No to (or the hold of older restore points
         // ended), a backup runs at once where the schedule runs them. Run to the end,
         // setup's restore asks for that backup itself (completed).
-        if waits_for_a_person(&status) {
+        if waited_for_a_person {
             asked |= on_schedule(&settings);
-        }
-        if let Some(fields) = status.as_object_mut() {
-            fields.remove("hold");
-            for key in ["state", "message"] {
-                match &before[key] {
-                    Value::Null => fields.remove(key),
-                    said => fields.insert(key.into(), said.clone()),
-                };
-            }
         }
         write(&place.client_file("status.json"), &status)?;
     }
@@ -309,6 +286,60 @@ pub fn tick(place: &Place) -> Result<()> {
         Some(why) => Backup::new(place, invite, settings, status, lock).run(why),
         None => Ok(()),
     }
+}
+
+/// `status` says `hold`, and keeps what it said before; false when it says so already.
+fn begin_hold(status: &mut Value, hold: Hold) -> bool {
+    let state = if hold.waits_for_a_person() {
+        "failed"
+    } else {
+        "waiting_retry"
+    };
+    if status["hold"] == hold.id() && status["state"] == state {
+        return false;
+    }
+    if status.get("before_hold").is_none() {
+        status["before_hold"] = before_hold(status);
+    }
+    status["state"] = json!(state);
+    held(status, hold);
+    true
+}
+
+/// `status` says again what it said before its hold; false when it was not held.
+fn end_hold(status: &mut Value) -> bool {
+    let kept = status
+        .as_object_mut()
+        .and_then(|fields| fields.remove("before_hold"));
+    let before = match kept {
+        Some(before) => before,
+        None if waits_for_a_person(status) => before_hold(status),
+        None => return false,
+    };
+    if let Some(fields) = status.as_object_mut() {
+        fields.remove("hold");
+        for key in ["state", "message"] {
+            match &before[key] {
+                Value::Null => fields.remove(key),
+                said => fields.insert(key.into(), said.clone()),
+            };
+        }
+    }
+    true
+}
+
+/// The status as the page shows it. status.json names a hold until the next tick, up to 10
+/// minutes after it ended, so a hold is asked about again here: the page never says that a
+/// restore is running beside that restore's result.
+pub fn status_shown(place: &Place) -> Value {
+    let mut status = read(&place.client_file("status.json"));
+    if hold_of(&status).is_some() {
+        match backup_held(place) {
+            Some(hold) => begin_hold(&mut status, hold),
+            None => end_hold(&mut status),
+        };
+    }
+    status
 }
 
 /// What the card says again once a hold ends: what it said before. A status setup's
@@ -3451,7 +3482,19 @@ mod tests {
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["state"], "waiting_retry");
         assert_eq!(status["message"], RESTORE_AT_WORK);
-        // The restore done, the card says again what it said before.
+        assert_eq!(status_shown(&place), status);
+        // The restore done, the card says again what it said before, also before the tick.
+        write(
+            &place.client_file("restore.json"),
+            &json!({"state": "completed"}),
+        )
+        .unwrap();
+        assert_eq!(status_shown(&place), before);
+        // Or why the backups wait now.
+        let held = json!({"at": 5, "old_points": "held"});
+        write(&place.client_file("pairing.json"), &held).unwrap();
+        assert_eq!(status_shown(&place)["message"], OLD_POINTS_HELD);
+        std::fs::remove_file(place.client_file("pairing.json")).unwrap();
         std::fs::remove_file(place.client_file("restore.json")).unwrap();
         tick_when_free(&place.for_nest(""));
         assert_eq!(read(&place.client_file("status.json")), before);

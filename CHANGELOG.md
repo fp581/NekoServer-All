@@ -58,6 +58,7 @@ The fixes from the disaster tests of rc.14: a rebuild from a Family Nest onto ne
 - **After a rebuild, setup installs the Immich version your newest database copy was made with**, from the media drive, the USB backup drive or a Family Nest restore, and says so. You no longer have to set it in the settings file; a version you set there yourself is still used.
 - **Setup no longer fails to add the TV Shows library while Jellyfin looks through many films**, as could happen on a computer with 4 processor cores. It now adds Movies and TV Shows first and then has Jellyfin look through both. The same goes for libraries of your own folders.
 - **When a restore from a Family Nest left folders out, setup asks about it again**: connect their drive or make room, run setup again and choose Restore from Family Nest, and they go back to their original places. Before, the Family Nest page said to do this, but setup did not ask. It stops asking once every folder is back, or when you choose to continue without restoring.
+- **The Family Nest page says at once when a restore has ended.** Before, it could say "A restore is running" for up to 10 minutes more.
 
 ## v2.0.0-rc.14
 

@@ -314,21 +314,26 @@ pub fn state(place: &Place) -> Value {
 fn client_state(place: &Place) -> Value {
     match client::paired(place) {
         None => json!({"paired": false}),
-        Some(invite) => json!({
-            "paired": true,
-            "nest": {"from": invite.from, "host_name": invite.host_name, "address": invite.address, "quota_gb": invite.quota_gb},
-            "settings": read(&place.client_file("settings.json")),
-            "status": read(&place.client_file("status.json")),
-            "check": read(&place.client_file("check.json")),
-            "browse": read(&place.client_file("browse.json")),
-            "snapshots": read(&place.client_file("snapshots.json")),
-            "restore": read(&place.client_file("restore.json")),
-            "kit": read(&place.client_file("kit.json")),
-            "kit_result": read(&place.client_file("kit-result.json")),
-            // Whether the slot held restore points from before this pairing, and the hold
-            // of the backups that follows (client::pairing).
-            "pairing": client::pairing(place),
-        }),
+        Some(invite) => {
+            // Read before the status: the page stops looking once the restore has ended, and
+            // the status it keeps showing then must know of that end.
+            let restore = read(&place.client_file("restore.json"));
+            json!({
+                "paired": true,
+                "nest": {"from": invite.from, "host_name": invite.host_name, "address": invite.address, "quota_gb": invite.quota_gb},
+                "settings": read(&place.client_file("settings.json")),
+                "status": client::status_shown(place),
+                "check": read(&place.client_file("check.json")),
+                "browse": read(&place.client_file("browse.json")),
+                "snapshots": read(&place.client_file("snapshots.json")),
+                "restore": restore,
+                "kit": read(&place.client_file("kit.json")),
+                "kit_result": read(&place.client_file("kit-result.json")),
+                // Whether the slot held restore points from before this pairing, and the hold
+                // of the backups that follows (client::pairing).
+                "pairing": client::pairing(place),
+            })
+        }
     }
 }
 
