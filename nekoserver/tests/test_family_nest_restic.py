@@ -60,7 +60,9 @@ class ResticTests(unittest.TestCase):
         the person had to install restic first, while setup can download it."""
         dashboard_add = mock.patch.dict(os.environ, {'NEKOSERVER_KEEP_SYSTEM': '1'})
         without, with_it = (host.Arch(FakePacman(installed=there)) for there in ({'openssl'}, {'openssl', 'restic'}))
-        with dashboard_add:
+        # The test's computer need not have pacman: here it counts as there.
+        pacman_there = mock.patch.object(host.shutil, 'which', return_value='/usr/bin/pacman')
+        with dashboard_add, pacman_there:
             self.assertEqual(family_nest.packages(without), ['openssl'])
             self.assertEqual(family_nest.packages(with_it), ['restic', 'openssl'])
             without.install(family_nest.packages(without))  # refuses nothing: nothing new is asked for
