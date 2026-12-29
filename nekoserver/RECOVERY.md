@@ -52,10 +52,18 @@ One of the two drives is lost, and the other one is fine. (Both lost? See [the t
 **First, set up the new drive:**
 
 1. Put in the new drive. It must be formatted already (ext4, XFS or Btrfs). NekoServer's setup never formats a drive.
-2. **Was it the apps drive, and do you use Immich?** Then do step 1 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) now, before you run setup: it sets the Immich version that fits your database copy.
+2. **Was it the apps drive, and do you use Immich?** Then do step 1 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) now, before you run setup to its end: it sets the Immich version that fits your database copy, and that must be done before setup installs Immich.
 3. Run `sudo bash install.sh`. It says that the drive is not connected, and asks for the new one on the storage page, after the first page. For the new drive, nothing in `my-config.json` needs editing. (The rest of the old drive's settings, such as a Btrfs `"subvolume"`, are taken out when you pick the new drive; a new Btrfs drive's own subvolume is found when setup opens it.)
 
    A new apps drive needs at least 20 GB free. A media drive you kept may have less than the 50 GB free a new one needs: it already holds your files and backups, so setup says how much room is left and goes on. You do not have to delete anything first.
+
+**Linux is new too?** A new Linux does not have your old settings file, `my-config.json`. If you saved a copy, put it next to `install.sh` before you run setup, as [step 3 of replacing Linux](#replace-the-os-and-reattach-the-existing-store) shows: setup then keeps your choices. Without it, setup starts with new settings, and some backups you had switched on are off. Check these when setup is done, and switch on the ones you had:
+
+- the nightly **music backup** ([MUSIC.md](MUSIC.md#the-music-backup));
+- **Backup cards** ([BACKUP-CARDS.md](BACKUP-CARDS.md)) and **Family Nest** ([FAMILY-NEST.md](FAMILY-NEST.md)), both on setup's first page;
+- folders of your own that you had added to the server settings backup ([HOST-BACKUPS.md](HOST-BACKUPS.md)).
+
+An Extra drive is not used either until you press **Use this drive** for it on the dashboard's **Drives** page. Its files stay on it.
 
 **Then get your things back:**
 
@@ -72,6 +80,7 @@ One of the two drives is lost, and the other one is fine. (Both lost? See [the t
 - **After a new media drive, Nextcloud** starts again with an empty files folder (setup makes it Nextcloud's own, and makes each account's folder in it again; if setup stops before that, run it again). Get the files back with the recovery menu: **1. Restore something from a backup** → **Nextcloud files** → at "Which files?" the last backup that lists files. (The menu points to it: the newest list was made after the drive broke and names none.) Then upload them again in Nextcloud. Links you had shared to those files do not come back with them: a file uploaded again is a new file to Nextcloud. Share them again.
 - **After a new media drive, the backups on the old one** are not on the new one: the nightly backups, the photo copies, Immich's database copies and the monthly snapshots. The dashboard has one alert about it, which says what is still on the USB backup drive or in a family nest. On the Backups page, each of these backups says **No backup on this drive yet** until its next run makes one, and its file check says **Not checked yet**. A restore test you did on the old backups counts as not tested again. Keep the old drive if you still have it, even if it is failing.
 - **After a new media drive, films and shows** are gone. Films and shows are not backed up, so only copies of your own can bring them back. Jellyfin keeps listing them until it looks at its folders again: in Jellyfin, *Dashboard* → *Libraries* → *Scan All Libraries* clears the lost ones.
+- **After a new media drive, music** is gone too, unless it is in a backup of yours. Navidrome keeps the lost songs in its lists and marks them as missing, also after it has looked at its folders again. If you will put the same music back, leave them: Navidrome then finds the songs again. To clear them for good, sign in to Navidrome as its administrator, open the settings menu at the top right, choose *Missing Files*, then *Remove All*. This also deletes the ratings and play counts of these songs.
 
 **Files moved to an Extra drive** on the Drives page are not on the broken drive and stay where they are: see [Data on an Extra drive](#data-on-an-extra-drive).
 
@@ -113,7 +122,7 @@ sudo restic --no-cache -r /srv/nekoserver-nest/<slot> --password-file /srv/nekos
 For the day the apps drive and the media drive are gone, perhaps with the system drive too, and the USB drive of the weekly copy is all you have. It holds your photos and videos, Nextcloud's files, Immich's and Nextcloud's database copies, the password lists and the newest nightly backup of the apps' settings. You need the **backup password** of the old server: the app settings and the password lists on the USB drive open only with it. Do the steps in this order.
 
 1. **New drives and Linux.** Install Linux on the system drive (a new one if it was lost too) and download NekoServer, as for a new server ([README.md](README.md)). Make a filesystem on the new apps drive and the new media drive yourself, for example ext4 with the Disks app (GNOME). Setup never formats a drive, and the dashboard's Drives page, which can erase one, exists only once setup has run. Plug in the USB drive. Do not format it.
-2. **Run setup once.** If you still have your old `my-config.json` (the system drive survived, or you saved a copy), put it next to `install.sh`, do step 4 now, run `sudo bash install.sh`, and go on at step 6. Otherwise run `sudo bash install.sh` as for a new server. Choose the new drives, the same apps as before, and your USB drive as the USB backup drive. Choosing it changes nothing on it. This run is needed because the recovery menu reads the USB drive only once setup has saved settings that name it.
+2. **Run setup once.** With Immich, do step 1 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) as part of this run: the Immich version can be set only before setup installs Immich. If you still have your old `my-config.json` (the system drive survived, or you saved a copy), put it next to `install.sh`, set the version in it, run `sudo bash install.sh`, and go on at step 6. Otherwise run `sudo bash install.sh` as for a new server. Choose the new drives, the same apps as before, and your USB drive as the USB backup drive. Choosing it changes nothing on it. This run is needed because the recovery menu reads the USB drive only once setup has saved settings that name it.
 3. **Get your old settings back.** Run `sudo bash install.sh --recover`, choose **1. Restore something from a backup** → **App settings, from a nightly backup** → the copy on the USB drive, and type the old backup password. Your old settings file is in the restored folder, in `installer/releases/`, in the folder of the release the old server ran. Put it next to `install.sh` as `my-config.json`, in place of the one setup just wrote (use the folder names the menu and `sudo ls` show):
 
    ```bash
@@ -122,7 +131,7 @@ For the day the apps drive and the media drive are gone, perhaps with the system
    sudo chown "$USER": my-config.json
    ```
 
-4. **Immich's version.** Set `"immich_version"` under `"photos"` in `my-config.json` to the version of the database copy you will load, as [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive), step 1, says. Take the newest copy dated before the loss.
+4. **Immich's version.** Set it in this `my-config.json` too, to the version you chose in step 2 (the newest database copy dated before the loss), with the same commands.
 5. **Run setup again** with `sudo bash install.sh`. It says that the old drives are not connected and asks for the new ones on the storage page: choose the same new drives as in step 2. The other answers come from your old settings.
 6. **Bring your things back**, from the USB drive. Do it before the weekly copy's day (Sunday, unless you chose another), or at "Which files?" choose **As of an earlier backup** with a date from before the loss.
    - **Photos, albums and accounts in Immich:** [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive), steps 2 to 4.
@@ -130,7 +139,9 @@ For the day the apps drive and the media drive are gone, perhaps with the system
    - **The other apps' settings** (Jellyfin's users and what was watched, Sonarr, Radarr and the others): they are in the folder step 3 restored. [APP-BACKUPS.md](APP-BACKUPS.md#putting-one-apps-settings-back) says how to put each one back.
    - **Nextcloud:** setup does not offer to bring it back, because its nightly backup was on the lost media drive. Load its database copy from the USB drive by hand, then put the files back: [Nextcloud's database](#nextclouds-database).
 
-What does not come back from the USB drive: films, shows and music (the music backup was on the media drive), the old server's own Linux settings (Steam saves, Samba accounts), and the dashboard PIN and the Tailscale sign-in, which you set again.
+Jellyfin and Navidrome still list the films and songs that are gone: [The apps drive or the media drive broke](#the-apps-drive-or-the-media-drive-broke) says how to clear them.
+
+What does not come back from the USB drive: films, shows and music (the music backup was on the media drive), folders you had made yourself on the lost drives, the old server's own Linux settings (Steam saves, Samba accounts), and the dashboard PIN and the Tailscale sign-in, which you set again.
 
 ## The recovery menu, step by step
 
@@ -238,7 +249,7 @@ sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/recover.py check
 sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/recover.py checkpoint --apply
 ```
 
-Before you replace Linux, copy the current config.json, host-checkpoint.json, the installer folder and your own separate backups somewhere you can reach, away from the system drive. Keep the same media UID and GID, and note the Docker version: the new Linux needs that version or newer. The settings name your drives. The apps' secrets belong in the protected Compose and appdata files and in the snapshots. Do not put those secrets into ordinary logs.
+Before you replace Linux, copy the current config.json, host-checkpoint.json, the installer folder and your own separate backups somewhere you can reach, away from the system drive (with `sudo cp`: only root can open these files). Keep the same media UID and GID, and note the Docker version: the new Linux needs that version or newer. The settings name your drives. The apps' secrets belong in the protected Compose and appdata files and in the snapshots. Do not put those secrets into ordinary logs.
 
 ### Create a matched photo snapshot
 
@@ -290,11 +301,18 @@ Do not put your real project's name there. On purpose, the tool never deletes an
 
 This works on x86_64 Arch/Nyarch, Debian/Ubuntu, Fedora, RHEL / Rocky / AlmaLinux and openSUSE (tried on AlmaLinux 10 and openSUSE Tumbleweed; not yet on Fedora). It needs the classic overlay2 Docker store, and a Docker of the version that last ran the apps, or newer. An older Docker is refused, because it may not read the store. The apps' data moves between these Linux families. The server's own Linux settings (in the server settings backup) belong to the Linux they came from, so restore those only onto the same family. Converting the store to Podman is not supported. A change of UID or GID, a new drive or a change of storage backend needs a plan of its own, tested first.
 
-1. While the old Linux still works, finish the checkpoint and backup steps above. Copy your settings file, `my-config.json` in the installer folder, off the system drive. Setup also saves a copy on the apps drive, `/srv/nekoserver/installer/releases/v2.0.0-rc.14/config.json` (and, when the settings change, the earlier ones beside it as `config.previous-<date-time>.json`: always the oldest, and the newest four after it). When a rebuilt copy of the same release replaces the saved one, as after reinstalling Linux, its settings and their earlier copies move into the new one, so they are still there. The same happens when an older release's copy is removed to save room. The copy is next to the host checkpoint (`installer/host-checkpoint.json`), which setup writes by itself. Each nightly app backup keeps the Docker version in it up to date, as Linux's own updates move Docker on. Keep separate backups of the appdata, Compose files, virtual machines and media that matter to you: the photo snapshot covers Immich, not every app.
+1. While the old Linux still works, finish the checkpoint and backup steps above. Copy your settings file, `my-config.json` in the installer folder, off the system drive. Only the administrator (root) can open it, so the copy needs `sudo`. In the installer folder, with a USB stick plugged in and its folder in place of `/media/$USER/STICK` (`lsblk -f` shows it):
+
+   ```bash
+   sudo cp my-config.json /media/$USER/STICK/
+   ```
+
+   Setup also saves a copy on the apps drive, `/srv/nekoserver/installer/releases/v2.0.0-rc.14/config.json` (and, when the settings change, the earlier ones beside it as `config.previous-<date-time>.json`: always the oldest, and the newest four after it). When a rebuilt copy of the same release replaces the saved one, as after reinstalling Linux, its settings and their earlier copies move into the new one, so they are still there. The same happens when an older release's copy is removed to save room. The copy is next to the host checkpoint (`installer/host-checkpoint.json`), which setup writes by itself. Each nightly app backup keeps the Docker version in it up to date, as Linux's own updates move Docker on. Keep separate backups of the appdata, Compose files, virtual machines and media that matter to you: the photo snapshot covers Immich, not every app.
 2. Install the new Linux onto the system drive only (the drive Linux was on before; on a new PC, its own system drive). Leave the apps drive and the media drive as they are. Recreate the desktop user with the expected UID/GID: the first account you make while installing Linux usually has the number 1000; `id -u` shows it, and it must be the `"uid"` under `"media"` in your settings.
-3. Download the installer (the same release), put your saved settings file next to `install.sh` as `my-config.json`, and run a normal setup:
+3. Download the installer (the same release). In its folder, put your saved settings file next to `install.sh` as `my-config.json` (the first line, with your stick's folder), and run a normal setup:
 
 ```bash
+sudo cp /media/$USER/STICK/my-config.json my-config.json
 sudo bash install.sh
 ```
 
@@ -410,7 +428,7 @@ Use this when both the apps drive and the media drive are lost, or the apps driv
 
 **Do not open or upload to the new Immich until step 3 has loaded the saved database.** Setup starts Immich with a new, empty database. Step 3 deletes that database and puts the saved one in its place. So anything added to the new Immich before then is lost from Immich: uploads, accounts, albums. Photos uploaded then stay on the drive as files, but Immich no longer shows them.
 
-1. Set up NekoServer on the new drives as usual, but before the Immich step set `"immich_version"` under `"photos"` in `my-config.json` to the version in the `.sql.json` note of the copy you will restore (`IMMICH-VERSION.txt` names it for the newest copy). A database copy must be restored into the same Immich version. The copies' folders can be opened only with `sudo` (not in the file manager), so list them and read the note in the terminal. On the USB drive, plugged in (on a server with a desktop it opens under `/media/` and your user name):
+1. Find the Immich version of your database copy, and set it before setup installs Immich: a database copy must be restored into the same Immich version. The version is in the `.sql.json` note of the copy you will restore (`IMMICH-VERSION.txt` names it for the newest copy). The copies' folders can be opened only with `sudo` (not in the file manager), so list them and read the note in the terminal. On the USB drive, plugged in (on a server with a desktop it opens under `/media/` and your user name):
 
    ```bash
    sudo ls -l /media/$USER/*/immich-database/
@@ -418,6 +436,20 @@ Use this when both the apps drive and the media drive are lost, or the apps driv
    ```
 
    On the media drive the folder is `/mnt/nekoserver-media/backups/immich-database/` (`sudo ls -l /mnt/nekoserver-media/backups/immich-database/`). On a server without a desktop the USB drive is not opened for you: `lsblk -f` shows it (by its size and label), then `sudo mkdir -p /mnt/usb` and `sudo mount -o ro /dev/sdX1 /mnt/usb` with its name (read-only: it may be the only copy left, and every step here only reads it), and the folder is `/mnt/usb/immich-database/`. Step 3 says when to close the drive again.
+
+   The version goes into setup's settings file, `my-config.json` in the NekoServer folder you downloaded:
+
+   - **The file is there** (Linux is the same as before, or you put your saved copy there): set the version now, with the commands below.
+   - **The file is not there** (a new Linux): setup makes it, but deletes it again when you stop before you approve the installation. So run `sudo bash install.sh`, answer its pages, and approve the installation. Setup then shows **Tailscale: connect this server**. Press Ctrl+C there: setup stops before it installs any app, and the file stays. Now set the version with the commands below.
+
+   In the NekoServer folder, with your copy's version in place of `v3.4.3`:
+
+   ```bash
+   sudo sed -i 's/"immich_version": *"[^"]*"/"immich_version": "v3.4.3"/' my-config.json
+   sudo grep immich_version my-config.json
+   ```
+
+   The second line shows the version that is set now. Then run `sudo bash install.sh` (choose **Continue unfinished setup** if you stopped it). Do this before setup installs Immich: on an Immich that is installed already, setup does not change the version.
 2. Get the photos back with the recovery menu, not by copying the USB drive's folders as they are: the drive holds every version of a changed file (the plain name is the first one) and NekoServer's own notes beside them. Run `sudo bash install.sh --recover`, choose **1. Restore something from a backup**, **Photos and videos (Immich)**, then **The USB backup drive**. At "Which files?" choose **As of the last backup**; on a backup made before 0.39.6 (no such question) choose **Only the newest version of each file** at "Which versions of each file?". Use the folder it suggests and answer **yes** under "Review this restore". It restores the current version of each file, checked against the backup's checksums, into a new folder on the media drive (`/mnt/nekoserver-media/restored/photos-<date-time>/` with the default folders; the menu names it). Then put its two folders into the folder Immich keeps its library in, keeping their names. That folder depends on where setup put the photos (`"photos"` under `"locations"` in `my-config.json`): `/srv/nekoserver/photos/immich-library/` on the apps drive (`"ssd"`, the default), or `/mnt/nekoserver-media/photos/immich-library/` on the media drive (`"media"`). You don't have to work it out: the menu ends with the exact command for your server, like this one for photos on the apps drive:
 
 ```bash
@@ -438,7 +470,7 @@ sudo cp -a -n /mnt/nekoserver-media/restored/photos-DATE-TIME/upload /mnt/nekose
    The first line names the compose folder for the others (type them in the same terminal). The third line empties the new, empty database setup made (its only account is the one setup created, which the copy brings back). The fourth changes one line of the copy as Immich's guide does (it lets Immich's search functions be found), and stops at the first error with nothing half-restored. If it says `ERROR`, the copy and the Immich version differ: check step 1.
 
    If you opened the USB drive at `/mnt/usb` yourself, close it once the copy is loaded, and before you unplug it: `sudo umount /mnt/usb`. If it says that the drive is busy, type `cd` in each open terminal and try again.
-4. Start Immich and check that albums, faces and a few photos open before using it again. **Sign in with the Immich login you had before**, which the copy brought back (everyone in the family signs in with their own login from before, too). The one `account-setup.py show` gives was made for the new, empty Immich and no longer works; the list of app passwords has the old one (recovery menu → **1. Restore something from a backup** → **The list of app passwords**). Then tell setup: the next `sudo bash install.sh` says NekoServer couldn't sign in to Immich with its saved login; run it once more, type `c` at Immich, and it takes the login from the list you restored (or type it).
+4. Start Immich and check that albums, faces and a few photos open before using it again. **Sign in with the Immich login you had before**, which the copy brought back (everyone in the family signs in with their own login from before, too). The one `account-setup.py show` gives was made for the new, empty Immich and no longer works; the list of app passwords has the old one (recovery menu → **1. Restore something from a backup** → **The list of app passwords**). Then tell setup: restore that list first, and run `sudo bash install.sh`. It says NekoServer couldn't sign in to Immich with its saved login: type `c` at Immich, and it takes the login from the list. It asks this for each app that has its old accounts back. An app that is still starting is left out: its line says so, and setup asks about it when you run it again. Without the restored list, run setup once more, type `c` and type the login.
 
 ### Nextcloud's database
 
@@ -479,7 +511,7 @@ sudo cat /path/to/nextcloud-DATE.sql | sudo docker compose -p neko-nextcloud -f 
    The first line makes a new, empty database that belongs to Nextcloud's account. The second reads the copy as root (`sudo cat`: its folder is root's) and loads it as that account, and stops at the first error with nothing half-loaded. If it says `ERROR`, the copy and this Nextcloud do not match: check step 1 and the version in the note.
 
    If you opened the USB drive at `/mnt/usb` yourself, close it once the copy is loaded, and before you unplug it: `sudo umount /mnt/usb`.
-5. Start Nextcloud again with `sudo bash install.sh`. The copy brought back the accounts you had before, with their passwords, so it says NekoServer couldn't sign in to Nextcloud with its saved login (the ones made for the new, empty Nextcloud): run it once more and type `c` at Nextcloud, and it takes the administrator's login from the list of app passwords you restored (or type it). Setup then also puts that administrator's name in NekoServer's settings, in place of the one made for the new Nextcloud. Then put your files back (above, **Nextcloud files**) and let Nextcloud find them: `sudo docker exec -u www-data neko-nextcloud-nextcloud-1 php occ files:scan --all`. Links you had shared to files you upload again do not come back, although the copy holds them: a file uploaded again is a new file to Nextcloud. Share those files again.
+5. Start Nextcloud again with `sudo bash install.sh`. The copy brought back the accounts you had before, with their passwords, so it says NekoServer couldn't sign in to Nextcloud with its saved login (the ones made for the new, empty Nextcloud). When you restored the list of app passwords first, type `c` at Nextcloud, and it takes the administrator's login from that list. Without the list, run it once more, type `c` and type the login. Setup then also puts that administrator's name in NekoServer's settings, in place of the one made for the new Nextcloud. Then put your files back (above, **Nextcloud files**) and let Nextcloud find them: `sudo docker exec -u www-data neko-nextcloud-nextcloud-1 php occ files:scan --all`. Links you had shared to files you upload again do not come back, although the copy holds them: a file uploaded again is a new file to Nextcloud. Share those files again.
 
 Nextcloud's own guide (docs.nextcloud.com, "Restoring backup") has the details. Some settings Nextcloud keeps encrypted with its own secret (passwords for external storage, for example) need the old `config.php`. It is in each monthly snapshot (**The list of app passwords** in the recovery menu). This restore was not tried on a real server by NekoServer's tests: try it once before you rely on it.
 

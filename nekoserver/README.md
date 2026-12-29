@@ -292,8 +292,11 @@ What is copied, where, and when (times are in your `timezone`):
 | Photos and videos (Immich) and Nextcloud files, with **Backup cards** switched on | SD cards or USB sticks you store somewhere else | Every night one of your backup cards is plugged in |
 | The folders you choose and what the apps need to come back, with **Family Nest** switched on | A family member's NekoServer in another house, encrypted, over Tailscale ([FAMILY-NEST.md](FAMILY-NEST.md)) | Every day at the time you choose |
 | **Films and shows**, and music without the music backup | **Not backed up** | |
+| **Folders you made yourself** on the media drive or another drive, outside your apps | **Not backed up**, unless you choose them for a Family Nest | |
 
 Without a USB backup drive, backup cards or a Family Nest, **your Nextcloud files have no backup**, and your photos have one only on the media drive.
+
+**Your own folders on a drive are not backed up.** A folder you made on the media drive yourself, or a file you put among the films, is lost with that drive. To have such files backed up, put them in Nextcloud (with a USB backup drive or backup cards) or choose their folder on the **Family Nest** page.
 
 - **Photos, videos and Nextcloud files are only added to the weekly copies.** What is already there is not overwritten or deleted. If you edit a file, the new version is saved next to the old one with a date in its name.
 - **Old snapshots are deleted automatically.** NekoServer keeps the newest 3 nightly backups (apps and settings; setup lets you choose 1 to 7), 4 weekly Immich database copies and 3 monthly snapshots. A database copy counts only while it still matches the checksum in its note, which changes when even one byte does. So a damaged copy, or one without its note, does not push out a good older one. You choose the nightly count on setup's backups page. To change the others, edit `my-config.json`: `keep_snapshots` under `maintenance` for the monthly snapshots (3), and `database_keep` under `photos` for the weekly Immich database copies on the media drive (4). The USB drive always holds the newest 4 database copies and 3 password lists.

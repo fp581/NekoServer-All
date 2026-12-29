@@ -120,6 +120,37 @@ class RestoredTests(unittest.TestCase):
         self.assertEqual((self.entry()['username'], self.entry()['state']), ('ana', 'verified'))
         self.assertFalse(account_store.restored(self.entry()))
 
+    def test_a_login_of_the_restored_list_is_offered_in_the_same_run(self):
+        """The app's settings and the list of app passwords were restored before this run: the
+        login of the list is offered as soon as the app refuses the saved one."""
+        self.entry().update(allow_create=False)
+        pending = self.provision()
+        asked = []
+
+        def ask(key, prompt=None, choices=None, **values):
+            asked.append(key)
+            return 'c'
+
+        with (
+            mock.patch.object(account_store, 'restored_login', lambda app: ('ana', OLD)),
+            mock.patch.object(questions, 'ask', ask),
+            mock.patch.object(accounts.guided_setup, 'checkpoint', side_effect=AssertionError('sent to its page')),
+        ):
+            self.assertEqual(accounts.finish_pending(self.ctx, pending), [])
+        self.assertEqual(asked, ['login_from_list'])
+        self.assertEqual((self.entry()['username'], self.entry()['state']), ('ana', 'verified'))
+
+    def test_without_the_login_of_the_list_the_apps_page_is_offered_as_before(self):
+        self.entry().update(allow_create=False)
+        pending = self.provision()
+        with (
+            mock.patch.object(account_store, 'restored_login', lambda app: ('ana', OLD)),
+            mock.patch.object(questions, 'ask', side_effect=['']),
+            mock.patch.object(accounts.guided_setup, 'checkpoint', return_value=False) as page,
+        ):
+            self.assertEqual(accounts.finish_pending(self.ctx, pending), ['nextcloud'])
+        page.assert_called_once()
+
     def test_left_for_later_it_stays_as_it_is(self):
         account_store.mark_restored(self.config, 'nextcloud')
         for answer in ('', EOFError):

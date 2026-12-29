@@ -938,8 +938,9 @@ def what_to_do(app, entry, answered=True):
 ONCE_IT_ANSWERS = 'Run  sudo bash install.sh  again once {app} answers: setup then tries its saved login again.'
 # One the list of app passwords restored from a backup has a login for (account_store.listed_login).
 IN_RESTORED_LIST = (
-    'The list of app passwords you restored has a login for {app}, so you do not need to type it: run  sudo bash '
-    'install.sh  again and choose c when it asks about {app}. Setup then uses the login from that list.'
+    'The list of app passwords you restored has a login for {app}, so you do not need to type it: choose c when '
+    'setup asks about {app}, now or when you run  sudo bash install.sh  again. Setup then uses the login from that '
+    'list.'
 )
 # One setup brought back from its backup (account_store.mark_restored).
 OLD_LOGIN = (

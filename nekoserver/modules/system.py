@@ -6,6 +6,7 @@ import platform
 import shutil
 import subprocess
 
+import account_store
 import host
 import selinux_policy
 from neko_common import host_timezone, local_timezone
@@ -44,6 +45,7 @@ def run(context):
     # Before any NekoServer service starts: the drives step (storage), which every other
     # step needs, needs this one.
     if context.apply:
+        account_store.make_backup_key(context.log)
         selinux_policy.setup(context.config, getattr(context, 'plan', ()), context.log)
     elif selinux_policy.enabled():
         context.log(

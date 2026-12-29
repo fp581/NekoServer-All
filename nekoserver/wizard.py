@@ -859,7 +859,13 @@ PIN_NOT_SET = (
 )
 
 
-def show_addresses(data, output):
+# In place of the Tailscale addresses while the Tailscale step has not finished: what is left to do.
+NO_TAILSCALE_YET = '  Anywhere: not yet. {reason}'
+
+
+def show_addresses(data, output, no_tailscale=''):
+    """The apps' addresses. `no_tailscale`: why the Tailscale step has not finished ('' when it
+    has); the addresses an earlier Linux had are then not shown, as they do not work now."""
     lan = read_json(data / 'reports/gateway-lan.json').get('portal')
     links = read_json(data / 'reports/gateway-tailnet.json').get('links') or {}
     if not (lan or links):
@@ -867,7 +873,9 @@ def show_addresses(data, output):
     output('\nYour apps:')
     if lan:
         output(f'  At home (app menu):  {lan}')
-    if links:
+    if no_tailscale:
+        output(filled(NO_TAILSCALE_YET, reason=no_tailscale))
+    elif links:
         output('  Anywhere, with Tailscale on:')
         for app, url in links.items():
             output(f'    {app_name(app):<10} {url}')
@@ -1277,7 +1285,7 @@ def finishing_screen(config, states, page=None, output=print, checkup=None, ran=
     )
     show_steps(NOT_USED_HERE + ':', by_status['unavailable'], states, 'not used here', output)
     show_checkup(checkup, output)
-    for said in started_empty_lines():
+    for said in after_a_rebuild(config):
         output('\n' + said)
     if summary:
         for text in states_lines(summary, judged):
@@ -1353,7 +1361,7 @@ def show_end(config, data, plan, states, page, output):
         # dashboard, the passwords command) isn't there, so the screen does not point at it.
         return step in plan and states.get(step, {}).get('status') != 'success'
 
-    show_addresses(data, output)
+    show_addresses(data, output, states['tailscale'].get('reason', '') if waiting('tailscale') else '')
     if not waiting('account_credentials'):
         output(filled(PASSWORDS_LINE, command=technical(guided_setup.login_command({'data_mount': str(data)}))))
     if page and Path(page).exists():
@@ -1416,6 +1424,32 @@ def started_empty_lines():
     import drive_table
 
     return [STARTED_EMPTY_SAID.format(what=said['what']) for said in drive_table.STARTED_EMPTY.values()]
+
+
+# The nightly music backup is off, but the backups' drive has music backups, as after installing
+# Linux again without the old settings file, which had it switched on.
+MUSIC_BACKUP_NOW_OFF = (
+    'Music backup: off, but there are music backups from before. New music is not backed up. To switch the nightly '
+    'music backup on, set "backup_enabled": true under "music" in my-config.json, then run  sudo bash install.sh  '
+    'again.'
+)
+MUSIC_BACKUP_LISTS = 'backups/music/snapshots'  # one file for each run (recovery_wizard.py MUSIC_BACKUP)
+
+
+def music_backup_now_off(config):
+    """Music is on this server and its nightly backup is not, though earlier ones are there."""
+    if not neko_common.media_group(config, 'music') or neko_common.music_backed_up(config):
+        return False
+    try:
+        return any(Path(config['media_mount']).joinpath(MUSIC_BACKUP_LISTS).glob('*.json'))
+    except (OSError, KeyError, TypeError):
+        return False
+
+
+def after_a_rebuild(config):
+    """What the end of setup says of a rebuilt server: groups set up again with empty settings,
+    and a music backup that is not on any more."""
+    return started_empty_lines() + ([MUSIC_BACKUP_NOW_OFF] if music_backup_now_off(config) else [])
 
 
 def found_said(found):
