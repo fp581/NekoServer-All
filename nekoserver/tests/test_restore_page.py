@@ -436,6 +436,19 @@ class AppSettingsTests(Page):
         # The other apps of an old drive's backup are still only there, so it is kept.
         released.assert_not_called()
 
+    def test_an_app_that_was_removed_is_put_in_place_without_its_container(self):
+        choice = {'what': 'apps', 'who': 'jellyfin', 'backup': f'hdd:{NIGHT}'}
+        live = self.data / 'appdata/jellyfin'
+        live.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(restore_page.gateway_tools, 'installed', return_value=False):
+            _, done, target = self.restore(**choice)
+            kept = f'sudo mv {live} {live}.before && '
+            copy = f'sudo cp -a {target}/appdata/jellyfin {self.data}/appdata/'
+            self.assertEqual(done['commands'], [kept + copy])
+            self.assertIn('Add apps page', ' '.join(done['next']))
+            shutil.rmtree(live)
+            self.assertEqual(restore_page.app_steps(self.config, 'jellyfin', target)[1], [copy])
+
     def test_every_apps_settings_let_an_old_drives_backup_go(self):
         with mock.patch.object(restore_page.backup_origin, 'restored_from') as released:
             _, done, target = self.restore(what='apps', backup=f'hdd:{NIGHT}')

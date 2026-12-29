@@ -38,6 +38,7 @@ import time
 from typing import Callable
 
 import backup_origin
+import gateway_tools
 import neko_common
 from neko_common import (
     OPERATION_BUSY,
@@ -152,6 +153,11 @@ APP_BY_HAND = (
     'The apps still use their present settings. APP-BACKUPS.md, "Putting one app\'s settings back", has the commands '
     'that put an app’s restored settings in place.'
 )
+APP_REMOVED = (
+    'The app is not on your server now. To use the restored settings, run this command in a terminal on the server. '
+    'Then add the app on the Add apps page: it starts with them.',
+)
+REMOVED_KEPT = 'The settings it had when it was removed are kept in {before}.'
 APP_OWN_DRIVE = (
     'The app still uses its present settings. It is installed on a drive of its own, so follow APP-BACKUPS.md, '
     '"Putting one app\'s settings back", from “Device or resource busy”.'
@@ -748,11 +754,14 @@ def app_steps(config, app, target):
     before = f'{live}.before'
     container = shlex.quote(f'neko-{app}-{app}-1')
     restored = shlex.quote(str(target / app_folder(app)))
-    commands = [
-        f'sudo docker stop {container}',
-        f'sudo mv {shlex.quote(str(live))} {shlex.quote(before)} && sudo cp -a {restored} {shlex.quote(str(live.parent))}/',
-        f'sudo docker start {container}',
-    ]
+    aside = f'sudo mv {shlex.quote(str(live))} {shlex.quote(before)} && '
+    copy = f'sudo cp -a {restored} {shlex.quote(str(live.parent))}/'
+    if not gateway_tools.installed(config, app):
+        # Taken away on the Add apps page (remove_apps.py): it has no container to stop.
+        if not live.exists():
+            return list(APP_REMOVED), [copy]
+        return [*APP_REMOVED, filled(REMOVED_KEPT, before=technical(before))], [aside + copy]
+    commands = [f'sudo docker stop {container}', aside + copy, f'sudo docker start {container}']
     return [filled(step, before=technical(before)) for step in APP_NEXT], commands
 
 
