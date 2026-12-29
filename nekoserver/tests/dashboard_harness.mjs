@@ -208,6 +208,8 @@ const DETAILED = new Set([
   // A Mac's fan: its card, and letting NekoServer control it.
   'fanCard',
   'takeFanOver',
+  // The report for a helper, from the button to what is saved.
+  'reportFlow',
   // The Media folders page's backup question: what it says for a share, then a new folder.
   'mediaBackupSaid',
   // Another call's keys and parts, in place of its words.
@@ -300,7 +302,10 @@ const ASK_PAGE = [
   'speedWords',
   'updateOutputCard',
   'updateOtherProgram',
-  'takeOverDialog'
+  'takeOverDialog',
+  // The report for a helper (reportFlow below).
+  'makeReport',
+  'lockAgain'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -1888,6 +1893,67 @@ SPECIAL.takeFanOver = async control => {
   delete app.loadingNext.control;
   app.state.control = null;
   return { title: byId('dialog-title').textContent, said, sent };
+};
+
+/* The report for a helper: made with `reply` as the server's answer, then the buttons of
+   `press` pressed in turn ('lock': Lock in the page's head, 'late': Lock before the answer).
+   What was asked, what the page shows, what it saved and copied. */
+SPECIAL.reportFlow = async ({ reply, access = { signed_in: true, pin_set: true }, press: pressed = [] }) => {
+  const byId = keptPage();
+  app.loading.control = new Promise(() => {});
+  app.loadingNext.control = Promise.resolve();
+  app.state.control = { access };
+  const saved = [];
+  let copiedText = null;
+  const clipboard = {
+    async writeText(value) {
+      copiedText = value;
+    }
+  };
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard }, configurable: true });
+  const plain = globalThis.document.createElement;
+  globalThis.document.createElement = tag =>
+    Object.assign(plain(tag), {
+      click() {
+        saved.push({ name: this.download, blob: this.href });
+      },
+      remove() {
+        /* the link was only for the click */
+      }
+    });
+  const blobs = new Map();
+  const { createObjectURL } = URL;
+  URL.createObjectURL = blob => {
+    blobs.set('blob:' + blobs.size, blob);
+    return 'blob:' + (blobs.size - 1);
+  };
+  const sent = server(() => reply);
+  const making = app.makeReport();
+  const working = !byId('report-working').hidden;
+  if (pressed.includes('late')) app.lockAgain();
+  await making;
+  await settle();
+  for (const key of pressed) {
+    if (key === 'lock') app.lockAgain();
+    else if (key !== 'late') await keyedIn(byId('report'), key).clicked();
+    await settle();
+  }
+  URL.createObjectURL = createObjectURL;
+  delete app.loading.control;
+  delete app.loadingNext.control;
+  app.state.control = null;
+  const area = find(byId('report'), n => n.tag === 'textarea');
+  return {
+    sent,
+    working,
+    stillWorking: !byId('report-working').hidden,
+    shown: area?.value ?? null,
+    said: shown(byId('report')),
+    asksPin: byId('dialog-title').textContent,
+    toast: byId('toast').textContent,
+    copied: copiedText,
+    saved: await Promise.all(saved.map(async ({ name, blob }) => [name, await blobs.get(blob).text()]))
+  };
 };
 
 SPECIAL.mediaBackupSaid = asked => {

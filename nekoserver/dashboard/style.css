@@ -2901,6 +2901,20 @@ body.tv {
   font: inherit;
   resize: vertical;
 }
+.report-text {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface, var(--raised));
+  color: inherit;
+  font:
+    13px/1.5 ui-monospace,
+    monospace;
+  resize: vertical;
+}
 .ask-form {
   display: grid;
   gap: 8px;
