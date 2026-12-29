@@ -326,12 +326,13 @@ class StepTests(unittest.TestCase):
         self.assertEqual([len(asked), sleep.call_count], [3, 2])
         self.assertEqual(asked[0][:7], ['compose', 'exec', '-T', 'database', 'pg_isready', '-q', '-h'])
         self.assertEqual(asked[0][7], '127.0.0.1')
+        never_ready = self.run_recorded(2)
         with (
             mock.patch.object(ncr.time, 'sleep'),
             mock.patch.object(ncr.time, 'monotonic', side_effect=[0, 1, ncr.DATABASE_WAIT + 1]),
             self.assertRaises(RuntimeError) as raised,
         ):
-            ncr.database_started(['compose'], self.run_recorded(2))
+            ncr.database_started(['compose'], never_ready)
         self.assertEqual(str(raised.exception), 'its database did not start within 10 minutes')
 
     def test_the_file_scan_runs_as_nextcloud_with_six_hours(self):

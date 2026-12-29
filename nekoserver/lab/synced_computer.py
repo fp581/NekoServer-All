@@ -28,6 +28,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import urllib.parse
 import xml.etree.ElementTree as ElementTree
@@ -42,7 +43,6 @@ IMAGE = 'neko-lab-nextcloudcmd'
 # and 4.0.6 on 2026-12-29).
 UBUNTU = ('27.04', '26.10', '26.04')
 SERVER = 'http://127.0.0.1:8088'
-COMPUTERS = Path('/var/tmp/neko-synced-computers')
 DAV = '{DAV:}'
 FINGERPRINT = '{http://owncloud.org/ns}data-fingerprint'
 ASKED = (
@@ -90,8 +90,7 @@ class Person:
         import account_setup
 
         self.name, self.password = name, secrets.token_hex(16)
-        self.folder = COMPUTERS / name
-        self.folder.mkdir(parents=True)
+        self.folder = Path(tempfile.mkdtemp(prefix=f'neko-synced-{name}-'))
         occ('user:add', '--password-from-env', '--', name, password=self.password)
         self.web = account_setup.Client('nextcloud')
         self.root = f'/remote.php/dav/files/{name}/'
