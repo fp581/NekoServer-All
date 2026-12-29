@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.16
+
+One fix on top of rc.15, found by the checks that ran after rc.15 was published.
+
 - **A busy app no longer makes setup ask for a login that is right**: Navidrome takes only a few sign-ins in a short time, so an upgrade could end with "not set up yet" for its music account. Setup now waits and tries again. If the app is still busy, setup says so and keeps the saved login. The weekly update no longer undoes an app's update for this reason either.
 
 ## v2.0.0-rc.15
