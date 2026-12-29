@@ -418,7 +418,8 @@ jobs:
     # shows (nekoserver/lab/real_home.py says what it checks): Immich, Nextcloud and
     # Navidrome on a PC with one disk, each running, answering and taking setup's login;
     # then the nightly app backup, run by its own unit, restored into new folders and
-    # compared, by hand and from the Restore page; then the monthly check, with Nextcloud's accounts those of an earlier server
+    # compared, by hand and from the Restore page; then photos removed and added again; then
+    # the monthly check, with Nextcloud's accounts those of an earlier server
     # (nekoserver/lab/restored_nextcloud.py). A fresh install only.
     name: Setup for real (photos, files and music)
     runs-on: ubuntu-24.04

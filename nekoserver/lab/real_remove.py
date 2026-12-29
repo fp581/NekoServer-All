@@ -32,8 +32,9 @@ NIGHTLY = 'nekoserver-app-backup.service'
 TO_ITS_STEPS = 10 * 60
 TO_ITS_END = 40 * 60
 # What an app that stops, or starts, may write of its own: never the person's settings or files.
+# (From PostgreSQL 18, Immich 4's, a database is in a folder named after its version.)
 OF_ITS_OWN = re.compile(
-    r'(-wal|-shm|\.pid|\.lock|\.log|\.txt)$|/(logs?|cache|Sentry|asp)/|/postgres/(base|global|pg_\w+)/'
+    r'(-wal|-shm|\.pid|\.lock|\.log|\.txt)$|/(logs?|cache|Sentry|asp)/|/postgres/(\d+/(docker/)?)?(base|global|pg_\w+)/'
 )
 
 
