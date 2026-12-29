@@ -330,7 +330,7 @@ Each device is counted on its own (by its Tailscale address, which Tailscale set
 After a restart (or a power cut):
 
 - the drives open, then **Docker** starts (it waits for both drives) and starts every app again;
-- **Tailscale** reconnects, with its phone addresses;
+- **Tailscale** reconnects, with its phone addresses. After a power cut, NekoServer first puts back the name lookup settings that Tailscale had replaced ([RECOVERY.md](RECOVERY.md#no-name-lookup-after-a-power-cut));
 - the **dashboard** starts, takes its first readings 15 seconds after boot and every minute after that, and restarts itself if it ever stops;
 - the **home network gateway** (the HTTPS addresses at home) starts once the drives and the network are there. If its start check refuses (the server's home address changed, say), it tries six times, about a minute, then stops and shows as stopped with an error. When the home address changed, NekoServer follows it by itself (`nekoserver-home-address.timer`): once the new address is still there a minute after it was first seen, setup is run again without questions and the gateway starts at the new address. With no home-network address at all (a cable out, the router off) nothing is changed, and the gateway comes back with the network.
 

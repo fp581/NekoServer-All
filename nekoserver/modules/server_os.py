@@ -37,6 +37,8 @@ NAS_WATCH_TIMER = SHARED['nas_watch']['timer']
 # Starts a software RAID array left waiting for a missing disk (mirror_units below).
 MIRROR_START = 'nekoserver-mirror-start.service'
 MIRROR_START_TIMER = 'nekoserver-mirror-start.timer'
+# Puts the name lookup settings back that a power cut left with Tailscale (runtime name_lookup.rs).
+NAME_LOOKUP = 'nekoserver-name-lookup.service'
 
 
 DEPENDENCIES = ['storage', 'recovery']
@@ -395,6 +397,16 @@ def mirror_units(mdadm):
     }
 
 
+def name_lookup_unit(binary):
+    """Run before each start of Tailscale, which never waits long for it and starts whatever it
+    finds. Without Tailscale nothing starts it."""
+    return (
+        '[Unit]\nDescription=NekoServer repair the name lookup after a power cut\n'
+        f'Before={host.TAILSCALE_UNIT}\n[Service]\nType=oneshot\nExecStart={binary} name-lookup\n'
+        'TimeoutStartSec=30\n' + SANDBOX + f'[Install]\nWantedBy={host.TAILSCALE_UNIT}\n'
+    )
+
+
 def own_unit(path):
     return path.is_file() and path.read_text().startswith(MANAGED_UNIT)
 
@@ -435,9 +447,9 @@ def refresh_drive_unit(config, log, run=subprocess.run, unit=None):
 
 def install_drive_return(config, project, run=subprocess.run):
     binary = native_runtime.deploy(project, config, Path('/usr/local/lib/nekoserver-os') / ('v' + VERSION))
-    check_units([DRIVE_UNIT, NAS_WATCH, NAS_WATCH_TIMER, MIRROR_START, MIRROR_START_TIMER], 'Drive return')
+    check_units([DRIVE_UNIT, NAME_LOOKUP, NAS_WATCH, NAS_WATCH_TIMER, MIRROR_START, MIRROR_START_TIMER], 'Drive return')
     atomic_json(safe_path(DRIVE_SETTINGS), native_runtime.storage_config(config))
-    units = {DRIVE_UNIT: drive_unit(binary, drive_devices(config, run))}
+    units = {DRIVE_UNIT: drive_unit(binary, drive_devices(config, run)), NAME_LOOKUP: name_lookup_unit(binary)}
     if on_a_nas(config):
         units.update(nas_watch_units(binary))
     mdadm = shutil.which('mdadm')
@@ -447,7 +459,8 @@ def install_drive_return(config, project, run=subprocess.run):
     run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     # Re-enabled each run: the drives' IDs (and so the devices it waits for) may change.
     run(['systemctl', 'reenable', DRIVE_UNIT], check=True, capture_output=True, timeout=30)
-    # Written on every run, so an older server gets it too.
+    # These two are written on every run, so an older server gets them too.
+    run(['systemctl', 'reenable', NAME_LOOKUP], check=True, capture_output=True, timeout=30)
     switch_mirror_start(mdadm, run)
     if on_a_nas(config):
         run(['systemctl', 'enable', '--now', NAS_WATCH_TIMER], check=True, capture_output=True, timeout=30)

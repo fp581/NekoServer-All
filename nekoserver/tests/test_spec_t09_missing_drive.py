@@ -86,6 +86,7 @@ NOT_CHECKED = {
     'jellyfin-streaming-sync': "it reads the streaming folders on the SSD and asks Jellyfin to scan; its state is under /run",
     'notify': 'phone alerts: its state is under /var/lib and /run, on the system disk by design',
     'heartbeat': 'the outage check-in: its state is under /run, and it must work with no drive at all',
+    'name-lookup': 'name lookup before Tailscale starts: it writes only in /etc, on the system disk',
     'check-drives': 'it is the drive check, run by setup',
     'check-compose': "a check of an app's compose file, run by setup",
     'nest': (

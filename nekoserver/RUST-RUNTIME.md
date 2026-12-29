@@ -20,6 +20,7 @@ This page is the technical reference for the compiled program that runs NekoServ
 | heartbeat | The check-in with the outside service of the outage warnings |
 | storage-guard, gateway-guard, check-drives, check-compose | The checks before Docker, the home gateway, a backup or an update starts |
 | drive-return, nas-watch | Bring a drive or a NAS that came back into use again |
+| name-lookup | Before Tailscale starts: puts back the `/etc/resolv.conf` that a power cut left with Tailscale (`nekoserver-name-lookup.service`) |
 | jellyfin-streaming-sync | Started when P2P Stream writes into its two folders (a systemd folder watch), and every 10 minutes by a timer, because the watch is not recursive and misses a new episode in a season folder that was there already. It looks only at the title and season folders changed since its last check, and asks Jellyfin to scan "Streaming films" or "Streaming shows" when something found in search is not listed there or has no poster, at most every 20 seconds per library |
 | collect | Scheduled dashboard metrics, disks/SMART, application state and sanitized reports |
 | preservation | Weekly original-photo archive and Immich database dump |

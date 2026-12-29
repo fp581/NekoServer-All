@@ -29,6 +29,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The Family Nest guide says when the first backup starts**: by itself, also before you choose folders or save the Recovery Kit. It also says which account to use when Tailscale refuses the invite.
 - **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
 - **A drive pulled out during a change is no longer shown as connected**: the Drives page and the alert say that it is not connected, or that your server needs a restart when you have connected it again.
+- **Your server can look up names on the internet again after a power cut**: Tailscale could leave it without a name server, so setup hung and updates failed. NekoServer now puts the original settings back before Tailscale starts. RECOVERY.md has the repair by hand for older releases.
 
 ## v2.0.0-rc.14
 
