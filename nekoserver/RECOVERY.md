@@ -51,7 +51,7 @@ One of the two drives is lost, and the other one is fine. (Both lost? See [the t
 **First, set up the new drive:**
 
 1. Put in the new drive. It must be formatted already (ext4, XFS or Btrfs). NekoServer's setup never formats a drive.
-2. **Was it the apps drive, and do you use Immich?** Then do step 1 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) now, before you run setup: it sets the Immich version that fits your database copy.
+2. **Was it the apps drive, and do you use Immich?** Then do step 1 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) now, before you run setup to its end: it sets the Immich version that fits your database copy, and that must be done before setup installs Immich.
 3. Run `sudo bash install.sh`. It says that the drive is not connected, and asks for the new one on the storage page, after the first page. For the new drive, nothing in `my-config.json` needs editing. (The rest of the old drive's settings, such as a Btrfs `"subvolume"`, are taken out when you pick the new drive; a new Btrfs drive's own subvolume is found when setup opens it.)
 
    A new apps drive needs at least 20 GB free. A media drive you kept may have less than the 50 GB free a new one needs: it already holds your files and backups, so setup says how much room is left and goes on. You do not have to delete anything first.
@@ -112,7 +112,7 @@ sudo restic --no-cache -r /srv/nekoserver-nest/<slot> --password-file /srv/nekos
 For the day the apps drive and the media drive are gone, perhaps with the system drive too, and the USB drive of the weekly copy is all you have. It holds your photos and videos, Nextcloud's files, Immich's and Nextcloud's database copies, the password lists and the newest nightly backup of the apps' settings. You need the **backup password** of the old server: the app settings and the password lists on the USB drive open only with it. Do the steps in this order.
 
 1. **New drives and Linux.** Install Linux on the system drive (a new one if it was lost too) and download NekoServer, as for a new server ([README.md](README.md)). Make a filesystem on the new apps drive and the new media drive yourself, for example ext4 with the Disks app (GNOME). Setup never formats a drive, and the dashboard's Drives page, which can erase one, exists only once setup has run. Plug in the USB drive. Do not format it.
-2. **Run setup once.** If you still have your old `my-config.json` (the system drive survived, or you saved a copy), put it next to `install.sh`, do step 4 now, run `sudo bash install.sh`, and go on at step 6. Otherwise run `sudo bash install.sh` as for a new server. Choose the new drives, the same apps as before, and your USB drive as the USB backup drive. Choosing it changes nothing on it. This run is needed because the recovery menu reads the USB drive only once setup has saved settings that name it.
+2. **Run setup once.** With Immich, do step 1 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) as part of this run: the Immich version can be set only before setup installs Immich. If you still have your old `my-config.json` (the system drive survived, or you saved a copy), put it next to `install.sh`, set the version in it, run `sudo bash install.sh`, and go on at step 6. Otherwise run `sudo bash install.sh` as for a new server. Choose the new drives, the same apps as before, and your USB drive as the USB backup drive. Choosing it changes nothing on it. This run is needed because the recovery menu reads the USB drive only once setup has saved settings that name it.
 3. **Get your old settings back.** Run `sudo bash install.sh --recover`, choose **1. Restore something from a backup** → **App settings, from a nightly backup** → the copy on the USB drive, and type the old backup password. Your old settings file is in the restored folder, in `installer/releases/`, in the folder of the release the old server ran. Put it next to `install.sh` as `my-config.json`, in place of the one setup just wrote (use the folder names the menu and `sudo ls` show):
 
    ```bash
@@ -121,7 +121,7 @@ For the day the apps drive and the media drive are gone, perhaps with the system
    sudo chown "$USER": my-config.json
    ```
 
-4. **Immich's version.** Set `"immich_version"` under `"photos"` in `my-config.json` to the version of the database copy you will load, as [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive), step 1, says. Take the newest copy dated before the loss.
+4. **Immich's version.** Set it in this `my-config.json` too, to the version you chose in step 2 (the newest database copy dated before the loss), with the same commands.
 5. **Run setup again** with `sudo bash install.sh`. It says that the old drives are not connected and asks for the new ones on the storage page: choose the same new drives as in step 2. The other answers come from your old settings.
 6. **Bring your things back**, from the USB drive. Do it before the weekly copy's day (Sunday, unless you chose another), or at "Which files?" choose **As of an earlier backup** with a date from before the loss.
    - **Photos, albums and accounts in Immich:** [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive), steps 2 to 4.
@@ -398,7 +398,7 @@ Use this when both the apps drive and the media drive are lost, or the apps driv
 
 **Do not open or upload to the new Immich until step 3 has loaded the saved database.** Setup starts Immich with a new, empty database. Step 3 deletes that database and puts the saved one in its place. So anything added to the new Immich before then is lost from Immich: uploads, accounts, albums. Photos uploaded then stay on the drive as files, but Immich no longer shows them.
 
-1. Set up NekoServer on the new drives as usual, but before the Immich step set `"immich_version"` under `"photos"` in `my-config.json` to the version in the `.sql.json` note of the copy you will restore (`IMMICH-VERSION.txt` names it for the newest copy). A database copy must be restored into the same Immich version. The copies' folders can be opened only with `sudo` (not in the file manager), so list them and read the note in the terminal. On the USB drive, plugged in (on a server with a desktop it opens under `/media/` and your user name):
+1. Find the Immich version of your database copy, and set it before setup installs Immich: a database copy must be restored into the same Immich version. The version is in the `.sql.json` note of the copy you will restore (`IMMICH-VERSION.txt` names it for the newest copy). The copies' folders can be opened only with `sudo` (not in the file manager), so list them and read the note in the terminal. On the USB drive, plugged in (on a server with a desktop it opens under `/media/` and your user name):
 
    ```bash
    sudo ls -l /media/$USER/*/immich-database/
@@ -406,6 +406,20 @@ Use this when both the apps drive and the media drive are lost, or the apps driv
    ```
 
    On the media drive the folder is `/mnt/nekoserver-media/backups/immich-database/` (`sudo ls -l /mnt/nekoserver-media/backups/immich-database/`). On a server without a desktop the USB drive is not opened for you: `lsblk -f` shows it (by its size and label), then `sudo mkdir -p /mnt/usb` and `sudo mount -o ro /dev/sdX1 /mnt/usb` with its name (read-only: it may be the only copy left, and every step here only reads it), and the folder is `/mnt/usb/immich-database/`. Step 3 says when to close the drive again.
+
+   The version goes into setup's settings file, `my-config.json` in the NekoServer folder you downloaded:
+
+   - **The file is there** (Linux is the same as before, or you put your saved copy there): set the version now, with the commands below.
+   - **The file is not there** (a new Linux): setup makes it, but deletes it again when you stop before you approve the installation. So run `sudo bash install.sh`, answer its pages, and approve the installation. Setup then shows **Tailscale: connect this server**. Press Ctrl+C there: setup stops before it installs any app, and the file stays. Now set the version with the commands below.
+
+   In the NekoServer folder, with your copy's version in place of `v3.4.3`:
+
+   ```bash
+   sudo sed -i 's/"immich_version": *"[^"]*"/"immich_version": "v3.4.3"/' my-config.json
+   sudo grep immich_version my-config.json
+   ```
+
+   The second line shows the version that is set now. Then run `sudo bash install.sh` (choose **Continue unfinished setup** if you stopped it). Do this before setup installs Immich: on an Immich that is installed already, setup does not change the version.
 2. Get the photos back with the recovery menu, not by copying the USB drive's folders as they are: the drive holds every version of a changed file (the plain name is the first one) and NekoServer's own notes beside them. Run `sudo bash install.sh --recover`, choose **1. Restore something from a backup**, **Photos and videos (Immich)**, then **The USB backup drive**. At "Which files?" choose **As of the last backup**; on a backup made before 0.39.6 (no such question) choose **Only the newest version of each file** at "Which versions of each file?". Use the folder it suggests and answer **yes** under "Review this restore". It restores the current version of each file, checked against the backup's checksums, into a new folder on the media drive (`/mnt/nekoserver-media/restored/photos-<date-time>/` with the default folders; the menu names it). Then put its two folders into the folder Immich keeps its library in, keeping their names. That folder depends on where setup put the photos (`"photos"` under `"locations"` in `my-config.json`): `/srv/nekoserver/photos/immich-library/` on the apps drive (`"ssd"`, the default), or `/mnt/nekoserver-media/photos/immich-library/` on the media drive (`"media"`). You don't have to work it out: the menu ends with the exact command for your server, like this one for photos on the apps drive:
 
 ```bash
