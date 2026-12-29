@@ -11,6 +11,9 @@ const COLUMNS: &str =
     "NAME,KNAME,TYPE,SIZE,MODEL,SERIAL,TRAN,ROTA,FSTYPE,LABEL,UUID,MOUNTPOINT,FSUSED,FSAVAIL";
 /// Mount points that make a disk the system's.
 const SYSTEM: [&str; 5] = ["/", "/boot", "/boot/efi", "/usr", "[SWAP]"];
+/// The small partitions a computer starts from: no app or person stores files there, so their room
+/// is not counted as the disk's, as Server health does not (collect.rs usage).
+const BOOT: [&str; 3] = ["/boot", "/boot/efi", "/efi"];
 
 fn words(role: &str) -> &'static str {
     SHARED["storage_jobs"]["role_words"][role]
@@ -207,7 +210,7 @@ pub fn from_lsblk(tree: &Value, ids: &BTreeMap<String, String>, cfg: &Value) -> 
         let sum = |key: &str| -> Option<u64> {
             let found: Vec<u64> = nodes
                 .iter()
-                .filter(|n| text(&n["mountpoint"]).is_some())
+                .filter(|n| text(&n["mountpoint"]).is_some_and(|at| !BOOT.contains(&at.as_str())))
                 .filter_map(|n| number(&n[key]))
                 .collect();
             (!found.is_empty()).then(|| found.iter().sum())
@@ -323,6 +326,21 @@ mod tests {
         assert_eq!(all[1]["free_bytes"], 900);
         assert_eq!(all[5]["fstype"], "ntfs");
         assert_eq!(all[5]["used_bytes"], Value::Null);
+    }
+
+    /// The room of a system drive is that of its files, the same as Server health shows: the
+    /// free part of /boot is no room for anybody.
+    #[test]
+    fn the_partitions_a_computer_starts_from_are_not_counted_as_room() {
+        let tree = json!({"blockdevices": [disk("sda", vec![
+            part("sda1", "vfat", "e", Some("/boot/efi")),
+            part("sda2", "ext4", "b", Some("/boot")),
+            part("sda3", "ext4", "r", Some("/")),
+        ])]});
+        let all = from_lsblk(&tree, &BTreeMap::new(), &cfg());
+        assert_eq!(all[0]["role"], "system");
+        assert_eq!(all[0]["used_bytes"], 100);
+        assert_eq!(all[0]["free_bytes"], 900);
     }
 
     /// An mdadm or multi-disk Btrfs mirror's disks are its members, with the array's id

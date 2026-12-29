@@ -29,6 +29,13 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The Family Nest guide says when the first backup starts**: by itself, also before you choose folders or save the Recovery Kit. It also says which account to use when Tailscale refuses the invite.
 - **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
 - **A rebuild from a Family Nest brings your photos and Nextcloud's files back onto a new drive**: setup left them out and said that your server didn't have their drive, although the drive was connected. If a folder is still left out, it stays in the list of folders to back up, and setup no longer says both that your backups wait and that they go on.
+- **A short wait is said in seconds**: an app that does not answer before an update is reported "not ready after 30 seconds", not "after 0 minutes".
+- **The daily check's log no longer calls a beta the newest stable release**: it names the release your server runs, and says that your channel has no newer one.
+- **App updates that could not start at night say which hours they need**, and no longer guess that the night ended while other tasks ran.
+- **The note about old backups is true for Immich's database copies**: they stay until you delete them, also after you restored one by hand.
+- **A backup is no longer called overdue while a change to your drives stops its schedule**: the Backups page says that the schedule is paused until the change is finished. A schedule that is off is called off, not overdue.
+- **The Alerts page no longer says "choose Retry" while your server works on a change to your drives**: while it finishes one by itself, the alert says so.
+- **The Drives page and Server health show the same free space for the system drive**: the small partitions your computer starts from no longer count.
 
 ## v2.0.0-rc.14
 
