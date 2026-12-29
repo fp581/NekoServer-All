@@ -85,7 +85,17 @@ class RecoveryMenuTests(unittest.TestCase):
             for line, module in spec_sources.imports(tree)
             if module.split('.')[0] == 'recovery_wizard'
         ]
-        self.assertEqual([name for name, _ in importers], ['installer.py'], importers)
+        # The dashboard's Restore page uses the menu's restores, never the menu itself
+        # (test_recovery_sections.py). It is a program of its own, started by its unit: no
+        # step of an install or an update loads it.
+        self.assertEqual(sorted(name for name, _ in importers), ['installer.py', 'restore_page.py'], importers)
+        loads_the_page = [
+            name
+            for name, tree in self.files.items()
+            for _, module in spec_sources.imports(tree)
+            if module == 'restore_page'
+        ]
+        self.assertEqual(loads_the_page, [])
         tree = self.files['installer.py']
         node = next(n for n in ast.walk(tree) if isinstance(n, ast.Import) and n.names[0].name == 'recovery_wizard')
         self.assertEqual(enclosing_ifs(tree, node), ['args.recover'])

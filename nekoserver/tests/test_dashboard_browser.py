@@ -363,7 +363,7 @@ class DashboardInBrowserTests(unittest.TestCase):
             ('menuInSight', {'width': 1280, 'height': 620}),
             ('menuInSight', {'width': 1000, 'height': 700}),
         )
-        self.assertEqual(len(whole), 18)
+        self.assertEqual(len(whole), 19)
         for seen in (low, tablet):
             self.assertEqual(seen[-2:], ['attention', 'help'])
 
@@ -371,7 +371,18 @@ class DashboardInBrowserTests(unittest.TestCase):
         # A 390 px phone at 200% zoom is 195 CSS pixels wide: the cards' badges ("Won't start
         # after a restart", "Not checked yet") stay inside their cards, and no page scrolls
         # sideways.
-        routes = ['home', 'apps', 'backups', 'hardware', 'sensors', 'cooling', 'processes', 'health', 'updates']
+        routes = [
+            'home',
+            'apps',
+            'backups',
+            'restore',
+            'hardware',
+            'sensors',
+            'cooling',
+            'processes',
+            'health',
+            'updates',
+        ]
         routes += ['media', 'drives', 'attention', 'help']
         for width in (390, 320, 195):
             answers = self.browse(*[('pageWidth', {'route': r, 'width': width}) for r in routes])

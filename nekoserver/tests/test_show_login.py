@@ -62,16 +62,19 @@ class WhereTheLoginsAreTests(unittest.TestCase):
 
     def test_no_other_message_of_setup_points_at_the_file_alone(self):
         """Every file of setup that names the passwords file: only the one
-        that writes it, and the recovery menu, whose file is a copy taken out of a backup
-        and comes with the command that opens it."""
+        that writes it, and the recovery menu and the Restore page, whose file is a copy
+        taken out of a backup and comes with the command that opens it."""
         named = sorted(
             path.relative_to(ROOT).as_posix()
             for path in [*ROOT.glob('*.py'), *ROOT.glob('modules/*.py')]
             if 'APP-CREDENTIALS.txt' in path.read_text(encoding='utf-8')
         )
-        self.assertEqual(named, ['account_store.py', 'recovery_wizard.py'])
+        self.assertEqual(named, ['account_store.py', 'recovery_wizard.py', 'restore_page.py'])
         recovery = (ROOT / 'recovery_wizard.py').read_text(encoding='utf-8')
         self.assertEqual(recovery.count('APP-CREDENTIALS.txt'), recovery.count('Open it with:  sudo cat'))
+        page = (ROOT / 'restore_page.py').read_text(encoding='utf-8')
+        opened = [line for line in page.splitlines() if 'APP-CREDENTIALS.txt' in line]
+        self.assertTrue(all('sudo cat' in line for line in opened), opened)
 
 
 class ShowLoginTests(unittest.TestCase):

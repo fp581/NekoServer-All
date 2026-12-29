@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import migrate  # noqa: E402
+import neko_common  # noqa: E402
 
 GB = 10**9
 
@@ -1362,7 +1363,7 @@ class MoveTests(unittest.TestCase):
         with open(self.dir / 'operation.lock', 'a') as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertEqual(self.move(), 2)
-            self.assertIn('a drive move or an upgrade)', self.said[-1])
+            self.assertIn(neko_common.OPERATION_BUSY, self.said[-1])
             self.assertEqual(self.calls, [])
         # The upgrade holds the same lock, and refuses while a move's record is there. Its
         # app drive is this test's (an upgrade tidies installer/upgrades on it), never the
