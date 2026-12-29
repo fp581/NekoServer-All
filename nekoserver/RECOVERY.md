@@ -450,6 +450,8 @@ Use this when both the apps drive and the media drive are lost, or the apps driv
    sudo grep immich_version my-config.json
    ```
 
+   A copy made by Immich 3 (`v3…` in its note) can be loaded into Immich 3 only, and one made by Immich 4 into Immich 4 only. With the version set, setup installs the database program that fits by itself.
+
    The second line shows the version that is set now. Then run `sudo bash install.sh` (choose **Continue unfinished setup** if you stopped it). Setup uses the version you set, whatever your copies say.
 2. Get the photos back with the recovery menu, not by copying the USB drive's folders as they are: the drive holds every version of a changed file (the plain name is the first one) and NekoServer's own notes beside them. Run `sudo bash install.sh --recover`, choose **1. Restore something from a backup**, **Photos and videos (Immich)**, then **The USB backup drive**. At "Which files?" choose **As of the last backup**; on a backup made before 0.39.6 (no such question) choose **Only the newest version of each file** at "Which versions of each file?". Use the folder it suggests and answer **yes** under "Review this restore". It restores the current version of each file, checked against the backup's checksums, into a new folder on the media drive (`/mnt/nekoserver-media/restored/photos-<date-time>/` with the default folders; the menu names it). Then put its two folders into the folder Immich keeps its library in, keeping their names. That folder depends on where setup put the photos (`"photos"` under `"locations"` in `my-config.json`): `/srv/nekoserver/photos/immich-library/` on the apps drive (`"ssd"`, the default), or `/mnt/nekoserver-media/photos/immich-library/` on the media drive (`"media"`). You don't have to work it out: the menu ends with the exact command for your server, like this one for photos on the apps drive:
 
@@ -472,6 +474,32 @@ sudo cp -a -n /mnt/nekoserver-media/restored/photos-DATE-TIME/upload /mnt/nekose
 
    If you opened the USB drive at `/mnt/usb` yourself, close it once the copy is loaded, and before you unplug it: `sudo umount /mnt/usb`. If it says that the drive is busy, type `cd` in each open terminal and try again.
 4. Start Immich and check that albums, faces and a few photos open before using it again. **Sign in with the Immich login you had before**, which the copy brought back (everyone in the family signs in with their own login from before, too). The one `account-setup.py show` gives was made for the new, empty Immich and no longer works; the list of app passwords has the old one (recovery menu → **1. Restore something from a backup** → **The list of app passwords**). Then tell setup: restore that list first, and run `sudo bash install.sh`. It says NekoServer couldn't sign in to Immich with its saved login: type `c` at Immich, and it takes the login from the list. It asks this for each app that has its old accounts back. An app that is still starting is left out: its line says so, and setup asks about it when you run it again. Without the restored list, run setup once more, type `c` and type the login.
+
+### Back from Immich 4 to Immich 3
+
+You need this only when Immich 4 was kept and you want Immich 3 back all the same. If the update itself fails, NekoServer goes back by itself.
+
+**Everything added or changed in Immich since the update is lost from Immich**: new albums, names, shares and accounts. Photos uploaded since then stay on the drive as files, but Immich 3 does not show them.
+
+NekoServer stores a copy of the photo database from just before the update for 30 days, on the media drive in `/mnt/nekoserver-media/backups/immich-before-upgrade/`. Its `.sql.json` note names the Immich version that made it.
+
+1. Find the copy and its version, and write both down:
+
+   ```bash
+   sudo ls -l /mnt/nekoserver-media/backups/immich-before-upgrade/
+   sudo cat /mnt/nekoserver-media/backups/immich-before-upgrade/immich-DATE.sql.json
+   ```
+2. Stop Immich and move its database and settings aside. Nothing is deleted:
+
+   ```bash
+   c=/srv/nekoserver/compose/immich
+   sudo docker compose -p neko-immich -f $c/compose.yaml --env-file $c/.env down
+   sudo mv /srv/nekoserver/appdata/immich /srv/nekoserver/appdata/immich-4
+   sudo mv /srv/nekoserver/compose/immich /srv/nekoserver/compose/immich-4
+   ```
+3. Set `"immich_version"` in `my-config.json` to the version from step 1, as step 1 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) shows, and run `sudo bash install.sh`. Setup installs Immich 3 with an empty database. Your photo files stay where they are.
+4. Load the copy as step 3 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) shows, with the folder and the name from step 1.
+5. Start Immich and check your albums and a few photos. When everything works, you can delete the two `immich-4` folders.
 
 ### Nextcloud's database
 
