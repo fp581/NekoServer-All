@@ -218,6 +218,11 @@ class ImmichComposeTests(unittest.TestCase):
         # Immich running as another user, or its photos bound elsewhere: refused by both.
         self.refused(lambda m: m['services']['immich-server'].update(user='1000:1000'))
         self.refused(lambda m: m['services']['immich-server']['volumes'][0].update(target='/photos'))
+        # Immich 4's cache folder: taken in its own place only.
+        cache = {'type': 'bind', 'source': str(DB.with_name('cache')), 'target': '/cache'}
+        elsewhere = {**cache, 'source': '/srv/nekoserver/compose/immich/cache'}
+        self.check(lambda m: m['services']['immich-server']['volumes'].append(cache))
+        self.refused(lambda m: m['services']['immich-server']['volumes'].append(elsewhere))
         # A cache volume of its own for redis: taken by both.
         cache = lambda m: (  # noqa: E731
             m['services']['redis'].update(volumes=[{'type': 'volume', 'source': 'redis-data', 'target': '/data'}]),
@@ -308,16 +313,33 @@ class ImmichReleaseTests(unittest.TestCase):
     """Against a stand-in for GitHub's API: what setup does with each
     answer its "latest release" lookup can get."""
 
+    def setUp(self):
+        self.asked, self.said = [], []
+
     def answer(self, body):
         # Read as a web answer is: once, then nothing.
         return photos.resolve_immich_version('auto', lambda request, timeout: io.BytesIO(body.encode()))
 
+    def chosen(self, latest, tags):
+        """What setup installs while `latest` is GitHub's latest release and Immich has `tags`."""
+
+        def github(request, timeout):
+            wanted = request.full_url.split('/immich/')[1]
+            self.asked.append(wanted)
+            if wanted == 'releases/latest':
+                return io.BytesIO(json.dumps({'tag_name': latest, 'prerelease': False}).encode())
+            prefix = wanted.removeprefix('git/matching-refs/tags/')
+            refs = [{'ref': 'refs/tags/' + t} for t in tags if t.startswith(prefix)]
+            return io.BytesIO(json.dumps(refs).encode())
+
+        return photos.resolve_immich_version('auto', github, self.said.append)
+
     def test_only_a_stable_release_is_taken_and_any_other_answer_is_said_plainly(self):
-        self.assertEqual(self.answer(json.dumps({'tag_name': 'v2.3.1', 'prerelease': False})), 'v2.3.1')
+        self.assertEqual(self.answer(json.dumps({'tag_name': 'v4.3.1', 'prerelease': False})), 'v4.3.1')
         for body in (
-            json.dumps({'tag_name': 'v2.4.0', 'prerelease': True}),  # as the monthly update refuses it
-            json.dumps({'tag_name': 'v2.4.0', 'draft': True}),
-            json.dumps([{'tag_name': 'v2.3.1'}]),  # a list (the releases page), not one release
+            json.dumps({'tag_name': 'v4.4.1', 'prerelease': True}),  # as the monthly update refuses it
+            json.dumps({'tag_name': 'v4.4.1', 'draft': True}),
+            json.dumps([{'tag_name': 'v4.3.1'}]),  # a list (the releases page), not one release
             'null',
             '<html>sign in to the network</html>',  # a captive portal's page, not JSON
             '',
@@ -330,32 +352,77 @@ class ImmichReleaseTests(unittest.TestCase):
                 'again later.',
             )
 
+    def test_a_fix_release_of_immich_4_is_installed_with_one_question(self):
+        self.assertEqual(self.chosen('v4.0.1', []), 'v4.0.1')
+        self.assertEqual((self.asked, self.said), (['releases/latest'], []))
+
+    def test_a_release_without_fixes_waits_for_its_first_one(self):
+        """v4.1.0 is out and has no fix release yet: the newest one that has is installed."""
+        tags = ['v4.0.0', 'v4.0.1', 'v4.0.2', 'v4.0.10', 'v4.1.0', 'v4.1.1-rc.1', 'v4.0.11_1-dev']
+        self.assertEqual(self.chosen('v4.1.0', tags), 'v4.0.10')
+        self.assertIn('Immich v4.1.0 is out, but it has no fix release yet, so setup installs v4.0.10', self.said[0])
+
+    def test_immich_3_is_installed_while_immich_4_has_no_fix_release(self):
+        self.assertEqual(self.chosen('v4.0.0', ['v4.0.0', 'v3.4.3', 'v3.4.2']), 'v3.4.3')
+        self.assertEqual(self.asked, ['releases/latest', 'git/matching-refs/tags/v4.', 'git/matching-refs/tags/v3.'])
+
+    def test_a_fix_for_immich_3_published_last_does_not_hide_immich_4(self):
+        self.assertEqual(self.chosen('v3.4.4', ['v3.4.4', 'v4.0.0', 'v4.0.1']), 'v4.0.1')
+        self.assertEqual(self.said, [])
+
     def test_a_newer_major_than_nekoserver_supports_installs_the_newest_supported_one(self):
-        # Immich 4.0.0 came out with a new folder in its Compose file: a new install
-        # must take the newest Immich 3, never a major NekoServer was not made for.
-        asked, said = [], []
-
-        def github(request, timeout):
-            asked.append(request.full_url.split('/immich/')[1])
-            if request.full_url.endswith('/releases/latest'):
-                return io.BytesIO(json.dumps({'tag_name': 'v4.0.0', 'prerelease': False}).encode())
-            tags = ['v3.3.6', 'v3.4.3', 'v3.4.0-rc.3', 'v3.10.0_1-dev', 'v3.4.10', 'v3.4.2']
-            return io.BytesIO(json.dumps([{'ref': 'refs/tags/' + t} for t in tags]).encode())
-
-        self.assertEqual(photos.IMMICH_MAJOR, 3)
-        self.assertEqual(photos.resolve_immich_version('auto', github, said.append), 'v3.4.10')
-        self.assertEqual(asked, ['releases/latest', 'git/matching-refs/tags/v3.'])
+        self.assertEqual(photos.IMMICH_MAJOR, 4)
+        self.assertEqual(self.chosen('v5.0.1', ['v4.0.1', 'v4.2.3', 'v5.0.1']), 'v4.2.3')
         self.assertIn(
-            'Immich v4.0.0 is out, but this NekoServer release supports Immich 3, so setup installs v3.4.10', said[0]
+            'Immich v5.0.1 is out, but this NekoServer release supports Immich 4, so setup installs v4.2.3',
+            self.said[0],
         )
-        # The latest within the supported major: one question only, nothing said.
-        asked.clear()
-        latest = lambda request, timeout: asked.append(1) or io.BytesIO(b'{"tag_name": "v3.4.3"}')
-        self.assertEqual(photos.resolve_immich_version('auto', latest, said.append), 'v3.4.3')
-        self.assertEqual((asked, len(said)), ([1], 1))
         # A release pinned by hand of a major NekoServer does not support is refused in words.
-        with self.assertRaisesRegex(RuntimeError, 'asks for Immich 4 .* does not support yet'):
-            photos.resolve_immich_version('v4.0.0')
+        with self.assertRaisesRegex(RuntimeError, 'asks for Immich 5 .* does not support yet'):
+            photos.resolve_immich_version('v5.0.0')
+
+
+class ImmichCacheTests(unittest.TestCase):
+    """Immich 4's cache folder is on the apps drive, made by NekoServer."""
+
+    LINES = 'services:\n  immich-server:\n    volumes:\n      - ${UPLOAD_LOCATION}:/data\n'
+    CACHE_LINE = '      - ./cache:/cache\n'
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.data = Path(folder.name)
+        self.cache = self.data / 'appdata/immich/cache'
+
+    def test_the_cache_line_of_immich_4_names_nekoservers_folder(self):
+        text = photos.localize_cache(self.LINES + self.CACHE_LINE, 'v4.0.1')
+        self.assertEqual(text, self.LINES + '      - ${IMMICH_CACHE_LOCATION}:/cache\n')
+        self.assertEqual(photos.localize_cache(self.LINES, 'v3.4.3'), self.LINES)
+
+    def test_a_file_laid_out_another_way_is_refused(self):
+        for text, release in (
+            (self.LINES, 'v4.0.1'),
+            (self.LINES + self.CACHE_LINE * 2, 'v4.0.1'),
+            (self.LINES + self.CACHE_LINE.replace('./cache', './other'), 'v4.0.1'),
+            (self.LINES + self.CACHE_LINE, 'v3.4.3'),
+        ):
+            with self.subTest(text=text, release=release), self.assertRaisesRegex(RuntimeError, 'not laid out'):
+                photos.localize_cache(text, release)
+
+    def test_the_settings_name_the_cache_only_when_there_is_one(self):
+        upload, db = Path('/u'), Path('/d')
+        self.assertIn(
+            f'\nIMMICH_CACHE_LOCATION={self.cache}\n', photos.new_env((upload, db, self.cache), 'v4.0.1', 'UTC')
+        )
+        self.assertNotIn('CACHE', photos.new_env((upload, db, None), 'v3.4.3', 'UTC'))
+
+    def test_a_folder_with_someone_elses_files_is_never_used(self):
+        photos.make_cache_folder(self.data)
+        (self.cache / 'places.bin').write_text('x')
+        photos.make_cache_folder(self.data)  # NekoServer's own, used again
+        (self.cache / '.nekoserver-cache').unlink()
+        with self.assertRaisesRegex(RuntimeError, 'files NekoServer did not put there'):
+            photos.make_cache_folder(self.data)
 
 
 class ImmichFoldersAfterANewDriveTests(unittest.TestCase):

@@ -22,6 +22,7 @@ pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
 use crate::common::MEDIA_APPS as MEDIA;
 mod nextcloud_probe;
 pub(crate) mod parts;
+mod release_files;
 fn checked(args: &[&str], seconds: u64) -> Result<String> {
     let (code, output) = common::command(args, seconds)?;
     if code != 0 {
@@ -771,13 +772,15 @@ fn immich_targets(service: &str) -> Vec<&'static str> {
         .collect()
 }
 /// Immich's photos and database are bound where its snapshot looks: `photos` and `database`,
-/// at the places its containers use them, and nothing else (but /etc/localtime).
+/// at the places its containers use them. Its server may also bind its cache folder, beside
+/// the database (release_files.rs), and nothing else is bound (but /etc/localtime).
 fn immich_binds_ok(
     services: &serde_json::Map<String, Value>,
     photos: &Path,
     database: &Path,
 ) -> Result<()> {
-    let wanted: [(&str, &Path, Vec<&str>); 2] = [
+    let cache = database.with_file_name(folder_name(release_files::cache_path()));
+    let needed: [(&str, &Path, Vec<&str>); 2] = [
         ("immich-server", photos, immich_targets("immich-server")),
         ("database", database, immich_targets("database")),
     ];
@@ -787,26 +790,34 @@ fn immich_binds_ok(
                 "Immich is set to run as another Linux user, which its snapshot doesn't include",
             ));
         }
-        let binds: Vec<&Value> = v["volumes"]
+        let (caches, binds): (Vec<&Value>, Vec<&Value>) = v["volumes"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|m| m["type"] == "bind" && m["source"] != "/etc/localtime")
-            .collect();
-        let expected = wanted.iter().find(|(s, _, _)| s == service);
-        let fits = |m: &&Value| {
-            expected.is_some_and(|(_, source, targets)| {
-                Path::new(m["source"].as_str().unwrap_or("")) == *source
-                    && targets.contains(&m["target"].as_str().unwrap_or(""))
-            })
-        };
-        if !binds.iter().all(fits) || (expected.is_some() && binds.is_empty()) {
+            .partition(|m| {
+                service == "immich-server" && bound_at(m, &cache, &[release_files::cache_target()])
+            });
+        let needs = needed.iter().find(|(s, _, _)| s == service);
+        let fits = needs.map_or(binds.is_empty(), |(_, source, targets)| {
+            !binds.is_empty() && binds.iter().all(|m| bound_at(m, source, targets))
+        });
+        if !fits || caches.len() > 1 {
             return Err(Error::new(
                 "Immich's photos or database are not in the folders its snapshot copies",
             ));
         }
     }
     Ok(())
+}
+/// The bind `volume` shows the folder `source` at one of `targets`.
+fn bound_at(volume: &Value, source: &Path, targets: &[&str]) -> bool {
+    Path::new(volume["source"].as_str().unwrap_or("")) == source
+        && targets.contains(&volume["target"].as_str().unwrap_or(""))
+}
+/// The last part of a path shared.json names.
+fn folder_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 /// Immich's server uses its own database and cache (the ones its snapshot holds).
 fn immich_env_ok(services: &serde_json::Map<String, Value>) -> Result<()> {
@@ -1273,6 +1284,16 @@ pub(crate) const SECRETS_ARCHIVE: &str = "secrets.tar.cms";
 /// config.php (database password, secret). With a backup key they are kept only in the
 /// encrypted archive; data.tar leaves them out.
 const SEALED_EXCLUDES: [&str; 2] = ["compose/*/.env", "appdata/nextcloud/html/config/config.php"];
+/// What no snapshot holds: the files Immich can download again (release_files.rs). An empty
+/// folder is always right for the restored database; one from another day may not be.
+/// `sealing`: the password files stay out too, since they are kept encrypted.
+fn left_out(sealing: bool) -> Vec<&'static str> {
+    let mut out = vec![release_files::cache_path()];
+    if sealing {
+        out.extend(SEALED_EXCLUDES);
+    }
+    out
+}
 pub(crate) fn sealed_members(data: &Path) -> Vec<String> {
     let mut out = vec![];
     if data.join("secrets/accounts").exists() {
@@ -3158,22 +3179,9 @@ fn release_fetch_once(url: &str) -> Result<String> {
         70,
     )
 }
-/// What GitHub's latest Immich release means for the one installed.
-#[derive(Debug, PartialEq)]
-enum ImmichNext {
-    /// Not newer than the one installed: nothing to do.
-    Nothing,
-    /// A newer major, not approved yet: noted for the dashboard, never installed.
-    MajorWaits(String),
-    /// A newer release to install.
-    Install(String),
-}
-/// The latest release (`release`, GitHub's answer) against the installed `current` tag,
-/// `wanted` being the approved major (maintenance.immich_major_update). Whether it is
-/// newer is asked first: GitHub's "latest" can be an older major (a fix published for
-/// it after the new major), which must not be noted as a "manual major upgrade
-/// required" to that older release.
-fn immich_next(current: &str, release: &Value, wanted: &str) -> Result<ImmichNext> {
+/// The release to install over `current`, from GitHub's answer (`release`), or None when it
+/// is not newer.
+fn immich_next(current: &str, release: &Value) -> Result<Option<String>> {
     let before = immich_version(current)
         .ok_or_else(|| Error::new("NekoServer couldn't read which Immich version is installed"))?;
     let tag = string(release, "tag_name")?;
@@ -3184,109 +3192,49 @@ fn immich_next(current: &str, release: &Value, wanted: &str) -> Result<ImmichNex
             "The new Immich version is a test version, so NekoServer does not install it",
         ));
     }
-    if next <= before {
-        return Ok(ImmichNext::Nothing);
-    }
-    // A different major is installed only when you approved exactly this release.
-    if before[0] != next[0] && !immich_major_approved(wanted, tag, &next[0].to_string()) {
-        return Ok(ImmichNext::MajorWaits(tag.to_string()));
-    }
-    Ok(ImmichNext::Install(tag.to_string()))
+    Ok((next > before).then(|| tag.to_string()))
 }
-fn immich_candidate(cfg: &Value, snapshot: &Path, work: &Path) -> Result<Option<PathBuf>> {
-    let original = Path::new(string(cfg, "data_mount")?).join("compose/immich");
-    let env = String::from_utf8(common::bytes(&original.join(".env"), 64000)?)
-        .map_err(|_| Error::new("NekoServer couldn't read Immich's settings (.env)"))?;
-    let current = env
-        .lines()
-        .find_map(|line| line.strip_prefix("IMMICH_VERSION="))
-        .ok_or_else(|| {
-            Error::new("Immich's settings (.env) don't say which version is installed")
-        })?;
-    let release = immich_target(&release_fetch)?;
-    let wanted = cfg["maintenance"]["immich_major_update"]
-        .as_str()
-        .unwrap_or("")
-        .trim();
-    let supported = immich_supported();
-    if let Some(major) = immich_major(wanted).filter(|m| *m > supported) {
-        println!("{}", filled(
-            "NekoServer doesn't support Immich {major} yet, although \"immich_major_update\" under \"maintenance\" is \"{wanted}\". Immich stays on version {supported}. A later NekoServer release that supports Immich {major} can install it.",
-            &[
-                ("major", &major),
-                ("wanted", &Technical(wanted)),
-                ("supported", &supported),
-            ],
-        ));
+/// Immich's settings (its .env), as setup and the updates wrote them.
+fn immich_env(data: &Path) -> Result<String> {
+    String::from_utf8(common::bytes(&data.join("compose/immich/.env"), 64000)?)
+        .map_err(|_| Error::new("NekoServer couldn't read Immich's settings (.env)"))
+}
+/// The files of a newer release of the Immich major installed, in a folder below `work`, or
+/// None when there is none.
+fn immich_candidate(cfg: &Value, work: &Path) -> Result<Option<PathBuf>> {
+    let data = Path::new(string(cfg, "data_mount")?);
+    let env = immich_env(data)?;
+    let current = release_files::release_of(&env).ok_or_else(|| {
+        Error::new("Immich's settings (.env) don't say which version is installed")
+    })?;
+    let major = immich_major(current)
+        .ok_or_else(|| Error::new("NekoServer couldn't read which Immich version is installed"))?;
+    let release = immich_target(major, &release_fetch)?;
+    match immich_next(current, &release)? {
+        Some(tag) => immich_new_files(data, &env, &tag, work).map(Some),
+        None => Ok(None),
     }
-    let tag = match immich_next(current, &release, wanted)? {
-        ImmichNext::Nothing => return Ok(None),
-        ImmichNext::MajorWaits(tag) => {
-            common::atomic_json(
-                &snapshot.join("immich-major-pending.json"),
-                &json!({"status":"manual_major_upgrade_required","current":current,"available":tag}),
-            )?;
-            return Ok(None);
-        }
-        ImmichNext::Install(tag) => tag,
-    };
+}
+/// The files of the Immich release `tag`, with the settings of the one installed (`env`),
+/// in a folder below `work`.
+fn immich_new_files(data: &Path, env: &str, tag: &str, work: &Path) -> Result<PathBuf> {
+    let major = immich_major(tag)
+        .ok_or_else(|| Error::new("NekoServer couldn't read the new Immich version's number"))?;
     let manifest = release_fetch(&format!(
         "https://github.com/immich-app/immich/releases/download/{tag}/docker-compose.yml"
     ))?;
-    let mut count = 0;
-    let mut lines = vec![];
-    for line in manifest.lines() {
-        let indent = &line[..line.len() - line.trim_start().len()];
-        let target = match line.trim() {
-            "- 2283:2283" => Some("- 127.0.0.1:2283:2283"),
-            "- '2283:2283'" => Some("- '127.0.0.1:2283:2283'"),
-            "- \"2283:2283\"" => Some("- \"127.0.0.1:2283:2283\""),
-            _ => None,
-        };
-        if let Some(target) = target {
-            count += 1;
-            lines.push(format!("{indent}{target}"));
-        } else {
-            lines.push(line.to_string());
-        }
-    }
-    if count != 1 {
-        return Err(Error::new(
-            "Immich's new settings file opens its port in a way NekoServer doesn't know, so this version is not installed",
-        ));
-    }
+    let manifest = release_files::localized(&manifest, major)?;
     // On the SSD work folder, not in the snapshot: its .env holds the database password.
     let folder = work.join("immich-candidate");
     common::directory(&folder, 0o700)?;
-    let env = env
-        .lines()
-        .map(|line| {
-            if line.starts_with("IMMICH_VERSION=") {
-                format!("IMMICH_VERSION={tag}")
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
+    let env = release_files::env_for(env, tag, major, data);
     common::atomic(&folder.join(".env"), env.as_bytes(), 0o600)?;
-    common::atomic(
-        &folder.join("compose.yaml"),
-        (lines.join("\n") + "\n").as_bytes(),
-        0o600,
-    )?;
+    common::atomic(&folder.join("compose.yaml"), manifest.as_bytes(), 0o600)?;
     // The new release keeps the graphics device the installer gave Immich, and its rights.
-    keep_additions(&original, &folder)?;
-    Ok(Some(folder))
+    keep_additions(&data.join("compose/immich"), &folder)?;
+    Ok(folder)
 }
 
-/// The newest Immich major NekoServer is made for (shared.json "immich_major").
-fn immich_supported() -> u64 {
-    common::SHARED["immich_major"]["supported"]
-        .as_u64()
-        .unwrap_or(0)
-}
 /// The numbers of a stable Immich release ("v3.4.3" is [3, 4, 3]); None for anything else.
 fn immich_version(tag: &str) -> Option<Vec<u64>> {
     let parts = regex::Regex::new(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$")
@@ -3298,33 +3246,38 @@ fn immich_version(tag: &str) -> Option<Vec<u64>> {
 fn immich_major(tag: &str) -> Option<u64> {
     tag.strip_prefix('v')?.split('.').next()?.parse().ok()
 }
-/// The newest Immich release NekoServer supports, as GitHub's API answers it (`ask`
-/// fetches an address): the latest, or when that is a newer major than NekoServer
-/// supports, the newest release of the supported one, from its tags. Setup's new install
-/// finds it the same way (photos.py resolve_immich_version).
-fn immich_target(ask: &dyn Fn(&str) -> Result<String>) -> Result<Value> {
-    const API: &str = "https://api.github.com/repos/immich-app/immich/";
-    let supported = immich_supported();
-    let latest: Value = serde_json::from_str(&ask(&format!("{API}releases/latest"))?)?;
-    let major = latest["tag_name"].as_str().and_then(immich_major);
-    if major.is_none_or(|m| m <= supported) {
+const IMMICH_API: &str = "https://api.github.com/repos/immich-app/immich/";
+/// The newest release of Immich `major`, as GitHub's API answers it (`ask` fetches an
+/// address): the latest, or when that is of another major, the newest from the tags.
+fn immich_target(major: u64, ask: &dyn Fn(&str) -> Result<String>) -> Result<Value> {
+    let latest: Value = serde_json::from_str(&ask(&format!("{IMMICH_API}releases/latest"))?)?;
+    if latest["tag_name"].as_str().and_then(immich_major) == Some(major) {
         return Ok(latest);
     }
-    let refs = ask(&format!("{API}git/matching-refs/tags/v{supported}."))?;
-    serde_json::from_str::<Value>(&refs)?
-        .as_array()
+    immich_releases(major, ask)?
         .into_iter()
-        .flatten()
-        .filter_map(|r| r["ref"].as_str()?.strip_prefix("refs/tags/"))
-        .filter_map(|tag| Some((immich_version(tag)?, tag)))
-        .filter(|(version, _)| version[0] == supported)
         .max()
         .map(|(_, tag)| json!({"tag_name": tag}))
         .ok_or_else(|| {
             Error::new(&format!(
-                "GitHub lists no Immich release of version {supported}"
+                "GitHub lists no Immich release of version {major}"
             ))
         })
+}
+/// Every stable release of Immich `major` in its tags: its numbers and its tag.
+fn immich_releases(
+    major: u64,
+    ask: &dyn Fn(&str) -> Result<String>,
+) -> Result<Vec<(Vec<u64>, String)>> {
+    let refs = ask(&format!("{IMMICH_API}git/matching-refs/tags/v{major}."))?;
+    Ok(serde_json::from_str::<Value>(&refs)?
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["ref"].as_str()?.strip_prefix("refs/tags/"))
+        .filter_map(|tag| Some((immich_version(tag)?, tag.to_string())))
+        .filter(|(version, _)| version[0] == major)
+        .collect())
 }
 /// Whether the Immich release `tag` may be installed over the one the .env text names:
 /// the same major always; another major only while `immich_major_update` approves it.
@@ -4615,7 +4568,7 @@ fn download_updates(
         let source = if name == "immich" {
             // A new Immich release that can't be looked up or checked this month waits
             // for the next one; the other apps (and Immich's own pinned release) update.
-            immich_files = immich_candidate(cfg, snapshot, work).unwrap_or_else(|e| {
+            immich_files = immich_candidate(cfg, work).unwrap_or_else(|e| {
                 println!("{}", filled(
                     "NekoServer couldn't check Immich's new release: {error}. The next check tries again.",
                     &[("error", &e)],
@@ -5216,8 +5169,12 @@ fn write_snapshot(
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
     common::stage("writing the snapshot");
-    let exclude: &[&str] = if sealing { &SEALED_EXCLUDES } else { &[] };
-    tar(data, &paths.0, &snapshot.join("data.tar"), exclude)?;
+    tar(
+        data,
+        &paths.0,
+        &snapshot.join("data.tar"),
+        &left_out(sealing),
+    )?;
     tar(media, &paths.1, &snapshot.join("media.tar"), &[])?;
     let password_files = seal_as_decided(data, snapshot, Path::new(SECRETS_KEY_DIR), sealing)?;
     if password_files == "unencrypted_in_data_tar" {
@@ -5289,6 +5246,8 @@ fn put_new_files(
     nextcloud_step: Option<(u64, u64)>,
 ) -> Result<()> {
     if let Some(folder) = immich_files {
+        let env = common::bytes(&folder.join(".env"), 64000)?;
+        release_files::make_cache(data, &String::from_utf8_lossy(&env))?;
         for name in [".env", "compose.yaml"] {
             common::atomic(
                 &data.join("compose/immich").join(name),
@@ -6309,19 +6268,8 @@ fn load_candidate(
                 &common::bytes(&folder.join("compose.yaml"), 500000)?,
                 0o600,
             )?;
-            let env: String =
-                String::from_utf8_lossy(&common::bytes(&current.join(".env"), 64000)?)
-                    .lines()
-                    .map(|l| {
-                        if l.starts_with("IMMICH_VERSION=") {
-                            format!("IMMICH_VERSION={tag}")
-                        } else {
-                            l.to_string()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    + "\n";
+            let major = immich_major(tag).unwrap_or_default();
+            let env = release_files::env_for(&installed, tag, major, data);
             common::atomic(&files.join(".env"), env.as_bytes(), 0o600)?;
             keep_additions(&current, &files)?;
             immich_files = Some(files.clone());
@@ -7701,6 +7649,43 @@ pub(crate) mod tests {
         changed["services"]["database"]["environment"]["POSTGRES_PASSWORD"] = json!("y");
         assert!(snapshot_ok(&changed, upload, db).is_err()); // not its own database
         assert!(snapshot_ok(&model, upload, Path::new("/elsewhere")).is_err());
+        // Immich 4's cache folder: in its own place, seen where Immich looks for it, once.
+        let with_cache = |source: &str, target: &str| {
+            let mut changed = model.clone();
+            changed["services"]["immich-server"]["volumes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"type": "bind", "source": source, "target": target}));
+            snapshot_ok(&changed, upload, db).is_ok()
+        };
+        assert!(with_cache("/srv/n/appdata/immich/cache", "/cache"));
+        assert!(!with_cache("/srv/n/compose/immich/cache", "/cache"));
+        assert!(!with_cache("/srv/n/appdata/immich/cache", "/etc"));
+        // The cache alone is no photo library.
+        let mut changed = model.clone();
+        changed["services"]["immich-server"]["volumes"][0] =
+            json!({"type": "bind", "source": "/srv/n/appdata/immich/cache", "target": "/cache"});
+        assert!(snapshot_ok(&changed, upload, db).is_err());
+    }
+    /// What Immich can download again is in no snapshot, with or without a backup key.
+    #[test]
+    fn no_snapshot_holds_immichs_cache() {
+        let root = scratch("immich-cache");
+        for (at, file) in [("cache", "places.bin"), ("postgres", "PG_VERSION")] {
+            let folder = root.join("appdata/immich").join(at);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(file), b"x").unwrap();
+        }
+        for sealing in [false, true] {
+            let archive = root.join("data.tar");
+            let paths = ["appdata/immich".to_string()];
+            tar(&root, &paths, &archive, &left_out(sealing)).unwrap();
+            let held = checked(&["tar", "-tf", &archive.to_string_lossy()], 60).unwrap();
+            assert!(held.contains("postgres/PG_VERSION"), "{held}");
+            assert!(!held.contains("cache"), "{held}");
+        }
+        assert_eq!(left_out(true).len(), 1 + SEALED_EXCLUDES.len());
+        let _ = fs::remove_dir_all(root);
     }
     #[test]
     fn a_due_release_is_started_when_a_cut_off_run_cannot_be_finished() {
@@ -10564,48 +10549,38 @@ pub(crate) mod tests {
     fn nextcloud_major_notice_waits_for_early_fixes() {
         assert!(immich_major_approved("v3", "v3.0.2", "3"));
     }
-    /// Immich 4.0.0 came out with a folder NekoServer does not give Immich: the check
-    /// looks no further than the newest release of the major NekoServer supports.
+    /// GitHub's API as the update check asks it: `latest` is its latest release.
+    fn immich_on_github(latest: &'static str) -> impl Fn(&str) -> Result<String> {
+        move |url: &str| {
+            Ok(if url.ends_with("releases/latest") {
+                json!({"tag_name": latest, "draft": false, "prerelease": false}).to_string()
+            } else {
+                let tags = [
+                    "v3.3.6",
+                    "v3.4.3",
+                    "v3.4.0-rc.3",
+                    "v3.10.0_1-dev",
+                    "v3.4.10",
+                    "v4.0.0",
+                    "v4.0.1",
+                    "v4.1.0",
+                ];
+                json!(tags.map(|t| json!({"ref": format!("refs/tags/{t}")}))).to_string()
+            })
+        }
+    }
+    /// A server on Immich 3 keeps getting Immich 3's fixes while Immich 4 is out.
     #[test]
-    fn a_newer_immich_major_than_supported_is_never_looked_at() {
-        assert_eq!(immich_supported(), 3);
-        let asked = &std::cell::RefCell::new(vec![]);
-        let github = |latest: &'static str| {
-            move |url: &str| -> Result<String> {
-                asked
-                    .borrow_mut()
-                    .push(url.rsplit("immich/").next().unwrap().to_string());
-                Ok(if url.ends_with("releases/latest") {
-                    json!({"tag_name": latest, "draft": false, "prerelease": false}).to_string()
-                } else {
-                    let tags = [
-                        "v3.3.6",
-                        "v3.4.3",
-                        "v3.4.0-rc.3",
-                        "v3.10.0_1-dev",
-                        "v3.4.10",
-                    ];
-                    json!(tags.map(|t| json!({"ref": format!("refs/tags/{t}")}))).to_string()
-                })
-            }
+    fn an_immich_3_server_gets_immich_3_fixes_while_immich_4_is_out() {
+        let newest = |major: u64, latest: &'static str| {
+            let release = immich_target(major, &immich_on_github(latest)).unwrap();
+            release["tag_name"].as_str().unwrap().to_string()
         };
-        let target = immich_target(&github("v4.0.0")).unwrap();
-        assert_eq!(target["tag_name"], "v3.4.10");
-        assert_eq!(
-            *asked.borrow(),
-            ["releases/latest", "git/matching-refs/tags/v3."]
-        );
-        // An owner who approved Immich 4 is installed the newest 3 still.
-        assert_eq!(
-            immich_next("v3.4.3", &target, "v4").unwrap(),
-            ImmichNext::Install("v3.4.10".into())
-        );
-        asked.borrow_mut().clear();
-        assert_eq!(
-            immich_target(&github("v3.4.3")).unwrap()["tag_name"],
-            "v3.4.3"
-        );
-        assert_eq!(asked.borrow().len(), 1);
+        assert_eq!(newest(3, "v4.1.0"), "v3.4.10");
+        assert_eq!(newest(4, "v4.1.0"), "v4.1.0");
+        // A fix for the older major can be GitHub's latest: a server on 4 stays on 4.
+        assert_eq!(newest(4, "v3.4.10"), "v4.1.0");
+        assert!(immich_target(5, &immich_on_github("v4.1.0")).is_err());
         assert_eq!(
             (
                 immich_major("v4"),
@@ -10615,39 +10590,20 @@ pub(crate) mod tests {
             (Some(4), Some(3), None)
         );
     }
-    /// GitHub's "latest" as the API answers it: an older major's fix published after the
-    /// new major. It must not be noted as a "manual major upgrade required" to that older
-    /// release.
     #[test]
-    fn an_older_major_marked_latest_is_no_upgrade_notice() {
+    fn only_a_newer_stable_immich_release_is_installed() {
         let latest = |tag: &str| {
             json!({"tag_name": tag, "name": tag, "draft": false, "prerelease": false,
                 "published_at": "2026-11-02T10:00:00Z",
                 "html_url": format!("https://github.com/immich-app/immich/releases/tag/{tag}")})
         };
-        assert_eq!(
-            immich_next("v3.0.2", &latest("v2.7.6"), "").unwrap(),
-            ImmichNext::Nothing
-        );
-        assert_eq!(
-            immich_next("v3.0.2", &latest("v3.0.2"), "").unwrap(),
-            ImmichNext::Nothing
-        );
-        assert_eq!(
-            immich_next("v3.0.2", &latest("v3.1.0"), "").unwrap(),
-            ImmichNext::Install("v3.1.0".into())
-        );
-        assert_eq!(
-            immich_next("v2.7.6", &latest("v3.0.2"), "").unwrap(),
-            ImmichNext::MajorWaits("v3.0.2".into())
-        );
-        assert_eq!(
-            immich_next("v2.7.6", &latest("v3.0.2"), "v3").unwrap(),
-            ImmichNext::Install("v3.0.2".into())
-        );
+        let next = |tag: &str| immich_next("v3.0.2", &latest(tag)).unwrap();
+        assert_eq!(next("v2.7.6"), None);
+        assert_eq!(next("v3.0.2"), None);
+        assert_eq!(next("v3.1.0"), Some("v3.1.0".to_string()));
         let mut beta = latest("v3.1.0");
         beta["prerelease"] = json!(true);
-        assert!(immich_next("v3.0.2", &beta, "").is_err());
+        assert!(immich_next("v3.0.2", &beta).is_err());
         assert!(immich_major_approved("v3.0.2", "v3.0.2", "3"));
         assert!(!immich_major_approved("v3.0.1", "v3.0.2", "3"));
         assert!(!immich_major_approved("v2", "v3.0.2", "3"));

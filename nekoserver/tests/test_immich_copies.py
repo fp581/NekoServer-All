@@ -79,7 +79,7 @@ class CopiesTests(unittest.TestCase):
             {'sha256': 'changed'},
             {'format': 'other'},
             {'immich_version': 'latest'},
-            {'immich_version': 'v4.0.0'},
+            {'immich_version': 'v5.0.0'},  # newer than this release supports
         ):
             with self.subTest(bad=bad):
                 self.copy(self.media, NEWER, 'v3.4.3', **bad)

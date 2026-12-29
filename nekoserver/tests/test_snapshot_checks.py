@@ -221,6 +221,11 @@ class RehearsalServiceTests(unittest.TestCase):
             bound('immich-machine-learning', {'source': 'model-cache', 'target': '/cache'}),
             expected('/w/cache/model-cache', '/cache'),
         )
+        # Immich 4's cache folder: an empty one of its own, never the photos.
+        self.assertEqual(
+            bound('immich-server', {'source': '/srv/appdata/immich/cache', 'target': '/cache'}),
+            expected('/w/cache/server', '/cache'),
+        )
 
     def test_a_setting_left_to_be_filled_in_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, '^Unresolved environment interpolation in snapshot$'):
