@@ -271,17 +271,29 @@ WINDOW_OPENED = (
 )
 
 
+# The window of the check of this computer (readiness_page.py) is still open.
+WINDOW_GOES_ON = (
+    '\nSetup goes on in the window that is open in your browser. '
+    '\nClosed it by mistake? Open  {url}  again in a browser on this server, from this account.'
+)
+
+
 def setup_window(path, output):
     """The setup window beside the terminal (see setup_gui), or None when it cannot be
     served; when it cannot be opened on a desktop, its address is printed instead."""
     config = read_json(path)
     if not config:
         return None
+    handed = setup_gui.handed_on()
+    plan = config.get('profiles', {}).get('full', [])
     try:
-        window = setup_gui.Window(path, config, STEPS, config.get('profiles', {}).get('full', []), groups=STEP_GROUPS)
+        window = setup_gui.Window(path, config, STEPS, plan, groups=STEP_GROUPS, handed=handed)
     except (OSError, RuntimeError, ValueError):
         return None
-    if setup_gui.open_window(config, window.url):
+    if handed:
+        setup_progress.window_shown()
+        output(filled(WINDOW_GOES_ON, url=technical(window.url)))
+    elif setup_gui.open_window(config, window.url):
         setup_progress.window_shown()
         output(filled(WINDOW_OPENED, url=technical(window.url)))
     else:
@@ -309,18 +321,22 @@ def tunnel(port, user=None):
     return f"ssh -L {port}:127.0.0.1:{port} {user}@<this server's address>"
 
 
-WINDOW_FETCHES_END = 5  # seconds an open setup window may take to fetch how setup ended
+WINDOW_FETCHES_END = setup_gui.PAGE_FETCHES  # how long an open window may take to fetch how setup ended
 STARTED = object()  # the window's Install button was pressed while the terminal waited for a line
 CONTINUED = object()  # its Continue button, on the first page
 BACK = object()  # its Back button, on the review
-PRESSED_SAID = {STARTED: 'yes', CONTINUED: 'Continue', BACK: 'Back'}
+# The buttons of the check of this computer (readiness_page.py): the answers it knows them by.
+GO_ON_TO_SETUP, CHECK_AGAIN, STOP_HERE = 'go_on', 'again', 'stop'
+CHECK_BUTTONS = {GO_ON_TO_SETUP: 'Go on to setup', CHECK_AGAIN: 'Check again', STOP_HERE: 'Stop here, change nothing'}
+PRESSED_SAID = {STARTED: 'yes', CONTINUED: 'Continue', BACK: 'Back', **CHECK_BUTTONS}
 
 
 def window_pressed(window):
     """The button pressed in the setup window since the terminal last looked, or None."""
     if window.started.is_set():
         return STARTED
-    return {'continue': CONTINUED, 'back': BACK}.get(window.pressed())
+    button = window.pressed()
+    return button if button in CHECK_BUTTONS else {'continue': CONTINUED, 'back': BACK}.get(button)
 
 
 def typed_line(stdin, output, wait=0.5):

@@ -267,7 +267,11 @@ function chooseOption(state) {
 function pressHandoff(state) {
   if (state.handoff) elements['ask-handoff-' + state.handoff].fire('click');
 }
-const BEFORE_CONTINUE = [pressTheStart, pressCard, pressInsideCard, checkBoxes];
+// The check of this computer: {"pressCheck": 1} presses the first of its buttons.
+function pressCheck(state) {
+  if (state.pressCheck) elements['check-buttons'].children[state.pressCheck - 1].fire('click');
+}
+const BEFORE_CONTINUE = [pressCheck, pressTheStart, pressCard, pressInsideCard, checkBoxes];
 const BEFORE_LOGIN = [
   backOnReview,
   fillPage,
@@ -318,7 +322,7 @@ async function step(i) {
 }
 await states.reduce((done, _state, i) => done.then(() => step(i)), Promise.resolve());
 await settle();
-const shown = ['choose', 'running', 'finished', 'gone', 'moved', 'finish-closed'].filter(
+const shown = ['readiness', 'preparing', 'choose', 'running', 'finished', 'gone', 'moved', 'finish-closed'].filter(
   id => elements[id] && !elements[id].hidden
 );
 // A step's row as "its title: its status" (the status alone is left out when it has none).
@@ -611,6 +615,19 @@ console.log(
     running: elements.running?.className ?? '',
     prompt: elements['ask-prompt']?.textContent ?? '',
     note: elements['ask-note']?.textContent ?? '',
+    check: {
+      title: elements['check-title']?.textContent ?? '',
+      intro: elements['check-intro']?.textContent ?? '',
+      note: elements['check-note']?.textContent ?? '',
+      buttons: (elements['check-buttons']?.children ?? []).map(b => [b.textContent, b.className, b.disabled]),
+      parts: under(elements['check-groups'])
+        .filter(node => (node.className ?? '').startsWith('review-part'))
+        .map(part => [
+          part.className,
+          part.children[0].textContent,
+          part.children[1].children.map(li => li.textContent)
+        ])
+    },
     start: [elements.start?.disabled ?? null, elements.start?.textContent ?? ''],
     chooseNote: elements['choose-note']?.textContent ?? ''
   })

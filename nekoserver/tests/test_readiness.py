@@ -385,6 +385,10 @@ class ClockTests(ReadinessCase):
         self.assertIn('clock says 20 December 2026, but the internet says 20 November 2026', words)
         self.assertIn('sudo timedatectl set-ntp true', words)
 
+    def test_an_old_answer_a_site_kept_is_not_the_time(self):
+        kept = self.found(readiness.clock, fetch=lambda url: at(hours=-72 if 'docker' in url else 0))
+        self.assertEqual(kept, [])
+
     def test_a_clock_before_this_release_is_one_stop_not_two(self):
         early = dt.datetime(2025, 3, 3, tzinfo=dt.timezone.utc).timestamp
         self.assertEqual(self.found(readiness.clock, now=early), [])
@@ -619,7 +623,7 @@ class PageTests(ReadinessCase):
 class AskTests(ReadinessCase):
     """The page before setup's first change, and what each answer does."""
 
-    def ask(self, *typed, computers=None, unattended=False, python_added=False):
+    def ask(self, *typed, computers=None, unattended=False, python_added=False, window=None):
         """(exit code, whether install.sh was started again, what was said) for these lines
         typed in the terminal; `computers`: the one each look finds."""
         lines, looks = iter(typed), iter(computers or [self.computer()] * 9)
@@ -637,9 +641,9 @@ class AskTests(ReadinessCase):
 
         with (
             mock.patch.object(readiness_page, 'this_computer', side_effect=lambda _: next(looks)),
-            mock.patch.object(readiness_page, 'start_setup', side_effect=started.append),
+            mock.patch.object(readiness_page, 'start_setup', side_effect=lambda *given: started.append(given)),
         ):
-            code = readiness_page.ask(options, said.append, prompt)
+            code = readiness_page.ask(options, said.append, prompt, lambda output: window)
         return code, bool(started), '\n'.join(said)
 
     def full(self):
@@ -678,9 +682,10 @@ class AskTests(ReadinessCase):
     def test_install_sh_starts_again_with_the_yes_and_its_own_arguments(self):
         started = []
         options = readiness_page.reader().parse_args(['ask', '--', '--profile', 'full', '--apply'])
-        readiness_page.start_setup(options, lambda *given: started.append(given))
+        readiness_page.start_setup(options, {'WINDOW': 'x'}, lambda *given: started.append(given))
         [(program, argv, env)] = started
         self.assertEqual((program, argv), ('bash', ['bash', str(ROOT / 'install.sh'), '--profile', 'full', '--apply']))
+        self.assertEqual(env['WINDOW'], 'x')
         self.assertEqual((env['NEKOSERVER_AGREED'], env['NEKOSERVER_RELEASE_CHECKED']), ('1', '1'))
         self.assertIn('"${NEKOSERVER_AGREED:-}"', (ROOT / 'install.sh').read_text())
 

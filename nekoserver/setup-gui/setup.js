@@ -2538,12 +2538,91 @@
     finishedShown = true;
   }
 
+  /* ---- the check of this computer, before anything is changed (readiness_page.py) */
+
+  let checkBuilt = null; // the check the page shows, as setup sent it (made anew only for a new look)
+  const CHECKING_AGAIN = 'Looking at this computer again…';
+  const NOT_CHECKED = 'Setup didn’t receive that. Try again here or answer in the terminal.';
+
+  /* A titled list on the check's page; `kind` colours it (stop, warning, info). */
+  function checkPart(title, lines, kind) {
+    return el(
+      'div',
+      { class: 'review-part wide check-' + kind },
+      el('h2', { text: title }),
+      el('ul', {}, ...lines.map(line => el('li', { text: line })))
+    );
+  }
+
+  /* What is not needed to decide, folded away under its title. */
+  function checkFolded(title, parts) {
+    return el(
+      'details',
+      { class: 'more-options' },
+      el('summary', { class: 'more-summary', text: title }),
+      el('div', { class: 'more-cards check-groups' }, ...parts)
+    );
+  }
+
+  function checkButton(button, isMain) {
+    const node = el('button', { type: 'button', class: isMain ? 'primary' : 'secondary', text: button.label });
+    node.addEventListener('click', async () => {
+      const buttons = $('check-buttons').children;
+      for (const each of buttons) each.disabled = true;
+      $('check-note').textContent = button.answer === 'again' ? CHECKING_AGAIN : '';
+      let sent = null;
+      try {
+        sent = await post('api/readiness', { answer: button.answer });
+      } catch {
+        /* said below */
+      }
+      if (sent?.ok) return;
+      for (const each of buttons) each.disabled = false;
+      $('check-note').textContent = NOT_CHECKED;
+    });
+    return node;
+  }
+
+  function renderCheck(state) {
+    badge('Nothing changed yet', '', 'choose');
+    const check = state.readiness;
+    const built = JSON.stringify([check, state.revision]);
+    if (checkBuilt === built) return;
+    checkBuilt = built;
+    $('check-title').textContent = check.title;
+    $('check-intro').textContent = [check.intro, check.fine].filter(Boolean).join(' ');
+    $('check-note').textContent = '';
+    const parts = check.groups.map(group => checkPart(group.title, group.lines, group.kind));
+    if (check.rest) {
+      const rest = check.rest.groups.map(group => checkPart(group.title, group.lines, group.kind));
+      parts.push(checkFolded(check.rest.title, rest));
+    }
+    if (!check.stopped) {
+      const changes = check.changes.map(part => checkPart(part.title, part.lines, 'info'));
+      parts.push(el('h2', { class: 'check-changes', text: check.changes_title }), ...changes);
+    }
+    $('check-groups').replaceChildren(...parts);
+    $('check-buttons').replaceChildren(...check.buttons.map((button, i) => checkButton(button, i === 0)));
+  }
+
+  function renderPreparing() {
+    badge('Working…', '', 'working');
+  }
+
+  // The page's sections: the one of the state's phase shows ('gone' and 'moved' are this window's own).
+  const SECTIONS = ['readiness', 'preparing', 'choose', 'running', 'finished', 'gone', 'moved'];
+  function showSection(shown) {
+    for (const id of SECTIONS) $(id).hidden = id !== shown;
+  }
+
   function render(state) {
     $('version').textContent = 'setup · v' + state.version;
     const phase = state.phase;
-    for (const id of ['choose', 'running', 'finished', 'gone', 'moved']) $(id).hidden = id !== phase;
-    $('progress').hidden = phase === 'choose' || !state.total;
+    showSection(phase);
+    $('progress').hidden = ['readiness', 'preparing', 'choose'].includes(phase) || !state.total;
     showStages(state.stages);
+    if (phase === 'readiness') renderCheck(state);
+    if (phase === 'preparing') renderPreparing();
     if (phase === 'choose') renderChoose(state);
     if (phase === 'running') renderRunning(state);
     if (phase === 'finished') renderFinished(state);
@@ -2566,7 +2645,7 @@
     }
     $('stages').hidden = true;
     const shown = why === 'moved' ? 'moved' : 'gone';
-    for (const id of ['choose', 'running', 'finished', 'gone', 'moved']) $(id).hidden = id !== shown;
+    showSection(shown);
     badge(why === 'moved' ? 'Opened elsewhere' : 'Setup ended', 'off', why === 'moved' ? 'moved' : 'ended');
   }
 

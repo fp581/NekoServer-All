@@ -464,6 +464,24 @@ main > section {
   font-size: 13px;
   line-height: 1.5;
 }
+/* The check of this computer: what stops setup in red, what is worth knowing in amber. */
+.check-groups {
+  display: grid;
+  gap: 12px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  align-content: start;
+}
+.check-stop {
+  border-color: var(--red);
+}
+.check-warning {
+  border-color: var(--amber);
+}
+.check-changes {
+  margin: 6px 0 0;
+  font-size: 17px;
+}
 .packages-toggle {
   grid-area: packages;
   justify-self: start;

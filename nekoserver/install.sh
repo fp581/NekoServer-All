@@ -417,8 +417,8 @@ update_arch() {
 }
 # Why a step before the wizard stopped setup (the apps' packages: a site that could not
 # be reached, say). host.py writes it to this file; on the way out it is shown in the
-# setup window as well, on a PC with a desktop, since the window itself opens only once
-# these steps are done. Never for an upgrade or an add from the dashboard
+# setup window as well, on a PC with a desktop: the window of the check, which waits for
+# these steps, or a new one. Never for an upgrade or an add from the dashboard
 # (NEKOSERVER_KEEP_SYSTEM): nobody is at the PC, and that page says what happened.
 stop_note=''
 show_stop_note() {

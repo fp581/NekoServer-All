@@ -59,6 +59,28 @@
     </div>
 
     <main id="main">
+      <!-- The check of this computer, before anything is changed: every word comes from readiness_page.py -->
+      <section id="readiness" hidden>
+        <div class="choose-page">
+          <div class="intro">
+            <h1 id="check-title">Is this computer ready?</h1>
+            <p id="check-intro"></p>
+          </div>
+          <div class="check-groups" id="check-groups"></div>
+          <p class="muted note"><output id="check-note"></output></p>
+          <div class="actions" id="check-buttons"></div>
+        </div>
+      </section>
+
+      <!-- After it, while install.sh installs setup's tools -->
+      <section id="preparing" hidden>
+        <h1>Getting setup ready</h1>
+        <p>
+          Setup is installing the tools it needs. This can take several minutes, and the terminal shows each step. This
+          window goes on by itself, so leave it open.
+        </p>
+      </section>
+
       <!-- Before setup starts -->
       <section id="choose" hidden>
         <div class="choose-page" id="choose-apps">

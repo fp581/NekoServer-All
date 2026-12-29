@@ -9,12 +9,14 @@ It is served by setup itself on 127.0.0.1, on a port picked at random, behind a 
 nobody can guess (a token), and only for as long as setup runs."""
 
 import contextlib
+import fcntl
 import ipaddress
 import json
 import os
 import pwd
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -51,7 +53,16 @@ NOT_FOUND = (404, b'Not found', PLAIN)
 # (test_every_route_needs_the_cookie_unless_it_is_listed_as_open) then asks it without
 # the cookie.
 GET_ROUTES = ('', INDEX, 'api/state', *('static/' + name for name in STATIC))
-POST_ROUTES = ('api/continue', 'api/back', 'api/start', 'api/choose', 'api/login', 'api/test', 'api/answer')
+POST_ROUTES = (
+    'api/readiness',
+    'api/continue',
+    'api/back',
+    'api/start',
+    'api/choose',
+    'api/login',
+    'api/test',
+    'api/answer',
+)
 
 
 def refusal(title, text):
@@ -115,11 +126,35 @@ WINDOW = ('1180', '480')  # the smallest the window is opened at; it is placed l
 # the notice, a page is a small box to scroll in. The window still leaves the top of the
 # screen, and the terminal there, in sight.
 TALLEST = 820
+PAGE_FETCHES = 5  # seconds an open window may take to fetch a page (it asks every second)
 LARGEST_BODY = 40_000  # a page of fields, each up to setup_progress.LONGEST_ANSWER
 # Seconds a connection may stay silent while its request comes in. Without a limit, a
 # connection that sent half a request would hold a thread of setup's own process for good,
 # and enough of them (another account on this PC can open them) would leave none to start.
 REQUEST_WAIT = 10
+
+
+# The window's stages before setup's own pages: the check of this computer (readiness_page.py),
+# and the wait while install.sh installs setup's tools.
+READINESS, PREPARING = 'readiness', 'preparing'
+# How a window passes from the check to setup, two programs with install.sh between them: this
+# variable names the open socket it is served on and what its browser knows it by. Only the
+# programs install.sh starts have it, and Linux shows it to their own account alone.
+HANDED_ON = 'NEKOSERVER_WINDOW'
+LOWEST_HANDED = 20  # the socket's number, above the ones install.sh uses itself (9: setup's lock)
+
+
+def handed_on():
+    """The window the check left open, once: {'socket', 'token', 'session', 'claimant'}, or None."""
+    try:
+        given = json.loads(os.environ.pop(HANDED_ON, ''))
+        served = socket.socket(fileno=given['socket'])
+        if served.getsockname()[0] == '127.0.0.1':
+            return {**given, 'socket': served}
+        served.close()
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    return None
 
 
 # The window's buttons before setup starts, and the page each is on.
@@ -289,7 +324,9 @@ class Window:
         tables=TCP_TABLES,
         session=None,
         groups=(),
+        handed=None,
     ):
+        # `handed`: the window of the check of this computer, to go on in (handed_on).
         # `session`: the name of a menu of its own the window follows instead of setup's
         # steps (the recovery menu, the uninstaller): it shows what the terminal says and
         # asks the menu's questions; there are no switches and no step list.
@@ -338,8 +375,12 @@ class Window:
         self.storage_lines = []
         self.frozen = bool(session)  # setup has started (or this is a menu): the choices are fixed
         self.delivered = threading.Event()  # the page has shown the finishing screen
+        self.check = None  # the check's page while the window shows it (show_check)
+        self.waits = threading.Event()  # the page has shown that setup's tools are being installed
         self.lock = threading.Lock()
-        self.server = ThreadingHTTPServer(('127.0.0.1', 0), self._handler())
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), self._handler(), bind_and_activate=not handed)
+        if handed:
+            self._take_over(handed)
         self.server.daemon_threads = True
         # Nothing about one request (a window closed mid-reply, a broken one) is printed:
         # the setup terminal is asking its own questions meanwhile.
@@ -379,6 +420,31 @@ class Window:
                 self.session = secrets.token_urlsafe(32)
                 return True, self.session, None
         return False, None, SPENT
+
+    def _take_over(self, handed):
+        """Goes on in the window of the check: the same address, and the browser that has it."""
+        self.server.socket.close()
+        self.server.socket = handed['socket']
+        self.server.server_address = handed['socket'].getsockname()
+        self.token, self.session, self.claimant = handed['token'], handed['session'], handed['claimant']
+        self.opened = True
+
+    def hand_on(self):
+        """The variable that lets setup go on in this window (handed_on), once its page has
+        said that it waits; None when no browser has it open. What the page asks meanwhile
+        waits at the socket until setup answers it."""
+        self.show(PREPARING)
+        self.waits.wait(PAGE_FETCHES)
+        self.server.shutdown()
+        if not self.opened:
+            return None
+        given = {
+            'socket': fcntl.fcntl(self.server.socket, fcntl.F_DUPFD, LOWEST_HANDED),
+            'token': self.token,
+            'session': self.session,
+            'claimant': self.claimant,
+        }
+        return {HANDED_ON: json.dumps(given)}
 
     def stop(self):
         self.server.shutdown()
@@ -518,6 +584,8 @@ class Window:
     def _phase(self, finished, steps):
         if finished:
             return 'finished'
+        if self.stage in (READINESS, PREPARING):
+            return self.stage
         if self.menu:
             return 'running'
         if self.frozen or self.started.is_set() or any(s['status'] != 'pending' for s in steps):
@@ -529,7 +597,7 @@ class Window:
     def _stages(self, phase, finished, asked):
         """The six stages for the indicator at the top (setup_stages), None for a menu of
         its own. `asked`: the question waiting, as setup_progress records it."""
-        if self.menu:
+        if self.menu or phase in (READINESS, PREPARING):
             return None
         page = None if (self.frozen or phase != 'choose') and not self._ahead() else self.stage
         now = setup_stages.stage_of(
@@ -561,6 +629,8 @@ class Window:
         # Counted as the terminal's summary and the log count them: steps done, out of the
         # steps this PC can have (one not available here counts in neither).
         here = [s for s in steps if s['status'] != 'unavailable']
+        if phase == PREPARING:
+            self.waits.set()
         # The storage page before setup starts: a page of its own, no steps and no count yet.
         ahead = self.stage == 'storage' and not self.frozen
         if ahead:
@@ -573,6 +643,7 @@ class Window:
             'stage': self.stage,
             'extras': self._extras(),
             'review': self._review() if phase == 'choose' else None,
+            'readiness': self.check if phase == READINESS else None,
             'revision': self.revision,
             'steps': steps,
             'groups': setup_stages.grouped(self.groups, steps, (asked or {}).get('step')) if self.groups else [],
@@ -600,6 +671,22 @@ class Window:
             # still showing the review from before (a second behind, its tab asleep) must
             # not start setup with it, least of all while the drives are being asked.
             self.revision += 1
+
+    def show_check(self, page):
+        """The check of this computer (readiness_page.page): its findings, and its buttons."""
+        with self.lock:
+            self.check = page
+        self.show(READINESS)
+
+    def press_check(self, answer):
+        """A button of the check pressed. False for one its page does not have: with something
+        that stops setup there is none to go on with."""
+        with self.lock:
+            offered = [button['answer'] for button in self.check['buttons']] if self.stage == READINESS else []
+            if answer not in offered:
+                return False
+            self.button = answer
+            return True
 
     def press(self, button):
         """Continue (on the first page) or Back (on the review) pressed in the window.
@@ -689,6 +776,8 @@ class Window:
             return self._fixed_or_ok(self.start_pressed(body if isinstance(body, dict) else {}))
         if not isinstance(body, dict):
             return NOT_FOUND
+        if route == 'api/readiness':
+            return 200, json.dumps({'ok': self.press_check(body.get('answer'))}).encode(), JSON
         if route == 'api/choose':
             return self._fixed_or_ok(self.choose(body))
         if route == 'api/login':
@@ -1097,15 +1186,16 @@ def show_stopped(note, settings=ROOT / 'my-config.json', output=print, wait=STOP
         return False
     config = _settings(settings)
     setup_progress.enable()
+    handed = handed_on()
     try:
-        window = Window(settings, config, {}, [])
+        window = Window(settings, config, {}, [], handed=handed)
     except OSError:
         setup_progress.disable()
         return False
     try:
         window.freeze()
         setup_progress.event('finished', title=STOPPED_TITLE, lines=stop_lines(text), complete=False, stopped=True)
-        if not (opener or open_window)(config, window.url):
+        if not handed and not (opener or open_window)(config, window.url):
             return False
         output('The setup window shows this too.')
         shown = window.delivered.wait(wait)

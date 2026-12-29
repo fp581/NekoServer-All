@@ -18,15 +18,15 @@ from pathlib import Path
 import neko_common
 import readiness
 import readiness_changes
+import setup_gui
 import setup_progress
 import wizard
 from neko_common import read_settings
 from translatable import filled, technical
+from wizard import CHECK_AGAIN, CHECK_BUTTONS, GO_ON_TO_SETUP, STOP_HERE
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS, TEMPLATE = ROOT / 'my-config.json', ROOT / 'config.json'
-# What a person answers under the page (and the setup window's buttons send): never words.
-GO_ON, AGAIN, STOP = 'go_on', 'again', 'stop'
 TITLE = 'Is this computer ready?'
 LOOKING = 'Looking at this computer. This changes nothing, and takes a few seconds...'
 CHECK_COMMAND = technical('sudo bash install.sh --readiness')
@@ -66,6 +66,8 @@ def page(findings, computer, intro, short=False):
     worth = (readiness.STOP, readiness.WARNING)
     kinds = worth if short else (*worth, readiness.INFO)
     changes = readiness_changes.ahead_again(computer) if short else readiness_changes.ahead(computer)
+    stopped = bool(readiness.of_kind(findings, readiness.STOP))
+    first = CHECK_AGAIN if stopped else GO_ON_TO_SETUP
     return {
         'title': TITLE,
         'intro': intro,
@@ -74,7 +76,8 @@ def page(findings, computer, intro, short=False):
         'rest': {'title': EVERYTHING, 'groups': groups_of(findings, (readiness.INFO,))} if short else None,
         'changes_title': CHANGES_TITLE,
         'changes': [{'title': title, 'lines': lines} for title, lines in changes],
-        'stopped': bool(readiness.of_kind(findings, readiness.STOP)),
+        'stopped': stopped,
+        'buttons': [{'answer': answer, 'label': CHECK_BUTTONS[answer]} for answer in (first, STOP_HERE)],
     }
 
 
@@ -153,53 +156,102 @@ GO_ON_ASKED = '\nGo on to setup? Type yes or no, then press Enter: '
 AGAIN_ASKED = '\nType again to check again once this is fixed, or press Enter to stop here: '
 TYPE_YES_OR_NO = 'Type yes to go on to setup, or no to stop. Enter alone does nothing here.'
 STOPPED_HERE = '{changed} You can run this check again at any time with  {command} .'
-YES, NO = ('yes', 'y'), ('no', 'n')
+YES, NO = ('yes', 'y', GO_ON_TO_SETUP), ('no', 'n', STOP_HERE)
 
 
-def asked(shown, output, prompt):
-    """What the person answers under the page: GO_ON, AGAIN, or STOP (Ctrl+D and Ctrl+C too).
-    Going on is only there when nothing stops setup."""
+def asked(shown, output, prompt, window):
+    """What the person answers under the page, in the terminal or with a button of the window:
+    GO_ON_TO_SETUP (only there when nothing stops setup), CHECK_AGAIN or STOP_HERE (Ctrl+D
+    and Ctrl+C too)."""
     question = AGAIN_ASKED if shown['stopped'] else GO_ON_ASKED
     while True:
-        line = wizard.line_or_start(question, prompt, output, None)
+        line = wizard.line_or_start(question, prompt, output, window)
         answer = '' if line is None else line.strip().lower()
         if line is None or answer in NO:
-            return STOP
+            return STOP_HERE
         if shown['stopped']:
-            return AGAIN if answer == AGAIN else STOP
+            return CHECK_AGAIN if answer == CHECK_AGAIN else STOP_HERE
         if answer in YES:
-            return GO_ON
+            return GO_ON_TO_SETUP
         output(TYPE_YES_OR_NO)
 
 
-def agreed(options, output, prompt):
-    """The page and its question, again for as long as the person asks for a new look. Whether
-    they go on. A run that names what to do with nobody there (--unattended) is not asked."""
-    while True:
-        shown = looked(options, output, short=True)
-        if options.unattended:
+# The window has no settings to change here: setup makes the person's file after their yes.
+NO_SETTINGS_YET = Path('/nonexistent/no-settings-yet.json')
+WINDOW_TOO = '\nThe same page is open in a window in your browser. Answer there or here.'
+
+
+def open_window(output):
+    """The setup window beside the terminal, on a computer with a desktop; else None (the
+    terminal asks everything)."""
+    config = settings()
+    try:
+        window = setup_gui.Window(NO_SETTINGS_YET, config, {}, [])
+    except (OSError, RuntimeError, ValueError):
+        return None
+    window.freeze()
+    if not setup_gui.open_window(config, window.url):
+        window.stop()
+        return None
+    setup_progress.window_shown()
+    output(WINDOW_TOO)
+    return window
+
+
+class Asking:
+    """The page and its question, in the terminal and the window, until the person answers."""
+
+    def __init__(self, options, output, prompt, opener):
+        self.options, self.output, self.prompt, self.opener = options, output, prompt, opener
+        self.window = None
+
+    def agreed(self):
+        """Whether the person goes on, after as many looks as they ask for. A run that names
+        what to do with nobody there (--unattended) is not asked."""
+        shown = looked(self.options, self.output, short=True)
+        if self.options.unattended:
             return not shown['stopped']
-        answer = asked(shown, output, prompt)
-        if answer != AGAIN:
-            return answer == GO_ON
+        self.window = self.opener(self.output)
+        while True:
+            if self.window is not None:
+                self.window.show_check(shown)
+            answer = asked(shown, self.output, self.prompt, self.window)
+            if answer != CHECK_AGAIN:
+                return answer == GO_ON_TO_SETUP
+            shown = looked(self.options, self.output, short=True)
+
+    def ended(self, words):
+        """Setup stops here: said in the terminal, and on the window's last page."""
+        self.output('')
+        self.output(words)
+        if self.window is not None:
+            setup_progress.event('finished', title=STOPPED_TITLE, lines=[words], complete=False, stopped=True)
+            self.window.delivered.wait(setup_gui.PAGE_FETCHES)
+            self.window.stop()
 
 
-def start_setup(options, start=os.execvpe):
+STOPPED_TITLE = 'Setup stopped'
+
+
+def start_setup(options, handed, start=os.execvpe):
     """install.sh again, with the person's yes: it goes on from its first change. In place of
-    this process, so it keeps the terminal, setup's lock and its exit code."""
-    env = {**os.environ, 'NEKOSERVER_AGREED': '1', 'NEKOSERVER_RELEASE_CHECKED': '1'}
+    this process, so it keeps the terminal, setup's lock and its exit code. `handed`: what
+    lets setup go on in the open window (setup_gui.Window.hand_on)."""
+    env = {**os.environ, 'NEKOSERVER_AGREED': '1', 'NEKOSERVER_RELEASE_CHECKED': '1', **(handed or {})}
+    sys.stdout.flush()  # (what is not written yet would be lost with this process)
     start('bash', ['bash', str(ROOT / 'install.sh'), *options.setup], env)
 
 
-def ask(options, output=print, prompt=None):
+def ask(options, output=print, prompt=None, opener=open_window):
     """The page before setup's first change. install.sh goes on only after a yes."""
-    go = False
+    setup_progress.enable()
+    asking, go = Asking(options, output, prompt or builtins.input, opener), False
     with setup_progress.waiting_at_most_an_hour(output), contextlib.suppress(EOFError, KeyboardInterrupt):
-        go = agreed(options, output, prompt or builtins.input)
+        go = asking.agreed()
     if go:
-        start_setup(options)
-    output('')
-    output(filled(STOPPED_HERE, changed=nothing_changed(options), command=CHECK_COMMAND))
+        start_setup(options, asking.window.hand_on() if asking.window else None)
+    else:
+        asking.ended(filled(STOPPED_HERE, changed=nothing_changed(options), command=CHECK_COMMAND))
     return int(options.unattended)
 
 

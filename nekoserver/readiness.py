@@ -586,7 +586,8 @@ def clock(computer):
     if here.date().isoformat() < capabilities.EARLIEST_RIGHT_DATE:
         return []
     answers = computer.sites()
-    there = next((answer.date for answer in answers.values() if answer.date), None)
+    # (The newest: a site can hand on an answer it kept from hours or days ago, with its time.)
+    there = max((answer.date for answer in answers.values() if answer.date), default=None)
     if there is not None and abs(there - here) > A_DAY:
         words = filled(CLOCK_WRONG, here=day(here), there=day(there), command=SET_CLOCK)
         return [Finding(STOP, 'clock', words)]
