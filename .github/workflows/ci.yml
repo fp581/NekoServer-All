@@ -62,7 +62,7 @@ jobs:
           "$RUNNER_TEMP/prettier/node_modules/.bin/prettier" --check "dashboard/*.{js,css,html}" "setup-gui/*.{js,css,html}"
           # Tried again: GitHub's release downloads sometimes fail for a moment.
           curl -sSf --retry 5 --retry-all-errors --retry-delay 10 --proto '=https' --proto-redir '=https' -L https://github.com/mvdan/sh/releases/download/v3.7.0/shfmt_v3.7.0_linux_amd64 -o "$RUNNER_TEMP/shfmt"
-          chmod +x "$RUNNER_TEMP/shfmt" && "$RUNNER_TEMP/shfmt" -i 2 -ci -d install.sh uninstall.sh
+          chmod +x "$RUNNER_TEMP/shfmt" && "$RUNNER_TEMP/shfmt" -i 2 -ci -d install.sh uninstall.sh release/nekoserver-install.sh
       - name: The releases an upgrade can start from
         # Only their files, not the history: test_older_releases.py runs their own checks on
         # what this release writes.
