@@ -433,7 +433,7 @@ const ERRORS = {
   E42: ['This request is not supported', 'Reload the page and try again.'],
   E43: [
     'Enter your dashboard PIN',
-    'Apps, updates, Ask Neko, media, drives, cards, old backups, Family Nest and who can see this need it.'
+    'Apps, updates, Ask Neko, Restore, media, drives, cards, old backups, Family Nest and who can see this need it.'
   ],
   E44: ['Incorrect PIN', 'Check your PIN and try again. Forgot it? See “Your PIN” in DASHBOARD.md.'],
   E45: ['Too many PIN attempts', 'Wait until the time shown, then try again.'],
