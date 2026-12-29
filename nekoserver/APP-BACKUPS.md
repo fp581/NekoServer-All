@@ -22,6 +22,8 @@ When a change went wrong (a setting you regret, a library that got muddled), you
 
    For another app, write its name in place of `jellyfin` everywhere (`sonarr`, `radarr`, `bazarr`, `lidarr`, `prowlarr`, `seerr`, `navidrome`, `qbittorrent`). Seerr is linked to Jellyfin, Sonarr and Radarr. When you put one of those four back on a rebuilt server, put all four back, from the same night. Otherwise Seerr stays linked to the old ones, and setup then says "Seerr is linked to another Jellyfin server". Bazarr is linked to Sonarr and Radarr in the same way: put it back from the same night as them. `/srv/nekoserver` is your apps drive's folder. `cp -a` keeps each file's owner, which the app needs.
 
+   **If `docker start` says "file exists"**, Docker did not clean up after it stopped the app, which can happen on a very busy server. Your files are in place. Restart the server (`sudo reboot`), then run the `docker start` line again if the app is not running.
+
    **If `mv` says "Device or resource busy"**, nothing was copied, and the app started again with its present settings. It means the app is installed on a drive of its own (a server whose `my-config.json` has `"install"`), and its folder on the apps drive only shows that drive's folder. `grep appdata/jellyfin /etc/fstab` prints a line that starts with the app's folder on that drive, for example `/mnt/nekoserver-drives/big/nekoserver/appdata/jellyfin`. With that folder in place of `ONDRIVE`:
 
    ```bash
