@@ -21,6 +21,16 @@ Run in a NekoServer folder (the release being installed); my-config.json is the 
   sudo python3 lab/real_setup.py way_back
                                        what must be true after a failed upgrade, in the
                                        older release's own folder on the apps drive
+  sudo python3 lab/real_setup.py healed
+                                       the same after a first way back that failed and a
+                                       second that worked (dashboard_upgrade.py
+                                       --blocks-port nekoservers)
+  sudo python3 lab/real_setup.py stopped
+                                       after two that failed (--blocks-port someones): the
+                                       record, the report and the dashboard say it, and
+                                       someone else's container is left alone
+  sudo python3 lab/real_setup.py finished_by_hand
+                                       after the command it gave was run: nothing is left
 
 The unit tests and lab/real_sources.py run setup's steps one by one against the apps; this
 runs install.sh as a person does, so what happens between the steps (the Compose files
@@ -441,6 +451,84 @@ def way_back():
     return finished()
 
 
+# The containers dashboard_upgrade.py's --blocks-port leaves (its BLOCKERS).
+NEWER_OWN, SOMEONES = 'neko-lab-newer', 'someones-app'
+STATUS = 'http://127.0.0.1:8787/api/status'
+ALERT_WAIT = 300  # seconds the dashboard gets to take a reading with the alert in it
+
+
+def settings_and_data():
+    sys.path.insert(0, str(HERE))
+    config = json.loads(SETTINGS.read_text())
+    return config, Path(config['data_mount'])
+
+
+def newest_log(data):
+    logs = sorted((data / 'installer/upgrades').glob('*.log'), key=lambda p: p.stat().st_mtime)
+    return logs[-1].read_text(errors='replace') if logs else ''
+
+
+def healed():
+    """The first way back failed (Sonarr's port was taken), the second one worked."""
+    config, data = settings_and_data()
+    report = json_under(data, 'reports/jobs/upgrade.json')
+    check(report.get('status') == 'partial', 'the upgrade is reported as put back', report)
+    check(not (RECORDS / 'upgrade.json').exists(), 'no unfinished upgrade is left')
+    failed = newest_log(data).count(' FAILED media')
+    check(failed == 1, 'the older setup failed once on the media apps, then worked', failed)
+    running = running_containers()
+    check(NEWER_OWN not in running, "the newer release's container is stopped", sorted(running))
+    check('neko-sonarr-sonarr-1' in running, 'Sonarr has its port back', sorted(running))
+    steps_finished(data)
+    logins_work(config)
+    return finished()
+
+
+def upgrade_alert():
+    """The dashboard's alert about the upgrade, waited for; {} when none came."""
+    until = time.monotonic() + ALERT_WAIT
+    while time.monotonic() < until:
+        try:
+            with urllib.request.urlopen(STATUS, timeout=30) as answer:
+                alerts = json.loads(answer.read()).get('alerts', [])
+        except (OSError, ValueError):
+            alerts = []
+        found = next((a for a in alerts if a.get('id') == 'backup:upgrade' and a.get('level') == 'critical'), None)
+        if found:
+            return found
+        time.sleep(10)
+    return {}
+
+
+def stopped():
+    """Both ways back failed: it stopped, and says what failed, what runs and what to do."""
+    _, data = settings_and_data()
+    record = json.loads((RECORDS / 'upgrade.json').read_text())
+    tries = record.get('attempts', [])
+    check(record.get('phase') == 'back_failed', 'the upgrade stopped', record.get('phase'))
+    check(len(tries) == 2, 'it tried twice, and no more', tries)
+    check(all(row.get('problem') for row in tries), 'each try has its reason', tries)
+    report = json_under(data, 'reports/jobs/upgrade.json')
+    command = f'sudo bash {record.get("previous")}/install.sh'
+    check(report.get('status') == 'fail' and command in str(report.get('reason')), 'the report has the command', report)
+    check(SOMEONES in running_containers(), "someone else's container still runs")
+    detail = str(upgrade_alert().get('detail'))
+    print('   the alert says:', detail)
+    check('Running now:' in detail and 'Jellyfin' in detail, 'the alert names the apps that run', detail)
+    check(detail.endswith(command), 'the alert ends with the command', detail)
+    return finished()
+
+
+def finished_by_hand():
+    """The command run once the port was free: the server is whole, and the record is gone."""
+    config, data = settings_and_data()
+    check(not (RECORDS / 'upgrade.json').exists(), 'no unfinished upgrade is left')
+    steps_finished(data)
+    check('neko-sonarr-sonarr-1' in running_containers(), 'Sonarr runs')
+    logins_work(config)
+    return finished()
+
+
 if __name__ == '__main__':
     commands = {
         'config': write_config,
@@ -448,6 +536,9 @@ if __name__ == '__main__':
         'monthly': monthly_check,
         'cut_off': cut_off_backup,
         'way_back': way_back,
+        'healed': healed,
+        'stopped': stopped,
+        'finished_by_hand': finished_by_hand,
     }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         print(__doc__)
