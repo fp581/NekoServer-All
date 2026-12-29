@@ -4,8 +4,10 @@ takes them along, says truthfully how it ended, and is carried on after a power 
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 import add_apps  # noqa: E402
 import explanations  # noqa: E402
+import finish_states  # noqa: E402
 import gateway_tools  # noqa: E402
 import neko_common  # noqa: E402
 import remove_apps  # noqa: E402
@@ -140,6 +143,15 @@ class WhatGoesTests(unittest.TestCase):
         shown = dashboard.collector_settings(config, 1800)
         self.assertNotIn('sonarr', shown['media']['services'])
         self.assertFalse(shown['photos']['deploy_immich'] or shown['nextcloud']['enabled'])
+
+    def test_the_nightly_backup_is_on_while_nextcloud_is_all_that_is_left(self):
+        config = shipped()
+        for item in ('media_photos', 'media_movies', 'media_music'):
+            remove_apps.switch_off(config, item)
+        self.assertEqual(every_app(config), {'nextcloud'})
+        self.assertNotIn('app_backup', finish_states.switched_off(config))
+        remove_apps.switch_off(config, 'nextcloud')
+        self.assertIn('app_backup', finish_states.switched_off(config))
 
 
 class InstanceTests(unittest.TestCase):
@@ -549,6 +561,38 @@ class DataKeptTests(OnAServer):
         add_apps.switch_on(config := self.config(), 'nextcloud')
         self.assertTrue(nextcloud_enabled(config))
         self.assertTrue(neko_common.app_installed(config, 'nextcloud'))
+
+
+class RealRemoveTests(OnAServer):
+    """lab/real_remove.py, which .github/workflows/real-apps.yml runs against real apps."""
+
+    def setUp(self):
+        super().setUp()
+        spec = importlib.util.spec_from_file_location('lab_real_remove', ROOT / 'lab/real_remove.py')
+        self.lab = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, 'path', list(sys.path)):
+            spec.loader.exec_module(self.lab)
+
+    def test_the_workflow_removes_apps_that_can_be_removed(self):
+        workflow = (ROOT.parent / '.github/workflows/real-apps.yml').read_text()
+        asked = re.findall(r'lab/real_remove\.py (\w+)', workflow)
+        self.assertEqual(sorted(asked), ['media_music', 'media_photos'])
+        self.assertTrue(set(asked) <= set(remove_apps.ITEMS))
+
+    def test_it_sees_a_lost_file_and_not_what_an_app_writes_of_its_own(self):
+        config = self.config()
+        settings = self.data / 'appdata/navidrome'
+        kept = [settings / 'navidrome.db', self.data / 'library/music/song.flac']
+        for path in [*kept, settings / 'navidrome.db-wal', settings / 'cache/images/1']:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('x')
+        self.assertEqual(self.lab.files_of(config, 'media_music', ['navidrome']), {str(p) for p in kept})
+        marks = self.lab.mark_files(config, 'media_music', ['navidrome'])
+        self.assertTrue(all(mark.is_file() for mark in marks))
+
+    def test_only_an_app_is_taken(self):
+        with self.assertRaisesRegex(SystemExit, 'Give one of'):
+            self.lab.main('tailscale')
 
 
 if __name__ == '__main__':

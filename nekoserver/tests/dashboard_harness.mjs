@@ -1250,7 +1250,8 @@ SPECIAL.addRetry = async ({ item, s }) => {
 
 /* An Add apps card with an app that can be removed, its Remove (or Retry) pressed: what the
    question says, and what its button sends once it is pressed. argument: {item, inner, of,
-   busy} (`inner`: the parts inside the card; `of`: the part inside the card whose button is pressed, when it is not the card's own). */
+   busy} (`inner`: the parts inside the card; `of`: the one of them whose button is pressed,
+   when it is not the card's own). */
 SPECIAL.removeApp = async ({ item, inner = [], of = item.id, busy = false }) => {
   const byId = keptPage();
   const sent = server(() => ({ ok: false, error: 'E47', message: 'Not now' }));

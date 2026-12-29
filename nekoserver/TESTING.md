@@ -27,6 +27,11 @@ recommended source in Prowlarr (the Cloudflare ones through Byparr) and the apps
 Both kinds of job then run `lab/real_setup.py monthly`: the monthly check started by its own
 unit (`nekoserver-maintenance.service`, its clock set to the night by a drop-in for that run),
 which must pass with every app set up in its snapshot and each app's restore test passed.
+The fresh install also runs `lab/real_remove.py media_music` before it (and `real-home`
+`lab/real_remove.py media_photos`): the app is removed as the Add apps page does it, its service
+killed half way and carried on by `nekoserver-remove-resume.service`; the other apps, their logins
+and the nightly backup must work without it, no file of it may be gone, and added again it must
+take the login it had.
 Two of these jobs, from v1.2.10 and v2.0.0-rc.13, first try the upgrade with a release whose
 last step fails (`lab/dashboard_upgrade.py --fail-late`), with a settings backup cut off before
 it: `lab/real_setup.py way_back` then wants the older release back by its own setup, every saved

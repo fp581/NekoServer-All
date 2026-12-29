@@ -142,11 +142,16 @@ def file_folders(config, item):
 
 
 def folders(config, item):
-    """[{what, path}]: every folder of the item that stays, for the page."""
+    """[{what, path}]: every folder of the item that stays, for the page. Settings that name
+    no usable drive folder (setup says so by itself) leave the person's files out."""
     own = add_apps.item_apps(explanations.EXTRA_BY_ID[item])
     root = Path(config['data_mount']) / 'appdata'
     settings = root / own[0] if len(own) == 1 else root
-    rows = [(filled('Settings of {apps}', apps=listed(names(own))), settings), *file_folders(config, item)]
+    try:
+        files = file_folders(config, item)
+    except RuntimeError:
+        files = []
+    rows = [(filled('Settings of {apps}', apps=listed(names(own))), settings), *files]
     return [{'what': what, 'path': str(path)} for what, path in rows]
 
 
