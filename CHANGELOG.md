@@ -11,6 +11,23 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The recovery menu dates your last backup correctly** when that backup found nothing new to save. It used to show the date of an earlier one.
 - **A rebuild goes on when the media drive you kept is nearly full**: setup no longer refuses it for having less than the 50 GB free a new media drive needs. It says how much room is left instead.
 - **Setup offers the Family Nest restore again when the apps drive is new**, also when Linux and the settings file survived: before, its review said that it would ask, and then it started the apps empty without asking. The review now lists this question only when setup really asks it.
+- **The alert about backups from before a drive change has its own guide**: how to check that nothing is missing, how to restore from these backups and how to delete them. Before, it opened a general guide about missing drives.
+- **The Family Nest and Backup cards pages lead to Add apps when they are switched off**, with a button. They name setup only when Add apps cannot add them.
+- **The VPN card on the Apps page fits a phone**: its fields for the file and the login are no longer cut off.
+- **The monthly check's card on the Backups page says "Last completed run"**, not "Last completed backup": that check copies no photos or files.
+- **The Family Nest page links the short guide at the top.**
+- **The Family Nest page says where your restored files are**: inside the folder you chose, each file is under its full old path.
+- **The Family Nest page says when a changed upload limit applies**: from the next backup. It adds that a lower limit is easier on a small or old computer that stores your backups.
+- **The Family Nest page no longer asks you to switch off key expiry when it is off already.** It says that it is off.
+- **A new space for a family member starts at 100 GB**, or at half of the free room when that is less. Before, it could take all the room there was. The page says that you can make a space bigger later, but not smaller.
+- **The Family Nest page says "Your unlock has run out" only when you had unlocked it.** Otherwise it asks for your PIN.
+- **Setup says that Immich waits for its photos after a new media drive.** Before, it said that Immich's account was not set up yet, although the account was there.
+- **Bazarr no longer reports a problem about its allowed host names**: when setup first connects Bazarr, it tells it the names its page is opened under. If you open Bazarr under a name of your own, SUBTITLES.md says where to add it.
+- **On a server without a desktop, setup gives the right reason for making no shortcuts.** Before, it spoke of a TV.
+- **A monthly snapshot you restored from counts as restored**: the recovery menu marks the ones from before a drive change, and the note about old backups goes away after the restore. RECOVERY.md says that a database copy you restore by hand does not count.
+- **RECOVERY.md says when to close the USB backup drive** if you opened it by hand on a server without a desktop.
+- **The Family Nest guide says when the first backup starts**: by itself, also before you choose folders or save the Recovery Kit. It also says which account to use when Tailscale refuses the invite.
+- **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
 
 ## v2.0.0-rc.14
 
