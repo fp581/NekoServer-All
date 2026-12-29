@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.15
+
+The fixes from the disaster tests of rc.14: a rebuild from a Family Nest onto new drives brings back the photos and Nextcloud's files, setup asks about that restore again when only the system drive survived, a kept media drive that is nearly full no longer stops a rebuild, a drive that was pulled out is no longer called connected, and a power cut no longer leaves a change to your drives stuck or the server without name lookup.
+
 - **The Family Nest guide starts with a short guide for both homes**: what the home that stores the backups does, one message to send, and what the home that backs up does. The details follow below it.
 - **Your apps come back after a power cut during a move, also when your server cannot reach the package sources**: finishing the move no longer refreshes the package lists when there is nothing to install, and any refresh during setup stops after 20 minutes and goes on with the lists from before.
 - **The Drives page says when your server is finishing a change by itself**: after a restart it shows "Finishing now" instead of offering a Retry that was refused.
