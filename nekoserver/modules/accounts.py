@@ -75,7 +75,7 @@ def where_saved(config):
 
 
 def old_login_works(ctx, app, verify):
-    """The login an app brought back from its backup had before, asked for until one works.
+    """The login an app brought back from a backup had before, asked for until one works.
     False when it is left for later, or nobody is there to type it."""
     if not guided_setup.interactive(ctx):
         return False
@@ -119,11 +119,15 @@ def finish_pending(ctx, pending, failures=None):
             # Its administrator's login was just made right above: its step is tried again
             # with it, as its line promised, before anything is asked of the person.
             continue
-        if account_store.restored(account_store.get(ctx.config, app) or {}):
+        entry = account_store.get(ctx.config, app) or {}
+        if account_store.restored(entry):
             # Its accounts are the old ones: nothing in its page can make the login made in
             # this setup fit, so the login it had before is asked for, until one works.
             if not old_login_works(ctx, app, verify):
                 remaining.append(app)
+            continue
+        if entry and account_store.listed_login(app, entry) and old_login_works(ctx, app, verify):
+            # The person restored the list of app passwords: its login is offered in this run.
             continue
         title, port = account_store.APPS[app]
         done = guided_setup.checkpoint(
