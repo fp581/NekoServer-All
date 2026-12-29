@@ -34,6 +34,10 @@ npx prettier@3.3.3 --check "dashboard/*.{js,css,html}" "setup-gui/*.{js,css,html
 
 `TMPDIR` must be outside `/home`: NekoServer refuses drives under `/home`, so tests that make drives there fail.
 
+## The files of a release
+
+Publishing a release starts two workflows that add files to it: **Release runtime** (the ready-built background program) and **Release installer** (the install file and the archive it downloads). Neither makes or publishes a release. To see what the second one makes, run `python3 nekoserver/release/build_installer.py --tag v<release> --out <folder>`. It uses the last commit, not your uncommitted changes.
+
 ## Guidelines
 
 - **Small, focused changes**, one pull request each, with a clear title and a short description of what and why.

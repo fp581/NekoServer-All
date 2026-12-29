@@ -17,6 +17,17 @@ To change one of these (keep the drive spinning, a bigger log), see the sections
 
 The rest of this page is the technical reference.
 
+### The install file
+
+`nekoserver-install.sh` (from a release's page) runs before `install.sh`. It installs no package and changes no setting of Linux. What it does:
+
+- **Needs:** bash, tar, gzip, sha256sum, and curl or wget. Python is not needed yet.
+- **Refuses:** a processor other than x86-64, a Linux that `install.sh` does not support, and a server whose services run another NekoServer release.
+- **Writes:** `/opt/nekoserver/<release>`, owned by root. It starts itself again with `sudo` (or `doas`) before it downloads, so no program of your account can change the files between the check and the start of setup. A run that is refused leaves nothing there.
+- **Starts:** `install.sh` in that folder. When the folder is already there, it starts setup from it without a download.
+
+The uninstaller leaves `/opt/nekoserver` in place, as it does a folder made with `git clone`. Delete it yourself when you no longer need it: `sudo rm -r /opt/nekoserver`. Your `my-config.json` is in it.
+
 ### The check before installing
 
 `install.sh` runs `readiness_page.py` before its first change. It only reads: it takes no lock, mounts nothing and writes no file. It runs again, for what stops setup, right before the first change.

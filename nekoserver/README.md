@@ -78,7 +78,44 @@ If it says `command not found`, or that you are `not in the sudoers file` (Debia
 - On another Linux: install sudo with its package manager and let your account use it.
 - Type `exit`, log out, log in again, and check `sudo true` again.
 
-Then run:
+**Then download the install file and run it.** This one command does both:
+
+```bash
+curl -fLo nekoserver-install.sh https://github.com/fp581/NekoServer-All/releases/latest/download/nekoserver-install.sh && bash nekoserver-install.sh
+```
+
+`curl: command not found`? Ubuntu Desktop and some other systems have `wget` instead:
+
+```bash
+wget -O nekoserver-install.sh https://github.com/fp581/NekoServer-All/releases/latest/download/nekoserver-install.sh && bash nekoserver-install.sh
+```
+
+You can also download `nekoserver-install.sh` in your browser from the [releases page](https://github.com/fp581/NekoServer-All/releases/latest). Then open a terminal in your downloads folder and run `bash nekoserver-install.sh`. Double-clicking the file does not work on most desktops.
+
+The install file belongs to one release and installs only that one. It checks that NekoServer supports your computer, asks for your password, downloads the release's files and compares their checksum with the one written inside it. If they differ, it deletes the download and stops. Otherwise it puts the files in `/opt/nekoserver/<release>` and starts setup.
+
+On a server that already has NekoServer:
+
+- **It runs another release:** the install file changes nothing and tells you what to do. Update on the dashboard's **Updates** page instead.
+- **It runs the same release:** the install file starts that release's setup again.
+
+#### Your NekoServer folder
+
+The guides say `cd NekoServer-All/nekoserver`. That is the folder `git clone` makes. If you used the install file, your folder is `/opt/nekoserver/<release>/nekoserver` instead, for example `/opt/nekoserver/2.1.0/nekoserver`. Everything else in the guides is the same. The folder belongs to the administrator, so put `sudo` in front of a command that changes a file there.
+
+#### Check the install file first
+
+This is optional. The file is plain text: `less nekoserver-install.sh` shows it (press `q` to close it).
+
+- **Its checksum.** Run `sha256sum nekoserver-install.sh` and compare the result with the `sha256` shown next to the file on the [releases page](https://github.com/fp581/NekoServer-All/releases/latest). This shows that your download is complete and unchanged.
+- **Where it was made.** With [GitHub's command line tool](https://cli.github.com), this shows that the project's own release workflow made the file:
+
+  ```bash
+  gh attestation verify nekoserver-install.sh --repo fp581/NekoServer-All \
+    --signer-workflow fp581/NekoServer-All/.github/workflows/release-installer.yml
+  ```
+
+#### Install with git instead
 
 ```bash
 git clone https://github.com/fp581/NekoServer-All.git
@@ -87,6 +124,8 @@ sudo bash install.sh
 ```
 
 `git: command not found`? Ubuntu Desktop and some other systems don't come with git. Install it with `sudo apt update && sudo apt install git` (Fedora and RHEL: `sudo dnf install git`; openSUSE: `sudo zypper install git`; Arch: `sudo pacman -S git`), then run the three lines again.
+
+#### What happens next
 
 Setup begins with a check of the computer. After your yes to it, allow 5 to 15 minutes before the next questions, or longer on a slow connection. The review shows which steps still need you, such as signing in to Tailscale or testing your phone. Which questions you see depends on your choices.
 
@@ -182,7 +221,7 @@ Your settings are saved in `my-config.json` next to the installer. Setup creates
 sudo bash install.sh
 ```
 
-When GitHub has a newer release than the folder holds (on your release channel), it says so first and asks whether to get it (`git fetch --tags && git checkout <release>` in this folder). Enter takes it: the folder is brought up to date (git refuses when that would overwrite a change of your own in it) and setup starts again with the new files, offering **Review this NekoServer upgrade**. Without the internet, or for a folder not made with `git clone`, it says so and goes on with the files it has. If you check the release out yourself first, the same happens. From the dashboard: **Updates** page, **NekoServer upgrade** tab, **Check for updates**, then **Upgrade NekoServer**.
+When GitHub has a newer release than the folder holds (on your release channel), it says so first and asks whether to get it (`git fetch --tags && git checkout <release>` in this folder). Enter takes it: the folder is brought up to date (git refuses when that would overwrite a change of your own in it) and setup starts again with the new files, offering **Review this NekoServer upgrade**. Without the internet, or for a folder not made with `git clone` (the install file's, for example), it says so and goes on with the files it has. If you check the release out yourself first, the same happens. From the dashboard: **Updates** page, **NekoServer upgrade** tab, **Check for updates**, then **Upgrade NekoServer**.
 
 Your `my-config.json` stays where it is (git does not touch it); setup updates what changed, gets the background program for the new version and keeps everything else. Steps the new release added are added to your settings' profiles (the log names them); a step you took out yourself stays out. Read the new version's *Upgrade notes* in [CHANGELOG.md](../CHANGELOG.md) first.
 
@@ -378,7 +417,7 @@ A shortcut you changed or made yourself with the same name is not replaced. To l
 
 The uninstaller removes NekoServer from the server: what you choose, after two confirmations. It never formats a drive.
 
-1. Open a terminal (**Ctrl+Alt+T**, or search the apps menu for **Terminal**) and go to the folder you installed from:
+1. Open a terminal (**Ctrl+Alt+T**, or search the apps menu for **Terminal**) and go to the folder you installed from ([which one is it?](#your-nekoserver-folder)):
 
    ```bash
    cd NekoServer-All/nekoserver

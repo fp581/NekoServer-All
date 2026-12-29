@@ -1,6 +1,6 @@
 # Getting things back
 
-**The easiest way is the recovery menu.** In a terminal on the server, go to the NekoServer folder you downloaded and start it:
+**The easiest way is the recovery menu.** In a terminal on the server, go to your NekoServer folder ([which one is it?](README.md#your-nekoserver-folder)) and start it:
 
 ```bash
 cd NekoServer-All/nekoserver

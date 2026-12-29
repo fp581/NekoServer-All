@@ -86,7 +86,8 @@ The private keys of the home-network certificates and the PIN's record are not c
 - **Apps** come as images from each app's own publisher. A new version waits seven days by default, is installed with a snapshot first, is checked, and is undone if it fails its checks. A new major version waits for you to choose it. The wait gives a bad release time to be noticed; it does not protect against a publisher who is themselves compromised.
 - **The parts beside the apps** (the Tailscale machines of Family Nest and the family library, the backup service, the assistant's engine, the download VPN) follow their makers' releases the same way: they wait, are checked, and the previous version comes back if the check fails.
 - **Jellyfin's plugins** that setup installs come from their developers' own repositories, and Jellyfin updates them itself, without the wait or a snapshot.
-- **NekoServer itself** comes from this project's GitHub. Releases are not signed yet, so an update trusts whoever can publish there. Signing is planned.
+- **NekoServer itself** comes from this project's GitHub. Upgrades do not check a signature yet, so an update trusts whoever can publish there. Signing is planned.
+- **The install file** you download from a release page accepts only the exact files of its own release: their checksum is written inside it. That protects you when the download is damaged or was swapped. It does not protect you from someone who can replace the install file itself on the project's GitHub. For that there is a signed record (an attestation) that the project's release workflow made the file, which you can check yourself. It shows up a file that somebody uploaded by hand. It does not help against someone who can change the project's workflows. The ready-built background program that setup downloads next is checked only against the record published beside it.
 
 ## Known limits
 

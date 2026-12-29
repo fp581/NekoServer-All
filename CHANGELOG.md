@@ -4,6 +4,7 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **You can install NekoServer with one file.** Download `nekoserver-install.sh` from the release page and run `bash nekoserver-install.sh`, or use the one-line command in the README. The file checks that what it downloads is exactly that release, then starts setup. On a server that runs another release it changes nothing and says what to do. Installing with `git clone` works as before.
 - **Setup checks the computer before it changes anything**: it shows what must be fixed first, what is good to know and what it is about to change, and waits for your yes. The full update on Arch and the repair of Debian's package sources now come after that yes. `sudo bash install.sh --readiness` runs only the check.
 
 ## v2.0.0-rc.16

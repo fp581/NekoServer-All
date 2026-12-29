@@ -20,13 +20,15 @@ Have these ready:
 Then start setup:
 
 1. Open a **terminal**: press **Ctrl+Alt+T**, or open the apps menu and search for **Terminal**.
-2. If you have not downloaded NekoServer yet, type this line and press Enter:
+2. Type this line and press Enter. It downloads the install file and starts it, and the install file starts setup:
 
    ```bash
-   git clone https://github.com/fp581/NekoServer-All.git
+   curl -fLo nekoserver-install.sh https://github.com/fp581/NekoServer-All/releases/latest/download/nekoserver-install.sh && bash nekoserver-install.sh
    ```
 
-3. Type these two lines, pressing Enter after each:
+   If the terminal says that it does not know `curl`, put `wget -O` in place of `curl -fLo`.
+
+3. If you downloaded NekoServer with `git clone` instead, type these two lines, pressing Enter after each:
 
    ```bash
    cd NekoServer-All/nekoserver
