@@ -2479,7 +2479,7 @@
                 })
               ]
             : []),
-          el('small', { text: page.dashboard.where + ' ' + page.dashboard.pin })
+          el('small', { text: page.dashboard.where })
         )
       );
     }

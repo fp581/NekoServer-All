@@ -108,7 +108,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual([test['id'] for test in self.page['tests']], ['tv_picture'])  # no app's card has it
         self.assertEqual([state['label'] for state in self.page['backups']], ['Backup', 'Restore test'])
         self.assertEqual(self.page['dashboard']['url'], 'http://127.0.0.1:8787')
-        self.assertIn('Your dashboard has a PIN', self.page['dashboard']['pin'])
+        self.assertIn('Your dashboard has a PIN', self.page['guides'][0]['steps'][-1])
 
     def test_no_command_is_on_the_page_but_the_two_for_coming_back_later(self):
         with mock.patch.object(wizard, 'dashboard_port', return_value=8787):

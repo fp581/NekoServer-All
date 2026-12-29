@@ -115,5 +115,92 @@ class NestNextStepsTests(GuideCase):
             self.assertIsNone(finish_guides.family_nest(self.config))
 
 
+ADDRESS = 'https://neko.example.ts.net:8448/'
+NO_ITEMS = {**SUMMARY, 'attention': [], 'pending': []}
+TAILSCALE_LEFT = {**NO_ITEMS, 'pending': [{'id': 'step:tailscale', 'state': 'waiting', 'reason': 'step_waits_for_you'}]}
+
+
+class OtherDevicesTests(GuideCase):
+    def setUp(self):
+        super().setUp()
+        self.config['family_nest']['enabled'] = False
+        self.signed_in({'dashboard': ADDRESS, 'jellyfin': 'https://neko.example.ts.net:8443/'})
+        self.saved_pin('48151623')
+        chosen = mock.patch.object(wizard, 'pin_chosen', return_value=True)
+        self.pin_chosen = chosen.start()
+        self.addCleanup(chosen.stop)
+
+    def signed_in(self, links):
+        self.write('reports/gateway-tailnet.json', {'status': 'configured', 'links': links})
+
+    def saved_pin(self, pin):
+        saved = mock.patch.object(finish_guides.account_store, 'other', return_value=pin)
+        saved.start()
+        self.addCleanup(saved.stop)
+
+    def steps(self, summary=NO_ITEMS, pin_set=True):
+        return self.in_window(summary, pin_set=pin_set)[finish_guides.DEVICES_TITLE]['steps']
+
+    def test_signed_in_both_screens_say_tailscale_the_address_and_the_pin(self):
+        install, address, pin = self.steps()
+        self.assertEqual(install, finish_guides.INSTALL_TAILSCALE)
+        self.assertIn(f'Open {ADDRESS} there and bookmark it.', address)
+        self.assertEqual(pin, finish_guides.PIN_FOR + ' ' + finish_guides.PIN_IN_WINDOW)
+        said = self.in_terminal(tailscale='success')
+        for line in (
+            f'  1. {install}',
+            f'  2. {address}',
+            f'  3. {finish_guides.PIN_FOR} {finish_guides.PIN_IN_TERMINAL}',
+        ):
+            self.assertIn(line, said)
+
+    def test_the_terminal_says_the_dashboards_address_once(self):
+        said = self.in_terminal(tailscale='success')
+        self.assertEqual(said.count(ADDRESS), 1)
+        self.assertIn('Jellyfin   https://neko.example.ts.net:8443/', said)
+
+    def test_the_pin_itself_is_never_shown(self):
+        self.assertNotIn('48151623', json.dumps(finish_page.page(self.config, NO_ITEMS, pin_set=True)))
+        self.assertNotIn('48151623', self.in_terminal(tailscale='success'))
+
+    def test_not_signed_in_the_first_step_is_to_sign_in(self):
+        for steps in (self.steps(TAILSCALE_LEFT), self.in_terminal(tailscale='needs_setup')):
+            self.assertIn(finish_guides.SIGN_IN_FIRST, steps[0] if isinstance(steps, list) else steps)
+            self.assertNotIn(ADDRESS, str(steps))  # the address of the Linux before
+            self.assertIn('Access from anywhere and phone setup', str(steps))
+        self.assertNotIn(finish_guides.SIGN_IN_FIRST, self.steps())
+
+    def test_a_dashboard_kept_to_this_server_has_no_address_to_wait_for(self):
+        self.config['dashboard']['remote'] = False
+        self.signed_in({'jellyfin': 'https://neko.example.ts.net:8443/'})
+        self.assertEqual(self.steps()[1], finish_guides.THIS_SERVER_ONLY)
+
+    def test_a_server_without_a_pin_says_so_once(self):
+        self.assertEqual(self.steps(pin_set=False)[-1], finish_guides.NO_PIN)
+        self.pin_chosen.return_value = False
+        said = self.in_terminal(tailscale='success')
+        self.assertIn(wizard.PIN_NOT_SET, said)
+        self.assertNotIn(finish_guides.PIN_FOR, said)
+        self.assertNotIn(finish_guides.NO_PIN, said)
+
+    def test_a_pin_that_is_not_saved_is_not_promised(self):
+        self.saved_pin(None)
+        self.assertIn(finish_guides.PIN_NOT_SAVED, self.steps()[-1])
+        self.assertNotIn(finish_guides.PIN_IN_WINDOW, self.steps()[-1])
+
+    def test_nothing_is_said_before_the_dashboard_is_there(self):
+        self.assertNotIn(finish_guides.DEVICES_TITLE, self.in_terminal(dashboard='failed'))
+
+    def test_the_link_leads_to_the_guide(self):
+        self.assert_link_is_there(finish_guides.DEVICES_LINK['url'])
+
+    def test_the_window_shows_the_steps_and_the_link(self):
+        window = test_setup_flow.SetupWindowTests()
+        page = finish_page.page(self.config, NO_ITEMS, pin_set=True)
+        shown = window.page([{**window.choose(), 'phase': 'finished', 'title': 'x', 'finish_page': page}])['finishText']
+        for words in (finish_guides.DEVICES_TITLE, *self.steps(), 'Read the guide ↗'):
+            self.assertIn(words, shown)
+
+
 if __name__ == '__main__':
     unittest.main()

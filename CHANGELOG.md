@@ -52,6 +52,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
 - **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
 - **Setup shows the way to the short Family Nest guide**: beside the Family Nest switch, and at the end of setup as five short steps with a link to the guide. The steps are left out once your Family Nest is in use.
+- **The end of setup says how to open your dashboard on your other devices**: Tailscale with the same account, the address to bookmark, and what the PIN is for, where to see it and how to change it. When the server is not signed in to Tailscale yet, it says to do that first. DASHBOARD.md has the same short guide.
 
 ## v2.0.0-rc.14
 

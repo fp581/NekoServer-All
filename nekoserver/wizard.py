@@ -844,13 +844,16 @@ def show_dashboard(config, output, pin_file=PIN_FILE):
     port = dashboard_port(config)
     if port:
         output(f'Dashboard:          http://127.0.0.1:{port}  (on this server)')
-        try:
-            pin = PIN_SET if pin_file.exists() else PIN_NOT_SET
-        except OSError:
-            # The PIN's folder is root-only; without root the answer is unknown, and
-            # the finishing screen is still shown.
-            pin = PIN_UNKNOWN
-        output(pin)
+        output(PIN_SAID[pin_chosen(pin_file)])
+
+
+def pin_chosen(pin_file=PIN_FILE):
+    """Whether the dashboard has a PIN; None when that is unknown: its folder is root-only, and
+    the finishing screen is still shown without root."""
+    try:
+        return pin_file.exists()
+    except OSError:
+        return None
 
 
 PIN_SET = 'Dashboard PIN:      set'
@@ -859,6 +862,7 @@ PIN_NOT_SET = (
     "Dashboard PIN:      not set. The dashboard can only show information: it can't restart apps or change fans "
     'and lights. To set a PIN, run  sudo bash install.sh  again.'
 )
+PIN_SAID = {True: PIN_SET, False: PIN_NOT_SET, None: PIN_UNKNOWN}
 
 
 # In place of the Tailscale addresses while the Tailscale step has not finished: what is left to do.
@@ -869,7 +873,9 @@ def show_addresses(data, output, no_tailscale=''):
     """The apps' addresses. `no_tailscale`: why the Tailscale step has not finished ('' when it
     has); the addresses an earlier Linux had are then not shown, as they do not work now."""
     lan = read_json(data / 'reports/gateway-lan.json').get('portal')
-    links = read_json(data / 'reports/gateway-tailnet.json').get('links') or {}
+    found = read_json(data / 'reports/gateway-tailnet.json').get('links') or {}
+    # The dashboard's own is in the guide to other devices, further down (show_guides).
+    links = {app: url for app, url in found.items() if app != 'dashboard'}
     if not (lan or links):
         return
     output('\nYour apps:')
@@ -1388,9 +1394,11 @@ def show_guides(config, left, output):
     """The short guides to what comes after setup; `left`: the steps that did not finish."""
     import finish_guides
 
-    guide = finish_guides.family_nest(config, left)
-    for line in finish_guides.lines(guide) if guide else ():
-        output(line)
+    # Without a PIN, the line above says so already (PIN_NOT_SET).
+    pin = finish_guides.pin_step(config, finish_guides.PIN_IN_TERMINAL) if pin_chosen() else ''
+    for guide in finish_guides.guides(config, left, pin):
+        for line in finish_guides.lines(guide):
+            output(line)
 
 
 def played(data):
