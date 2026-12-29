@@ -3945,7 +3945,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                     &[("who", &who)],
                 ),
                 &filled(
-                    "The nest at {who} has backups of your home from before your server was paired with it. The newest is from {newest}. New backups would push them out during the clean-up of old backups, so none are made. Restore what you need first: restore folders on the Family Nest page, or run setup again and choose Restore from Family Nest: sudo bash install.sh. If you don't need them, press Start new backups on the Family Nest page.",
+                    "The nest at {who} has backups of your home from before your server was paired with it. The newest is from {newest}. New backups would push them out during the clean-up of old backups, so none are made. Restore what you need first. Run setup again on your server (sudo bash install.sh). If it asks about a restore, choose Restore from Family Nest. If it doesn't ask, restore the folders on the Family Nest page. If you don't need these backups, press Start new backups on the Family Nest page.",
                     &[("who", &who), ("newest", &newest.chars().take(10).collect::<String>())],
                 ),
             );

@@ -512,7 +512,17 @@ def restore_answer(config, new_apps_drive=False):
     # A folder renamed or a USB disk unplugged later is not a new server.
     if not SETTINGS.exists() and folders_missing(config) and not unfinished_restore(nest_folder(config)):
         return False
+    # Also when nobody waited for the restore (setup stopped with Ctrl+C).
+    if restored_in_part(nest_folder(config)):
+        return False
     return saved_restore_answer(config)
+
+
+def restored_in_part(folder):
+    """Setup's last restore into the folders' own places left some out: their drive was not on
+    this server, or had no room. A complete restore, or a "no", replaces this result."""
+    last = json_object(folder / 'client' / RESTORE_RESULT)
+    return last.get('original') is True and last.get('state') == 'completed' and bool(last.get('left_out'))
 
 
 def restore_asked(config, new_apps_drive=False):
@@ -716,7 +726,7 @@ def offer_restore(ctx, binary, prompt=None, ask=None):
         return
     if not points:
         mark_restore_offered(ctx)
-        (folder / 'client' / ORIGINAL_RESTORE).unlink(missing_ok=True)
+        forget_own_restore(folder)
         ctx.log(f'{TITLE}: the family nest has no backup of this home yet, so there is nothing to restore.')
         return
     point = chosen_restore_point(ctx, points, prompt)
@@ -780,11 +790,17 @@ def say_backups_wait(ctx, folder):
 
 def declined_restore(ctx):
     """The restore answered no: it is not asked about again."""
+    folder = nest_folder(ctx.config)
     mark_restore_offered(ctx)
-    say_backups_wait(ctx, nest_folder(ctx.config))
-    # Setup's earlier restore that did not finish is not asked about again either. One
-    # at work (from the dashboard's Family Nest page) keeps its result, which its card shows.
-    client = nest_folder(ctx.config) / 'client'
+    say_backups_wait(ctx, folder)
+    forget_own_restore(folder)
+
+
+def forget_own_restore(folder):
+    """Setup's earlier restore that did not finish, or left folders out, is not asked about
+    again. A restore at work (from the dashboard's Family Nest page) keeps its result, which
+    its card shows."""
+    client = folder / 'client'
     (client / ORIGINAL_RESTORE).unlink(missing_ok=True)
     if not restore_running():
         (client / RESTORE_RESULT).unlink(missing_ok=True)
@@ -913,7 +929,11 @@ def said_how_it_ended(ctx, ended):
     if ended.get('state') == 'completed':
         # Folders left out (their drive or account is not on this server, or no room) are
         # named in the message.
-        words = RESTORED_IN_PART if ended.get('left_out') else RESTORED
+        left_out = ended.get('left_out')
+        if left_out:
+            # Saved, because a later restore on the dashboard replaces this restore's result.
+            mark_restore_offered(ctx, False)
+        words = RESTORED_IN_PART if left_out else RESTORED
         ctx.log(filled(words, title=TITLE, message=ended.get('message') or ''))
     else:
         # Stopped as Ctrl+C stops setup: the apps must not start on half-restored folders.
@@ -928,7 +948,8 @@ def said_how_it_ended(ctx, ended):
 
 def mark_restore_offered(ctx, offered=True):
     """Setup asks about a restore no more (answered no, or the restore has started), or
-    again (`offered` false: its restore did not finish; None: a new apps drive)."""
+    again (`offered` false: its restore did not finish or left folders out; None: a new
+    apps drive)."""
     ctx.config.setdefault('family_nest', {})['restore_offered'] = offered
     guided_setup.save_settings(ctx)
 

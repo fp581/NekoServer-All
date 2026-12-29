@@ -616,14 +616,21 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    Until then they wait, and **Back up now** waits too. The Family Nest page and the alerts say
    so. Run `sudo bash install.sh` to finish the restore, or choose **Continue without restoring** there. A
    folder left out (no room, or its drive not here) keeps the backups waiting too, so they
-   cannot push out its only copy. Restore it from the Family Nest page into a folder on a
-   drive with room, then choose **Start new backups**. It stays in the list of folders to back
+   cannot push out its only copy. Connect its drive or make room, then run `sudo bash
+   install.sh` and choose **Restore from Family Nest** again: it goes back into its own place.
+   Or restore it from the Family Nest page into a folder on a drive with room, then choose
+   **Start new backups**. It stays in the list of folders to back
    up. While it is missing or empty on this server, the page and the alerts say so.
 
 Some folders are left out, and the others restored: a folder whose place is not on the new
 server (the home folder of an old Linux user name, or a drive that is not connected), or a
 folder that does not fit on its drive. Setup names the folders left out and goes on.
-Restore those from the dashboard into a folder you choose.
+The next `sudo bash install.sh` asks the restore question again. Once the drive is connected
+or has room, choose **Restore from Family Nest**: the folders left out go back into their own
+places, and no file already there is overwritten. A file you deleted since the first restore
+comes back too. Setup asks at each run until a restore leaves nothing out, or until you choose
+**Continue without restoring**. Or restore those folders from the dashboard into a folder you
+choose.
 A folder left out that a cut-off try was writing into may still hold a half-written
 file. Once its drive is connected again, restore it into a new folder and keep that copy.
 
@@ -635,9 +642,10 @@ unplugged later, on a server that kept its Linux, does not bring the question ba
 A new apps drive, with the drive for Linux kept: the connection to the nest was on the old
 apps drive. So setup asks the question again, also when you answered it before.
 
-When the nest did not answer, or the restore did not finish, the next `sudo bash
-install.sh` asks again. If you chose **Continue without restoring**, or **Skip the restore** at the list of backups,
-setup does not ask again until the server gets a new drive as above. The dashboard can also connect with the kit (**Invite or Recovery Kit**) and
+When the nest did not answer, or the restore did not finish or left folders out, the next
+`sudo bash install.sh` asks again. If you chose **Continue without restoring**, or **Skip the
+restore** at the list of backups the first time, setup does not ask again until the server
+gets a new drive as above. The dashboard can also connect with the kit (**Invite or Recovery Kit**) and
 restore, but only **into a new folder** of your choice, never into the folders' own places.
 Copy the files back yourself afterwards, then choose **Start new backups**.
 
