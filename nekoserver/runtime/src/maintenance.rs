@@ -281,7 +281,11 @@ pub(crate) fn night_in(cfg: &Value, ahead: libc::time_t) -> bool {
     // SAFETY: localtime_r did not fail (checked just above), so it filled `value`.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage - sound: see SAFETY above
     let hour = unsafe { value.assume_init() }.tm_hour;
-    (0..cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6)).contains(&(hour as i64))
+    (0..night_end(cfg)).contains(&(hour as i64))
+}
+/// The hour the night ends at ("night_end_hour"); it begins at midnight.
+fn night_end(cfg: &Value) -> i64 {
+    cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6)
 }
 fn mounts(cfgpath: &Path, cfg: &Value, external: bool) -> Result<()> {
     let data = common::mount_path(string(cfg, "data_mount")?)?;
@@ -5151,13 +5155,7 @@ fn night_ended(cfg: &Value, postponed: bool, audit: bool, data_root: &Path) -> E
     if postponed {
         return Error::new(&filled(
             "{too_short} (now {hour}, at most 7)",
-            &[
-                ("too_short", &NIGHT_TOO_SHORT),
-                (
-                    "hour",
-                    &cfg["maintenance"]["night_end_hour"].as_i64().unwrap_or(6),
-                ),
-            ],
+            &[("too_short", &NIGHT_TOO_SHORT), ("hour", &night_end(cfg))],
         ));
     }
     if audit {
@@ -6447,10 +6445,11 @@ pub fn update_apps(a: &Args) -> Result<()> {
     let told = Told::default();
     let result = backup::execute_with(Some(&data), "updates", &cfgpath, || {
         no_upgrade()?;
-        // The waits for the locks above may have used the night up: nothing broke.
+        // The waits for the locks above may have used the night up, or the run was started by
+        // hand in the daytime: nothing broke.
         if only.is_none() && !night(&cfg) {
             return Ok(backup::Outcome {
-                partial: Some(json!([NIGHT_USED_UP])),
+                partial: Some(json!([outside_the_night(&cfg)])),
             });
         }
         install_due(
@@ -6542,8 +6541,14 @@ pub fn update_apps(a: &Args) -> Result<()> {
     }
     result
 }
-/// Said when the update night could start only after the night was over.
-const NIGHT_USED_UP: &str = "The app updates were not installed, because other tasks were still running when the night ended. They wait for the next update night";
+/// Said when the app updates' turn came outside the night: other tasks took too long, or the
+/// run was started at another hour. Which one is not known here, so neither is said.
+fn outside_the_night(cfg: &Value) -> String {
+    filled(
+        "The app updates were not installed, because they could not start between midnight and {hour}:00. They wait for the next update night",
+        &[("hour", &night_end(cfg))],
+    )
+}
 /// Starts the upgrade to NekoServer's release `tag` (upgrade.py, as its own service) and
 /// waits, up to a minute, until it holds the operation lock. Only then does the night let
 /// go of the backups' lock: a backup waiting for the night gives way to an upgrade at work,
@@ -8499,7 +8504,9 @@ pub(crate) mod tests {
         let run = &body[body
             .find("backup::execute_with(Some(&data), \"updates\"")
             .unwrap()..];
-        let late = run.find("partial: Some(json!([NIGHT_USED_UP])),").unwrap();
+        let late = run
+            .find("partial: Some(json!([outside_the_night(&cfg)])),")
+            .unwrap();
         assert!(late < run.find("install_due(").unwrap());
         assert!(!body[..body.find("\n}\n").unwrap()].contains("only within the configured night"));
     }
@@ -12044,6 +12051,15 @@ pub(crate) mod tests {
             assert_eq!(common::sanitize(&said), said, "{} characters", said.len());
             assert!(said.contains("at most 7") && said.contains(&format!("now {hour}")));
         }
+    }
+    /// Updates whose turn came outside the night: their hours are named, and no cause is
+    /// guessed (a run started by hand in the daytime has seen no night end).
+    #[test]
+    fn updates_outside_the_night_name_its_hours_and_guess_no_cause() {
+        let said = outside_the_night(&json!({"maintenance": {"night_end_hour": 5}}));
+        assert!(said.contains("between midnight and 5:00"), "{said}");
+        assert!(!said.contains("night ended"), "{said}");
+        assert!(outside_the_night(&json!({})).contains("6:00"));
     }
     /// The reason for a volume Compose would take over as it is stays within 300
     /// characters with a real volume name, so the cut never drops the command that

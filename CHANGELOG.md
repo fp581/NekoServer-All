@@ -30,6 +30,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
 - **A short wait is said in seconds**: an app that does not answer before an update is reported "not ready after 30 seconds", not "after 0 minutes".
 - **The daily check's log no longer calls a beta the newest stable release**: it names the release your server runs, and says that your channel has no newer one.
+- **App updates that could not start at night say which hours they need**, and no longer guess that the night ended while other tasks ran.
 
 ## v2.0.0-rc.14
 
