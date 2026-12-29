@@ -1420,6 +1420,15 @@ class InterruptedSetupTests(unittest.TestCase):
             )
             self.assertEqual(calls[-1][-2:], ['up', '-d'])
 
+    def test_immichs_database_can_pass_through_its_folder_and_nobody_else_can(self):
+        """PostgreSQL 19 keeps the database in a folder inside the one it is given, as its own
+        account: a folder for root alone stopped it with "Permission denied" at every start."""
+        with tempfile.TemporaryDirectory() as d:
+            self.immich(Path(d))
+            immich = Path(d) / 'ssd/appdata/immich'
+            self.assertEqual((immich / 'postgres').stat().st_mode & 0o777, 0o755)
+            self.assertEqual(immich.stat().st_mode & 0o777, 0o700)
+
     def test_immich_follows_a_time_zone_changed_after_its_first_setup(self):
         """The PC's zone set right (or "timezone" changed) after the first setup reaches
         Immich's .env too, like the media apps and the schedules: Immich uses it for photos

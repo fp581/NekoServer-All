@@ -283,12 +283,16 @@ class RehearsalCopyTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '^Snapshot photo changed after verification$'):
             recovery_tools.copy_photos(self.snapshot.path, self.workspace, self.meta)
 
-    def test_each_folder_the_services_use_is_made_private(self):
-        folder = self.workspace / 'database' / 'data'
-        isolated = {'services': {'database': {'volumes': [{'source': str(folder)}]}}}
+    def test_each_folder_the_services_use_is_made_private_but_for_the_databases(self):
+        """PostgreSQL 18 and later keep the database in a folder inside the one they are
+        given, and their own account must pass through that one."""
+        cache, database = self.workspace / 'cache/server', self.workspace / 'postgres'
+        bound = lambda folder: {'volumes': [{'source': str(folder)}]}
+        isolated = {'services': {'immich-server': bound(cache), 'database': bound(database)}}
         recovery_tools.make_service_folders(isolated)
         recovery_tools.make_service_folders(isolated)  # made already: fine
-        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(database.stat().st_mode & 0o777, 0o755)
 
     def test_the_database_dump_is_staged_privately_as_the_rehearsal_reads_it(self):
         sql = recovery_tools.staged_database(self.snapshot.path, self.workspace, self.meta)

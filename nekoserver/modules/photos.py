@@ -6,6 +6,7 @@ from neko_common import SHARED, checked_run, compose_image_override, compose_up,
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
 from pathlib import Path
 from neko_common import (
+    DATABASE_FOLDER_MODE,
     photo_library,
     safe_path,
     relative_path,
@@ -544,7 +545,7 @@ def write_immich_files(cfg, ver, files, folders):
     ensure_directory(data / 'appdata', 0o755)
     ensure_directory(data / 'appdata/immich', 0o700)
     ensure_directory(compose_dir, 0o700)
-    ensure_directory(db, 0o700)
+    ensure_directory(db, DATABASE_FOLDER_MODE)
     for target in (upload, archive, inbox):
         ensure_directory(target, 0o755)
     # The upstream file binds 2283 to all host IPs; localize it explicitly.
@@ -624,7 +625,7 @@ def _run(ctx):
         write_immich_files(cfg, ver, (compose_dir, compose, env), (db, upload, archive, inbox))
     else:
         follow_timezone(env, checked_env(env, upload, db), host_timezone(cfg), ctx.log)
-    ensure_directory(db, 0o700)
+    ensure_directory(db, DATABASE_FOLDER_MODE)
     for target in (upload, archive, inbox):
         ensure_directory(target, 0o755)
     verify_storage(cfg)

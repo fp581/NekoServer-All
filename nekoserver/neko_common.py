@@ -3348,6 +3348,13 @@ def made_whole(directory, mode, uid, gid):
         directory.chmod(mode)
 
 
+# The folder a PostgreSQL container is given. From version 18 its database is in a folder
+# inside this one, which the container makes private, and its own account must be able to
+# pass through this one: made for root alone, the database never starts. On this PC the
+# folder above it is root's only.
+DATABASE_FOLDER_MODE = 0o755
+
+
 def ensure_directory(path, mode=0o755, uid=None, gid=None):
     """Create parents with explicit access, preserving existing ownership/modes.
 

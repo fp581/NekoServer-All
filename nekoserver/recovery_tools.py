@@ -1401,10 +1401,11 @@ def copy_photos(snapshot_path, workspace, meta):
 
 
 def make_service_folders(isolated):
-    """Each folder the rehearsal's services are bound to, made in its workspace."""
-    for service in isolated['services'].values():
+    """Each folder the rehearsal's services are bound to, made in its workspace (root's only)."""
+    for name, service in isolated['services'].items():
+        mode = neko_common.DATABASE_FOLDER_MODE if name == 'database' else 0o700
         for volume in service['volumes']:
-            safe_path(volume['source']).mkdir(parents=True, exist_ok=True, mode=0o700)
+            neko_common.ensure_directory(volume['source'], mode)
 
 
 def staged_database(snapshot_path, workspace, meta):
