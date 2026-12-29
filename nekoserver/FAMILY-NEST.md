@@ -614,7 +614,8 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    so. Run `sudo bash install.sh` to finish the restore, or choose **Continue without restoring** there. A
    folder left out (no room, or its drive not here) keeps the backups waiting too, so they
    cannot push out its only copy. Restore it from the Family Nest page into a folder on a
-   drive with room, then choose **Start new backups**.
+   drive with room, then choose **Start new backups**. It stays in the list of folders to back
+   up. While it is missing or empty on this server, the page and the alerts say so.
 
 Some folders are left out, and the others restored: a folder whose place is not on the new
 server (the home folder of an old Linux user name, or a drive that is not connected), or a

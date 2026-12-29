@@ -28,7 +28,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **RECOVERY.md says when to close the USB backup drive** if you opened it by hand on a server without a desktop.
 - **The Family Nest guide says when the first backup starts**: by itself, also before you choose folders or save the Recovery Kit. It also says which account to use when Tailscale refuses the invite.
 - **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
-- **A rebuild from a Family Nest brings your photos and Nextcloud's files back onto a new drive**: setup left them out and said that your server didn't have their drive, although the drive was connected.
+- **A rebuild from a Family Nest brings your photos and Nextcloud's files back onto a new drive**: setup left them out and said that your server didn't have their drive, although the drive was connected. If a folder is still left out, it stays in the list of folders to back up.
 
 ## v2.0.0-rc.14
 

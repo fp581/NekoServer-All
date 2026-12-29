@@ -1770,6 +1770,7 @@ pub fn restore(place: &Place) -> Result<()> {
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
+        let asked = json!(paths);
         let restic = restic_for(place, &invite);
         // No folders named is the whole backup (the dashboard's "everything"), only ever
         // into a folder of its own: setup's restore puts back the folders the restore point
@@ -1804,7 +1805,6 @@ pub fn restore(place: &Place) -> Result<()> {
             let words = Some(target.display().to_string());
             (target, words)
         };
-        let restored = json!(paths);
         // The folders the restore writes into: each folder's own place, or the chosen one.
         let written: Vec<PathBuf> = match request["original"] == true {
             true => paths.iter().map(PathBuf::from).collect(),
@@ -1835,7 +1835,7 @@ pub fn restore(place: &Place) -> Result<()> {
         }
         ended?;
         Ok(
-            json!({"bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": sentences(not_here), "restored": restored, "left_out": left_out}),
+            json!({"bytes": bytes, "target": place_words, "rewrites": rewrites, "not_here": sentences(not_here), "asked": asked, "left_out": left_out}),
         )
     })();
     state["finished_at"] = json!(super::now());
@@ -1977,8 +1977,8 @@ fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> Vec
 }
 
 /// The restore's `state` once it completed with `done`. Setup's restore into the folders'
-/// own places (`original`) has completed then: its mark goes, and the restored folders
-/// are chosen for the backups.
+/// own places (`original`) has completed then: its mark goes, and the folders it was asked
+/// for are chosen for the backups.
 fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unfinished: &Path) {
     state["state"] = json!("completed");
     state["bytes"] = done["bytes"].clone();
@@ -2021,9 +2021,9 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
                 &[("done", &state["message"].as_str().unwrap_or(""))],
             ));
         }
-        if let Err(e) = back_up_restored(place, &done["restored"]) {
+        if let Err(e) = back_up_restored(place, &done["asked"]) {
             println!("{}", filled(
-                "Family Nest: NekoServer couldn't add the restored folders to the backups: {error}. Choose them on the Family Nest page.",
+                "Family Nest: NekoServer couldn't add these folders to the backups: {error}. Choose them on the Family Nest page.",
                 &[("error", &e)],
             ));
         }
@@ -2206,24 +2206,27 @@ fn holds_no_files(folder: &Path) -> bool {
         })
 }
 
-/// After a restore into the folders' own places worked, those folders are backed up to
-/// the nest from now on, when none are chosen yet (a new pairing has none). Done by the
-/// job itself, so it holds also when nobody waits for the restore (setup let go with
-/// Ctrl+C). Only after it worked: chosen before, a failed restore would leave the next
-/// backup to save the empty folders as the newest restore point.
+/// After a restore into the folders' own places worked, those folders are backed up to the
+/// nest from now on, when none are chosen yet (a new pairing has none). Also the ones left
+/// out (`paths` is every folder asked for): dropped from the list, a folder would go
+/// unbacked with no word of it, while one that is chosen and missing is named on the page
+/// and in the alerts until the owner takes it off. Done by the job itself, so it holds
+/// also when nobody waits for the restore (setup let go with Ctrl+C). Only after it
+/// worked: chosen before, a failed restore would leave the next backup to save the empty
+/// folders as the newest restore point.
 fn back_up_restored(place: &Place, paths: &Value) -> Result<()> {
     let file = place.client_file("settings.json");
     let mut settings = read(&file);
-    let restored: Vec<&str> = paths
+    let asked: Vec<&str> = paths
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    if !folders(&settings).is_empty() || restored.is_empty() {
+    if !folders(&settings).is_empty() || asked.is_empty() {
         return Ok(());
     }
-    settings["folders"] = json!(restored);
+    settings["folders"] = json!(asked);
     write(&file, &settings)
 }
 
@@ -2277,7 +2280,7 @@ mod tests {
         assert_eq!(read(&file)["folders"], json!(["/srv/photos"]));
         let source = include_str!("client.rs");
         let body = &source[source.find("pub fn restore(").unwrap()..];
-        assert!(body.contains("back_up_restored(place, &done[\"restored\"])"));
+        assert!(body.contains("back_up_restored(place, &done[\"asked\"])"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2913,6 +2916,12 @@ mod tests {
         let ended = read(&place.client_file("restore.json"));
         assert_eq!(ended["state"], "completed");
         assert_eq!(ended["left_out"], json!([photos.display().to_string()]));
+        // It stays chosen for the backups, or it would go unbacked with no word of it.
+        assert_eq!(
+            read(&place.client_file("settings.json"))["folders"],
+            paths,
+            "a folder left out was dropped from the backups"
+        );
         let message = ended["message"].as_str().unwrap();
         assert!(
             message.contains("doesn't have enough free space"),
