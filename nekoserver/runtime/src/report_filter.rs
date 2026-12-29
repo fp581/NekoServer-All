@@ -267,6 +267,11 @@ impl Known {
             self.name(share);
             self.path(folder.as_str().unwrap_or(""));
         }
+        // The people the owner lets see the dashboard, by their Tailscale logins.
+        let owners = cfg["dashboard"]["owners"].as_array().into_iter().flatten();
+        for login in owners.filter_map(Value::as_str) {
+            self.name(login);
+        }
     }
     pub fn readings(&mut self, status: &Value) {
         for part in NAMING_READINGS {
@@ -786,7 +791,8 @@ mod tests {
         .unwrap();
         let cfg = json!({"data_mount": "/srv/nekoserver", "media_mount": "/mnt/nekoserver-media",
             "networking": {"shares": {"Quilts": "library/patchwork"}},
-            "media": {"folders": ["/mnt/bigdisk/Seaside"]}});
+            "media": {"folders": ["/mnt/bigdisk/Seaside"]},
+            "dashboard": {"owners": ["wilhelmina@github"]}});
         let status = json!({"applications": [{"name": "Jellyfin"}],
             "nest": {"slots": [{"name": "Grandpa Joe"}], "backups": [{"from": "Hilltop"}]},
             "disks": [{"label": "PANTRY", "serial": "WX71A"}]});
@@ -820,6 +826,7 @@ mod tests {
             "PANTRY",
             "tail9f3c",
             "Olivias",
+            "wilhelmina",
         ] {
             assert!(
                 known.names.iter().any(|n| n.eq_ignore_ascii_case(name)),
