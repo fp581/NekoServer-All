@@ -61,6 +61,7 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         "tailscale:login" => "Phone access needs a Tailscale sign-in.",
         "tailscale:off" => "Phone access is off: Tailscale is switched off.",
         "tailscale:expiry" => "Your server's Tailscale sign-in expires soon.",
+        crate::collect::OWNER_CHOICE => "Choose who else may see your dashboard.",
         "heartbeat:delivery" => {
             "Your server can't reach the outside service that sends outage warnings."
         }
@@ -457,6 +458,7 @@ fn tailscale_not_known(s: &Value, unknown: &mut BTreeSet<String>) {
         unknown.insert("tailscale:login".into());
         unknown.insert("tailscale:off".into());
         unknown.insert("tailscale:expiry".into());
+        unknown.insert(crate::collect::OWNER_CHOICE.into());
     } else if tailscale == "NeedsLogin" {
         unknown.insert("tailscale:expiry".into());
     }
@@ -1634,7 +1636,7 @@ mod review_tests {
             let s = json!({
                 "notifications": {"status": "fail"},
                 "heartbeat": {"status": "stale"},
-                "tailscale": {"state": state, "days_left": days_left},
+                "tailscale": {"state": state, "days_left": days_left, "owner_choice": "others"},
                 "startup": crate::collect::STARTUP.iter().map(|(u, n)| json!({"unit": u, "name": n, "active": "failed", "enabled": false})).collect::<Vec<_>>(),
                 "storage": drives,
                 "metrics": {"memory_percent": 99.0, "temperature": 99.0},
@@ -1654,6 +1656,7 @@ mod review_tests {
             "tailscale:login",
             "tailscale:off",
             "tailscale:expiry",
+            crate::collect::OWNER_CHOICE,
             "backup-key",
             "heartbeat:delivery",
         ] {
