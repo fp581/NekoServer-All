@@ -507,8 +507,13 @@ def installed(config):
     return (Path(config.get('data_mount', '/srv/nekoserver')) / 'docker-engine').is_dir()
 
 
+def say(ctx, line):
+    """One line of this step in the log, named as its own."""
+    ctx.log('Drive space: ' + line)
+
+
 MEASURING = (
-    'Drive space: setup adds up the size of your photos and Nextcloud files. With many files this can take a few minutes. '
+    'setup adds up the size of your photos and Nextcloud files. With many files this can take a few minutes. '
     'You do not need to press anything.'
 )
 
@@ -520,7 +525,7 @@ def said_measuring(ctx):
     try:
         folders = (photo_library(ctx.config), archive_folder(ctx.config), cloud_files(ctx.config))
         if any(Path(folder).is_dir() and any(Path(folder).iterdir()) for folder in folders):
-            ctx.log(MEASURING)
+            say(ctx, MEASURING)
     except (OSError, KeyError, TypeError, RuntimeError, ValueError):
         pass  # nothing to add up that can be named: the check itself says what it finds
 
@@ -647,36 +652,28 @@ def accepted_ahead(config, named):
 
 def run(ctx, prompt=input, output=print):
     if not ctx.apply:
-        ctx.log('Drive space: setup checks it once the drives are chosen.')
+        say(ctx, 'setup checks it once the drives are chosen.')
         return
     rerun = installed(ctx.config)
     said_measuring(ctx)
     named, kept_short = [], []
     stop, warn = assess(ctx.config, named=named, kept_short=kept_short)
     for line in kept_short:
-        ctx.log('Drive space: ' + line)
-    if rerun:
-        # The minimums are for a new install. Afterwards the drives fill with your own
-        # photos and files; say so, but never block the rest of a re-run.
-        for line in stop + warn:
-            ctx.log('Drive space: ' + line)
-        if not (stop or warn or kept_short):
-            ctx.log('Drive space: every drive has enough.')
-        return
-    if stop:
+        say(ctx, line)
+    # The minimums are for a new install. Afterwards the drives fill with your own
+    # photos and files; say so, but never block the rest of a re-run.
+    if stop and not rerun:
         raise RuntimeError(' '.join(stop))
-    if not warn:
-        if not kept_short:
-            ctx.log('Drive space: every drive has enough.')
+    for line in stop + warn:
+        say(ctx, line)
+    if not (stop or warn or kept_short):
+        say(ctx, 'every drive has enough.')
+    if rerun or not warn:
         return
-    for line in warn:
-        ctx.log('Drive space: ' + line)
     if accepted_ahead(ctx.config, named):
-        ctx.log('Drive space: you chose on the storage page to go on with this.')
+        say(ctx, 'you chose on the storage page to go on with this.')
         return
-    if not guided_setup.interactive(ctx):
-        return
-    if asked_to_go_on(warn, prompt, output):
+    if not guided_setup.interactive(ctx) or asked_to_go_on(warn, prompt, output):
         return
     return {
         'status': 'needs_setup',
