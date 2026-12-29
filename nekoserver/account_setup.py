@@ -1075,7 +1075,7 @@ def busy_wait(exc):
     """The seconds a busy app asked to wait (Retry-After, when it is a number), within
     LONGEST_BUSY_WAIT; else BUSY_WAIT."""
     asked = str(exc.retry_after or '').strip()
-    if not re.fullmatch(r'[0-9]{1,9}', asked):
+    if not re.fullmatch(r'\d{1,9}', asked, re.ASCII):
         return BUSY_WAIT
     return min(max(int(asked), 1), LONGEST_BUSY_WAIT)
 
