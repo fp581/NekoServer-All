@@ -1,0 +1,27 @@
+{
+  "about": "The parts NekoServer installs, for the weekly look for new major versions (app_majors.py). major: the newest major NekoServer was checked with; raise it in the change that adds support. shared: the major is in nekoserver/runtime/src/shared.json under this name instead. repo: where the maker publishes releases on GitHub. tags: the start of its version tags, for a maker without GitHub releases. images: the container images it is installed from, without their tags.",
+  "parts": [
+    { "name": "Immich", "repo": "immich-app/immich", "shared": "immich_major", "images": [] },
+    { "name": "Nextcloud", "repo": "nextcloud/server", "major": 35, "images": ["nextcloud"] },
+    { "name": "Jellyfin", "repo": "jellyfin/jellyfin", "major": 12, "images": ["lscr.io/linuxserver/jellyfin"] },
+    { "name": "Navidrome", "repo": "navidrome/navidrome", "major": 0, "images": ["deluan/navidrome"] },
+    { "name": "Sonarr", "repo": "Sonarr/Sonarr", "major": 4, "images": ["lscr.io/linuxserver/sonarr"] },
+    { "name": "Radarr", "repo": "Radarr/Radarr", "major": 7, "images": ["lscr.io/linuxserver/radarr"] },
+    { "name": "Lidarr", "repo": "Lidarr/Lidarr", "major": 3, "images": ["lscr.io/linuxserver/lidarr"] },
+    { "name": "Prowlarr", "repo": "Prowlarr/Prowlarr", "major": 3, "images": ["lscr.io/linuxserver/prowlarr"] },
+    { "name": "Bazarr", "repo": "morpheus65535/bazarr", "major": 1, "images": ["lscr.io/linuxserver/bazarr"] },
+    { "name": "qBittorrent", "repo": "qbittorrent/qBittorrent", "major": 5, "images": ["lscr.io/linuxserver/qbittorrent"] },
+    { "name": "Seerr", "repo": "seerr-team/seerr", "major": 3, "images": ["ghcr.io/seerr-team/seerr"] },
+    { "name": "Byparr", "repo": "ThePhaseless/Byparr", "major": 3, "images": ["ghcr.io/thephaseless/byparr"] },
+    { "name": "gluetun", "repo": "qdm12/gluetun", "major": 3, "images": ["qmcgaw/gluetun"] },
+    { "name": "Tailscale", "repo": "tailscale/tailscale", "major": 1, "images": ["tailscale/tailscale"] },
+    { "name": "rest-server", "repo": "restic/rest-server", "major": 0, "images": ["restic/rest-server"] },
+    { "name": "restic", "repo": "restic/restic", "major": 0, "images": [] },
+    { "name": "Ollama", "repo": "ollama/ollama", "major": 0, "images": ["ollama/ollama"] },
+    { "name": "PostgreSQL (Nextcloud's database)", "repo": "postgres/postgres", "tags": "REL_", "major": 17, "images": ["postgres"] },
+    { "name": "Redis (Nextcloud's cache)", "repo": "redis/redis", "major": 7, "images": ["redis"] },
+    { "name": "P2P Stream (Jellyfin plugin)", "repo": "rejectedwaffle/jellyfin-plugin-p2pstream", "major": 0, "images": [] },
+    { "name": "Jellyfin Enhanced (Jellyfin plugin)", "repo": "n00bcodr/Jellyfin-Enhanced", "major": 12, "images": [] },
+    { "name": "Streamyfin (Jellyfin plugin)", "repo": "streamyfin/jellyfin-plugin-streamyfin", "major": 0, "images": [] }
+  ]
+}

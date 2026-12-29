@@ -1,0 +1,34 @@
+# The owner's rule: every new major version of something NekoServer installs is supported by
+# the next NekoServer release. This looks for them every Monday (.github/app_majors.py; the
+# parts are in .github/app-majors.json) and opens one issue for each new one, with what to
+# check. An issue and not a pull request: a person must read the release notes first.
+# It sends nothing about any server. By hand: gh workflow run app-majors.yml
+name: New major versions
+
+on:
+  schedule:
+    - cron: "47 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: app-majors # two runs at once would open the same issue twice
+
+jobs:
+  look:
+    name: Look for new major versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write # to open an issue for a new major version
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Ask each maker for its newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/app_majors.py
