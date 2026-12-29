@@ -145,16 +145,16 @@ PASSWORD_FILES_TOO = 'The apps’ own password files are in the folder too, unde
 APP_NEXT = (
     'The app still uses its present settings. To use the restored ones, run these commands in a terminal on the '
     'server, one after another.',
-    'Then open the app and check it. The settings it had before are kept in {before}. APP-BACKUPS.md, “Putting one '
-    'app’s settings back”, explains each step and the way back.',
+    'Then open the app and check it. The settings it had before are kept in {before}. APP-BACKUPS.md, "Putting one '
+    'app\'s settings back", explains each step and the way back.',
 )
 APP_BY_HAND = (
-    'The apps still use their present settings. APP-BACKUPS.md, “Putting one app’s settings back”, has the commands '
+    'The apps still use their present settings. APP-BACKUPS.md, "Putting one app\'s settings back", has the commands '
     'that put an app’s restored settings in place.'
 )
 APP_OWN_DRIVE = (
     'The app still uses its present settings. It is installed on a drive of its own, so follow APP-BACKUPS.md, '
-    '“Putting one app’s settings back”, from “Device or resource busy”.'
+    '"Putting one app\'s settings back", from “Device or resource busy”.'
 )
 
 
