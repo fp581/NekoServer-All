@@ -30,6 +30,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
 - **Setup says so when it keeps the logins you already have**: when you install Linux again and keep the apps drive, the accounts page no longer calls the new logins "Created". Once the drive is open, setup names the apps whose saved logins stay in use.
 - **Setup lists the apps' Tailscale addresses only when your server is signed in to Tailscale.** After installing Linux again, its end showed the addresses from before. It now says how to sign in, and the finishing page leaves these addresses out too.
+- **RECOVERY.md gives the commands to save your settings file before you replace Linux, and to put it back**: only the administrator can open that file, so copying it needs `sudo`.
 
 ## v2.0.0-rc.14
 

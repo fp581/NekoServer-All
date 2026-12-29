@@ -219,7 +219,7 @@ sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/recover.py check
 sudo python3 /srv/nekoserver/installer/releases/v2.0.0-rc.14/recover.py checkpoint --apply
 ```
 
-Before you replace Linux, copy the current config.json, host-checkpoint.json, the installer folder and your own separate backups somewhere you can reach, away from the system drive. Keep the same media UID and GID, and note the Docker version: the new Linux needs that version or newer. The settings name your drives. The apps' secrets belong in the protected Compose and appdata files and in the snapshots. Do not put those secrets into ordinary logs.
+Before you replace Linux, copy the current config.json, host-checkpoint.json, the installer folder and your own separate backups somewhere you can reach, away from the system drive (with `sudo cp`: only root can open these files). Keep the same media UID and GID, and note the Docker version: the new Linux needs that version or newer. The settings name your drives. The apps' secrets belong in the protected Compose and appdata files and in the snapshots. Do not put those secrets into ordinary logs.
 
 ### Create a matched photo snapshot
 
@@ -271,11 +271,18 @@ Do not put your real project's name there. On purpose, the tool never deletes an
 
 This works on x86_64 Arch/Nyarch, Debian/Ubuntu, Fedora, RHEL / Rocky / AlmaLinux and openSUSE (tried on AlmaLinux 10 and openSUSE Tumbleweed; not yet on Fedora). It needs the classic overlay2 Docker store, and a Docker of the version that last ran the apps, or newer. An older Docker is refused, because it may not read the store. The apps' data moves between these Linux families. The server's own Linux settings (in the server settings backup) belong to the Linux they came from, so restore those only onto the same family. Converting the store to Podman is not supported. A change of UID or GID, a new drive or a change of storage backend needs a plan of its own, tested first.
 
-1. While the old Linux still works, finish the checkpoint and backup steps above. Copy your settings file, `my-config.json` in the installer folder, off the system drive. Setup also saves a copy on the apps drive, `/srv/nekoserver/installer/releases/v2.0.0-rc.14/config.json` (and, when the settings change, the earlier ones beside it as `config.previous-<date-time>.json`: always the oldest, and the newest four after it). When a rebuilt copy of the same release replaces the saved one, as after reinstalling Linux, its settings and their earlier copies move into the new one, so they are still there. The same happens when an older release's copy is removed to save room. The copy is next to the host checkpoint (`installer/host-checkpoint.json`), which setup writes by itself. Each nightly app backup keeps the Docker version in it up to date, as Linux's own updates move Docker on. Keep separate backups of the appdata, Compose files, virtual machines and media that matter to you: the photo snapshot covers Immich, not every app.
+1. While the old Linux still works, finish the checkpoint and backup steps above. Copy your settings file, `my-config.json` in the installer folder, off the system drive. Only the administrator (root) can open it, so the copy needs `sudo`. In the installer folder, with a USB stick plugged in and its folder in place of `/media/$USER/STICK` (`lsblk -f` shows it):
+
+   ```bash
+   sudo cp my-config.json /media/$USER/STICK/
+   ```
+
+   Setup also saves a copy on the apps drive, `/srv/nekoserver/installer/releases/v2.0.0-rc.14/config.json` (and, when the settings change, the earlier ones beside it as `config.previous-<date-time>.json`: always the oldest, and the newest four after it). When a rebuilt copy of the same release replaces the saved one, as after reinstalling Linux, its settings and their earlier copies move into the new one, so they are still there. The same happens when an older release's copy is removed to save room. The copy is next to the host checkpoint (`installer/host-checkpoint.json`), which setup writes by itself. Each nightly app backup keeps the Docker version in it up to date, as Linux's own updates move Docker on. Keep separate backups of the appdata, Compose files, virtual machines and media that matter to you: the photo snapshot covers Immich, not every app.
 2. Install the new Linux onto the system drive only (the drive Linux was on before; on a new PC, its own system drive). Leave the apps drive and the media drive as they are. Recreate the desktop user with the expected UID/GID: the first account you make while installing Linux usually has the number 1000; `id -u` shows it, and it must be the `"uid"` under `"media"` in your settings.
-3. Download the installer (the same release), put your saved settings file next to `install.sh` as `my-config.json`, and run a normal setup:
+3. Download the installer (the same release). In its folder, put your saved settings file next to `install.sh` as `my-config.json` (the first line, with your stick's folder), and run a normal setup:
 
 ```bash
+sudo cp /media/$USER/STICK/my-config.json my-config.json
 sudo bash install.sh
 ```
 
