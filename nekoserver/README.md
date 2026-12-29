@@ -108,7 +108,13 @@ The guides say `cd NekoServer-All/nekoserver`. That is the folder `git clone` ma
 This is optional. The file is plain text: `less nekoserver-install.sh` shows it (press `q` to close it).
 
 - **Its checksum.** Run `sha256sum nekoserver-install.sh` and compare the result with the `sha256` shown next to the file on the [releases page](https://github.com/fp581/NekoServer-All/releases/latest). This shows that your download is complete and unchanged.
-- **Where it was made.** With [GitHub's command line tool](https://cli.github.com), this shows that the project's own release workflow made the file:
+- **That it is the published file.** GitHub signs a record of every release from 2.1.0 on, and lets nobody change the release after that. [GitHub's command line tool](https://cli.github.com) compares your file with that record. It asks you to sign in to GitHub first. Put the release's number in place of `2.1.0`:
+
+  ```bash
+  gh release verify-asset v2.1.0 nekoserver-install.sh --repo fp581/NekoServer-All
+  ```
+
+- **Where it was made.** With the same tool, this shows that the project's own release workflow made the file:
 
   ```bash
   gh attestation verify nekoserver-install.sh --repo fp581/NekoServer-All \
