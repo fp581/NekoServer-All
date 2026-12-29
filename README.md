@@ -22,7 +22,7 @@
 | 🔄 **Updates** | App updates that wait a week, take a snapshot first, and are undone if they fail; your Linux's own updates too (security fixes weekly, the rest monthly) |
 | 🪺 **Family Nest** | Your folders backed up every night to the NekoServer of someone you trust, in another house, encrypted before they leave, with what the apps need to come back; a Recovery Kit brings them back onto a new server |
 | 👪 **Sharing with family** | Films, shows and music shared with family members, each seeing only what you choose, with their own logins and requests you approve |
-| 📊 **Dashboard** | Apps, drives, backups, updates and hardware in one place, on the server and your phone |
+| 📊 **Dashboard** | Apps, drives, backups, updates and hardware in one place, on the server and your phone. Add an app you left out, or remove one and keep its data |
 | 📱 **Remote access** | A private address for each everyday app through [Tailscale](https://tailscale.com), on your own devices only |
 
 Optional extras: Steam on your TV, phone alerts, outage warnings when your server stops, downloads through a VPN, a local AI assistant (Ask Neko), backup cards (SD cards or USB sticks you store somewhere else), and network storage (NAS). Switch on any combination. You can also choose none of the apps.

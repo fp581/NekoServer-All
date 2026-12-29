@@ -3,6 +3,9 @@
 
   sudo python3 add_apps.py run <item>[:<choice>] --config <kept settings> [--also <my-config.json>]
 
+Taking an app away again runs through here too ("<item>:remove"): remove_apps.py, which
+shares the lock, the setup run and the report below.
+
 The page's Add button (behind the PIN) asks the control service, which starts
 nekoserver-add@<item>.service (modules/dashboard.py writes it); that service runs this
 file from the installed release's own folder on the app SSD. There is no second
@@ -116,6 +119,11 @@ def switched_on(config, extra):
     return explanations.extra_state(config, extra, server=True) is True
 
 
+def states(config):
+    """Every part with whether the settings have it on: {id: on or off}."""
+    return {extra['id']: switched_on(config, extra) for extra in explanations.EXTRAS}
+
+
 def choice_of(extra, now, config):
     """The tick shown before Add, as {label, hint, default}, or None: for Movies and shows
     and for Music, their "Also find and download new ones"; for Steam, Big Picture. For a
@@ -161,7 +169,9 @@ def catalogue(config, not_here=None):
     words: what each part does and needs, whether the settings have it on, how it is added
     from the dashboard and, in `not_here`, why one can't be on this PC ({id: NotHere}).
     Whether each one is installed is read live by the collector (collect.rs add_apps)."""
-    now = {extra['id']: switched_on(config, extra) for extra in explanations.EXTRAS}
+    import remove_apps
+
+    now = states(config)
     items = []
     for extra in explanations.shown():
         offered = not extra.get('needs') or any(explanations.counts(now, other) for other in extra['needs'])
@@ -186,13 +196,15 @@ def catalogue(config, not_here=None):
                 'missing_packages': list(absent.packages),
                 'choice': choice_of(extra, now, config),
                 'guide': explanations.GUIDES + extra['guide'] if extra.get('guide') else None,
+                'removal': remove_apps.removal(config, extra['id']),
             }
         )
     return {'items': items, 'remove': REMOVE}
 
 
+# Said under the list, for the parts without a Remove button.
 REMOVE = (
-    'To remove an app or an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch '
+    'To switch off an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch '
     'it off on its first page. Its data stays saved.'
 )
 
@@ -282,6 +294,7 @@ def switch_on(config, item, choice=None):
     its tick saved as the page gave it: finding and downloading for Movies and shows and for
     Music, Big Picture for Steam on your TV. A part inside a card switches its card on too."""
     extra = explanations.EXTRA_BY_ID[item]
+    before = with_address(config)
     explanations.set_extra(config, extra, True)
     if extra.get('under'):
         explanations.set_extra(config, explanations.EXTRA_BY_ID[extra['under']], True)
@@ -293,7 +306,33 @@ def switch_on(config, item, choice=None):
     if item == 'media_photos':
         config.setdefault('photos', {})['deploy_immich'] = True
     with_its_apps(config, item, downloads=bool(choice) if which == 'downloads' else bool(extra.get('under')))
+    listed_addresses(config, before)
     return config
+
+
+def with_address(config):
+    """The apps that are set up and can have an address of their own."""
+    import gateway_tools
+
+    return {app for app in gateway_tools.DEFAULT_SERVICES if gateway_tools.installed(config, app)}
+
+
+def listed_addresses(config, before):
+    """The person's own list of apps with an address ("services" under "gateway"), brought up
+    to date with the apps set up now: setup stops at a list that names an app that is gone,
+    and gives an app left off it no address. `before`: the apps set up before the change,
+    so one the person left off the list stays off it. The shipped list follows the apps by
+    itself, and takes the place of a list that would be empty."""
+    import gateway_tools
+
+    gateway = config.get('gateway')
+    listed_now = gateway.get('services') if isinstance(gateway, dict) else None
+    if not isinstance(listed_now, list) or listed_now == list(gateway_tools.DEFAULT_SERVICES):
+        return
+    here = with_address(config)
+    kept = [app for app in listed_now if app in here or app not in gateway_tools.DEFAULT_SERVICES]
+    new = [app for app in gateway_tools.DEFAULT_SERVICES if app in here - before and app not in kept]
+    gateway['services'] = [*kept, *new] or list(gateway_tools.DEFAULT_SERVICES)
 
 
 def with_its_apps(config, item, downloads):
@@ -318,17 +357,22 @@ def with_its_apps(config, item, downloads):
 
 
 def save_switch(paths, item, choice, out=print):
-    """The switch written into each settings file (the kept one, and the one setup was run
+    """The item switched on in each settings file (change_settings)."""
+    change_settings(paths, lambda config: switch_on(config, item, choice), 'Switched on in {file}', out)
+
+
+def change_settings(paths, change, said, out=print):
+    """A switch written into each settings file (the kept one, and the one setup was run
     from when it is another): what else is in them stays, and each keeps its owner."""
     for path in dict.fromkeys(Path(p) for p in paths if p):
         if not path.is_file():
             continue
         config = read_settings(path)
         owner = (path.stat().st_uid, path.stat().st_gid)
-        atomic_json(path, switch_on(config, item, choice))
+        atomic_json(path, change(config))
         if os.geteuid() == 0:
             os.chown(path, *owner, follow_symlinks=False)
-        out(filled('Switched on in {file}', file=technical(str(path))))
+        out(filled(said, file=technical(str(path))))
 
 
 def profile_for(config, item, modules=None):
@@ -410,7 +454,8 @@ def stands(config, report):
     try:
         setup_ran = (upgrade.ssd(config) / upgrade.STEPS).stat().st_mtime
         if finished is None:
-            finished = log_path(config).stat().st_mtime + 60
+            # One cut off before its setup run began still has an earlier add's log.
+            finished = max(log_path(config).stat().st_mtime + 60, report.get('started_at') or 0)
     except (OSError, RuntimeError):
         setup_ran = 0
     return finished is None or setup_ran <= finished
@@ -493,6 +538,16 @@ class StepSaid(NamedTuple):
     waiting: bool  # for something only a person can do
 
 
+def reason_of(record):
+    """Why a step did not finish, as its record says it."""
+    return str(record.get('reason') or 'It did not finish.')[:600]
+
+
+def not_reached(why):
+    """Said when setup never got to its steps; `why`: the last thing it said, or ''."""
+    return filled('Setup did not get to the steps. {why}', why=why) if why else STOPPED_BEFORE_STEPS
+
+
 def step_said(item, step, record, earlier):
     """What the step's `record` says for the add (StepSaid), or None when there is nothing to
     say: it is done, it can't be had on this PC, or it waits as it did before the add
@@ -509,8 +564,7 @@ def step_said(item, step, record, earlier):
     same_logins = step == 'accounts' and same_apps_waiting(record, earlier)
     if (joining or same_logins) and status == earlier.get('status'):
         return None
-    reason = str(record.get('reason') or 'It did not finish.')[:600]
-    line = f'{title(step)}: {reason}'
+    line = f'{title(step)}: {reason_of(record)}'
     # One left for later (Photos without a backup drive, the TV's tests) is said, and
     # waits for nothing: no Retry does it.
     if record.get('later') is True:
@@ -565,8 +619,7 @@ def outcome(item, plan, states, config, ran, before=None):
     tests) is said, and waits for nothing."""
     name = explanations.EXTRA_BY_ID[item]['title']
     if ran is not True:
-        said = filled('Setup did not get to the steps. {why}', why=ran) if ran else STOPPED_BEFORE_STEPS
-        return 'fail', [said, RETRY_HERE], []
+        return 'fail', [not_reached(ran), RETRY_HERE], []
     told = steps_said(item, plan, states, before or {})
     lines, links = [said.line for said in told], []
     failed, waiting = any(said.failed for said in told), any(said.waiting for said in told)
@@ -629,17 +682,30 @@ def setup_reached_steps(log_file, written):
 STOPPED_BEFORE_STEPS = 'Setup stopped before it got to the steps.'
 
 
-def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.time):
-    """The whole add (see the top of this file). Returns its report row."""
-    config = read_settings(settings)
+class Words(NamedTuple):
+    """What the page is told of an add or a removal that did not take place, or stopped."""
+
+    refused: str
+    stopped: str
+
+
+ADD_WORDS = Words(
+    refused='{title} was not added: {why}',
+    stopped=(
+        'Adding it stopped because of a problem. To try again, select Retry on its card on this page. The error: {problem}'
+    ),
+)
+
+
+def new_row(item, title, instance, now, **more):
+    """The report of an add or a removal as it starts."""
     extra = explanations.EXTRA_BY_ID[item]
-    unit = UNIT + instance_of(item, choice) + '.service'
-    row = {
+    return {
         'format': FORMAT,
         'item': item,
-        'title': extra['title'],
-        'choice': choice,
-        'unit': unit,
+        'title': title,
+        'choice': None,
+        'unit': UNIT + instance + '.service',
         'status': 'running',
         'started_at': now(),
         'finished_at': None,
@@ -647,62 +713,102 @@ def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.
         'said': [],
         'links': [],
         'guide': explanations.GUIDES + extra['guide'] if extra.get('guide') else None,
+        **more,
     }
+
+
+def add(item, choice, settings, also=None, out=print, setup=run_setup, now=time.time):
+    """The whole add (see the top of this file). Returns its report row."""
+    row = new_row(item, explanations.EXTRA_BY_ID[item]['title'], instance_of(item, choice), now, choice=choice)
+    return at_work_alone(
+        row,
+        ADD_WORDS,
+        settings,
+        lambda config: added(item, choice, (settings, also), config, row, out, setup),
+        out,
+        now,
+    )
+
+
+def at_work_alone(row, words, settings, work, out, now, refusal=None):
+    """`work(config)` run while nothing else is at work, under the operation lock, with its
+    report kept from start to end; or refused with the reason: another job's, or
+    `refusal(config)`'s own. Returns the report row."""
+    config = read_settings(settings)
     held = hold_operation(OPERATION_LOCK)
     why = OPERATION_BUSY if held is None else busy(config)
-    if why:
+    said = without_stop(why) + '. Nothing was changed. Try again when it has finished.' if why else None
+    if not said and refusal:
+        said = refusal(config)
+    if said:
         if held is not None:
             held.close()
-        row.update(
-            status='refused',
-            finished_at=now(),
-            said=[without_stop(why) + '. Nothing was changed. Try again when it has finished.'],
-        )
-        earlier = last_report(config)
-        if held is None and earlier.get('status') == 'running':
-            # The page shows the add at work from its report: the refusal is said here only.
-            out(f'{extra["title"]} was not added: {row["said"][0]}')
-        else:
-            # An add that did not end well (or was cut off) stays its card's state behind the
-            # refusal, with its Retry (collect.rs last_add).
-            unwell = earlier.get('status') in ('fail', 'needs_you', 'running')
-            row['earlier'] = earlier if unwell else earlier.get('earlier')
-            row['failed_by'] = failed_by(config, earlier)
-            write_report(config, row)
-        return row
+        return refused(row, said, config, held is None, words, out, now)
     with held:
         try:
-            added(item, choice, (settings, also), config, row, out, setup)
+            work(config)
         except Exception as exc:
-            # Said on the page rather than left "running": the report is the add's only word.
-            row.update(
-                status='fail',
-                finished_at=now(),
-                said=[
-                    filled(
-                        'Adding it stopped because of a problem. To try again, select Retry on its card on this page. The error: {problem}',
-                        problem=str(exc),
-                    )
-                ],
-            )
+            # Said on the page rather than left "running": the report is the job's only word.
+            row.update(status='fail', finished_at=now(), said=[filled(words.stopped, problem=str(exc))])
             write_report(config, row)
             raise
         row['finished_at'] = now()
         write_report(config, row)
-        out(f'{extra["title"]}: {row["status"]}. ' + ' '.join(row['said']))
+        out(f'{row["title"]}: {row["status"]}. ' + ' '.join(row['said']))
     return row
+
+
+def refused(row, said, config, held_by_another, words, out, now):
+    """The report of an add or a removal that did not start, saying why (`said`)."""
+    row.update(status='refused', finished_at=now(), said=[said])
+    earlier = last_report(config)
+    if held_by_another and earlier.get('status') == 'running':
+        # The page shows the add at work from its report: the refusal is said here only.
+        out(filled(words.refused, title=row['title'], why=said))
+        return row
+    # An add that did not end well (or was cut off) stays its card's state behind the
+    # refusal, with its Retry (collect.rs last_add).
+    unwell = earlier.get('status') in UNWELL
+    row['earlier'] = earlier if unwell else earlier.get('earlier')
+    row['failed_by'] = failed_by(config, earlier)
+    write_report(config, row)
+    return row
+
+
+# How a report ends, or stands, whose add or removal did not end well.
+UNWELL = ('fail', 'needs_you', 'running')
 
 
 def added(item, choice, files, config, row, out, setup):
     """The add itself, once nothing else is at work: the switch saved, setup run, and its
     outcome put in `row`. `files`: (the kept settings, the file setup was run from)."""
+    import remove_apps
+
+    profile, plan = profile_for(config, item)
+    # Only the steps outcome() forgives when they are as they were: the connecting ones and
+    # the logins. The collector's last_add forgives the same ones by this.
+    steps = own_steps(item, plan)
+    planned(row, plan, steps, [s for s in steps if s in connecting(item) or s == 'accounts'], config)
+    write_report(config, row)
+    # A removal a power cut stopped is over: the setup run below finishes what it left.
+    remove_apps.forget_journal(config)
+    save_switch(files, item, choice, out)
+    out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_path(config)}')
+    ran, stopped, after = setup_ran(files, config, profile, setup)
+    status, said, links = outcome(item, plan, after, read_settings(files[0]), ran, row['before'])
+    row.update(status=status, said=stopped + said, links=links)
+    book_failures(row, item, after, ran)
+
+
+def planned(row, plan, steps, forgiven, config):
+    """The steps setup runs and the item's own, put in `row`, with those of `forgiven` as
+    they were before: a problem that was there already is not this add's."""
     import upgrade
     from wizard import title
 
-    settings, also = files
-    profile, plan = profile_for(config, item)
+    item = row['item']
     row['plan'] = [[step, title(step)] for step in plan]
-    row['steps'] = own_steps(item, plan)
+    row['steps'] = steps
     # The item's steps as they were before its add, kept in the report: a Retry after
     # this item's add did not end well compares with the first add's "before", because a
     # problem that add left is not one that was there before it. Once setup has run since
@@ -713,24 +819,27 @@ def added(item, choice, files, config, row, out, setup):
     # add in between (which failed_by does not blame) must not make a Retry forgive it.
     own_failures = {s for s, who in row['failed_by'].items() if isinstance(who, list) and item in who}
     earlier = earlier.get('earlier') or {} if earlier.get('status') == 'refused' else earlier
-    records = upgrade.step_records(config)
     if (
-        earlier.get('item') == item
-        and earlier.get('status') in ('fail', 'needs_you', 'running')
+        (earlier.get('item'), earlier.get('action')) == (item, row.get('action'))
+        and earlier.get('status') in UNWELL
         and 'before' in earlier
         and stands(config, earlier)
     ):
         before = earlier['before']
     else:
-        # Only the steps outcome() forgives when they are as they were: the connecting
-        # ones and the logins. The collector's last_add forgives the same ones by this.
-        kept = [s for s in row['steps'] if s in records and (s in connecting(item) or s == 'accounts')]
-        before = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in kept}
+        records = upgrade.step_records(config)
+        before = {s: {k: records[s].get(k) for k in ('status', 'reason')} for s in forgiven if s in records}
     row['before'] = {s: was for s, was in before.items() if s not in own_failures}
-    write_report(config, row)
-    save_switch([settings, also], item, choice, out)
+
+
+def setup_ran(files, config, profile, setup):
+    """Setup run with the changed settings, its output in the add's log: (True once it got
+    to its steps, else what it said; what to say when it was stopped; each step's record
+    afterwards)."""
+    import upgrade
+
+    settings, also = files
     log_file = fresh_log(config)
-    out(f'Adding {row["title"]}: setup runs the {profile} profile. The log: {log_file}')
     run_with = also if also and Path(also).is_file() else settings
     stopped = []
     try:
@@ -744,11 +853,13 @@ def added(item, choice, files, config, row, out, setup):
         ]
     except (OSError, subprocess.SubprocessError) as exc:
         ran = filled('Setup could not start. The error: {problem}', problem=str(exc))
-    after = upgrade.step_records(config)
-    status, said, links = outcome(item, plan, after, read_settings(settings), ran, row['before'])
-    row.update(status=status, said=stopped + said, links=links)
-    unwell = ('failed', 'blocked', 'running')
-    failing = {s for s, r in after.items() if r.get('status') in unwell}
+    return ran, stopped, upgrade.step_records(config)
+
+
+def book_failures(row, item, after, ran):
+    """The steps left failing (`after`: their records) put down to the item in `row`, beside
+    the owners the earlier ones have (failed_by)."""
+    failing = {s for s, r in after.items() if r.get('status') in ('failed', 'blocked', 'running')}
     owners = {s: who for s, who in row['failed_by'].items() if s in failing and isinstance(who, list)}
     # Setup ran every step of the plan again, so a step of the item that it left failing is
     # this add's too, also when it failed before (a cut-off add's Try again, say).
@@ -761,22 +872,36 @@ def instance_of(item, choice):
     return item + (':' + CHOICES[item] if choice and item in CHOICES else '')
 
 
+def job_of(args, also):
+    """What the service was started for: a removal a power cut stopped carried on, a removal,
+    or an add. An instance that is none of them raises ValueError."""
+    import remove_apps
+
+    if args.action == 'resume':
+        return lambda: remove_apps.resume(args.config)
+    removal_of = remove_apps.parse(args.instance)
+    if removal_of:
+        return lambda: remove_apps.remove(*removal_of, args.config, also)
+    item, choice = parse(args.instance)
+    return lambda: add(item, choice, args.config, also)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('action', choices=('run',))
-    parser.add_argument('instance', help='the item, as nekoserver-add@<item>.service names it')
+    parser.add_argument('action', choices=('run', 'resume'))
+    parser.add_argument('instance', nargs='?', default='', help='the item, as nekoserver-add@<item>.service names it')
     parser.add_argument('--config', type=lambda v: Path(checked_settings(v)), required=True)
     parser.add_argument('--also', help='the settings file setup was run from, switched on too')
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
         parser.error('Run it with sudo')
-    try:
-        item, choice = parse(args.instance)
-    except ValueError as exc:
-        parser.error(str(exc))
     also = args.also if args.also and Path(args.also).is_file() else None
     try:
-        add(item, choice, args.config, also)
+        work = job_of(args, also)
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
+        work()
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         print(f'The add stopped: {exc}', file=sys.stderr)
         return 1

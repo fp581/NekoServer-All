@@ -71,11 +71,28 @@ def forget_moves(run=subprocess.run):
     run(['systemctl', 'daemon-reload'], check=False, capture_output=True, text=True, timeout=60)
 
 
+def forget_addresses(ctx, run=subprocess.run):
+    """The last app with a home address was switched off: the home gateway is stopped and its
+    service and report are taken away, so no address leads to an app that is gone. Its
+    settings and its certificates stay, so the devices that trust them still do when an
+    app is switched on again. Nothing happens where there is no gateway of NekoServer's."""
+    from neko_common import MANAGED_UNIT
+
+    unit = SYSTEMD_UNITS / gateway_tools.GATEWAY_LAN_UNIT
+    if unit.is_file() and unit.read_text().startswith(MANAGED_UNIT):
+        run(['systemctl', 'disable', '--now', unit.name], check=True, capture_output=True, text=True, timeout=120)
+        unit.unlink()
+        run(['systemctl', 'daemon-reload'], check=True, capture_output=True, text=True, timeout=60)
+        ctx.log('The home addresses are off, because no app is left that has one.')
+    safe_path(Path(ctx.config['data_mount']) / gateway_tools.LAN_REPORT).unlink(missing_ok=True)
+
+
 def run(ctx):
     if gateway_tools.no_apps(ctx.config):
         ctx.log(gateway_tools.NO_APP_SAID)
         if ctx.apply:
             forget_moves()
+            forget_addresses(ctx)
         return None
     gateway_tools.selected(ctx.config)
     if not ctx.apply:

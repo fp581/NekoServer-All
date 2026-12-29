@@ -943,7 +943,7 @@ function alertIssues(s, add) {
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Your server needs attention'),
       byJob
-        ? 'A backup, an update, an app being added, or a drive or media folder change is running. It pauses your apps for a while, so this may be expected. They start again when it ends.'
+        ? 'A backup, an update, an app being added or removed, or a drive or media folder change is running. It pauses your apps for a while, so this may be expected. They start again when it ends.'
         : text(alert.detail, 'Select View guide to see what to do.'),
       guideFor(id),
       severity(alert.level === 'critical'),
@@ -14137,6 +14137,7 @@ const ADD_BADGES = {
   installed: ['pass', 'Installed'],
   needs_you: ['needs_setup', 'Action required'],
   unfinished: ['needs_setup', 'Stopped half way'],
+  remove_unfinished: ['needs_setup', 'Stopped half way'],
   addable: ['neutral', 'Not added'],
   card: ['neutral', 'Not added'],
   terminal: ['neutral', 'Add it in setup'],
@@ -14182,8 +14183,34 @@ function addCard(item, s = {}, busy = false) {
     lines.push(TAILSCALE_SIGN_IN);
     links.push({ label: 'Tailscale machines', url: TAILSCALE_MACHINES });
   }
+  lines.push(...keptLines(item));
   const choice = addChoice(item, action, s.add_apps?.job);
-  return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, choice, links };
+  const remove = removeOffer(item, state, busy);
+  return { state, badge: badgeState, label, lines: lines.filter(Boolean), action, remove, choice, links };
+}
+/* Of an app that was removed (collect.rs "kept"): its data is still here, and where. */
+function keptLines(item) {
+  if (item.kept !== true) return [];
+  return [
+    'Its data is still on your server. If you add it again, it finds its settings and files.',
+    ...folderLines(item)
+  ];
+}
+/* The folders of an app that stay when it is removed, one line each. */
+function folderLines(item) {
+  return list(object(item.removal).folders).map(f =>
+    filled('{what}: {folder}', { what: text(f?.what), folder: technical(text(f?.path)) })
+  );
+}
+/* The states of a part that has something to remove. */
+const REMOVABLE = ['installed', 'needs_you', 'unfinished'];
+/* The button that removes an app and keeps its data, for the parts that are apps (the server
+ * sends their `removal`, remove_apps.py); null for every other part. After a removal that
+ * did not finish, it is the card's Retry. */
+function removeOffer(item, state, busy) {
+  if (!item.removal || typeof item.removal !== 'object') return null;
+  if (state === 'remove_unfinished') return { label: 'Retry', spoken: 'Retry removing {app}', disabled: busy };
+  return REMOVABLE.includes(state) ? { label: 'Remove', spoken: 'Remove {app}', disabled: busy } : null;
 }
 /* What a part whose setup stopped half way says, and the button that finishes it: `retry`,
    or its own way when this page does not add it (`retry` is null). */
@@ -14228,6 +14255,12 @@ function addOffer(item, state, busy) {
     action = add(true);
   } else if (state === 'unfinished') {
     return unfinishedOffer(item, add(true), yourApps);
+  } else if (state === 'remove_unfinished') {
+    lines.push(
+      text(item.reason)
+        ? filled('Removing it stopped half way: {why}', { why: text(item.reason) })
+        : 'Removing it stopped half way.'
+    );
   } else if (state === 'not_here') {
     lines.push(
       filled('You can’t add it on this server: {why}.', {
@@ -14275,6 +14308,8 @@ function addChoice(item, action, job) {
  * Null with nothing to show. */
 function addProgress(job) {
   if (!job || typeof job !== 'object') return null;
+  const removing = text(job.action) === 'remove';
+  const headings = removing ? REMOVE_HEADINGS : ADD_HEADINGS;
   const title = text(job.title, 'the app');
   const status = text(job.status);
   const said = words(job.said);
@@ -14286,11 +14321,12 @@ function addProgress(job) {
     lines: said,
     log: words(job.log),
     links: list(job.links).filter(l => text(l?.url).startsWith('https://')),
-    guide: text(job.guide)
+    guide: text(job.guide),
+    bar: removing ? 'Removal progress' : 'Add progress'
   };
   if (status === 'running') {
     const step = object(job.step);
-    shown.heading = filled(ADD_HEADINGS.running, { app: asGiven(title) });
+    shown.heading = filled(headings.running, { app: asGiven(title) });
     if (numeric(step.index) && numeric(step.count) && step.count > 0) {
       const at = Math.min(step.index, step.count);
       shown.step = filled('Step {at} of {count}: {step}', {
@@ -14303,15 +14339,13 @@ function addProgress(job) {
       shown.step = 'Getting setup ready';
       shown.percent = 0;
     }
-  } else if (Object.hasOwn(ADD_HEADINGS, status)) {
-    shown.heading = filled(ADD_HEADINGS[status], { app: asGiven(title) });
+  } else if (Object.hasOwn(headings, status)) {
+    shown.heading = filled(headings[status], { app: asGiven(title) });
   } else {
     return null;
   }
   if (status === 'stopped') {
-    shown.lines = [
-      'Setup stopped before it finished, perhaps because your server restarted. Select Retry on its card, and setup continues where it stopped.'
-    ];
+    shown.lines = [removing ? REMOVE_STOPPED : ADD_STOPPED];
   }
   return shown;
 }
@@ -14324,6 +14358,18 @@ const ADD_HEADINGS = {
   refused: '{app} was not added',
   stopped: 'Adding {app} stopped half way'
 };
+const ADD_STOPPED =
+  'Setup stopped before it finished, perhaps because your server restarted. Select Retry on its card, and setup continues where it stopped.';
+/* The same of a removal, which has no "needs you": it waits for nothing a person does. */
+const REMOVE_HEADINGS = {
+  running: 'Removing {app}',
+  pass: '{app} is removed',
+  fail: 'Couldn’t finish removing {app}',
+  refused: '{app} was not removed',
+  stopped: 'Removing {app} stopped half way'
+};
+const REMOVE_STOPPED =
+  'Setup stopped before it finished, perhaps because your server restarted. Its data is still on your server. After a restart, NekoServer finishes the removal by itself. To finish it now, select Retry or Remove on its card.';
 function addProgressBox(job) {
   const p = addProgress(job);
   if (!p) return null;
@@ -14335,7 +14381,7 @@ function addProgressBox(job) {
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', '100');
     bar.setAttribute('aria-valuenow', String(p.percent));
-    bar.setAttribute('aria-label', 'Add progress');
+    bar.setAttribute('aria-label', p.bar);
     box.append(
       el('p', '', p.step),
       bar,
@@ -14373,6 +14419,64 @@ function confirmAdd(item, option) {
     )
   );
 }
+/* What removing an app does, for the question before it: what goes, which other apps go with
+ * it, what stays and where, and what becomes of its backups. */
+const REMOVAL_GOES = {
+  one: '{apps} stops. It goes from the dashboard, with its addresses and its connections to your other apps.',
+  other: '{apps} stop. They go from the dashboard, with their addresses and their connections to your other apps.'
+};
+const REMOVAL_NEEDED = {
+  one: '{others} needs {app}, so it is removed too.',
+  other: '{others} need {app}, so they are removed too.'
+};
+function removalLines(item) {
+  const removal = object(item.removal);
+  const apps = words(removal.apps);
+  const others = words(removal.needed_by);
+  const lines = [];
+  if (apps.length) lines.push(counted(apps.length, REMOVAL_GOES, { apps: listed(apps.map(asGiven)) }));
+  if (others.length) {
+    lines.push(
+      counted(others.length, REMOVAL_NEEDED, {
+        others: listed(others.map(asGiven)),
+        app: asGiven(text(removal.name))
+      })
+    );
+  }
+  for (const extra of words(removal.stops)) lines.push(filled('{extra} stops too.', { extra: asGiven(extra) }));
+  return [
+    ...lines,
+    'All its data stays on your server, where it is now:',
+    ...folderLines(item),
+    'No backup is deleted by this. New backups no longer include it.',
+    'It takes from a few minutes to half an hour, and your apps may restart while it runs. You can add it again later: it then finds its settings and files.'
+  ];
+}
+function confirmRemove(item) {
+  const removal = object(item.removal);
+  const together = words(removal.needed_by).length > 0;
+  const named = { app: asGiven(text(removal.name, text(item.title, '?'))) };
+  withPin(() =>
+    confirmDialog(
+      '',
+      filled(together ? 'Remove {app} and the apps that need it?' : 'Remove {app}?', named),
+      removalLines(item),
+      together ? 'Remove them all' : filled('Remove {app}', named),
+      () =>
+        appAction('app-remove', { item: item.id, option: together }, filled('Removing {app}…', named), () => {
+          ADD.asked = state.status?.generated_at ?? null;
+          render();
+        }),
+      true
+    )
+  );
+}
+function removeButton(item, offer) {
+  const b = button(offer.label, () => confirmRemove(item), 'button small secondary');
+  b.setAttribute('aria-label', filled(offer.spoken, { app: asGiven(text(object(item.removal).name)) }));
+  b.disabled = offer.disabled;
+  return keyed(b, 'remove:' + text(item.id));
+}
 function addActionNode(item, card) {
   const nodes = [];
   if (card.choice) {
@@ -14401,6 +14505,7 @@ function addActionNode(item, card) {
     a.href = card.action.href;
     nodes.push(a);
   }
+  if (card.remove) nodes.push(removeButton(item, card.remove));
   for (const l of card.links) nodes.push(outsideLink(text(l.label), l.url));
   if (text(item.guide)) nodes.push(outsideLink(READ_GUIDE, item.guide));
   return nodes;
@@ -14456,7 +14561,7 @@ function renderAddApps() {
     grid.append(...items.filter(i => i.part === part && !i.under).map(i => addCardNode(i, items, s, busy)));
     nodes.push(el('h2', 'add-heading', heading), grid);
   }
-  nodes.push(el('p', 'section-note', text(s.add_apps.remove, 'To remove an app, run setup again.')));
+  nodes.push(el('p', 'section-note', text(s.add_apps.remove, 'To switch off an extra, run setup again.')));
   put('add-apps', nodes);
 }
 

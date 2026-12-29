@@ -143,6 +143,9 @@ def choose_lan_ports(ctx):
 
 LAN_CONFIG = Path('/etc/nekoserver-gateway/lan.json')  # the home gateway's Caddy settings
 GATEWAY_LAN_UNIT = 'nekoserver-gateway-lan.service'  # the home gateway's service
+# Each gateway's report on the apps drive: the addresses it gives out.
+LAN_REPORT = 'reports/gateway-lan.json'
+TAILNET_REPORT = 'reports/gateway-tailnet.json'
 # The record of the files the gateway step wrote (their checksums, caddy's account) lives on
 # the SSD beside the certificates; a copy stays on the system disk beside the files
 # themselves, so a replaced SSD (RECOVERY.md) does not make setup refuse them as someone else's.
@@ -942,7 +945,7 @@ def _apply_lan(config):
         'client_acceptance': 'needs_setup',
         'reason': 'Trust the private LAN CA on each client, then verify login, uploads, streaming and forbidden-source access.',
     }
-    atomic_json(data / 'reports/gateway-lan.json', report)
+    atomic_json(data / LAN_REPORT, report)
     if adopted:
         notes.insert(0, adopted)
     if notes:
@@ -1369,7 +1372,7 @@ def _apply_tailnet(config):
         },
         'reason': 'Restrict tailnet policy to intended users/devices and verify each application login and streaming/upload from a client.',
     }
-    atomic_json(Path(config['data_mount']) / 'reports/gateway-tailnet.json', result)
+    atomic_json(Path(config['data_mount']) / TAILNET_REPORT, result)
     said = (
         seerr_play_links(config, HTTPS + host + ':' + str(APPS['jellyfin'][2]), 'tailnet')
         if 'jellyfin' in apps
@@ -1408,6 +1411,38 @@ def refresh_dashboard_route(config, log):
     else:
         log('Dashboard: its Tailscale address is off, because opening it from other devices is switched off.')
     return True
+
+
+def forget_app_routes(config, log):
+    """The last app with a Tailscale address was switched off: every app's route NekoServer
+    made is switched off, so no address leads to an app that is gone. The dashboard's own
+    route stays (the person may be on it now), and so does every route of theirs. True when
+    a route was taken away."""
+    ledger = safe_path(Path(config['data_mount']) / 'gateway/tailnet-owned.json')
+    saved = health.read_json(ledger)
+    owned = saved.get('owned')
+    if saved.get('format') != 'neko-tailnet-owned-v1' or not valid_owned(owned):
+        return False
+    dashboard = {str(DASHBOARD_PORT)}
+    if set(owned['TCP']) <= dashboard:
+        return False
+    with recovery_tools.lock(config):
+        for port in sorted(ours(serve_state(), owned) - dashboard):
+            route_off(port)
+        atomic_json(ledger, {**saved, 'owned': only(owned, dashboard)})
+        forget_app_links(Path(config['data_mount']) / TAILNET_REPORT)
+    log('The Tailscale addresses of your apps are off, because no app is left that has one.')
+    return True
+
+
+def forget_app_links(path):
+    """The Tailscale report left with the dashboard's address alone."""
+    report = health.read_json(path)
+    links = report.get('links')
+    if not isinstance(links, dict):
+        return
+    kept = {name: url for name, url in links.items() if name == 'dashboard'}
+    atomic_json(path, {**report, 'services': [], 'links': kept})
 
 
 def apply_lan(config):

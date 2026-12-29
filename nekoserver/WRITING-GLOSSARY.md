@@ -195,6 +195,7 @@ Replaces: Your apps, Needs attention, Checks & monitoring, Backups & protection.
 | Delete old copy; Delete old backups; Delete set-aside files | Delete, with the object named | |
 | Switch {kind} back to {drive}; Use the older copy on {drive} | Uses the old copy again | Move … back |
 | Skip {what}, Continue without {what}, Test later, Finish this step later, Keep current times | Says what leaving it does | Skip for now |
+| Remove; Remove {app}; Remove them all | Takes an app away and keeps its data (Add apps); the last when the apps that need it go too. Never for data: that is Delete | |
 | Update now; Install at the next update night | The two ways to take a waiting version; the second only where that night would not install it anyway | |
 | Restart app, Run this fix, Disconnect folder, Stop using this drive | Named for the action | |
 | Cancel | The other choice in every confirmation | |

@@ -176,6 +176,7 @@ const DETAILED = new Set([
   'libraryPick',
   'vpnCard',
   'addRetry',
+  'removeApp',
   'streamingKeyCard',
   'lightsInTurn',
   'nestTwoAsks',
@@ -1253,6 +1254,31 @@ SPECIAL.addRetry = async ({ item, s }) => {
   await keyedIn(byId('dialog-content'), 'dialog-go').clicked();
   await settle();
   return { ticked: tick ? tick.checked : null, sent: sent.filter(([path]) => path === '/api/control/app-add') };
+};
+
+/* An Add apps card with an app that can be removed, its Remove (or Retry) pressed: what the
+   question says, and what its button sends once it is pressed. argument: {item, inner, of,
+   busy} (`inner`: the parts inside the card; `of`: the one of them whose button is pressed,
+   when it is not the card's own). */
+SPECIAL.removeApp = async ({ item, inner = [], of = item.id, busy = false }) => {
+  const byId = keptPage();
+  const sent = server(() => ({ ok: false, error: 'E47', message: 'Not now' }));
+  const card = app.addCardNode(item, [item, ...inner], {}, busy);
+  const pressed = find(card, n => n.tag === 'button' && n.dataset.focus === 'remove:' + of);
+  if (!pressed) return { button: null };
+  await pressed.clicked();
+  const asked = find(byId('dialog-content'), n => n.tag === 'button' && n.dataset.focus === 'dialog-go');
+  const said = wordsUnder(byId('dialog-content'));
+  await asked.clicked();
+  await settle();
+  return {
+    button: pressed.textContent,
+    disabled: pressed.disabled === true,
+    title: byId('dialog-title').textContent,
+    said,
+    go: asked.textContent,
+    sent: sent.filter(([path]) => path === '/api/control/app-remove')
+  };
 };
 
 /* A dialog whose unlock ran out while it was open: its button pressed (the server refuses

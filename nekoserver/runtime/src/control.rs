@@ -1671,9 +1671,10 @@ fn restore_tool() -> PathBuf {
 
 /// The app controls that start, stop, update or move an app (or Docker with it). The
 /// update check and joining the beta start the check, whose unit starts Docker.
-const CHANGES_APPS: [&str; 11] = [
+const CHANGES_APPS: [&str; 12] = [
     "app_restart",
     "app_add",
+    "app_remove",
     "app_update_now",
     "app_upgrade_nekoserver",
     "app_update_run",
@@ -1764,7 +1765,9 @@ fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
 /// units systemd lists as running (`units`), with the page that shows how far it is; or
 /// another job, such as a drive move.
 fn held_words(units: &str) -> &'static str {
-    if units.contains("nekoserver-add@") {
+    if units.contains(":remove") {
+        "Nothing was changed. An app is being removed right now. Try again when it is done. The Add apps page shows its progress."
+    } else if units.contains("nekoserver-add@") {
         "Nothing was changed. An app is being added right now. Try again when it is done. The Add apps page shows its progress."
     } else if units.contains("nekoserver-media-") {
         "Nothing was changed. A change from the Media folders page is still running. Copying files into the library can take hours. Try again when it is done. The Media folders page shows its progress."
@@ -1889,6 +1892,9 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         // The Add apps page: setup run for one app or extra, by a background service
         // (add_apps.py), so closing the page stops nothing; the page shows its progress.
         "app_add" => start_add(config, request),
+        // Its Remove button: the same service, which takes the app away and keeps its data
+        // (remove_apps.py).
+        "app_remove" => start_remove(config, request),
         // "Join the beta" or "Leave the beta" on the Updates page.
         "app_release_channel" => match request["channel"].as_str() {
             Some(channel @ ("beta" | "stable")) => choose_channel(config, channel),
@@ -2520,23 +2526,91 @@ fn start_add(config: &Path, request: &Value) -> Value {
             ),
         );
     }
+    let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
+    start_setup_run(
+        &cfg,
+        &unit,
+        "Your {drive} is not plugged in, or your server can't open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Add again.",
+        filled(
+            "Adding {title}. You can close this page: adding continues. The Add apps page shows its progress.",
+            &[("title", &title)],
+        ),
+    )
+}
+/// The service of an add or a removal started: refused while an upgrade or an unfinished
+/// app update is at work, and with a drive away (`away`: what is then said, naming the
+/// `{drive}`), as setup needs them all. `started`: what is said once it runs.
+fn start_setup_run(cfg: &Value, unit: &str, away: &str, started: String) -> Value {
     if let Some(refused) = job_waits(apps::Change::Apps(None), &apps::journals()) {
         return refused;
     }
-    if let Some(drive) = drive_missing(&cfg, Path::new("/dev/disk/by-uuid")) {
-        return refuse("E47", &filled(
-            "Your {drive} is not plugged in, or your server can't open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Add again.",
-            &[("drive", &drive)],
-        ));
+    if let Some(drive) = drive_missing(cfg, Path::new("/dev/disk/by-uuid")) {
+        return refuse("E47", &filled(away, &[("drive", &drive)]));
     }
-    let title = listed.and_then(|i| i["title"].as_str()).unwrap_or("it");
-    match common::probe(&["systemctl", "start", "--no-block", &unit], 30) {
-        (0, _) => json!({"ok": true, "message": filled(
-            "Adding {title}. You can close this page: adding continues. The Add apps page shows its progress.",
-            &[("title", &title)],
-        )}),
+    match common::probe(&["systemctl", "start", "--no-block", unit], 30) {
+        (0, _) => json!({"ok": true, "message": started}),
         _ => refuse("E47", "NekoServer couldn't start this. Setup, an upgrade or a backup may be running. Try again when it is done."),
     }
+}
+/// The service that removes `item`, its instance built only from the items and words
+/// shared.json lists ("remove" under "add_apps"): None for a part that is no app.
+/// `together`: the person said that the apps that need it go with it.
+fn remove_unit(item: &str, together: bool) -> Option<String> {
+    let facts = &common::SHARED["add_apps"];
+    let known = facts["remove"]["items"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|known| *known == item)?;
+    let word = facts["remove"][if together { "together" } else { "word" }].as_str()?;
+    Some(format!("{}{known}:{word}.service", facts["unit"].as_str()?))
+}
+/// "Remove" on the Add apps page (the PIN is already checked): the app taken away and its
+/// data kept, by the same background service as an add. An app that others need is refused
+/// with their names, unless the page says that the person chose to remove them with it.
+fn start_remove(config: &Path, request: &Value) -> Value {
+    let item = request["item"].as_str().unwrap_or("");
+    let together = request["option"] == true;
+    let Some(unit) = remove_unit(item, together) else {
+        return refuse("E42", "This can't be removed from the dashboard");
+    };
+    let cfg = common::json(config, 2_000_000);
+    let removal = cfg["add_apps"]["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["id"] == item))
+        .map(|i| i["removal"].clone())
+        .unwrap_or_default();
+    let title = removal["name"].as_str().unwrap_or("The app");
+    if let Some(refused) = needed_by(&removal, title).filter(|_| !together) {
+        return refused;
+    }
+    start_setup_run(
+        &cfg,
+        &unit,
+        "Your {drive} is not plugged in, or your server can't open it. Setup needs every drive. Nothing was changed. Connect the drive, then press Remove again.",
+        filled(
+            "Removing {title}. Its data stays on your server. You can close this page: removing continues. The Add apps page shows its progress.",
+            &[("title", &title)],
+        ),
+    )
+}
+/// The refusal of a removal of an app that other apps need, naming them; None when none does.
+fn needed_by(removal: &Value, title: &str) -> Option<Value> {
+    let apps: Vec<&str> = removal["needed_by"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if apps.is_empty() {
+        return None;
+    }
+    Some(refuse(
+        "E42",
+        &filled(
+            "{title} is needed by {apps}. Nothing was changed. Remove them together with it, or remove them first.",
+            &[("title", &title), ("apps", &listed(&apps, How::And))],
+        ),
+    ))
 }
 /// The drive a background job needs that is not connected, as the page names it, if any.
 /// The services the dashboard's buttons start (an upgrade, Update now, Check for updates,
@@ -3687,9 +3761,65 @@ mod tests {
     }
 
     #[test]
-    fn adding_an_app_needs_the_pin_even_on_the_server() {
-        let board = fans::tests::Board::new("add-pin");
-        let add = json!({"op": "app_add", "item": "media_music", "local": true});
+    fn the_removal_service_is_named_only_from_the_apps_shared_json_lists() {
+        assert_eq!(
+            remove_unit("nextcloud", false).as_deref(),
+            Some("nekoserver-add@nextcloud:remove.service")
+        );
+        assert_eq!(
+            remove_unit("media_movies", true).as_deref(),
+            Some("nekoserver-add@media_movies:remove-together.service")
+        );
+        // The parts that are no apps, NekoServer's own parts and free text.
+        for item in [
+            "",
+            "tv",
+            "family_nest",
+            "dashboard",
+            "nextcloud:remove",
+            "../x",
+        ] {
+            assert_eq!(remove_unit(item, true), None, "{item}");
+        }
+        let start = start_remove(
+            Path::new("/nonexistent/settings.json"),
+            &json!({"item": "tailscale"}),
+        );
+        assert_eq!(start["error"], "E42");
+    }
+
+    #[test]
+    fn an_app_others_need_is_refused_with_their_names() {
+        let films = json!({"name": "Films and shows - Jellyfin", "needed_by": ["Seerr", "Sonarr"]});
+        let refused = needed_by(&films, "Films and shows - Jellyfin").unwrap();
+        assert_eq!(refused["error"], "E42");
+        assert!(refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("is needed by Seerr and Sonarr. Nothing was changed."));
+        assert!(needed_by(&json!({"needed_by": []}), "Nextcloud").is_none());
+        assert!(needed_by(&Value::Null, "Nextcloud").is_none());
+        // The control service stops it, before any service starts.
+        let dir = crate::testkit::temp_dir().join(format!("neko-needed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let settings = dir.join("settings.json");
+        let items = json!({"add_apps": {"items": [{"id": "media_movies", "removal": films}]}});
+        fs::write(&settings, items.to_string()).unwrap();
+        let start = start_remove(&settings, &json!({"item": "media_movies"}));
+        assert!(start["message"].as_str().unwrap().contains("is needed by"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn adding_and_removing_an_app_need_the_pin_even_on_the_server() {
+        for op in ["app_add", "app_remove"] {
+            needs_the_pin(op);
+        }
+    }
+
+    fn needs_the_pin(op: &str) {
+        let board = fans::tests::Board::new(&format!("{op}-pin"));
+        let add = json!({"op": op, "item": "media_music", "local": true});
         let none = service(&board, None, &openrgb::tests::nowhere());
         let refused = answer(&none, &add);
         assert_eq!(refused["error"], "E43");
@@ -3705,7 +3835,7 @@ mod tests {
             .unwrap()
             .contains("switched off"));
         assert!(
-            CHANGES_APPS.contains(&"app_add"),
+            CHANGES_APPS.contains(&op),
             "waits for a drives job or another add"
         );
     }
@@ -5505,6 +5635,10 @@ mod held_words_tests {
     fn the_job_holding_the_operation_lock_is_named() {
         for (unit, words) in [
             ("nekoserver-add@immich.service", "An app is being added"),
+            (
+                "nekoserver-add@nextcloud:remove-together.service",
+                "An app is being removed",
+            ),
             (
                 "nekoserver-media-folders.service",
                 "A change from the Media folders page",

@@ -523,7 +523,7 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     if op == "app_old_backups_go" {
         copy_fields(&mut request, body, &["origins"]);
     }
-    if op == "app_add" {
+    if op == "app_add" || op == "app_remove" {
         copy_fields(&mut request, body, &ADD_FIELDS);
     }
     // "Take these cards back": the set and the card numbers the page showed, which the
@@ -1071,6 +1071,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("download-vpn", "app_download_vpn"),
     ("old-backups-go", "app_old_backups_go"),
     ("app-add", "app_add"),
+    ("app-remove", "app_remove"),
     ("desktop-close", "desktop_close"),
     ("desktop-force", "desktop_force"),
     ("ask", "app_ask"),
@@ -2323,13 +2324,22 @@ pub(crate) mod tests {
             assert!(other.get("option").is_none(), "{op}");
         }
         assert!(CONTROL_OPS.contains(&("app-add", "app_add")));
+        // Its Remove sends the same two.
+        let sent = control_request("app_remove", &body, &who, None);
+        assert_eq!(
+            (&sent["item"], &sent["option"]),
+            (&json!("media_music"), &json!(true))
+        );
+        assert!(CONTROL_OPS.contains(&("app-remove", "app_remove")));
         // Every field the control service reads for it is passed on.
         let control = include_str!("control.rs");
-        let start = control.find("fn start_add(config").unwrap();
-        let body = &control[start..start + control[start..].find("\n}\n").unwrap()];
-        for field in body.split("request[\"").skip(1) {
-            let field = &field[..field.find('"').unwrap()];
-            assert!(ADD_FIELDS.contains(&field), "{field}");
+        for handler in ["fn start_add(config", "fn start_remove(config"] {
+            let start = control.find(handler).unwrap();
+            let body = &control[start..start + control[start..].find("\n}\n").unwrap()];
+            for field in body.split("request[\"").skip(1) {
+                let field = &field[..field.find('"').unwrap()];
+                assert!(ADD_FIELDS.contains(&field), "{field}");
+            }
         }
     }
 

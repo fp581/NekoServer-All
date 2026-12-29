@@ -151,7 +151,7 @@ jobs:
     # Byparr running and the download sites Cloudflare guards in Prowlarr.
     name: Setup for real (${{ matrix.from || 'fresh install' }}${{ matrix.way_back && ', a failed upgrade first' || '' }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -299,6 +299,15 @@ jobs:
         working-directory: nekoserver
         run: sudo python3 lab/real_setup.py check
 
+      - name: Remove music from the dashboard, and add it again
+        # As the Add apps page does it, with a power cut in the middle (lab/real_remove.py):
+        # Navidrome and Lidarr go, the other apps and the nightly backup work on, no file of
+        # theirs is touched, and both come back as they were.
+        if: matrix.from == ''
+        working-directory: nekoserver
+        timeout-minutes: 60
+        run: sudo python3 lab/real_remove.py media_music
+
       - name: The monthly check, as its timer starts it
         # Its snapshot of every app, and each one started from it on a network with no
         # way out (the restore test), as on the first night of a month (lab/real_setup.py).
@@ -311,6 +320,8 @@ jobs:
         run: |
           sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
           sudo sh -c 'tail -n 200 /srv/nekoserver/installer/upgrades/*.log' || true
+          sudo tail -n 100 /srv/nekoserver/installer/adds/add.log || true
+          sudo journalctl -u 'nekoserver-add@*' -u nekoserver-remove-resume.service -n 60 --no-pager || true
           sudo journalctl -u nekoserver-hdd-policy.service -n 40 --no-pager || true
           sudo journalctl -u nekoserver-maintenance.service -n 80 --no-pager || true
           systemctl --failed --no-pager || true
@@ -411,7 +422,7 @@ jobs:
     # (nekoserver/lab/restored_nextcloud.py). A fresh install only.
     name: Setup for real (photos, files and music)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -461,6 +472,12 @@ jobs:
         working-directory: nekoserver
         run: sudo python3 lab/real_home.py backup
 
+      - name: Remove photos from the dashboard, and add them again
+        # As in real-setup, with Immich: its photos, its database and its settings stay.
+        working-directory: nekoserver
+        timeout-minutes: 60
+        run: sudo python3 lab/real_remove.py media_photos
+
       - name: Nextcloud as on a server rebuilt after everything was lost
         # Its accounts are those of the server before, so the administrator the new
         # server's settings name is not in it (lab/restored_nextcloud.py).
@@ -491,6 +508,8 @@ jobs:
         if: failure()
         run: |
           sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
+          sudo tail -n 100 /srv/nekoserver/installer/adds/add.log || true
+          sudo journalctl -u 'nekoserver-add@*' -u nekoserver-remove-resume.service -n 60 --no-pager || true
           systemctl --failed --no-pager || true
           sudo journalctl -u nekoserver-app-backup.service -n 60 --no-pager || true
           sudo journalctl -u nekoserver-maintenance.service -n 80 --no-pager || true

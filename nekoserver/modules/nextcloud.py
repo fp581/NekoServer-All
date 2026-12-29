@@ -746,9 +746,10 @@ MAINTENANCE_JOURNAL = neko_common.MAINTENANCE_JOURNAL
 
 
 def stop_installed(ctx, run_command=None, hold=None, journal=None):
-    """Nextcloud turned off: never installed means nothing to do; installed means stop
-    its containers (app, database, Redis, cron) and keep every file and the database.
-    Stopped containers stay stopped after a reboot; turning it on again starts them.
+    """Nextcloud turned off: never installed means nothing to do; installed means its
+    containers (app, database, Redis, cron) are stopped and removed, as every other app's
+    are (`docker compose down`, never with volumes). Every file, the database and the Compose
+    file are folders on the drives and stay; turning it on again makes the containers anew.
     Runs under the lock monthly maintenance and the backups hold, so it never stops
     Nextcloud in the middle of an update, its health checks or a rollback."""
     folder = Path(ctx.config['data_mount']) / DEFINITION
@@ -777,7 +778,7 @@ def stop_installed(ctx, run_command=None, hold=None, journal=None):
             *(['--env-file', str(env)] if env.is_file() else []),
             *compose_image_override(manifest),
         ]
-        (run_command or command)(base + ['stop'])
+        (run_command or command)(base + ['down'])
     try:
         folder = cloud_files(ctx.config)
     except (KeyError, RuntimeError):

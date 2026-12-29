@@ -1529,6 +1529,111 @@ class CatCompanionTests(unittest.TestCase):
         self.assertTrue(fresh['ticked'])
         self.assertEqual(fresh['sent'][0][1]['option'], True)
 
+    REMOVAL = {
+        'name': 'Films and shows - Jellyfin',
+        'apps': ['Jellyfin', 'Seerr', 'Sonarr'],
+        'needed_by': ['Seerr', 'Sonarr'],
+        'stops': ['Downloads through a VPN'],
+        'folders': [{'what': 'Your films', 'path': '/mnt/media/library/movies'}],
+    }
+
+    def removable(self, state, **more):
+        return {
+            'id': 'media_movies',
+            'title': 'Films and shows - Jellyfin',
+            'state': state,
+            'way': 'add',
+            'removal': self.REMOVAL,
+            **more,
+        }
+
+    def test_only_an_app_that_is_here_has_a_remove_button(self):
+        """The parts that are no apps (Steam, Family Nest, backup cards) come without a
+        removal; the dashboard, the backups and Tailscale are not on the page at all."""
+        here, needs_you, unfinished, addable, failed, extra, busy = page(
+            ('addCard', [self.removable('installed'), {}, False]),
+            ('addCard', [self.removable('needs_you'), {}, False]),
+            ('addCard', [self.removable('unfinished'), {}, False]),
+            ('addCard', [self.removable('addable', kept=True), {}, False]),
+            (
+                'addCard',
+                [self.removable('remove_unfinished', kept=True, reason='Jellyfin is not removed yet.'), {}, False],
+            ),
+            ('addCard', [self.removable('installed', removal=None), {}, False]),
+            ('addCard', [self.removable('installed'), {}, True]),
+        )
+        for card in (here, needs_you, unfinished):
+            self.assertEqual((card['remove']['label'], card['remove']['disabled']), ('Remove', False))
+        self.assertTrue(busy['remove']['disabled'])  # one job at a time
+        self.assertIsNone(extra['remove'])
+        # Removed: it can be added again, and its data is said to be there, and where.
+        self.assertIsNone(addable['remove'])
+        self.assertEqual(addable['action']['label'], 'Add')
+        self.assertTrue(any('Its data is still on your server' in line for line in addable['lines']))
+        self.assertIn('Your films: /mnt/media/library/movies', addable['lines'])
+        # Not finished: its only button is the removal's own Retry.
+        self.assertIsNone(failed['action'])
+        self.assertEqual((failed['label'], failed['remove']['label']), ('Stopped half way', 'Retry'))
+        self.assertIn('Removing it stopped half way: Jellyfin is not removed yet.', failed['lines'])
+
+    def test_the_question_before_a_removal_says_what_goes_and_what_stays(self):
+        alone = {
+            **self.REMOVAL,
+            'name': 'Personal files - Nextcloud',
+            'apps': ['Nextcloud'],
+            'needed_by': [],
+            'stops': [],
+        }
+        together, one, inside = page(
+            ('removeApp', {'item': self.removable('installed')}),
+            ('removeApp', {'item': self.removable('installed', id='nextcloud', removal=alone)}),
+            (
+                'removeApp',
+                {
+                    'item': self.removable('installed'),
+                    'inner': [self.removable('installed', id='movies_downloads', under='media_movies', removal=alone)],
+                    'of': 'movies_downloads',
+                },
+            ),
+        )
+        self.assertEqual(together['title'], 'Remove Films and shows - Jellyfin and the apps that need it?')
+        for words in (
+            'Jellyfin, Seerr and Sonarr stop.',
+            'Seerr and Sonarr need Films and shows - Jellyfin, so they are removed too.',
+            'Downloads through a VPN stops too.',
+            'All its data stays on your server',
+            'Your films: /mnt/media/library/movies',
+            'No backup is deleted by this.',
+        ):
+            self.assertIn(words, together['said'])
+        self.assertEqual(together['go'], 'Remove them all')
+        self.assertEqual(together['sent'], [['/api/control/app-remove', {'item': 'media_movies', 'option': True}]])
+        self.assertEqual(
+            (one['title'], one['go']), ('Remove Personal files - Nextcloud?', 'Remove Personal files - Nextcloud')
+        )
+        self.assertIn('Nextcloud stops.', one['said'])
+        self.assertEqual(one['sent'], [['/api/control/app-remove', {'item': 'nextcloud', 'option': False}]])
+        self.assertEqual(inside['sent'][0][1]['item'], 'movies_downloads')
+
+    def test_a_removal_at_work_and_its_end_are_told_apart_from_an_add(self):
+        def job(status, **more):
+            return {'action': 'remove', 'title': 'Personal files - Nextcloud', 'status': status, **more}
+
+        running, done, failed, refused, stopped = page(
+            ('addProgress', job('running', step={'index': 3, 'count': 30, 'title': 'Nextcloud (files)'})),
+            ('addProgress', job('pass', said=['Its data is still on your server.'])),
+            ('addProgress', job('fail')),
+            ('addProgress', job('refused')),
+            ('addProgress', job('stopped')),
+        )
+        self.assertEqual(
+            (running['heading'], running['bar']), ('Removing Personal files - Nextcloud', 'Removal progress')
+        )
+        self.assertEqual(done['heading'], 'Personal files - Nextcloud is removed')
+        self.assertEqual(failed['heading'], 'Couldn’t finish removing Personal files - Nextcloud')
+        self.assertEqual(refused['heading'], 'Personal files - Nextcloud was not removed')
+        self.assertIn('finishes the removal by itself', stopped['lines'][0])
+
     def test_a_part_the_page_does_not_add_shows_its_own_way_when_not_finished(self):
         terminal, vpn = page(
             (

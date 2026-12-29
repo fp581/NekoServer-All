@@ -631,7 +631,10 @@ def home_links(config, report):
 
 
 def app_backup_off(config):
-    """The nightly app backup is of the media apps: off when none of them is set up."""
+    """The nightly app backup is of the media apps and Nextcloud: off when none of them is
+    set up (the dashboard's rule too: collect.rs retired)."""
+    if nextcloud_enabled(config):
+        return False
     services = config.get('media', {}).get('services')
     none_listed = isinstance(services, list) and not media_services(config)
     return none_listed or not (media_group(config, 'movies') or media_group(config, 'music'))

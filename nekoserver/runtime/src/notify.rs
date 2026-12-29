@@ -77,7 +77,9 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         }
         crate::collect::STORAGE_CHANGE => "A change on the Drives page needs attention.",
         crate::collect::MEDIA_CHANGE => "A change to your media folders didn't go as planned.",
-        crate::collect::ADD_CHANGE => "An app added from the Add apps page needs attention.",
+        crate::collect::ADD_CHANGE => {
+            "An app added or removed on the Add apps page needs attention."
+        }
         crate::collect::WAY_BACK_STOPPED => {
             "The NekoServer upgrade failed, and so did going back to the earlier release."
         }
@@ -888,7 +890,7 @@ fn health_message(events: &[(String, bool, String)], entries: &Value) -> String 
 fn go_to(id: &str) -> &'static str {
     match id {
         crate::collect::STORAGE_CHANGE => return "Check the drive change in Drives.",
-        crate::collect::ADD_CHANGE => return "Open Add apps to review the installation.",
+        crate::collect::ADD_CHANGE => return "Open Add apps to see what to do.",
         crate::collect::MEDIA_CHANGE => return "Open Media folders.",
         // What failed is its label; this is what still works and the one thing to do.
         crate::collect::WAY_BACK_STOPPED => {

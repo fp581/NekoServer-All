@@ -208,6 +208,30 @@ PLUGIN_NOT_ACTIVE = (
 )
 
 
+def plugin_settings(client, plugin):
+    """(where the plugin's settings are, the settings as Jellyfin keeps them)."""
+    endpoint = f'/Plugins/{plugin["Id"]}/Configuration'
+    settings = client.call(endpoint)
+    if not isinstance(settings, dict):
+        raise RuntimeError('Jellyfin gave no answer setup can read about the settings of its plugin Jellyfin Enhanced.')
+    return endpoint, settings
+
+
+def disconnect(client):
+    """Seerr is no longer one of the apps: the plugin's Seerr search is switched off, or
+    Jellyfin would go on asking an app that is gone. Only a connection to NekoServer's own
+    Seerr; the plugin and its other settings stay. True when it was switched off."""
+    plugin = installed(client)
+    if plugin is None or plugin.get('Status') != 'Active':
+        return False
+    endpoint, settings = plugin_settings(client, plugin)
+    if settings.get('JellyseerrEnabled') is not True or settings.get('JellyseerrUrls') != SEERR:
+        return False
+    off = {'JellyseerrEnabled': False}
+    save_settings(client, endpoint, settings, off, off)
+    return True
+
+
 def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None):
     """The rows for setup's report. `client`: Jellyfin, signed in as its administrator.
     `clock`, `sleep`: time.monotonic and time.sleep unless a test gives its own."""
@@ -228,10 +252,7 @@ def connect(client, root, apply, wanted=True, log=print, clock=None, sleep=None)
         if status:
             raise SetupRequired(filled(PLUGIN_STATUS, status=technical(status)))
         raise SetupRequired(PLUGIN_NOT_ACTIVE)
-    endpoint = f'/Plugins/{plugin["Id"]}/Configuration'
-    settings = client.call(endpoint)
-    if not isinstance(settings, dict):
-        raise RuntimeError('Jellyfin gave no answer setup can read about the settings of its plugin Jellyfin Enhanced.')
+    endpoint, settings = plugin_settings(client, plugin)
     wanted_values = wanted_settings(root)
     changes = {k: v for k, v in wanted_values.items() if settings.get(k) != v}
     if changes and not apply:

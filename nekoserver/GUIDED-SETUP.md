@@ -128,7 +128,7 @@ Good to know:
 - The dashboard, the backups and Tailscale are set up either way, and the shared folders when there is something to share (photos, films and shows, or music).
 - A group you leave out is not asked about again: no place for its files, no sign-in, no test.
 
-You can change your mind. Run `sudo bash install.sh` again and switch the line on the first page the other way.
+You can change your mind. On the dashboard's **Add apps** page, **Add** and **Remove** do it for you ([DASHBOARD.md](DASHBOARD.md#add-apps)). Or run `sudo bash install.sh` again and switch the line on the first page the other way.
 
 - **Switched on later**, a group's apps are installed as on any server.
 - **Switched off later**, a group's apps are stopped, and nothing is deleted. Their settings, your photos, music and films and the backups stay where they are, so switching it back on brings the apps back as they were.

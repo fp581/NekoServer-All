@@ -104,7 +104,25 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": null
+        "guide": null,
+        "removal": {
+          "name": "Photos and phone backup - Immich",
+          "apps": [
+            "Immich"
+          ],
+          "needed_by": [],
+          "stops": [],
+          "folders": [
+            {
+              "what": "Settings of Immich",
+              "path": "/srv/nekoserver/appdata/immich"
+            },
+            {
+              "what": "Your photos",
+              "path": "/srv/nekoserver/photos/immich-library"
+            }
+          ]
+        }
       },
       {
         "id": "media_movies",
@@ -129,7 +147,38 @@
           "hint": "Finds and downloads films and shows you are entitled to, and adds them to your library. You choose where it searches later.",
           "default": true
         },
-        "guide": null
+        "guide": null,
+        "removal": {
+          "name": "Films and shows - Jellyfin",
+          "apps": [
+            "Jellyfin",
+            "Seerr",
+            "Sonarr",
+            "Radarr",
+            "Bazarr"
+          ],
+          "needed_by": [
+            "Seerr",
+            "Sonarr",
+            "Radarr",
+            "Bazarr"
+          ],
+          "stops": [],
+          "folders": [
+            {
+              "what": "Settings of Jellyfin",
+              "path": "/srv/nekoserver/appdata/jellyfin"
+            },
+            {
+              "what": "Your films",
+              "path": "/mnt/nekoserver-media/library/movies"
+            },
+            {
+              "what": "Your shows",
+              "path": "/mnt/nekoserver-media/library/tv"
+            }
+          ]
+        }
       },
       {
         "id": "movies_downloads",
@@ -153,7 +202,28 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": null
+        "guide": null,
+        "removal": {
+          "name": "Finding and downloading films and shows",
+          "apps": [
+            "Seerr",
+            "Sonarr",
+            "Radarr",
+            "Bazarr"
+          ],
+          "needed_by": [],
+          "stops": [],
+          "folders": [
+            {
+              "what": "Settings of Seerr, Sonarr, Radarr and Bazarr",
+              "path": "/srv/nekoserver/appdata"
+            },
+            {
+              "what": "Downloads",
+              "path": "/mnt/nekoserver-media/library/downloads"
+            }
+          ]
+        }
       },
       {
         "id": "media_music",
@@ -178,7 +248,28 @@
           "hint": "Finds and downloads music you are entitled to, and adds it to your library. You choose where it searches later.",
           "default": true
         },
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/MUSIC.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/MUSIC.md",
+        "removal": {
+          "name": "Music - Navidrome",
+          "apps": [
+            "Navidrome",
+            "Lidarr"
+          ],
+          "needed_by": [
+            "Lidarr"
+          ],
+          "stops": [],
+          "folders": [
+            {
+              "what": "Settings of Navidrome",
+              "path": "/srv/nekoserver/appdata/navidrome"
+            },
+            {
+              "what": "Your music",
+              "path": "/srv/nekoserver/library/music"
+            }
+          ]
+        }
       },
       {
         "id": "music_downloads",
@@ -199,7 +290,25 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": null
+        "guide": null,
+        "removal": {
+          "name": "Finding and downloading music",
+          "apps": [
+            "Lidarr"
+          ],
+          "needed_by": [],
+          "stops": [],
+          "folders": [
+            {
+              "what": "Settings of Lidarr",
+              "path": "/srv/nekoserver/appdata/lidarr"
+            },
+            {
+              "what": "Downloaded music",
+              "path": "/srv/nekoserver/library/downloads/music"
+            }
+          ]
+        }
       },
       {
         "id": "nextcloud",
@@ -220,7 +329,25 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/NEXTCLOUD.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/NEXTCLOUD.md",
+        "removal": {
+          "name": "Personal files - Nextcloud",
+          "apps": [
+            "Nextcloud"
+          ],
+          "needed_by": [],
+          "stops": [],
+          "folders": [
+            {
+              "what": "Settings of Nextcloud",
+              "path": "/srv/nekoserver/appdata/nextcloud"
+            },
+            {
+              "what": "Your files",
+              "path": "/mnt/nekoserver-media/cloud/files"
+            }
+          ]
+        }
       },
       {
         "id": "tv",
@@ -243,7 +370,8 @@
           "hint": "Big Picture is Steam's full-screen view, made for a TV and a controller.",
           "default": false
         },
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/TV-SETUP.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/TV-SETUP.md",
+        "removal": null
       },
       {
         "id": "notifications",
@@ -262,7 +390,8 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/NOTIFICATIONS.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/NOTIFICATIONS.md",
+        "removal": null
       },
       {
         "id": "heartbeat",
@@ -281,7 +410,8 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/HEARTBEAT.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/HEARTBEAT.md",
+        "removal": null
       },
       {
         "id": "assistant",
@@ -300,7 +430,8 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/ASSISTANT.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/ASSISTANT.md",
+        "removal": null
       },
       {
         "id": "download_vpn",
@@ -319,7 +450,8 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/DOWNLOAD-VPN.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/DOWNLOAD-VPN.md",
+        "removal": null
       },
       {
         "id": "family_nest",
@@ -338,7 +470,8 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/FAMILY-NEST.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/FAMILY-NEST.md",
+        "removal": null
       },
       {
         "id": "network_storage",
@@ -357,7 +490,8 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/STORAGE.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/STORAGE.md",
+        "removal": null
       },
       {
         "id": "backup_cards",
@@ -376,10 +510,11 @@
         "not_here": null,
         "missing_packages": [],
         "choice": null,
-        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/BACKUP-CARDS.md"
+        "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/BACKUP-CARDS.md",
+        "removal": null
       }
     ],
-    "remove": "To remove an app or an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch it off on its first page. Its data stays saved."
+    "remove": "To switch off an extra, run setup again in a terminal on the server (sudo bash install.sh) and switch it off on its first page. Its data stays saved."
   },
   "timezone": {
     "zone": "UTC",

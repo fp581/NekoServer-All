@@ -372,6 +372,7 @@ def control_units(
         found.update(lighting_units(proxyd or socket_proxyd() or PROXYD_PLACES[0]))
     if data:
         found[ADD_UNIT] = add_unit(data, settings)
+        found[REMOVE_RESUME] = remove_resume_unit(data)
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
@@ -413,6 +414,34 @@ def add_unit(data, settings=None):
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/add_apps.py run %i --config {bundle}/config.json{also}\n'
+    )
+
+
+# A removal from the same page (remove_apps.py) that a power cut or a restart stopped.
+REMOVE_RESUME = SHARED['add_apps']['remove']['resume_unit']
+REMOVE_AFTER = (
+    'docker.service',
+    'nekoserver-app-resume.service',
+    'nekoserver-host-resume.service',
+    'nekoserver-maintenance-resume.service',
+    'nekoserver-upgrade-resume.service',
+)
+
+
+def remove_resume_unit(data):
+    """The service that carries a cut-off removal on as the server starts: only while the
+    removal's journal is there. It waits for the jobs that finish their own cut-off work
+    first, and no part of the start waits for it (Type=exec)."""
+    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    journal = Path(data) / SHARED['add_apps']['remove']['journal']
+    return (
+        '[Unit]\nDescription=NekoServer finish removing an app a power cut stopped\n'
+        + f'RequiresMountsFor={data}\nAfter='
+        + ' '.join(REMOVE_AFTER)
+        + f'\nConditionPathExists={journal}\n'
+        + '[Service]\nType=exec\nUMask=0077\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/add_apps.py resume --config {bundle}/config.json\n'
+        + INSTALL_MULTI_USER
     )
 
 
@@ -1350,8 +1379,9 @@ def start_services(definitions, code, control, log, fans=True):
     if started:
         start_control(started, log)
     resume = SHARED.get('storage_jobs', {}).get('resume')
-    if resume in definitions:
-        systemctl('enable', resume)
+    for unit in (resume, REMOVE_RESUME):
+        if unit in definitions:
+            systemctl('enable', unit)
     systemctl('restart', SERVICE)
     # Fan control switched off: the restart handed every fan back (or the service keeps
     # trying, at full speed meanwhile). Setup says so instead of carrying on. The service
