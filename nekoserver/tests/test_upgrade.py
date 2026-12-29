@@ -5,6 +5,7 @@ the result, and puts the previous release back when anything fails."""
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import datetime
 import io
+import itertools
 import json
 import os
 import shutil
@@ -71,6 +72,15 @@ class UpgradeTests(unittest.TestCase):
         patched = mock.patch.object(upgrade, 'UNITS', self.units)
         patched.start()
         self.addCleanup(patched.stop)
+        # Docker, the package tools and the wait for a quiet computer (test_back_blockers.py).
+        self.cleared = []
+        for name, value in (
+            ('names_now', lambda: ['neko-jellyfin/jellyfin']),
+            ('clear', lambda before: self.cleared.append(before) or ['Something in the way was cleared']),
+        ):
+            stand_in = mock.patch.object(upgrade.back_blockers, name, value)
+            stand_in.start()
+            self.addCleanup(stand_in.stop)
         waits = mock.patch.object(upgrade, 'restart_pending', return_value=None)
         waits.start()
         self.addCleanup(waits.stop)
@@ -103,8 +113,8 @@ class UpgradeTests(unittest.TestCase):
 
     def setup(self, *codes):
         """Stand-in setup runs, answering with `codes` in turn (the new release, then the
-        old), each ending its log as the installer does (upgrade.setup_problem reads it)."""
-        answers = iter(codes)
+        old, whose second try answers as its first unless given one more), each ending its log as the installer does (upgrade.setup_problem reads it)."""
+        answers = itertools.chain(codes, itertools.repeat(codes[-1]) if codes else ())
 
         def run(project, settings, account, log_file):
             self.ran.append((Path(project).name, account, self.journal_phase()))
@@ -942,7 +952,7 @@ class UpgradeTests(unittest.TestCase):
         self.back_problem = 'these steps worked before and do not now: photos'
         self.assertEqual(self.upgrade(self.setup(2, 1)), 2)
         self.assertTrue(self.journal.exists())  # app updates and the monthly check keep waiting
-        self.assertIn('did not pass either', self.said[-1])
+        self.assertIn('was tried 2 times and failed too', self.said[-1])
         self.assertIn('Why: these steps worked before and do not now: photos.', self.said[-1])
         # Both failed: a command an ordinary account can paste, which cannot open that folder.
         self.assertIn(f'run  sudo bash {self.previous}/install.sh  (', self.said[-1])
@@ -1336,6 +1346,152 @@ class UpgradeTests(unittest.TestCase):
         self.cut_off(to=NEWER, previous=str(self.previous), before=['storage'])
         self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
         self.assertEqual(self.ran[-1][0], 'v' + VERSION)
+
+    def older_runs(self):
+        return [run[0] for run in self.ran if run[0] == self.previous.name]
+
+    def test_a_failed_way_back_is_tried_once_more_after_what_is_in_the_way_is_cleared(self):
+        cleared_before_run = []
+
+        def setup(project, settings, account, log_file):
+            self.ran.append((Path(project).name, account, self.journal_phase()))
+            cleared_before_run.append(len(self.cleared))
+            if len(self.ran) == 3:
+                return self.installer_wrote(log_file, FINISHED) or 0
+            return self.installer_wrote(log_file, 'START nest', 'FAILED nest: port 8765 is in use', FINISHED) or 2
+
+        self.assertEqual(self.upgrade(setup), 1)
+        self.assertEqual(self.older_runs(), [self.previous.name] * 2)
+        # Nothing is cleared before the first try; what the record listed is, before the second.
+        self.assertEqual(cleared_before_run, [0, 0, 1])
+        self.assertEqual(self.cleared, [['neko-jellyfin/jellyfin']])
+        self.assertFalse(self.journal.exists())
+        self.assertIn('Going back worked on try 2', self.said)
+        self.assertIn('passed its check', self.said[-1])
+
+    def test_the_older_setup_never_runs_more_often_than_the_constant(self):
+        """However it fails, and however often the server starts again afterwards."""
+        self.back_problem = 'the dashboard does not answer'
+        self.assertEqual(self.upgrade(self.setup(2, 0)), 2)
+        self.assertEqual(len(self.older_runs()), upgrade.BACK_ATTEMPTS)
+        for _ in range(3):  # each start runs the resume service, as the record is still there
+            self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 2)
+        self.assertEqual(len(self.older_runs()), upgrade.BACK_ATTEMPTS)
+        self.assertEqual(self.journal_phase(), 'back_failed')
+        self.assertIn(f'run  sudo bash {self.previous}/install.sh  (', self.said[-1])
+
+    def test_a_try_cut_off_by_a_restart_counts(self):
+        """The count is in the record before a try starts, so a server that goes down in every
+        try does not try for ever."""
+
+        def power_cut(project, settings, account, log_file):
+            self.ran.append((Path(project).name, account, self.journal_phase()))
+            raise KeyboardInterrupt
+
+        self.cut_off(to=NEWER, previous=str(self.previous), before=['storage'])
+        for _ in range(upgrade.BACK_ATTEMPTS):
+            with self.assertRaises(KeyboardInterrupt):
+                upgrade.resume(self.settings, self.said.append, power_cut, self.journal)
+        self.back_problem = 'the dashboard does not answer'
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, power_cut, self.journal), 2)
+        self.assertEqual(len(self.older_runs()), upgrade.BACK_ATTEMPTS)
+        self.assertIn('Why: the last try was cut off when the server stopped.', self.said[-1])
+
+    def test_a_server_that_became_ready_after_the_last_try_is_closed_without_another(self):
+        self.back_problem = 'the dashboard does not answer'
+        self.assertEqual(self.upgrade(self.setup(2, 0)), 2)
+        self.back_problem = None
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(), self.journal), 1)
+        self.assertEqual(len(self.older_runs()), upgrade.BACK_ATTEMPTS)
+        self.assertFalse(self.journal.exists())
+
+    def test_the_record_holds_every_try_and_its_reason(self):
+        problems = iter(['photos did not start', 'the dashboard does not answer'])
+        with mock.patch.object(upgrade, 'verify', lambda *_: next(problems)):
+            self.assertEqual(self.upgrade(self.setup(2, 0)), 2)
+        saved = json.loads(self.journal.read_text())
+        self.assertEqual(saved['containers'], ['neko-jellyfin/jellyfin'])
+        self.assertEqual(
+            [(row['number'], row.get('cleared'), row['problem']) for row in saved['attempts']],
+            [
+                (1, None, 'photos did not start'),
+                (2, ['Something in the way was cleared'], 'the dashboard does not answer'),
+            ],
+        )
+        self.assertIn('Why: the dashboard does not answer.', self.said[-1])
+
+    def test_a_try_that_waits_for_a_restart_does_not_count(self):
+        """Its older setup did not run, so the next start still has it."""
+        self.cut_off(to=NEWER, previous=str(self.previous), before=['storage'])
+        answers = iter([2, 3])
+
+        def setup(project, settings, account, log_file):
+            code = next(answers)
+            self.installer_wrote(log_file, FINISHED) if code == 2 else None
+            return code
+
+        with mock.patch.object(upgrade, 'restart_pending', return_value='a restart is owed'):
+            self.back_problem = 'photos did not start'
+            self.assertEqual(upgrade.resume(self.settings, self.said.append, setup, self.journal), 2)
+        saved = json.loads(self.journal.read_text())
+        self.assertEqual((saved['phase'], len(saved['attempts'])), ('back_waits', 1))
+        self.back_problem = None
+        self.assertEqual(upgrade.resume(self.settings, self.said.append, self.setup(0), self.journal), 1)
+
+    def test_a_service_that_stops_late_is_stopped_by_the_second_try(self):
+        added = self.units / 'nekoserver-foo.service'
+        tries = []
+
+        def setup(project, settings, account, log_file):
+            self.ran.append((Path(project).name, account, self.journal_phase()))
+            if Path(project).name == self.previous.name:
+                return 0
+            added.write_text('ExecStart=/usr/local/lib/x/v9.9.9/y\n')
+            return self.installer_wrote(log_file, 'START storage') or 2
+
+        def systemctl(argv, **k):
+            if 'disable' in argv:
+                tries.append(argv)
+                if len(tries) == 1:
+                    raise subprocess.TimeoutExpired(argv, 120)
+            return subprocess.CompletedProcess(argv, 3 if 'is-active' in argv else 0, '', '')
+
+        with mock.patch.object(upgrade.subprocess, 'run', side_effect=systemctl):
+            self.assertEqual(self.upgrade(setup), 1)
+        self.assertFalse(added.exists())
+        # The older setup never ran beside it.
+        self.assertEqual(self.older_runs(), [self.previous.name])
+
+    def test_a_nearly_full_apps_drive_loses_only_the_newer_releases_download(self):
+        work = self.data / 'installer/upgrades'
+        (self.data / 'appdata').mkdir()
+        (self.data / 'appdata/kept').write_text('yours')
+        config = json.loads(self.settings.read_text())
+        way = mock.Mock(config=config, out=self.said.append)
+        for name in ('v9.9.9.tar.gz', 'v9.9.9.log', 'mine.txt'):
+            work.mkdir(parents=True, exist_ok=True)
+            (work / name).write_text('x')
+        (work / 'v9.9.9').mkdir()
+        with mock.patch.object(upgrade, 'room_short', return_value=None):
+            self.assertNotIn(upgrade.DOWNLOAD_REMOVED, upgrade.clear_blockers(way, {}))
+        self.assertTrue((work / 'v9.9.9').exists())
+        with mock.patch.object(upgrade, 'room_short', return_value='The apps drive has 0.1 GB free'):
+            self.assertIn(upgrade.DOWNLOAD_REMOVED, upgrade.clear_blockers(way, {}))
+        self.assertEqual(sorted(p.name for p in work.iterdir()), ['mine.txt', 'v9.9.9.log'])
+        self.assertTrue((self.data / 'appdata/kept').exists())
+
+    def test_the_stop_says_what_failed_what_goes_on_and_one_command_within_the_report(self):
+        """The report keeps 300 characters of the reason: the command is among them."""
+        self.assertEqual(self.upgrade(self.setup(2, 2)), 2)
+        said = self.said[-1].replace(str(self.previous), '/srv/nekoserver/installer/releases/v' + VERSION)
+        kept = said[:300]
+        for part in (
+            f'The upgrade to {NEWER} failed.',
+            f'Going back to v{VERSION} was tried 2 times and failed too.',
+            'App updates and the monthly check are paused.',
+            f'run  sudo bash /srv/nekoserver/installer/releases/v{VERSION}/install.sh  (',
+        ):
+            self.assertIn(part, kept)
 
     def test_going_back_removes_the_newer_dashboard_socket_by_the_records_list(self):
         """Going back removes the units that were not there before the upgrade (its record's
