@@ -455,5 +455,33 @@ class SpaceAndStopWordsTests(unittest.TestCase):
         self.assertEqual(done['sent'], [['nest-forget', {'nest': 'n2'}]])
 
 
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class RestoreProgressTests(unittest.TestCase):
+    """How far a running restore is (nest/client.rs restore_progress)."""
+
+    def said(self, state='running', **more):
+        progress = {'percent': 0.349, 'bytes_done': 2.1e9, 'total_bytes': 6.1e9, 'part': 1, 'parts': 1, **more}
+        restore = {'state': state, 'message': 'Restoring.', 'progress': progress}
+        # A size never breaks from its unit: the space between them is a hard one.
+        return page(('nestRestore', nest(restore=restore)))[0].replace('\xa0', ' ')
+
+    def test_a_running_restore_says_how_much_is_restored(self):
+        said = self.said()
+        self.assertIn('2.1 GB of 6.1 GB restored (34%).', said)
+        self.assertNotIn('Part ', said)
+
+    def test_a_restore_in_parts_names_the_part_its_figure_is_for(self):
+        self.assertIn('Part 2 of 2:', self.said(part=2, parts=2))
+
+    def test_once_all_is_restored_it_says_the_files_are_checked(self):
+        said = self.said(percent=1, bytes_done=6.1e9)
+        self.assertIn('All 6.1 GB restored. Checking the files now.', said)
+        self.assertNotIn('%', said)
+
+    def test_no_figure_before_there_is_one_or_after_the_end(self):
+        self.assertNotIn('restored', self.said(percent=None))
+        self.assertNotIn('2.1 GB', self.said(state='failed'))
+
+
 if __name__ == '__main__':
     unittest.main()

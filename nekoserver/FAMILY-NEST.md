@@ -539,6 +539,9 @@ the page refreshes. If the nest's clean-up deletes the backup you chose, the car
 and waits for you to choose another.
 Restored files always go into a new or empty folder, so nothing on the server is
 overwritten. Every file is checked as it is written.
+While the restore runs, the card shows how much is restored, for example `2.1 GB of 6.1 GB
+restored (34%).` Once everything is restored, it says that the files are being checked. That
+can take a while too.
 The new folder is open to every user of the server. Each file in it keeps its own owner
 and permissions, as it had when it was backed up.
 A restore whose files would not fit on that folder's drive, with 2 GB to spare, is
@@ -597,7 +600,7 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    app passwords. You load Immich's database copy by hand: RECOVERY.md says how. The new
    server's nightly backups keep these copies, as backups from before a new drive, until you
    restore from them or delete them on the Backups page (**Delete old backups**). Setup waits
-   for the restore and says how long it has run, so the apps start with their files in place.
+   for the restore and says how long it has run and how much is restored, so the apps start with their files in place.
    Ctrl+C stops setup there and lets the restore go on in the background. The dashboard's
    Family Nest page says when it has finished. Running `sudo bash install.sh` again then
    starts the apps (if you run it before that, it waits for the restore first). A restore

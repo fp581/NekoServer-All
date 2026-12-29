@@ -1540,8 +1540,8 @@ pub fn original_places(settings: &Value, paths: &[String]) -> Result<(Vec<String
 }
 
 /// One restic restore of `includes` from `snapshot` into `target`, each file checked as
-/// it is written: restic's last status or summary line. `beat` is called at each of
-/// restic's progress lines, while it is at work.
+/// it is written: restic's last status or summary line. `beat` is given each line restic
+/// says while it is at work (null for one that is no JSON).
 fn restore_into(
     restic: &Restic,
     invite: &Invite,
@@ -1549,7 +1549,7 @@ fn restore_into(
     target: &Path,
     includes: &[String],
     overwrite: &str,
-    beat: &mut dyn FnMut(),
+    beat: &mut dyn FnMut(&Value),
 ) -> Result<Value> {
     // The new folder opens for everyone, like the folders restic restores inside it: each
     // file keeps its own owner and mode, so a private file stays private.
@@ -1581,11 +1581,10 @@ fn restore_into(
     // No time limit: hundreds of GB over a home upload take days, and a restore stopped
     // part-way starts over in a new folder, so a limit would stop it every time.
     let done = restic.stream(&args, Duration::MAX, &mut |line| {
-        beat();
-        if let Ok(v) = serde_json::from_str::<Value>(line) {
-            if v["message_type"] == "status" || v["message_type"] == "summary" {
-                last = v;
-            }
+        let said = serde_json::from_str::<Value>(line).unwrap_or(Value::Null);
+        beat(&said);
+        if said["message_type"] == "status" || said["message_type"] == "summary" {
+            last = said;
         }
     })?;
     if done.code != 0 {
@@ -1706,9 +1705,46 @@ pub fn restore_problems(stderr: &str) -> Option<String> {
     })
 }
 
+/// How far restic is with one part of a restore, from a line of its `restore --json`: None
+/// until it has restored something. Its total holds only what this part has to write (a
+/// file already there is left out), and is complete before the first byte is written.
+fn restore_progress(said: &Value, part: usize, parts: usize) -> Option<Value> {
+    let above_zero = |key: &str| said[key].as_u64().filter(|bytes| *bytes > 0);
+    let total = above_zero("total_bytes")?;
+    let done = above_zero("bytes_restored")?.min(total);
+    Some(
+        json!({"percent": done as f64 / total as f64, "bytes_done": done, "total_bytes": total, "part": part, "parts": parts}),
+    )
+}
+
+/// Whether `progress` is written for the page, `since` the last time: now and then, and at
+/// once when a part has all its bytes, because restic says nothing more while it checks them.
+fn worth_showing(shown: &Value, progress: &Value, since: Duration) -> bool {
+    let all_there = progress["bytes_done"] == progress["total_bytes"];
+    progress != shown && (all_there || since >= PROGRESS_EVERY)
+}
+
+/// The restore's state (restore.json), its progress written for the page as it goes.
+struct RestoreShown<'a> {
+    state: &'a mut Value,
+    file: &'a Path,
+    written: Instant,
+}
+
+impl RestoreShown<'_> {
+    fn show(&mut self, progress: Value) {
+        if worth_showing(&self.state["progress"], &progress, self.written.elapsed()) {
+            self.state["progress"] = progress;
+            let _ = write(self.file, self.state);
+            self.written = Instant::now();
+        }
+    }
+}
+
 /// Each group of folders restored with its own overwrite rule: the bytes restored, and how
 /// it ended (the first group that failed stops the rest). An empty group is skipped, but
 /// for the whole backup (`everything`), which names no folders and restores them all.
+/// `beat` is called at each line restic says, with how far it is when the line tells.
 fn restore_groups(
     restic: &Restic,
     invite: &Invite,
@@ -1716,14 +1752,18 @@ fn restore_groups(
     target: &Path,
     groups: [(Vec<String>, &str); 2],
     everything: bool,
-    beat: &mut dyn FnMut(),
+    beat: &mut dyn FnMut(Option<Value>),
 ) -> (u64, Result<()>) {
+    let runs: Vec<(Vec<String>, &str)> = groups
+        .into_iter()
+        .filter(|(group, overwrite)| !group.is_empty() || (everything && *overwrite == "never"))
+        .collect();
     let mut bytes = 0;
-    for (group, overwrite) in groups {
-        if group.is_empty() && !(everything && overwrite == "never") {
-            continue;
-        }
-        match restore_into(restic, invite, snapshot, target, &group, overwrite, beat) {
+    for (i, (group, overwrite)) in runs.iter().enumerate() {
+        let mut told = |said: &Value| beat(restore_progress(said, i + 1, runs.len()));
+        match restore_into(
+            restic, invite, snapshot, target, group, overwrite, &mut told,
+        ) {
             Ok(last) => bytes += last["bytes_restored"].as_u64().unwrap_or(0),
             Err(e) => return (bytes, Err(e)),
         }
@@ -1817,7 +1857,15 @@ pub fn restore(place: &Place) -> Result<()> {
         // While restic writes, setup's restore notes now and then that it is still at work,
         // so a try after this one tells its files from those put there later.
         let mut last_beat = super::now();
-        let mut beat = || {
+        let mut shown = RestoreShown {
+            state: &mut state,
+            file: &result_path,
+            written: Instant::now(),
+        };
+        let mut beat = |progress: Option<Value>| {
+            if let Some(progress) = progress {
+                shown.show(progress);
+            }
             if request["original"] == true && super::now() >= last_beat + 60 {
                 last_beat = super::now();
                 mark["seen"] = json!(last_beat);
@@ -1839,6 +1887,7 @@ pub fn restore(place: &Place) -> Result<()> {
         )
     })();
     state["finished_at"] = json!(super::now());
+    state["progress"] = Value::Null;
     // A restore that reached restic is a restore test of this nest: the dashboard's
     // "Restore tried" reads it for this nest alone (collect.rs nest_restore_word). One
     // refused before restic ran (no restore point chosen, a folder not empty) says
@@ -3065,6 +3114,73 @@ mod tests {
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode(&into.join("home/bin/run")), 0o750);
         assert_eq!(mode(&outside), 0o4755);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restores_progress_is_read_from_restics_lines() {
+        let status = json!({"message_type": "status", "percent_done": 0.25, "total_files": 5, "total_bytes": 400, "bytes_restored": 100});
+        assert_eq!(
+            restore_progress(&status, 1, 2),
+            Some(
+                json!({"percent": 0.25, "bytes_done": 100, "total_bytes": 400, "part": 1, "parts": 2})
+            )
+        );
+        // Never above the whole.
+        let more = json!({"message_type": "summary", "total_bytes": 400, "bytes_restored": 500});
+        let whole = restore_progress(&more, 1, 1).unwrap();
+        assert_eq!(whole["percent"], 1.0);
+        assert_eq!(whole["bytes_done"], 400);
+        // Nothing restored yet, every file there already, or a line that is no progress.
+        for said in [
+            json!({"message_type": "status", "percent_done": 0, "total_bytes": 400}),
+            json!({"message_type": "summary", "files_skipped": 4, "bytes_skipped": 400}),
+            Value::Null,
+        ] {
+            assert_eq!(restore_progress(&said, 1, 1), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_restores_progress_is_written_now_and_then_and_when_all_is_there() {
+        let at = |done: u64| json!({"bytes_done": done, "total_bytes": 400});
+        let soon = PROGRESS_EVERY / 2;
+        assert!(!worth_showing(&Value::Null, &at(100), soon));
+        assert!(worth_showing(&Value::Null, &at(100), PROGRESS_EVERY));
+        assert!(!worth_showing(&at(100), &at(100), PROGRESS_EVERY));
+        assert!(worth_showing(&at(100), &at(400), soon));
+        assert!(!worth_showing(&at(400), &at(400), soon));
+    }
+
+    /// The page reads the progress while restic is at work, and none once it has ended.
+    #[test]
+    fn a_restore_at_work_shows_how_far_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("restore-progress");
+        let restic = root.join("no-restic");
+        // restic waits until the page's file holds the progress (ten seconds at most).
+        std::fs::write(
+            &restic,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = ls ] && exit 0\necho '{{\"message_type\":\"summary\",\"total_bytes\":400,\"bytes_restored\":400}}'\nfor i in $(seq 100); do grep -q bytes_done '{shown}' && break; sleep 0.1; done\ncp '{shown}' '{root}/seen'\n",
+                shown = place.client_file("restore.json").display(),
+                root = root.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let request = json!({"snapshot": "ab12", "target": root.join("restored"), "paths": []});
+        write(&place.client_file("restore-request.json"), &request).unwrap();
+        restore(&place).unwrap();
+        let seen = read(&root.join("seen"));
+        assert_eq!(seen["state"], "running", "{seen}");
+        assert_eq!(
+            seen["progress"],
+            json!({"percent": 1.0, "bytes_done": 400, "total_bytes": 400, "part": 1, "parts": 1})
+        );
+        let ended = read(&place.client_file("restore.json"));
+        assert_eq!(ended["state"], "completed", "{ended}");
+        assert!(ended["progress"].is_null(), "{ended}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

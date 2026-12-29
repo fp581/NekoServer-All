@@ -48,6 +48,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The Backups page and the guides say that folders you made yourself on a drive are not backed up**, for example one on the media drive, and what to do to have them backed up.
 - **RECOVERY.md says how to clear lost songs from Navidrome's lists** after a new media drive, as it did for Jellyfin's films.
 - **APP-BACKUPS.md says what to do when an app does not start again with "file exists"** after you put its settings back: restart the server.
+- **A restore from a Family Nest shows how far it is**: the Family Nest page shows how much is restored, for example "2.1 GB of 6.1 GB restored (34%).", and setup says the percentage while it waits. Before, both said only that the restore was running.
 
 ## v2.0.0-rc.14
 

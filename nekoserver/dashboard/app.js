@@ -4809,6 +4809,27 @@ const RESTORED_UNDER_FULL_PATH = filled(
   'Inside that folder, each file is under its full old path. For example, a file from {old} is in {now} there.',
   { old: technical('/srv/photos'), now: technical('srv/photos') }
 );
+/* How far a running restore is (nest/client.rs restore_progress). A restore in more than
+   one part has a total for each part only, so the part is named. */
+function nestRestoreProgress(progress) {
+  if (!numeric(progress.percent)) {
+    return [];
+  }
+  const sizes = {
+    done: bytes(progress.bytes_done),
+    total: bytes(progress.total_bytes),
+    percent: Math.floor(progress.percent * 100)
+  };
+  const lines = [meter(progress.percent * 100)];
+  if (progress.parts > 1) {
+    lines.push(el('p', '', filled('Part {part} of {parts}:', { part: progress.part, parts: progress.parts })));
+  }
+  const said =
+    progress.percent < 1
+      ? filled('{done} of {total} restored ({percent}%).', sizes)
+      : filled('All {total} restored. Checking the files now.', sizes);
+  return [...lines, el('p', '', said)];
+}
 /* The restore card's heading, the last restore's words and how the list of restore points
    was asked for. */
 function nestRestoreHead(card, c, restore, listed) {
@@ -4828,6 +4849,9 @@ function nestRestoreHead(card, c, restore, listed) {
   card.append(cardHeading('Restore files', marked(badge(level, heading), 'restore:' + done)));
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
+  }
+  if (restore.state === 'running') {
+    card.append(...nestRestoreProgress(object(restore.progress)));
   }
   // Setup's own restore ("original") puts each folder back in its place instead.
   if (restore.state === 'completed' && restore.original !== true) {

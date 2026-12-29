@@ -644,6 +644,13 @@ class RestorePointTests(unittest.TestCase):
             self.assertEqual(ended['state'], 'completed')
             self.assertTrue(any('still restoring' in line for line in said))
 
+    def test_setup_says_how_much_is_restored(self):
+        self.assertEqual(family_nest.restored_so_far(None), '')
+        progress = {'percent': 0.349, 'bytes_done': 349, 'total_bytes': 1000, 'part': 1, 'parts': 1}
+        self.assertEqual(family_nest.restored_so_far(progress), ' 34% restored.')
+        progress.update(part=2, parts=2)
+        self.assertEqual(family_nest.restored_so_far(progress), ' Part 2 of 2: 34% restored.')
+
     def test_a_restore_job_that_is_gone_ends_the_wait(self):
         """The restore job was killed (or never started), leaving restore.json 'running':
         setup stops waiting instead of waiting for ever."""
