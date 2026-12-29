@@ -27,9 +27,7 @@ pub fn answer(config: Option<&Path>, tool: &Path, op: &str, request: &Value) -> 
         .map(|c| common::json(c, 2_000_000))
         .unwrap_or(Value::Null);
     if !super::enabled(&cfg) {
-        return refuse(
-            "Backup cards are switched off. You can add them on the Add apps page.",
-        );
+        return refuse("Backup cards are switched off. You can add them on the Add apps page.");
     }
     let Ok(data) = common::mount_path(cfg["data_mount"].as_str().unwrap_or("")) else {
         return refuse(

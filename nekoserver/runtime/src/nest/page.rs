@@ -35,9 +35,7 @@ pub fn answer(cfg: &Value, op: &str, request: &Value) -> Value {
         return refuse("Family Nest is switched on, but setup has not finished setting it up. It waits for Tailscale. Sign your server in to Tailscale, then run setup again: sudo bash install.sh");
     }
     if settings["host"]["enabled"] != true && settings["client"]["enabled"] != true {
-        return refuse(
-            "Family Nest is switched off. You can add it on the Add apps page.",
-        );
+        return refuse("Family Nest is switched off. You can add it on the Add apps page.");
     }
     let place = match Place::from_settings(settings) {
         Ok(place) if common::mounted(place.folder.parent().unwrap_or(Path::new("/"))) => place,
