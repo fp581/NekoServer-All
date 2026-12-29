@@ -60,7 +60,9 @@ def make_client():
             f'FROM ubuntu:{release}\nRUN apt-get update && '
             'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nextcloud-desktop-cmd\n'
         )
-        built = subprocess.run(['docker', 'build', '--network', 'host', '-t', IMAGE, '-'], input=recipe, text=True, check=False)
+        built = subprocess.run(
+            ['docker', 'build', '--network', 'host', '-t', IMAGE, '-'], input=recipe, text=True, check=False
+        )
         if built.returncode == 0:
             break
         print(f'The client of Ubuntu {release} could not be installed: trying an older one')
