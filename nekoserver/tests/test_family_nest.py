@@ -321,6 +321,51 @@ class RestorePointTests(unittest.TestCase):
         self.assert_asks(self.pair(config, [Path(config['data_mount']) / 'gone']), True)
         self.assert_asks(self.server(answered=None, linux_kept=False, apps_kept=False), True)
 
+    def restored(self, left_out=(), original=True):
+        """A paired server whose last restore has completed, with these folders left out."""
+        config = self.pair(self.server(answered=True))
+        self.last_restore(config, left_out, original)
+        return config
+
+    def last_restore(self, config, left_out=(), original=True):
+        result = {'state': 'completed', 'original': original, 'left_out': list(left_out)}
+        (family_nest.nest_folder(config) / 'client' / family_nest.RESTORE_RESULT).write_text(json.dumps(result))
+
+    def test_a_restore_that_left_folders_out_asks_again_until_all_are_back(self):
+        config = self.restored(left_out=['/mnt/away/Photos'])
+        self.assert_asks(config, True)
+        # Not restored at that run either (the nest was away, say): asked at the next one too.
+        self.assert_asks(config, True)
+        # Restored again, as offer_restore does it: marked as offered, and nothing left out.
+        config['family_nest']['restore_offered'] = True
+        self.last_restore(config)
+        self.assert_asks(config, False)
+        self.assert_asks(config, False)
+
+    def test_a_restore_that_left_folders_out_is_not_asked_about_after_a_no(self):
+        config = self.restored(left_out=['/mnt/away/Photos'])
+        self.assert_asks(config, True)
+        ctx = SimpleNamespace(log=mock.Mock(), config=config)
+        with (
+            mock.patch.object(family_nest, 'restore_running', return_value=False),
+            mock.patch.object(family_nest.questions, 'yes_no', return_value=False),
+            mock.patch.object(family_nest.guided_setup, 'save_settings'),
+        ):
+            family_nest.offer_restore(ctx, '/bin/runtime')
+        self.assert_asks(config, False)
+
+    def test_folders_left_out_are_asked_about_also_after_a_restore_on_the_dashboard(self):
+        config = self.restored(left_out=['/mnt/away/Photos'])
+        ctx = SimpleNamespace(log=mock.Mock(), config=config)
+        with mock.patch.object(family_nest.guided_setup, 'save_settings'):
+            family_nest.said_how_it_ended(ctx, {'state': 'completed', 'left_out': ['/mnt/away/Photos']})
+        self.last_restore(config, original=False)
+        self.assert_asks(config, True)
+
+    def test_a_complete_restore_or_one_of_the_dashboard_is_not_asked_about(self):
+        self.assert_asks(self.restored(), False)
+        self.assert_asks(self.restored(left_out=['/a'], original=False), False)
+
     def test_a_server_that_does_not_use_a_nest_is_not_asked(self):
         self.assert_asks(self.server(answered=True), False)  # answered no, never connected
         self.assert_asks(self.server(answered=None, apps_kept=False, enabled=False), False)
@@ -370,7 +415,9 @@ class RestorePointTests(unittest.TestCase):
     def test_a_restore_that_left_folders_out_is_said_as_restored_in_part(self):
         said = []
         ctx = SimpleNamespace(log=said.append, config={})
-        family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Not restored: /a.', 'left_out': ['/a']})
+        in_part = {'state': 'completed', 'message': 'Not restored: /a.', 'left_out': ['/a']}
+        with mock.patch.object(family_nest.guided_setup, 'save_settings'):
+            family_nest.said_how_it_ended(ctx, in_part)
         family_nest.said_how_it_ended(ctx, {'state': 'completed', 'message': 'Restored into /b.'})
         self.assertIn('some folders were left out', said[0])
         # The message says when the backups wait, so setup never says that they go on.
@@ -535,16 +582,20 @@ class RestorePointTests(unittest.TestCase):
             (folder / 'client' / 'check.json').write_text(json.dumps({'result': 'ok'}))
             (folder / 'client' / 'snapshots.json').write_text(json.dumps({'snapshots': []}))
             (folder / 'client' / 'restore-original.json').write_text('{}')
+            in_part = {'state': 'completed', 'original': True, 'left_out': ['/a']}
+            (folder / 'client' / 'restore.json').write_text(json.dumps(in_part))
             ctx = SimpleNamespace(log=mock.Mock(), config={'family_nest': {'restore_offered': False}})
             with (
                 mock.patch.object(family_nest, 'nest_folder', return_value=folder),
                 mock.patch.object(family_nest, 'paired', return_value=True),
+                mock.patch.object(family_nest, 'restore_running', return_value=False),
                 mock.patch.object(family_nest, 'job'),
                 mock.patch.object(family_nest.questions, 'yes_no', return_value=True),
                 mock.patch.object(family_nest.guided_setup, 'save_settings'),
             ):
                 family_nest.offer_restore(ctx, '/bin/runtime')
             self.assertFalse(family_nest.unfinished_restore(folder))
+            self.assertFalse(family_nest.restored_in_part(folder))
         self.assertIs(ctx.config['family_nest']['restore_offered'], True)
 
     def test_a_nest_still_away_after_its_first_try_lets_setup_go_on(self):

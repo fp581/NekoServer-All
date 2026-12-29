@@ -448,7 +448,7 @@ pub fn hold_of(status: &Value) -> Option<Hold> {
 
 /// Why the backups to a nest wait while its slot holds restore points from before this
 /// server was paired with it (pairing.json "held").
-pub const OLD_POINTS_HELD: &str = "Backups to this nest wait. It holds backups from before your server was paired with it, for example from the server this one replaces. New backups would make the nest's clean-up delete those older backups. Restore them first: run setup again and choose Restore from Family Nest (sudo bash install.sh), or restore folders on the Family Nest page. If you don't need them, press Start new backups on the Family Nest page.";
+pub const OLD_POINTS_HELD: &str = "Backups to this nest wait. It holds backups from before your server was paired with it, for example from the server this one replaces. New backups would make the nest's clean-up delete those older backups. Restore them first. Run setup again on your server (sudo bash install.sh). If it asks about a restore, choose Restore from Family Nest. If it doesn't ask, restore the folders on the Family Nest page. If you don't need these backups, press Start new backups on the Family Nest page.";
 
 /// Whether `status` is held until a person ends the hold (`Hold::waits_for_a_person`).
 fn waits_for_a_person(status: &Value) -> bool {
@@ -2009,7 +2009,7 @@ fn not_here_words(left_out: &[String], cut_off: impl Fn(&String) -> bool) -> Vec
     let mut not_here = Vec::new();
     if !left_out.is_empty() {
         not_here.push(filled(
-            "These folders were not restored, because the drive or the folder they were in is not on your server: {folders}. Restore them on the Family Nest page, into a folder you choose.",
+            "These folders were not restored, because the drive or the folder they were in is not on your server: {folders}. When their drive is connected, run setup again (sudo bash install.sh) and choose Restore from Family Nest. That puts them back in their original places. Or restore them on the Family Nest page, into a folder you choose.",
             &[("folders", &Technical(listed(left_out, How::And)))],
         ));
     }
@@ -2054,8 +2054,9 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
         let _ = std::fs::remove_file(unfinished);
         // What the nest held from before this pairing is back in place: new backups may
         // follow it. Not when a folder was left out (no room, or its drive not here): new
-        // backups would then push out the only copy of it, so the owner restores it from
-        // the page and chooses Start new backups (as after a restore into a new folder).
+        // backups would then push out the only copy of it. Setup asks about it again
+        // (family_nest.py restore_answer), or the owner restores it from the page and
+        // chooses Start new backups (as after a restore into a new folder).
         let all_back = done["left_out"].as_array().is_none_or(|l| l.is_empty());
         if all_back {
             if let Err(e) = end_old_points_hold(place, "restored") {
@@ -2066,7 +2067,7 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
             }
         } else if pairing(place)["old_points"] == "held" {
             state["message"] = json!(filled(
-                "{done} Backups to this nest wait until then, so the nest keeps the folders that were left out. When you have restored them, press Start new backups on the Family Nest page.",
+                "{done} Backups to this nest wait until then, so the nest keeps the folders that were left out. If you restore them on the Family Nest page, press Start new backups there afterwards.",
                 &[("done", &state["message"].as_str().unwrap_or(""))],
             ));
         }
@@ -2236,7 +2237,7 @@ fn no_room_words(too_big: &[TooBig]) -> Option<String> {
     });
     (!too_big.is_empty()).then(|| {
         filled(
-            "These folders were not restored, because their drive doesn't have enough free space for them and 2 GB to spare: {folders}. Restore them on the Family Nest page, into a folder on a drive with more free space.",
+            "These folders were not restored, because their drive doesn't have enough free space for them and 2 GB to spare: {folders}. When you have made room, run setup again (sudo bash install.sh) and choose Restore from Family Nest. That puts them back in their original places. Or restore them on the Family Nest page, into a folder on a drive with more free space.",
             &[("folders", &listed(named, How::And))],
         )
     })
@@ -2471,6 +2472,37 @@ mod tests {
             read(&place.client_file("pairing.json"))["old_points"],
             "none"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// "Start new backups" while a folder setup's restore left out is still missing: it stays
+    /// chosen, and is named as missing (the page and collect.rs nest_backup_alerts say it).
+    #[test]
+    fn start_new_backups_keeps_and_names_a_folder_that_is_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, place, _) = paired_place("new-backups-missing");
+        let restic = root.join("no-restic");
+        std::fs::write(
+            &restic,
+            "#!/bin/sh\ncase \"$*\" in\n*version*) echo 'restic 0.18.1';;\n*backup*) exit 12;;\nesac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (documents, photos) = (root.join("documents"), root.join("photos"));
+        std::fs::create_dir_all(&documents).unwrap();
+        std::fs::write(documents.join("a.txt"), "restored").unwrap();
+        let settings = json!({"folders": [documents, photos], "time": "02:00"});
+        write(&place.client_file("settings.json"), &settings).unwrap();
+        write(
+            &place.client_file("pairing.json"),
+            &json!({"at": 5, "old_points": "held"}),
+        )
+        .unwrap();
+        start_new_backups(&place).unwrap();
+        tick_when_free(&place.for_nest(""));
+        assert_eq!(read(&place.client_file("settings.json")), settings);
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["missing_folders"], json!([photos]), "{status}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
