@@ -1180,10 +1180,12 @@ fn job_runs_here(status: &Value, job: &str) -> bool {
         .any(|b| b["id"] == job && b["status"] != "disabled")
 }
 
-/// (version, signature) of the newest version of `app` the daily check found waiting.
+/// (version, signature) of the newest version of `app` the daily check found waiting. Not
+/// Immich's next major (it has `needs`): the Updates page explains it before it is chosen.
 fn waiting_update(data: &Path, app: &str) -> Option<(String, String)> {
     let pending = crate::updates::pending(data);
-    let newest = pending["apps"][app].as_array()?.last()?;
+    let mut found = pending["apps"][app].as_array()?.iter();
+    let newest = found.rfind(|version| version["needs"].is_null())?;
     Some((
         newest["version"].as_str()?.to_string(),
         newest["sig"].as_str()?.to_string(),

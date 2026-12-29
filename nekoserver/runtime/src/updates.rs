@@ -227,7 +227,36 @@ fn major_of(saved: &Value) -> Option<u64> {
             .ok(),
     }
 }
-/// The app runs what the check found: nothing waits for it.
+/// The app runs what the check found: nothing waits for it but Immich's next major, which
+/// is looked for beside the releases of the one installed (immich_upgrade.rs) and waits for
+/// you to choose it.
+pub(crate) fn forget_same_major(data: &Path, pending: &mut Value, app: &str) -> Result<()> {
+    let found: Vec<Value> = pending["apps"][app].as_array().cloned().unwrap_or_default();
+    let (majors, done): (Vec<Value>, Vec<Value>) = found
+        .into_iter()
+        .partition(|c| waits_beside(pending, app, c));
+    if majors.is_empty() {
+        return forget(data, pending, app);
+    }
+    for c in done {
+        remove_candidate(data, app, c["sig"].as_str().unwrap_or(""))?;
+    }
+    pending["apps"][app] = json!(majors);
+    Ok(())
+}
+/// A newer Immich major, which no release of the major installed takes the place of.
+fn waits_beside(pending: &Value, app: &str, found: &Value) -> bool {
+    let newer = major_of(found) > major_of(&pending["installed"][app]);
+    app == "immich" && newer && major_jump(pending, app, found)
+}
+/// What the update to the version `sig` needs (immich_upgrade.rs), noted for the Updates page.
+pub(crate) fn note_needs(pending: &mut Value, app: &str, sig: &str, needs: Value) {
+    let found = pending["apps"][app].as_array_mut().into_iter().flatten();
+    for c in found.filter(|c| c["sig"] == sig) {
+        c["needs"] = needs.clone();
+    }
+}
+/// Nothing found for `app` waits any more.
 pub(crate) fn forget(data: &Path, pending: &mut Value, app: &str) -> Result<()> {
     for c in pending["apps"][app].as_array().cloned().unwrap_or_default() {
         remove_candidate(data, app, c["sig"].as_str().unwrap_or(""))?;
@@ -258,7 +287,8 @@ pub(crate) fn forget_all_but(data: &Path, pending: &mut Value, names: &[String])
     Ok(())
 }
 /// After `sig` was installed: the app runs its version, and it and every version found
-/// before it are done with.
+/// before it are done with; so is every version of an earlier Immich major, whenever it was
+/// found, since it can't read the database of the one installed.
 pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     let _held = hold(data)?;
     let mut found = pending(data);
@@ -271,9 +301,11 @@ pub(crate) fn installed(data: &Path, app: &str, sig: &str) -> Result<()> {
     let at = this
         .and_then(|c| c["first_seen"].as_f64())
         .unwrap_or(f64::MAX);
-    let (done, left): (Vec<Value>, Vec<Value>) = list
-        .into_iter()
-        .partition(|c| c["first_seen"].as_f64().unwrap_or(0.0) <= at);
+    let (done, left): (Vec<Value>, Vec<Value>) = list.into_iter().partition(|c| {
+        let before = c["first_seen"].as_f64().unwrap_or(0.0) <= at;
+        let passed = app == "immich" && major_of(c) < major_of(&found["installed"][app]);
+        passed || (before && !waits_beside(&found, app, c))
+    });
     for c in done {
         remove_candidate(data, app, c["sig"].as_str().unwrap_or(""))?;
     }
@@ -308,12 +340,11 @@ fn remove_candidate(data: &Path, app: &str, sig: &str) -> Result<()> {
 /// Whether the version `found` of `app` (as pending.json keeps it) is a new major version,
 /// as the images label their versions ("4.0.15.2941-ls290", "v2.1.0": the leading number,
 /// `major_of`). Breaking changes come with a new major, so it is installed only when you
-/// choose it on the dashboard, never by itself. Immich and Nextcloud have a major rule of
-/// their own (their settings), and an image without a version label is not held.
+/// choose it on the dashboard, never by itself. Nextcloud has a major rule of its own (its
+/// setting), and an image without a version label is not held.
 pub(crate) fn major_jump(pending: &Value, app: &str, found: &Value) -> bool {
     let now = &pending["installed"][app];
-    !["immich", "nextcloud"].contains(&app)
-        && matches!((major_of(now), major_of(found)), (Some(a), Some(b)) if a != b)
+    app != "nextcloud" && matches!((major_of(now), major_of(found)), (Some(a), Some(b)) if a != b)
 }
 /// The version of `app` the weekly update installs now, or None: the one you chose to
 /// install, else the newest one that has waited `settle_days` and is no new major
@@ -338,10 +369,14 @@ pub(crate) fn due(
     }
     found
         .iter()
-        .filter(|c| now - c["first_seen"].as_f64().unwrap_or(now) >= settle_days as f64 * DAY)
+        .filter(|c| settled(c, settle_days, now))
         .filter(|c| !major_jump(pending, app, c))
         .find(|c| ready(c["sig"].as_str().unwrap_or("")))
         .cloned()
+}
+/// Whether the version `found` has waited `settle_days`.
+pub(crate) fn settled(found: &Value, settle_days: u64, now: f64) -> bool {
+    now - found["first_seen"].as_f64().unwrap_or(now) >= settle_days as f64 * DAY
 }
 /// "Update now": exactly the version `sig` you chose on the dashboard, whatever its
 /// settling or a version chosen earlier for the update night; None when it is not
@@ -369,11 +404,9 @@ pub(crate) fn waiting_images(data: &Path) -> std::collections::BTreeSet<String> 
     let found = pending(data);
     for (app, list) in found["apps"].as_object().into_iter().flatten() {
         for c in list.as_array().into_iter().flatten() {
-            let saved = common::json(
-                &candidate_folder(data, app, c["sig"].as_str().unwrap_or(""))
-                    .join("candidate.json"),
-                64_000,
-            );
+            let folder = candidate_folder(data, app, c["sig"].as_str().unwrap_or(""));
+            out.extend(crate::maintenance::immich_upgrade::saved_image(&folder));
+            let saved = common::json(&folder.join("candidate.json"), 64_000);
             for image in saved["images"].as_object().into_iter().flatten() {
                 if let Some(image) = image.1.as_str() {
                     out.insert(image.to_string());
@@ -384,10 +417,10 @@ pub(crate) fn waiting_images(data: &Path) -> std::collections::BTreeSet<String> 
     out
 }
 /// For the dashboard: each app's version now and the versions waiting, with when each
-/// installs by itself and whether you chose it. Names and dates only, never a setting.
-pub(crate) fn for_dashboard(data: &Path, settle_days: u64, now: f64) -> Value {
+/// installs by itself and whether you chose it (`chosen`: immich_upgrade.rs `choices`).
+/// Names, sizes and dates only, never a setting.
+pub(crate) fn for_dashboard(data: &Path, settle_days: u64, now: f64, chosen: &Value) -> Value {
     let found = pending(data);
-    let chosen = approved(data);
     let mut apps = serde_json::Map::new();
     for (app, seen) in found["installed"].as_object().into_iter().flatten() {
         apps.insert(
@@ -410,6 +443,7 @@ pub(crate) fn for_dashboard(data: &Path, settle_days: u64, now: f64) -> Value {
                     "installs_from": first + settle_days as f64 * DAY,
                     "approved": chosen["apps"][app.as_str()] == c["sig"],
                     "major": major_jump(&found, app, c),
+                    "needs": c["needs"],
                 }));
             }
         }
@@ -755,6 +789,63 @@ mod tests {
         assert!(exact(&found, "jellyfin", "bbbbbbbb", &|s: &str| s != "bbbbbbbb").is_none());
         assert!(valid_signature("0123abcd") && !valid_signature("../x") && !valid_signature("abc"));
     }
+    /// Immich 3's fixes come and go while Immich 4 waits for the owner; once Immich 4 is
+    /// installed, nothing of Immich 3 waits any more.
+    #[test]
+    fn immichs_next_major_waits_beside_the_fixes_of_the_one_installed() {
+        let data = scratch("immich-major");
+        let mut found = pending(&data);
+        let (fix, major) = (Version::label("v3.4.4"), Version::label("v4.0.1"));
+        note_installed(&mut found, "immich", &Version::label("v3.4.3"), NOW);
+        let old = NOW - 9.0 * DAY;
+        record(&data, &mut found, "immich", ("aaaaaaaa", &major), old, 7).unwrap();
+        note_needs(&mut found, "immich", "aaaaaaaa", json!({"minutes": 25}));
+        record(
+            &data,
+            &mut found,
+            "immich",
+            ("bbbbbbbb", &fix),
+            old + DAY,
+            7,
+        )
+        .unwrap();
+        save_pending(&data, &found).unwrap();
+        let sigs = |found: &Value| -> Vec<String> {
+            let rows = found["apps"]["immich"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let sig = |row: &Value| row["sig"].as_str().unwrap().to_string();
+            rows.iter().map(sig).collect()
+        };
+        // The night installs the fix, never the major.
+        let none = json!({"apps": {}});
+        let tonight = due(&found, &none, "immich", NOW, 7, &|_| true).unwrap();
+        assert_eq!(tonight["sig"], "bbbbbbbb");
+        installed(&data, "immich", "bbbbbbbb").unwrap();
+        let mut found = pending(&data);
+        assert_eq!(sigs(&found), ["aaaaaaaa"]);
+        // The check finds the fix running: the major still waits, with what it needs.
+        forget_same_major(&data, &mut found, "immich").unwrap();
+        save_pending(&data, &found).unwrap();
+        let page = for_dashboard(&data, 7, NOW, &none);
+        let row = &page["apps"][0]["waiting"][0];
+        assert_eq!(
+            (&row["major"], &row["needs"]["minutes"]),
+            (&json!(true), &json!(25))
+        );
+        // Another app's list is emptied as always.
+        record(&data, &mut found, "radarr", ("cccccccc", &major), NOW, 7).unwrap();
+        forget_same_major(&data, &mut found, "radarr").unwrap();
+        assert!(found["apps"]["radarr"].is_null());
+        // A later fix of Immich 3, found after Immich 4: it goes too once Immich 4 runs.
+        let later = Version::label("v3.4.5");
+        record(&data, &mut found, "immich", ("dddddddd", &later), NOW, 7).unwrap();
+        save_pending(&data, &found).unwrap();
+        installed(&data, "immich", "aaaaaaaa").unwrap();
+        assert!(sigs(&pending(&data)).is_empty());
+        let _ = fs::remove_dir_all(&data);
+    }
     #[test]
     fn a_new_version_waits_its_settling_days_unless_you_choose_it() {
         let data = scratch("settle");
@@ -868,7 +959,7 @@ mod tests {
         record(&data, &mut found, "radarr", major, NOW - 9.0 * DAY, 7).unwrap();
         save_pending(&data, &found).unwrap();
         assert!(due(&found, &none, "radarr", NOW, 7, &ready).is_none());
-        let page = for_dashboard(&data, 7, NOW);
+        let page = for_dashboard(&data, 7, NOW, &approved(&data));
         let radarr = page["apps"]
             .as_array()
             .unwrap()
@@ -882,8 +973,7 @@ mod tests {
         approve(&data, "radarr", "ffff").unwrap();
         let chosen = due(&found, &approved(&data), "radarr", NOW, 7, &ready).unwrap();
         assert_eq!(chosen["sig"], "ffff");
-        // Immich and Nextcloud keep their own major rule; an image with no version label is
-        // not held.
+        // Nextcloud keeps its own major rule; an image with no version label is not held.
         note_installed(&mut found, "nextcloud", &Version::label("31.0.6"), NOW);
         let step = Version::label("32 (a new major version you approved)");
         assert!(!major_jump(&found, "nextcloud", &step.saved()));
@@ -1009,7 +1099,10 @@ mod tests {
         assert!(candidate_folder(&data, "immich", "cccc").exists());
         assert!(approved(&data)["apps"]["immich"].is_null());
         // The Updates page shows the version installed at once, not at the next check.
-        assert_eq!(for_dashboard(&data, 7, NOW)["apps"][0]["installed"], "bbbb");
+        assert_eq!(
+            for_dashboard(&data, 7, NOW, &approved(&data))["apps"][0]["installed"],
+            "bbbb"
+        );
         // A new build every day (most images): the one waiting longest is kept until it
         // has settled, so an update night always finds one (keeping only the newest few,
         // all younger than the settling days, would never install anything).
@@ -1240,7 +1333,7 @@ mod tests {
         save_pending(&data, &found).unwrap();
         note_installed(&mut found, "nextcloud", &Version::label("32.0.0"), NOW);
         save_pending(&data, &found).unwrap();
-        let shown = for_dashboard(&data, 7, NOW);
+        let shown = for_dashboard(&data, 7, NOW, &approved(&data));
         let app = &shown["apps"][0];
         assert_eq!(
             (app["app"].as_str(), app["installed"].as_str()),

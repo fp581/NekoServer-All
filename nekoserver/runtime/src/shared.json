@@ -290,8 +290,18 @@
     "database": ["/var/lib/postgresql/data"]
   },
   "immich_major": {
-    "_about": "The newest Immich major NekoServer is made for. A new install takes the newest release up to it (photos.py resolve_immich_version), and the update check never looks past it (maintenance.rs immich_target). It goes up only with a NekoServer release that supports the next major.",
-    "supported": 3
+    "_about": "The Immich majors NekoServer is made for. A new install takes the newest fix release of 'supported' (photos.py resolve_immich_version), or of an older major down to 'oldest' while 'supported' has no fix release yet. A server that runs an older major keeps getting that major's releases (maintenance.rs immich_target). 'supported' goes up only with a NekoServer release that supports the next major.",
+    "supported": 4,
+    "oldest": 3
+  },
+  "immich_cache": {
+    "_about": "The folder Immich's server uses from major 'since' for files it can download again: 'folder' on the apps drive, bound at 'target' in the container, named by 'setting' in Immich's .env. Immich's own Compose file binds 'upstream', which setup (photos.py) and the update (maintenance/release_files.rs) rewrite. No snapshot holds it. 'marker' is the file that says NekoServer made the folder.",
+    "since": 4,
+    "upstream": "./cache:/cache",
+    "folder": "appdata/immich/cache",
+    "target": "/cache",
+    "setting": "IMMICH_CACHE_LOCATION",
+    "marker": ".nekoserver-cache"
   },
   "recovery": {
     "maintenance": {

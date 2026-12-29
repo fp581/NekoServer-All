@@ -193,6 +193,8 @@ const DETAILED = new Set([
   'nestSlotSaves',
   'drivesFlow',
   'appsTabWords',
+  // The window about Immich's next major version.
+  'immichUpgrade',
   // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
   'backupsFlow',
   'nestFlow',
@@ -282,6 +284,7 @@ const ASK_PAGE = [
   'mediaBrowse',
   'load',
   'appsTab',
+  'confirmImmichUpgrade',
   'renderBackups',
   'OLD_BACKUPS',
   'nestBackupCard',
@@ -1304,6 +1307,22 @@ SPECIAL.streamingKeyCard = status => {
 SPECIAL.updateCard = u => {
   keptPage();
   return shown(app.updateCard(u));
+};
+
+/* The window about Immich's next major version, then its button with the key `press` pressed
+   (or none): every word it shows, its buttons by their key with whether each is off, and
+   what was sent. */
+SPECIAL.immichUpgrade = async ({ installed, version, press: key = null }) => {
+  const byId = keptPage();
+  app.state.controlError = null;
+  app.state.control = { access: { signed_in: true, pin_set: true } };
+  const sent = server(() => ({ ok: false, error: 'E47', message: 'Not now.' }));
+  app.confirmImmichUpgrade(installed, version);
+  const said = shown(byId('dialog-content'));
+  const controls = controlsIn(byId('dialog-content'));
+  if (key) await press(keyedIn(byId('dialog-content'), key));
+  await settle();
+  return { said, controls, sent: sent.filter(([, body]) => body?.sig) };
 };
 
 /* The Updates page's Apps tab for a reading: every word it shows. */

@@ -6,6 +6,7 @@ from neko_common import SHARED, checked_run, compose_image_override, compose_up,
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
 from pathlib import Path
 from neko_common import (
+    DATABASE_FOLDER_MODE,
     photo_library,
     safe_path,
     relative_path,
@@ -21,6 +22,8 @@ DEPENDENCIES = ['docker', 'account_credentials']  # Immich's login is chosen bef
 DESCRIPTION = 'Install Immich: photos and videos from your phones'
 IMMICH_COMPOSE = 'https://github.com/immich-app/immich/releases/download/{version}/docker-compose.yml'
 IMMICH_MAJOR = SHARED['immich_major']['supported']
+OLDEST_IMMICH_MAJOR = SHARED['immich_major']['oldest']
+CACHE = SHARED['immich_cache']
 ROOT_UID = 0  # setup files must belong to root (tests run as a normal user)
 
 
@@ -40,8 +43,18 @@ def version_ok(value):
     return bool(re.fullmatch(r'v\d+\.\d+\.\d+', value, re.ASCII))
 
 
+def numbers(tag):
+    """A release's numbers: v4.0.1 is (4, 0, 1)."""
+    return tuple(map(int, tag[1:].split('.')))
+
+
 def major(tag):
-    return int(tag[1:].split('.')[0])
+    return numbers(tag)[0]
+
+
+def is_fix_release(tag):
+    """Whether problems found in the release before it were fixed: v4.0.1 is one, v4.0.0 and v4.1.0 are not."""
+    return numbers(tag)[2] > 0
 
 
 def immich_api(path, opener):
@@ -64,10 +77,38 @@ def immich_api(path, opener):
 NO_RELEASE = 'Setup could not find out which Immich release to install, because GitHub gave no usable answer. Run setup again later.'
 
 
+def newest_fix_release(wanted_major, opener):
+    """The newest fix release of an Immich major, from Immich's tags, or None while it has none."""
+    refs = immich_api(f'git/matching-refs/tags/v{wanted_major}.', opener)
+    if not isinstance(refs, list):
+        return None
+    tags = [r.get('ref', '').removeprefix('refs/tags/') for r in refs if isinstance(r, dict)]
+    fixes = [t for t in tags if version_ok(t) and major(t) == wanted_major and is_fix_release(t)]
+    return max(fixes, key=numbers, default=None)
+
+
+def latest_release(opener):
+    """The tag GitHub names as Immich's latest release: never a draft or a test version."""
+    data = immich_api('releases/latest', opener)
+    stable = isinstance(data, dict) and data.get('draft') is not True and data.get('prerelease') is not True
+    tag = data.get('tag_name') if stable else None
+    if not isinstance(tag, str) or not version_ok(tag):
+        raise RuntimeError(NO_RELEASE)
+    return tag
+
+
+# Immich's latest release, which setup does not install, and the one it installs instead.
+NEWER_MAJOR_OUT = (
+    'Immich {latest} is out, but this NekoServer release supports Immich {supported}, so setup installs {chosen}. A later '
+    'NekoServer release brings Immich {newer}.'
+)
+WAITS_FOR_FIXES = 'Immich {latest} is out, but it has no fix release yet, so setup installs {chosen} instead.'
+
+
 def resolve_immich_version(value, opener=urllib.request.urlopen, log=print):
     """The release a new install sets up, found once (the installed compose/.env stays
-    pinned on reruns): the newest one of the newest Immich major NekoServer supports
-    (shared.json "immich_major"), as the update check finds it (maintenance.rs immich_target)."""
+    pinned on reruns): the newest fix release of the newest Immich major NekoServer supports
+    (shared.json "immich_major"), or of the major before while that one has none."""
     if value and value != 'auto':
         if not version_ok(value):
             raise RuntimeError(
@@ -81,30 +122,18 @@ def resolve_immich_version(value, opener=urllib.request.urlopen, log=print):
                 'again.'
             )
         return value
-    data = immich_api('releases/latest', opener)
-    # Never a draft or a pre-release, as the monthly update refuses them (immich_next).
-    stable = isinstance(data, dict) and data.get('draft') is not True and data.get('prerelease') is not True
-    tag = data.get('tag_name') if stable else None
-    if not isinstance(tag, str) or not version_ok(tag):
+    latest = latest_release(opener)
+    if major(latest) == IMMICH_MAJOR and is_fix_release(latest):
+        return latest
+    majors = range(IMMICH_MAJOR, OLDEST_IMMICH_MAJOR - 1, -1)
+    chosen = next(filter(None, (newest_fix_release(m, opener) for m in majors)), None)
+    if chosen is None:
         raise RuntimeError(NO_RELEASE)
-    if major(tag) <= IMMICH_MAJOR:
-        return tag
-    # A newer major is out: the newest release of the supported one, from its tags.
-    refs = immich_api(f'git/matching-refs/tags/v{IMMICH_MAJOR}.', opener)
-    tags = (
-        [r.get('ref', '').removeprefix('refs/tags/') for r in refs if isinstance(r, dict)]
-        if isinstance(refs, list)
-        else []
-    )
-    found = [t for t in tags if version_ok(t) and major(t) == IMMICH_MAJOR]
-    if not found:
-        raise RuntimeError(NO_RELEASE)
-    newest = max(found, key=lambda t: tuple(map(int, t[1:].split('.'))))
-    log(
-        f'Immich {tag} is out, but this NekoServer release supports Immich {IMMICH_MAJOR}, so setup installs {newest}, '
-        f'the newest Immich {IMMICH_MAJOR}. A later NekoServer release brings Immich {major(tag)}.'
-    )
-    return newest
+    if major(latest) > IMMICH_MAJOR:
+        log(filled(NEWER_MAJOR_OUT, latest=latest, supported=IMMICH_MAJOR, chosen=chosen, newer=major(latest)))
+    elif numbers(latest) > numbers(chosen):
+        log(filled(WAITS_FOR_FIXES, latest=latest, chosen=chosen))
+    return chosen
 
 
 def has_files(folder):
@@ -250,6 +279,44 @@ def localize_manifest(content):
     if count != 1:
         raise RuntimeError(UNKNOWN_FILE)
     return text
+
+
+def uses_cache(release):
+    """Whether this Immich release has a cache folder (shared.json "immich_cache")."""
+    return major(release) >= CACHE['since']
+
+
+def localize_cache(text, release):
+    """Immich's cache folder led to the one NekoServer makes for it on the apps drive
+    (cache_folder), by the line Immich 4 brings for it. An older release has no such line."""
+    pattern = r"(?m)^([ \t]*-[ \t]*)(['\"]?)" + re.escape(CACHE['upstream']) + r'\2[ \t]*$'
+    ours = '${' + CACHE['setting'] + '}:' + CACHE['target']
+    text, count = re.subn(pattern, lambda m: m[1] + m[2] + ours + m[2], text)
+    if count != int(uses_cache(release)):
+        raise RuntimeError(UNKNOWN_FILE)
+    return text
+
+
+FOREIGN_CACHE = (
+    'The folder {folder} holds files NekoServer did not put there, and Immich needs that place, so this part of setup stops '
+    'here. Move the folder somewhere else, then run setup again.'
+)
+
+
+def cache_folder(data):
+    return data / CACHE['folder']
+
+
+def make_cache_folder(data):
+    """The cache folder, with the file that says NekoServer made it."""
+    folder = safe_path(cache_folder(data))
+    marker = folder / CACHE['marker']
+    if marker.exists():
+        return
+    if has_files(folder):
+        raise RuntimeError(filled(FOREIGN_CACHE, folder=technical(str(folder))))
+    ensure_directory(folder, 0o700)
+    atomic_write(marker, 'NekoServer made this folder for files Immich can download again.\n', 0o600)
 
 
 GPU_DEVICE = Path('/dev/dri')
@@ -462,9 +529,10 @@ def immich_release(ctx, env, wanted, places):
 
 def write_immich_files(cfg, ver, files, folders):
     """Immich's folders made and its two files written: the upstream compose file of
-    release `ver`, unmodified but for its port (localize_manifest), and its .env (kept
-    when there is one). `files`: (their folder, compose.yaml, .env); `folders`: (the
-    database's, the upload library, the archive, the inbox)."""
+    release `ver`, unmodified but for its port (localize_manifest) and its cache folder
+    (localize_cache), and its .env (kept when there is one). `files`: (their folder,
+    compose.yaml, .env); `folders`: (the database's, the upload library, the archive, the
+    inbox)."""
     data = Path(cfg['data_mount'])
     compose_dir, compose, env = files
     db, upload, archive, inbox = folders
@@ -477,24 +545,30 @@ def write_immich_files(cfg, ver, files, folders):
     ensure_directory(data / 'appdata', 0o755)
     ensure_directory(data / 'appdata/immich', 0o700)
     ensure_directory(compose_dir, 0o700)
-    ensure_directory(db, 0o700)
+    ensure_directory(db, DATABASE_FOLDER_MODE)
     for target in (upload, archive, inbox):
         ensure_directory(target, 0o755)
     # The upstream file binds 2283 to all host IPs; localize it explicitly.
-    text = localize_manifest(content)
+    text = localize_cache(localize_manifest(content), ver)
+    if uses_cache(ver):
+        make_cache_folder(data)
     if not env.exists():
-        atomic_write(env, new_env(upload, db, ver, host_timezone(cfg)), 0o600)
+        cache = cache_folder(data) if uses_cache(ver) else None
+        atomic_write(env, new_env((upload, db, cache), ver, host_timezone(cfg)), 0o600)
     # Written last: a compose.yaml means this step finished writing its settings.
     atomic_write(compose, text, 0o640)
 
 
-def new_env(upload, db, ver, timezone):
-    """Immich's .env for a new install: its folders, its release, a new database password."""
+def new_env(folders, ver, timezone):
+    """Immich's .env for a new install: its `folders` (the upload library, the database, the
+    cache or None for a release without one), its release, a new database password."""
+    upload, db, cache = folders
     return (
         UPLOAD_KEY
         + str(upload)
         + '\nDB_DATA_LOCATION='
         + str(db)
+        + (f"\n{CACHE['setting']}={cache}" if cache else '')
         + '\nIMMICH_VERSION='
         + ver
         + '\nDB_PASSWORD='
@@ -551,7 +625,7 @@ def _run(ctx):
         write_immich_files(cfg, ver, (compose_dir, compose, env), (db, upload, archive, inbox))
     else:
         follow_timezone(env, checked_env(env, upload, db), host_timezone(cfg), ctx.log)
-    ensure_directory(db, 0o700)
+    ensure_directory(db, DATABASE_FOLDER_MODE)
     for target in (upload, archive, inbox):
         ensure_directory(target, 0o755)
     verify_storage(cfg)

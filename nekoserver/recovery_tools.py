@@ -46,6 +46,8 @@ DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
 PROJECT_LABEL = 'label=com.docker.compose.project='  # a docker filter for one Compose project's things
 SERVICES = {'database', 'redis', 'immich-server', 'immich-machine-learning'}
 FORMAT = 'neko-immich-snapshot-v1'
+# Immich's folder for files it can download again: no snapshot holds it, and a restore test gets an empty one.
+IMMICH_CACHE = neko_common.SHARED['immich_cache']
 
 # Where to look when a program a recovery step uses fails, named in its message.
 LOOK_AT = {
@@ -1217,7 +1219,7 @@ def isolated_service(name, source, workspace, port):
     env = service.get('environment', {})
     if not isinstance(env, dict):
         raise RuntimeError('Canonical service environment required')
-    for key in ('UPLOAD_LOCATION', 'DB_DATA_LOCATION'):
+    for key in ('UPLOAD_LOCATION', 'DB_DATA_LOCATION', IMMICH_CACHE['setting']):
         env.pop(key, None)
     if name == 'immich-server':
         env['DB_HOSTNAME'] = 'database'
@@ -1244,7 +1246,9 @@ def isolated_volumes(name, source, workspace):
     for volume in source.get('volumes', []):
         if volume.get('source') == '/etc/localtime':
             continue
-        if name == 'immich-server':
+        if name == 'immich-server' and volume['target'] == IMMICH_CACHE['target']:
+            folder = workspace / 'cache' / 'server'
+        elif name == 'immich-server':
             folder = workspace / 'upload'
         elif name == 'database':
             folder = workspace / 'postgres'
@@ -1397,10 +1401,11 @@ def copy_photos(snapshot_path, workspace, meta):
 
 
 def make_service_folders(isolated):
-    """Each folder the rehearsal's services are bound to, made in its workspace."""
-    for service in isolated['services'].values():
+    """Each folder the rehearsal's services are bound to, made in its workspace (root's only)."""
+    for name, service in isolated['services'].items():
+        mode = neko_common.DATABASE_FOLDER_MODE if name == 'database' else 0o700
         for volume in service['volumes']:
-            safe_path(volume['source']).mkdir(parents=True, exist_ok=True, mode=0o700)
+            neko_common.ensure_directory(volume['source'], mode)
 
 
 def staged_database(snapshot_path, workspace, meta):

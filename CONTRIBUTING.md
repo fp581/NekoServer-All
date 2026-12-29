@@ -79,6 +79,7 @@ To see the archive and the install file on your own computer, build the program 
 - **Plain words** for everything a person reads: setup's questions, the dashboard, the alerts, the guides. Before you write or change such a text, read [WRITING.md](nekoserver/WRITING.md) (how NekoServer is written, and the tests that check it) and take the names from [WRITING-GLOSSARY.md](nekoserver/WRITING-GLOSSARY.md).
 - **Jobs the server runs by itself are Rust**; Python sets them up.
 - **Never** format a drive, delete a person's files, open a port to the internet, or say a check passed that was not made.
+- **New major versions.** Every Monday `.github/workflows/app-majors.yml` opens an issue for each new major version of something NekoServer installs. A change that installs a new app or part adds it to `.github/app-majors.json`, and one that supports a new major raises the number there.
 
 ## Commit messages
 

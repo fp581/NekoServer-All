@@ -453,6 +453,10 @@ jobs:
         working-directory: nekoserver
         run: sudo python3 lab/real_home.py check
 
+      - name: Immich 4 with its own database and cache folder
+        working-directory: nekoserver
+        run: sudo python3 lab/immich_upgrade.py fresh
+
       - name: The nightly app backup, restored into new folders
         working-directory: nekoserver
         run: sudo python3 lab/real_home.py backup
@@ -469,6 +473,10 @@ jobs:
         working-directory: nekoserver
         timeout-minutes: 45
         run: sudo python3 lab/real_setup.py monthly
+
+      - name: Its snapshot leaves Immich's cache folder out
+        working-directory: nekoserver
+        run: sudo python3 lab/immich_upgrade.py no-cache
 
       - name: Setup run again takes the real administrator's name
         working-directory: nekoserver
@@ -489,6 +497,82 @@ jobs:
           df -h / || true
           docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
           for name in $(docker ps -a --format '{{.Names}}' | grep -E 'immich|nextcloud|navidrome'); do
+            echo "::group::$name"
+            docker logs --tail 200 "$name" 2>&1 || true
+            echo "::endgroup::"
+          done
+
+  real-immich-upgrade:
+    # A server that runs Immich 3, with photos in an album, updated to Immich 4
+    # (nekoserver/lab/immich_upgrade.py says what it checks). First a try that fails once the
+    # database is upgraded: it must end with Immich 3 and every photo as before. Then the
+    # update itself.
+    name: Immich 3 to Immich 4 (real apps)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: The settings of a person who chose photos, on Immich 3
+        # The job's token only to ask GitHub for Immich's releases (lab/real_home.py with_token).
+        working-directory: nekoserver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 lab/immich_upgrade.py config
+
+      - name: A PC whose Docker holds nothing yet
+        # As in real-setup: setup never takes over a Docker that holds someone's things.
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo rm -rf /var/lib/docker
+          sudo systemctl start docker.service
+          df -h /
+
+      - name: No fstab line for a disk this runner does not have
+        # As in real-setup: Azure's temporary disk at /mnt, which some runners lack.
+        run: |
+          if ! mountpoint -q /mnt; then
+            sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
+            sudo systemctl daemon-reload
+            sudo systemctl reset-failed mnt.mount || true
+          fi
+
+      - name: Install, at a terminal
+        working-directory: nekoserver
+        timeout-minutes: 60
+        run: sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 lab/at_a_terminal.py
+
+      - name: Photos in an album, on Immich 3
+        working-directory: nekoserver
+        run: sudo python3 lab/immich_upgrade.py photos
+
+      - name: The update check finds Immich 4, which waits for the owner
+        working-directory: nekoserver
+        timeout-minutes: 30
+        run: sudo python3 lab/immich_upgrade.py found
+
+      - name: A try that fails after the database was upgraded brings Immich 3 back
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: sudo python3 lab/immich_upgrade.py undone
+
+      - name: Update now installs Immich 4 with every photo
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: sudo python3 lab/immich_upgrade.py updated
+
+      - name: Setup's log and Immich, when something failed
+        if: failure()
+        run: |
+          sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
+          sudo journalctl -u 'nekoserver-update*' -n 200 --no-pager || true
+          sudo ls -la /srv/nekoserver/appdata /srv/nekoserver/appdata/immich/postgres || true
+          sudo cat /srv/nekoserver/backups/updates/immich-major.json || true
+          df -h / || true
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
+          for name in $(docker ps -a --format '{{.Names}}' | grep immich); do
             echo "::group::$name"
             docker logs --tail 200 "$name" 2>&1 || true
             echo "::endgroup::"

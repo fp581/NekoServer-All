@@ -26,6 +26,11 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 
 - **A failed upgrade gets a second try at going back by itself.** When an upgrade fails and the server cannot go back to the release it had, NekoServer clears what is known to get in the way and tries once more. If that fails too, it stops, and the dashboard and your phone say at once what failed, which apps still run and the one command that fixes it. An upgrade is run by the release your server has now, so this helps from the first upgrade after this one.
 
+- **New servers get Immich 4**, from its first fix release on. A server on Immich 3 stays on it and keeps getting its fixes.
+- **You can update from Immich 3 to Immich 4 on the Updates page**: "About Immich 4…" says what changes, how long your photos are unavailable and how much room it needs. NekoServer makes two copies of the photo database, tests one before anything changes, and checks afterwards that every photo file is still there, unchanged. If anything fails, Immich 3 comes back by itself, and the page says why. It never tries again without you.
+- **The copy of the photo database from before that update stays on the media drive for 30 days.**
+- **A version you chose for the update night can be taken back** with "Don't install it" on the Updates page.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.
