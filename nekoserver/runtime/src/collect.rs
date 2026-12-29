@@ -5968,6 +5968,9 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
         "job": job})
 }
+/// The most characters of the reason a part can't be on this PC: on Arch it says how to get the
+/// packages that are missing, step by step (add_apps.py tv_not_here).
+const LONGEST_NOT_HERE: usize = 1000;
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
 /// "not_here" (this PC can't have it), "needs_first" (what it needs is off), or how it is
@@ -5983,7 +5986,7 @@ fn add_state(
     failed_by: &Value,
 ) -> (&'static str, Option<String>) {
     if let Some(why) = item["not_here"].as_str() {
-        return ("not_here", Some(chars(why, 400)));
+        return ("not_here", Some(chars(why, LONGEST_NOT_HERE)));
     }
     if let Some((_, state, reason)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
         return (state, reason.clone());

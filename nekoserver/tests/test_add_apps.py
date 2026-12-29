@@ -92,26 +92,8 @@ class CatalogueTests(unittest.TestCase):
         listed = {i['id']: i for i in settings['add_apps']['items']}
         self.assertEqual(listed['tv']['not_here'], 'No desktop')
         self.assertIsNone(dashboard.collector_settings(shipped(), 1800)['add_apps']['items'][0]['not_here'])
-        with mock.patch.object(add_apps, 'nest_not_here', return_value=None):
-            self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
-            self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
-
-    def test_family_nest_is_not_offered_on_arch_before_restic_is_there(self):
-        """Its step installs restic, which an add on Arch can't: the switch it would leave
-        on would make every later upgrade and its way back fail on the same step."""
-        import host
-
-        arch = SimpleNamespace(name='arch')
-        with mock.patch.object(host, 'current', return_value=arch):
-            with mock.patch.object(add_apps, 'find_program', return_value=None):
-                self.assertIn('sudo bash install.sh', add_apps.nest_not_here())
-                # Only Family Nest's own step installs restic: it is switched on there too.
-                self.assertIn('switch Family Nest on', add_apps.nest_not_here())
-                self.assertIn('sudo bash install.sh', add_apps.not_here_reasons({}, lambda: None)['family_nest'])
-            with mock.patch.object(add_apps, 'find_program', return_value='/usr/bin/restic'):
-                self.assertIsNone(add_apps.nest_not_here())
-        with mock.patch.object(host, 'current', return_value=SimpleNamespace(name='debian')):
-            self.assertIsNone(add_apps.nest_not_here())
+        self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
+        self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
 
     def test_steam_on_your_tv_is_not_offered_on_arch_before_its_packages_are_there(self):
         """An add never updates the system, and Arch installs new packages only with a full
@@ -138,6 +120,8 @@ class CatalogueTests(unittest.TestCase):
             with mock.patch.object(host, 'current', return_value=arch(everything - {'vulkan-intel'})):
                 reason = add_apps.tv_not_here({})
                 self.assertIn('vulkan-intel', reason)
+                # The full update may bring a new kernel, and setup then waits for a restart.
+                self.assertIn('asks you to restart the server', reason)
                 self.assertIn('switch Steam on your TV on', reason)
             with mock.patch.object(host, 'current', return_value=arch(everything - {'bluez-utils'})):
                 self.assertIn('bluez-utils', add_apps.tv_not_here({}))

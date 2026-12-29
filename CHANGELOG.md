@@ -51,6 +51,8 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A restore from a Family Nest shows how far it is**: the Family Nest page shows how much is restored, for example "2.1 GB of 6.1 GB restored (34%).", and setup says the percentage while it waits. Before, both said only that the restore was running.
 - **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
 - **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
+- **Family Nest can be added from the dashboard on Arch before restic is installed**: setup then downloads restic from its makers. The card used to refuse the add.
+- **Add apps says that Arch may need a restart**: when an extra needs a new package, its card says that a new Linux kernel makes setup stop until you restart the server.
 
 ## v2.0.0-rc.14
 

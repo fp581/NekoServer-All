@@ -47,7 +47,6 @@ from neko_common import (
     atomic_json,
     checked_settings,
     ensure_directory,
-    find_program,
     hold_operation,
     immich_wanted,
     read_settings,
@@ -186,26 +185,18 @@ REMOVE = (
 
 
 def not_here_reasons(config, tv_reason=None):
-    """{id: why it can't be on this PC} for the parts that depend on the PC: Steam on your
-    TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way),
-    and Family Nest on Arch needs restic already installed."""
-    reasons = {'tv': tv_reason() if tv_reason else tv_not_here(config), 'family_nest': nest_not_here()}
-    return {item: reason for item, reason in reasons.items() if reason}
+    """{id: why it can't be on this PC} for the part that depends on the PC: Steam on your
+    TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way)."""
+    reason = tv_reason() if tv_reason else tv_not_here(config)
+    return {'tv': reason} if reason else {}
 
 
-def nest_not_here():
-    """Why Family Nest can't be added on this PC, or None. Its step installs restic, and an
-    add on Arch can't install a new package (host.Arch refuses without a full update)."""
-    import host
-
-    try:
-        family = host.current()
-    except (host.Unsupported, OSError, RuntimeError):
-        return None
-    if family.name == 'arch' and not find_program('restic'):
-        # Only Family Nest's own step installs restic, so it is switched on in that setup run.
-        return f'restic is not installed yet. {host.ARCH_NEW_PACKAGES} On its first page, switch Family Nest on.'
-    return None
+# Said after host.ARCH_NEW_PACKAGES: the update it speaks of can bring a new Linux kernel, and
+# install.sh then stops until the server has restarted.
+ARCH_MAY_RESTART = (
+    'If the update installs a new Linux kernel, setup stops and asks you to restart the server. Restart it, then '
+    'run the command again.'
+)
 
 
 def tv_not_here(config):
@@ -250,7 +241,7 @@ def tv_not_here(config):
     ]
     if unoffered:
         sentences.append(filled('To get {packages}: {how}', packages=_names(unoffered), how=tv.steam_source(family)))
-    sentences += [host.ARCH_NEW_PACKAGES, 'On its first page, switch Steam on your TV on.']
+    sentences += [host.ARCH_NEW_PACKAGES, ARCH_MAY_RESTART, "On setup's first page, switch Steam on your TV on."]
     return ' '.join(sentences)
 
 

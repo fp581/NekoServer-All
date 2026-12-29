@@ -690,6 +690,10 @@ class Family:
     def installed(self, wanted):
         return self.ready() and all(self.has(name) for name in self.names(wanted))
 
+    def adds_new_packages(self):
+        """Whether this setup run may install a package that is not on the system yet."""
+        return True
+
     def _install(self, names, timeout):
         raise NotImplementedError
 
@@ -988,10 +992,13 @@ class Arch(Family):
         seen = {pid: files for pid, files in found.items() if files is not None}
         return [pid for pid, files in seen.items() if PACMAN_LOCK in files] if seen else None
 
+    def adds_new_packages(self):
+        """Not in an upgrade or an add from the dashboard: they never update the system, and Arch
+        installs new packages safely only with a full update (install.sh says the same)."""
+        return not os.environ.get('NEKOSERVER_KEEP_SYSTEM')
+
     def _install(self, names, timeout):
-        if os.environ.get('NEKOSERVER_KEEP_SYSTEM'):
-            # An upgrade or an add from the dashboard never updates the system, and Arch
-            # installs new packages safely only with a full update (install.sh says the same).
+        if not self.adds_new_packages():
             raise RuntimeError(
                 filled(
                     'NekoServer needs packages this system does not have yet: {packages}. {frozen}',

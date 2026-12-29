@@ -89,7 +89,6 @@ The first backup starts by itself. After that, backups run every day at the time
 | **Step 1 is missing** | The Tailscale share isn't accepted yet. Open the link in line 1, accept it, then select **Test the connection** again. |
 | The Tailscale link has expired or was already used | Ask Home A for a new link for the same **`-nest`** machine. Unused links stop working after 30 days. [Tailscale's help on sharing](https://tailscale.com/docs/features/sharing) |
 | **The nest is offline** | Ask Home A to check that their server is on and connected to the internet. Backups try again by themselves. |
-| **You can't add it on this server** (Add apps) | Follow the steps on that card. You may have to run setup in a terminal and restart the server. |
 
 ## How it works
 
