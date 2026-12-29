@@ -381,8 +381,7 @@ INTERNET_ONLY_SANDBOX = (
     'NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\n'
     'PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
     'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nCapabilityBoundingSet=\n'
-    + SERVICE_SANDBOX
-    + 'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
+    f'{SERVICE_SANDBOX}InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
 )
 # How long a snapshot's recovery (its resume service, and its ExecStopPost) may take: the
 # 3-hour wait for the shared recovery lock while another job holds it (backup.rs
