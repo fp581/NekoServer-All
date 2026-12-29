@@ -80,7 +80,9 @@ check must find Immich 4 and leave Immich 3 running. Then Update now is made to 
 database was really upgraded (a photo file changes while the new Immich is checked): Immich 3
 must run again on PostgreSQL 14 with every photo and the album, and nothing may try again by
 itself. A second Update now must end with Immich 4 and the same photos. It does not prove: a
-large library or database, a power cut during the upgrade, or a drive that fills up. Before a commit is handed in, CI's steps are run
+large library or database, a power cut during the upgrade, or a drive that fills up.
+
+Before a commit is handed in, CI's steps are run
 locally with CI's own versions (ruff 0.16.8, the pinned Rust). Everything here simulates the
 hardware. It holds the unit suites, the golden-file tests (the setup window and dashboard
 page harnesses `tests/setup_window_harness.mjs` and `tests/dashboard_harness.mjs`, the

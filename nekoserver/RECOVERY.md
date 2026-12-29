@@ -211,7 +211,7 @@ If the second try fails as well, you get an alert on the dashboard and, if phone
 - **A Linux installation was cut off.** On Debian and Ubuntu the message shows the command that finishes it (`sudo dpkg --configure -a`).
 - **The server is slow to answer.** Wait until it is less busy, and run the command again.
 
-You can also go forward instead: download the newest release as in [README.md](README.md#install), and run `sudo bash install.sh` in its folder.
+You can also go forward instead: get the newest release with git ([README.md](README.md#install-with-git-instead)), and run `sudo bash install.sh` in its folder. The install file can't do this: it changes nothing on a server that runs another release.
 
 ## No name lookup after a power cut
 
