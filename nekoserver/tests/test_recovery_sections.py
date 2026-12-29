@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -806,7 +807,10 @@ class InstallPathTests(unittest.TestCase):
                     names = [node.module or '']
                 if 'recovery_wizard' in names:
                     starts.append(path.name)
-        self.assertEqual(starts, ['installer.py'])
+        # The Restore page uses the menu's restores, never the menu or its drive repairs.
+        self.assertEqual(sorted(starts), ['installer.py', 'restore_page.py'])
+        page = (ROOT / 'restore_page.py').read_text()
+        self.assertEqual(re.findall(r'wizard\.(?:run|menu_loop|\w*(?:check_read_only|repair)\w*)\b', page), [])
         # ... and there, only under --recover.
         tree = ast.parse((ROOT / 'installer.py').read_text())
         guarded = [

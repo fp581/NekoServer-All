@@ -174,7 +174,17 @@ def verify(kind, snapshot):
     return manifest
 
 
-def restore(kind, snapshot, destination, preserve_owners=False):
+def chosen_rows(manifest, only):
+    """The snapshot's files at or below one of the paths in `only`; every file when None."""
+    rows = manifest['files']
+    if only is None:
+        return rows
+    return [row for row in rows if any(row['path'] == path or row['path'].startswith(path + '/') for path in only)]
+
+
+def restore(kind, snapshot, destination, preserve_owners=False, only=None, copied=None):
+    """The snapshot, checked whole, restored into a new folder. `only`: just these paths of
+    it (one app's folder). `copied` is called with each entry's size once it is there."""
     snapshot = safe_path(Path(snapshot))
     destination = safe_path(Path(destination))
     if not destination.is_absolute() or destination.exists():
@@ -188,11 +198,13 @@ def restore(kind, snapshot, destination, preserve_owners=False):
             f'(sudo mkdir -p "{destination.parent}"), or choose a new folder inside one that exists'
         )
     manifest = verify(kind, snapshot)
-    ensure_room(destination.parent, sum(r['size'] for r in manifest['files'] if r['kind'] != 'directory'))
+    rows = chosen_rows(manifest, only)
+    if not rows:
+        raise RuntimeError('this backup holds nothing of what was chosen, so nothing was restored')
+    ensure_room(destination.parent, sum(r['size'] for r in rows if r['kind'] != 'directory'))
     if preserve_owners and os.geteuid() != 0:
         raise RuntimeError('giving the files back their owners needs sudo: run the command again with sudo')
     destination.mkdir(mode=0o700)  # Never create missing parents or reuse an existing directory.
-    rows = manifest['files']
     # Opened once: every folder and file is made from that open folder, and before each
     # one the path must still lead to it. A drive unplugged or replaced mid-restore stops
     # the restore; it never goes on in a folder made anew on the system disk or another drive.
@@ -201,19 +213,20 @@ def restore(kind, snapshot, destination, preserve_owners=False):
         for done, row in enumerate(rows):
             target.check(done)
             copy_row(kind, snapshot, target, row)
+            if copied is not None and row['kind'] != 'directory':
+                copied(row['size'])
         target.check(len(rows))
-        finish(kind, manifest, target, preserve_owners)
+        finish(kind, manifest, rows, target, preserve_owners)
     finally:
         target.close()
     return destination
 
 
-def finish(kind, manifest, target, preserve_owners):
+def finish(kind, manifest, rows, target, preserve_owners):
     """The report, owners and times, all through the restore folder opened at the start, so
     a different folder put at the same path meanwhile never gets them. The path is checked
     again after each, so the restore never says it worked once the folder it began in is
     not there any more."""
-    rows = manifest['files']
     # Privately retain evidence before applying original directory permissions. Owners
     # count as restored only after every chown/chmod worked: a failure leaves the
     # report saying so (the command itself fails too).

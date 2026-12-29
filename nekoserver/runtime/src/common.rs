@@ -1581,7 +1581,7 @@ pub const POSTPONED: &str = "Postponed: setup is running";
 /// The same for a nightly job that gave way to a change on the Drives or Media folders
 /// page, an upgrade or a drive move: no failure, it runs at its next time.
 pub const POSTPONED_FOR_WORK: &str =
-    "Postponed: a change on the Drives or Media folders page, an upgrade or a drive move is running";
+    "Postponed: a change on the Drives or Media folders page, a restore, an upgrade or a drive move is running";
 pub fn postponed(e: &Error) -> bool {
     e.is(ErrorKind::Postponed)
 }
@@ -1660,7 +1660,7 @@ fn lock_wait_giving_way(
                     &[("postponed", &POSTPONED)],
                 )),
                 Holder::Work => Error::of(ErrorKind::Postponed, &filled(
-                    "{postponed}. The Drives, Media folders or Updates page shows it. This task did not fail: it runs at its next time",
+                    "{postponed}. The Drives, Media folders, Restore or Updates page shows it. This task did not fail: it runs at its next time",
                     &[("postponed", &POSTPONED_FOR_WORK)],
                 )),
                 Holder::Other => still_held(path, max),
@@ -1670,7 +1670,7 @@ fn lock_wait_giving_way(
             let who = match holder {
                 Holder::Setup => "setup (sudo bash install.sh)".to_string(),
                 Holder::Work => {
-                    "a change on the Drives or Media folders page, an upgrade or a drive move"
+                    "a change on the Drives or Media folders page, a restore, an upgrade or a drive move"
                         .to_string()
                 }
                 Holder::Other => self::holder(path),

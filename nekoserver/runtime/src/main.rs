@@ -37,6 +37,7 @@ mod openrgb;
 mod origin;
 mod os_policy;
 mod preferences;
+mod restore;
 mod serve;
 mod shared_folders;
 mod startup;

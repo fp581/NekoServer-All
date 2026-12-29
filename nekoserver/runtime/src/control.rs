@@ -17,7 +17,7 @@ use crate::{
     common::{self, Error, Result},
     fan_programs::{FanPrograms, Refused},
     fans::{self, Controller, Setting},
-    mac_fan, media_folders, openrgb, storage,
+    mac_fan, media_folders, openrgb, restore, storage,
     words::{counted, filled, listed, sentences, Forms, How, Technical},
     Args,
 };
@@ -1256,6 +1256,8 @@ pub struct Service {
     media: media_folders::Folders,
     /// The Drives page (storage.rs): one job at a time.
     storage: storage::Storage,
+    /// The Restore page (restore.rs): one job at a time.
+    restores: restore::Restores,
 }
 /// What setup switched on besides lighting.
 pub struct Options {
@@ -1264,6 +1266,7 @@ pub struct Options {
     pub config: Option<PathBuf>,
     pub media: media_folders::Folders,
     pub storage: storage::Storage,
+    pub restores: restore::Restores,
     /// The other programs that control a Mac's fans.
     pub programs: FanPrograms,
 }
@@ -1277,6 +1280,7 @@ impl Default for Options {
             config: None,
             media: media_folders::Folders::default(),
             storage: storage::Storage::default(),
+            restores: restore::Restores::default(),
             programs: FanPrograms::new(
                 Path::new("/nonexistent"),
                 Arc::new(|_| (-1, String::new())),
@@ -1311,6 +1315,7 @@ impl Service {
             host: Arc::default(),
             media: options.media,
             storage: options.storage,
+            restores: options.restores,
         })
     }
     fn lights_status(&self) -> Value {
@@ -1706,6 +1711,8 @@ fn apps_held(op: &str, request: &Value, operation_lock: &Path) -> Option<Value> 
                 "nekoserver-media-overflow.service",
                 "nekoserver-upgrade@*",
                 "nekoserver-upgrade-resume.service",
+                "nekoserver-storage.service",
+                "nekoserver-restore.service",
             ],
             10,
         );
@@ -1758,6 +1765,9 @@ fn held_words(units: &str) -> &'static str {
         "Nothing was changed. A change from the Media folders page is still running. Copying files into the library can take hours. Try again when it is done. The Media folders page shows its progress."
     } else if units.contains("nekoserver-upgrade") {
         "Nothing was changed. NekoServer is upgrading right now. Try again when it is done. The NekoServer upgrade section of the Updates page shows its progress."
+    } else if units.contains("nekoserver-restore") && !units.contains("nekoserver-storage") {
+        // The Restore page's looks run in the same unit, also during a Drives change.
+        "Nothing was changed. A restore from a backup is running right now. Try again when it is done. The Restore page shows its progress."
     } else {
         "Nothing was changed. A change to your drives, or another NekoServer task, is running right now. Try again when it is done."
     }
@@ -1905,6 +1915,9 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_mirror_add"
         | "app_data_retry"
         | "app_data_give_up" => storage_request(service, config, op, request),
+        // The Restore page (restore.rs): its jobs run as root in a service of their own.
+        restore::STATE => service.restores.state(),
+        restore::START => restore_request(service, config, request),
         _ => refuse(
             "E42",
             "This request is not supported. Reload the page and try again.",
@@ -1965,6 +1978,39 @@ fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Va
         )
     })
 }
+/// A job of the Restore page (the PIN is already checked). It needs the app SSD, where the
+/// code that runs it is kept; a restore waits for every other task, a look for none.
+fn restore_request(service: &Arc<Service>, config: &Path, request: &Value) -> Value {
+    if guarded_ssd(config, &common::json(config, 64000)).is_err() {
+        return refuse("E47", "Your apps drive is not connected, so nothing can be restored now. Connect the drive, or restart your server, then try again.");
+    }
+    if restore::writes(request) {
+        let lock = Path::new(*common::OPERATION_LOCK);
+        let busy = assist::job_blocked(lock, &assist::unit_active).or_else(nest_restoring);
+        if let Some(why) = busy {
+            return refuse("E47", &not_now(&why));
+        }
+    }
+    service.restores.start(request)
+}
+/// A restore from a Family Nest at work (its job holds no lock the others take).
+fn nest_restoring() -> Option<String> {
+    let units = format!("{}{NEST_RESTORE}*", crate::nest::fact("unit"));
+    let (code, found) = common::probe(
+        &[
+            "systemctl",
+            "list-units",
+            "--no-legend",
+            "--state=active,activating",
+            &units,
+        ],
+        10,
+    );
+    (code == 0 && !found.trim().is_empty())
+        .then(|| "A restore from a Family Nest is running.".to_string())
+}
+/// The Family Nest job that restores, as its unit names it (nest/page.rs unit).
+const NEST_RESTORE: &str = "restore";
 /// Ask Neko's three requests (the PIN is already checked). The app SSD must be the one
 /// setup chose, and the assistant set up on it.
 fn assistant(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
@@ -3073,6 +3119,7 @@ pub fn run(a: &Args) -> Result<()> {
             .transpose()?,
         media: media_folders::Folders::default(),
         storage: storage::Storage::default(),
+        restores: restore::Restores::default(),
         programs: FanPrograms::new(&config, Arc::new(|a| common::probe(a, 30))),
     };
     // An app restart cut off part-way (the service stopped by force, or the computer
@@ -4010,6 +4057,17 @@ mod tests {
         );
         let places = answer(&s, &json!({"op": "app_media_browse", "token": token}));
         assert_eq!(places["ok"], true, "{places}");
+        // The Restore page's jobs need the PIN and the app SSD too.
+        let look = json!({"op": restore::START, "job": "look", "local": true});
+        assert_eq!(answer(&s, &look)["error"], "E43");
+        let mut look = look.clone();
+        look["token"] = token.clone();
+        let away = answer(&s, &look);
+        assert_eq!(away["error"], "E47");
+        assert!(away["message"]
+            .as_str()
+            .unwrap()
+            .contains("nothing can be restored now"));
         let outside = answer(
             &s,
             &json!({"op": "app_media_browse", "token": token, "path": "/etc"}),
@@ -5484,6 +5542,11 @@ mod held_words_tests {
             (
                 "nekoserver-upgrade-resume.service",
                 "NekoServer is upgrading",
+            ),
+            ("nekoserver-restore.service", "A restore from a backup"),
+            (
+                "nekoserver-storage.service nekoserver-restore.service",
+                "A change to your drives",
             ),
             ("", "A change to your drives"),
         ] {

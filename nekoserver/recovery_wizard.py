@@ -554,6 +554,8 @@ class Checked:
         self.report = None
         # Whether what was found was handed to the repair option.
         self.reported = False
+        # Called with each file's size once it is copied (the Restore page's progress).
+        self.copied = None
 
     def publish(self, kind, copies):
         """Hand damaged or missing copies ({saved copy: checksum or None}) to the repair option."""
@@ -746,6 +748,8 @@ def copy_each(checked, destination, files):
             if exc.errno != errno.ENOSPC:
                 raise
             raise RuntimeError(out_of_room(destination, done, len(files))) from None
+        if checked.copied is not None:
+            checked.copied(path.stat().st_size)
     return len(files)
 
 
@@ -1331,6 +1335,21 @@ class Files:
         self.picked = []  # what is copied, as the copying function for this choice takes it
         self.lost = {}  # {saved copy: recorded checksum} missing from this backup, for the repair
         self.notes = []  # what was left out on purpose, said in the review
+        self.wanted = None  # only this file or folder (its path in the restore), else all of them
+
+    def wants(self, target):
+        """`target` (a path in the restore) is the wanted file, or in the wanted folder."""
+        return self.wanted is None or target == self.wanted or self.wanted in target.parents
+
+    def wants_key(self, key):
+        """The same for a file's path in the backup."""
+        if self.wanted is None:
+            return True
+        for name, folder in self.sources:
+            prefix = Path(folder).relative_to(self.checked.root).as_posix() + '/'
+            if key.startswith(prefix):
+                return self.wants(Path(name) / key[len(prefix) :])
+        return False
 
     def as_of(self, inventory, output):
         """Only the files a backup's list names, each as it was then. False: the list is unusable."""
@@ -1342,6 +1361,7 @@ class Files:
             )
             self.date = None
             return False
+        files = {key: entry for key, entry in files.items() if self.wants_key(key)}
         checked = self.checked
         self.picked, missing, checked.uncertain = listed_versions(self.sources, checked.root, files, checked.sums)
         if checked.uncertain:
@@ -1361,11 +1381,15 @@ class Files:
     def everything(self, latest):
         """Every file this backup ever kept: the newest version of each, or every version."""
         checked = self.checked
-        checked.missing = checked.require_present(self.sources)
+        checked.missing = [key for key in checked.require_present(self.sources) if self.wants_key(key)]
+        checked.kept_off = [key for key in checked.kept_off if self.wants_key(key)]
         self.lost = {key: checked.sums[key] for key in checked.missing}
         self.notes += [checked.kept_off_note()] if checked.kept_off_note() else []
         self.latest = latest
-        self.picked = latest_versions(self.sources) if latest else every_file(self.sources)
+        if latest:
+            self.picked = [row for row in latest_versions(self.sources) if self.wants(row[1])]
+        else:
+            self.picked = every_file(self.sources)
 
     def copies(self):
         """The saved copies that will be read."""

@@ -49,6 +49,8 @@ WRITE = {
     'nekoserver-photo-preservation.service',
     # The dashboard's answer to the new recommended download sources: it adds them to Prowlarr.
     'nekoserver-recommended-sources@.service',
+    # The Restore page: it writes the restored files onto the media drive.
+    'nekoserver-restore.service',
     'nekoserver-storage.service',
     'nekoserver-storage-resume.service',
     # The TMDB key pasted on the dashboard: it changes Jellyfin's plugin settings.

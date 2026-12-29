@@ -375,6 +375,7 @@ def control_units(
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
+        found[RESTORE_PAGE] = restore_unit(data)
     return found
 
 
@@ -535,6 +536,26 @@ def storage_units(data, settings=None):
         + f'{run} resume {configs}\n'
         + INSTALL_MULTI_USER,
     }
+
+
+# The dashboard's Restore page (restore_page.py): its jobs run as root in this one-off
+# service, which the control service starts (restore.rs, shared.json).
+RESTORE_PAGE = SHARED['restore_page']['unit']
+
+
+def restore_unit(data):
+    """The one-off service that does what the Restore page asks for: this release's
+    restore_page.py, with the settings kept beside it."""
+    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    facts = SHARED['restore_page']
+    request = Path(facts['folder']) / facts['request']
+    return (
+        '[Unit]\nDescription=NekoServer restore from a backup (from the dashboard)\n'
+        + f'RequiresMountsFor={data}\n'
+        # A restore takes as long as the files are big: never cut off.
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/restore_page.py run --config {bundle}/config.json --request {request}\n'
+    )
 
 
 def cards_paths(data):

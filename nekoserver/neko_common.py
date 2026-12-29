@@ -459,7 +459,7 @@ SETUP_LOCK = Path(SHARED['setup_lock'])
 OPERATION_LOCK = Path(SHARED['operation_lock'])
 OPERATION_BUSY = (
     'Another task that changes this server is running (adding an app, a Drives page or Media folders change, '
-    'a drive check, a drive move or an upgrade)'
+    'a drive check, a drive move, a restore or an upgrade)'
 )
 
 
