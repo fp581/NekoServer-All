@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import guided_setup
 import phone_guide
 import wizard
-from install_state import below, read_object
+from finish_states import tailscale_report
 from neko_common import JOB_NAMES, with_stop
 from translatable import filled, technical
 
@@ -298,7 +298,7 @@ def dashboard_shown(config, pin_set, elsewhere=False):
 
 def tailscale_dashboard(config):
     """The dashboard's Tailscale address, as the Tailscale step wrote it, or ''."""
-    report = read_object(below(wizard.data_folder(config), 'reports', 'gateway-tailnet.json'))
+    report = tailscale_report(wizard.data_folder(config))
     links = report.get('links') if report.get('status') == 'configured' else None
     found = links.get('dashboard') if isinstance(links, dict) else None
     return found if isinstance(found, str) and found.startswith('https://') else ''

@@ -751,6 +751,16 @@ class FinishingScreenTests(unittest.TestCase):
         self.assertIn('account-setup.py show', text)
         self.assertIn('--recover', text)
 
+    def test_without_tailscale_the_old_addresses_are_not_shown(self):
+        """Linux installed again: the apps drive still has the old Linux's Tailscale addresses."""
+        reason = 'This server is not signed in to Tailscale yet. Run  sudo bash install.sh  again to sign it in.'
+        for status in ('needs_setup', 'failed'):
+            states = {'storage': {'status': 'success'}, 'tailscale': {'status': status, 'reason': reason}}
+            _, text = self.screen(states)
+            self.assertNotIn('ts.net', text)
+            self.assertIn('  Anywhere: not yet. ' + reason, text)
+            self.assertIn('https://192.168.1.20:8442/', text)
+
     def test_the_dashboard_address_uses_its_configured_port(self):
         _, text = self.screen({'storage': {'status': 'success'}})
         self.assertIn('http://127.0.0.1:8787', text)
