@@ -181,6 +181,8 @@ Once setup has started, it measures the drives again. It goes on without asking 
 
 If a drive is too small (less than 20 GB free on the apps drive, or 50 GB on the media drive), setup stops. Free up space on that drive and run `sudo bash install.sh` again. To use a different drive instead, open `my-config.json` (in the same folder as `install.sh`) and find the `"storage"` part. Delete the line `"uuid": "…",` under `"data_ssd"` (the apps drive) or `"media_hdd"` (the media drive). Save the file and run `sudo bash install.sh` again. It then asks for that drive again.
 
+A media drive you kept from before is different. It already holds files or backups from your server, so setup does not stop when it has less than 50 GB free. Setup says how much room is left and goes on. Free up space on it soon, or move files to another drive on the dashboard's **Drives** page. The apps drive always needs its 20 GB, because setup downloads the apps to it. If one drive holds both, those 20 GB must be free on it.
+
 ### 6. App passwords
 
 This page comes before the review, right after the drives and the backup times. Every app gets its own administrator login. The server gets a dashboard PIN, a password for the shared folders and, on a first install, a backup password. Setup asks:

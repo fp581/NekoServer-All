@@ -54,6 +54,8 @@ One of the two drives is lost, and the other one is fine. (Both lost? See [the t
 2. **Was it the apps drive, and do you use Immich?** Then do step 1 of [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive) now, before you run setup: it sets the Immich version that fits your database copy.
 3. Run `sudo bash install.sh`. It says that the drive is not connected, and asks for the new one on the storage page, after the first page. For the new drive, nothing in `my-config.json` needs editing. (The rest of the old drive's settings, such as a Btrfs `"subvolume"`, are taken out when you pick the new drive; a new Btrfs drive's own subvolume is found when setup opens it.)
 
+   A new apps drive needs at least 20 GB free. A media drive you kept may have less than the 50 GB free a new one needs: it already holds your files and backups, so setup says how much room is left and goes on. You do not have to delete anything first.
+
 **Then get your things back:**
 
 - **After a new apps drive, Immich:** albums, faces, people and family accounts were in its database on the apps drive. Setup starts Immich with an empty database, which shows none of your photos. Follow [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive), and take the weekly database copies from `/mnt/nekoserver-media/backups/immich-database/` instead of the USB drive. Photos you only upload again in the browser come back without their albums, and all in your own account.

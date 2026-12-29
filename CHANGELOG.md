@@ -9,6 +9,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The Drives page says when your server is finishing a change by itself**: after a restart it shows "Finishing now" instead of offering a Retry that was refused.
 - **The advice after a Retry that failed can be followed**: it no longer sends you to "Scan for drives", which is off while a change waits to be finished. It says when to restart your server instead.
 - **The recovery menu dates your last backup correctly** when that backup found nothing new to save. It used to show the date of an earlier one.
+- **A rebuild goes on when the media drive you kept is nearly full**: setup no longer refuses it for having less than the 50 GB free a new media drive needs. It says how much room is left instead.
 
 ## v2.0.0-rc.14
 

@@ -329,6 +329,40 @@ LESS_ROOM = {
         'soon: a drive of {better} GB or more is recommended for the apps, your files and the backups together.'
     ),
 }
+# A media drive kept from before (a rebuild) with less room than a new one needs: said, and
+# setup goes on, because it is this home's own files that fill it.
+KEPT_SHORT = {
+    'media': (
+        'The media drive has only {free} free. It already holds files or backups from before, so setup goes on with it. '
+        'When it is full, new files and backups cannot be saved. Free up space on it soon, or move files to another drive '
+        "on the dashboard's Drives page."
+    ),
+    'one': (
+        'The one drive of this server has only {free} free. It already holds files or backups from before, so setup goes on '
+        'with it. When it is full, new files and backups cannot be saved. Free up space on it soon, or add a second drive '
+        "and move files to it on the dashboard's Drives page."
+    ),
+}
+
+
+def media_kept(config):
+    """The media drive holds this home's files or backups already: files in the folders the
+    storage step knows them by (storage.kept_location), the photo archive, or the backups."""
+    from backup_plan import COUNTED
+    from modules import storage
+
+    media = Path(config['media_mount'])
+    backups = [archive_folder(config), *(media / folder for _, folder in COUNTED.values())]
+    return any('media' in storage.kept_location(config, what) for what, _ in storage.WHERE) or any(
+        storage.has_files(folder) for folder in backups
+    )
+
+
+def least_to_go_on(name, minimum, kept):
+    """The free space (GiB) setup stops below. The media drive's part of the minimum is room
+    for files a kept drive (`kept`) already holds; the apps' part is always needed, for the
+    app images setup downloads next."""
+    return minimum - HDD[0] if kept and name in KEPT_SHORT else minimum
 
 
 def assess(
@@ -340,15 +374,19 @@ def assess(
     unarchived=awaiting_archive,
     same=None,
     named=None,
+    kept_short=None,
 ):
     """Return (problems that stop the install, warnings worth confirming). The USB copies
     are compared by size and date, as the weekly copy does; reading every photo on both
     drives is the monthly checksum check's job. `same`: whether two folders are on one
     filesystem (same_filesystem). `named`: a list given to be filled with the drive each
     warning is about, in the warnings' order: what the question asked before the approval
-    is compared by (the free space it says changes a little as files are written)."""
+    is compared by (the free space it says changes a little as files are written).
+    `kept_short`: a list given to be filled with what is said, never asked, about a kept
+    drive with less room than a new one needs (KEPT_SHORT)."""
     data, media = Path(config['data_mount']), Path(config['media_mount'])
     named = [] if named is None else named
+    kept_short = [] if kept_short is None else kept_short
     stop, warn = [], []
     from neko_common import drive_holds
 
@@ -362,10 +400,14 @@ def assess(
         # counted once, against what both need together.
         both = (SSD[0] + HDD[0], SSD[1] + HDD[1])
         checks = (('one', data, both, ''),)
+    kept = media_kept(config)
     for name, path, (minimum, recommended), purpose in checks:
         space = free(path)
-        if space < minimum * GIB:
-            stop.append(filled(TOO_LITTLE[name], free=gib(space), least=minimum, purpose=purpose))
+        least = least_to_go_on(name, minimum, kept)
+        if space < least * GIB:
+            stop.append(filled(TOO_LITTLE[name], free=gib(space), least=least, purpose=purpose))
+        elif space < minimum * GIB:
+            kept_short.append(filled(KEPT_SHORT[name], free=gib(space)))
         # The recommendation is a drive size as sold (500 GB is 465 GiB, less once
         # formatted): an empty drive of that size passes, so a new "500 GB" HDD is never
         # warned about as too small.
@@ -602,20 +644,23 @@ def run(ctx, prompt=input, output=print):
         return
     rerun = installed(ctx.config)
     said_measuring(ctx)
-    named = []
-    stop, warn = assess(ctx.config, named=named)
+    named, kept_short = [], []
+    stop, warn = assess(ctx.config, named=named, kept_short=kept_short)
+    for line in kept_short:
+        ctx.log('Drive space: ' + line)
     if rerun:
         # The minimums are for a new install. Afterwards the drives fill with your own
         # photos and files; say so, but never block the rest of a re-run.
         for line in stop + warn:
             ctx.log('Drive space: ' + line)
-        if not (stop or warn):
+        if not (stop or warn or kept_short):
             ctx.log('Drive space: every drive has enough.')
         return
     if stop:
         raise RuntimeError(' '.join(stop))
     if not warn:
-        ctx.log('Drive space: every drive has enough.')
+        if not kept_short:
+            ctx.log('Drive space: every drive has enough.')
         return
     for line in warn:
         ctx.log('Drive space: ' + line)
