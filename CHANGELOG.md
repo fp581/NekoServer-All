@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **The dashboard has a Restore page**: get photos, Nextcloud's files, the list of app passwords, an app's settings, or one file or folder back from a backup, by date and without a terminal. It shows what comes back and checks the free room first. It always restores into a new folder and replaces nothing. The recovery menu in a terminal stays, for the day the dashboard does not open.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.

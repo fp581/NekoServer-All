@@ -10,8 +10,10 @@ You do nothing for it. It runs at the daily backup time (04:15 unless you chose 
 
 When a change went wrong (a setting you regret, a library that got muddled), you can bring that app's settings back from the night before:
 
-1. Run `sudo bash install.sh --recover`. Choose **Restore something from a backup**, then **App settings, from a nightly backup**, and the night you want. It restores every app's settings into a **new** folder and replaces nothing. It names the folder, for example `/mnt/nekoserver-media/restored/apps-20261114-093000`.
-2. Stop the app, put its present settings aside, copy the restored ones in their place, and start it again. For Jellyfin, with the folder the menu named in place of `FOLDER`:
+1. On the dashboard, open **Restore**. Choose **App settings, from a nightly backup**, the night you want and the app. Press **Check this restore**, then **Restore into the new folder**. It restores that app's settings into a **new** folder and replaces nothing. At the end the page shows the commands of step 2 with your folder already in them.
+
+   When the dashboard does not open, run `sudo bash install.sh --recover` instead. Choose **Restore something from a backup**, then **App settings, from a nightly backup**, and the night you want. It restores every app's settings into a **new** folder and replaces nothing. It names the folder, for example `/mnt/nekoserver-media/restored/apps-20261114-093000`.
+2. Stop the app, put its present settings aside, copy the restored ones in their place, and start it again. For Jellyfin, with the folder the page or the menu named in place of `FOLDER`:
 
    ```bash
    sudo docker stop neko-jellyfin-jellyfin-1

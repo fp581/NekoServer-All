@@ -1,6 +1,8 @@
 # Getting things back
 
-**The easiest way is the recovery menu.** In a terminal on the server, go to the NekoServer folder you downloaded and start it:
+**While the dashboard opens, the easiest way is its Restore page.** Open **Restore** in the menu, choose what you want back and from which date, and press **Check this restore**. It restores photos, Nextcloud's files, the list of app passwords, app settings, or one file or folder ([DASHBOARD.md](DASHBOARD.md#restore)).
+
+**Use the recovery menu** when the dashboard does not open, and for what the page does not do: music, Steam and Samba settings, a monthly snapshot, backup cards, every older version of a file, a folder on another drive, and checking or repairing a drive. Both use the same backups, restore into a **new** folder, and replace nothing. In a terminal on the server, go to the NekoServer folder you downloaded and start the menu:
 
 ```bash
 cd NekoServer-All/nekoserver
@@ -38,6 +40,8 @@ The technical tools behind it (photo snapshots, test restores, replacing Linux, 
 | **The apps drive or the media drive broke** | Put in a new, formatted drive and follow [The apps drive or the media drive broke](#the-apps-drive-or-the-media-drive-broke), step by step. With Immich, read it **before** you run setup. Your backups on the other drives stay. |
 | **The server is gone** (a fire, a flood, a theft) and its backups went to a Family Nest | Follow [Rebuilding from a Family Nest](#rebuilding-from-a-family-nest), step by step. You need a new PC, your Tailscale login, and the Recovery Kit (the USB key and its passphrase, or the `NEST1-` line). |
 | **Both the apps drive and the media drive are lost** | If the server backed up to a Family Nest, follow [Rebuilding from a Family Nest](#rebuilding-from-a-family-nest) first. With only the USB backup drive left, follow [Everything is lost except the USB drive](#everything-is-lost-except-the-usb-drive), step by step. |
+
+The table names the recovery menu, which works in every case. For photos, Nextcloud files, the list of app passwords and app settings, the dashboard's Restore page does the same.
 
 What to restore is chosen by its name: the menu lists only what this server has (no "Nextcloud files" without Nextcloud, say), so the number in front of each can differ from one server to another.
 
