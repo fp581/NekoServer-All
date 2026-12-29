@@ -148,6 +148,8 @@ const DETAILED = new Set([
   'issueDetails',
   'themesKept',
   'askFlow',
+  'ownersFlow',
+  'reloadsAfter',
   'approveFlow',
   'bugBoxCopy',
   'cutOffEntry',
@@ -314,7 +316,9 @@ const ASK_PAGE = [
   'takeOverDialog',
   // The report for a helper (reportFlow below).
   'makeReport',
-  'lockAgain'
+  'lockAgain',
+  // Who can see this dashboard (ownersFlow below).
+  'showOwners'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -2070,6 +2074,53 @@ SPECIAL.mediaBackupSaid = asked => {
   const share = said.textContent;
   box.said(true);
   return [share, said.textContent];
+};
+
+/* "Who can see this dashboard", opened, one button pressed (by its key) or a login typed,
+   and confirmed; what the dialogs showed and what was sent. */
+SPECIAL.ownersFlow = async ({ state, press = null, typed = null, answer = null }) => {
+  const byId = keptPage();
+  // A reading on its way that never answers: the page is not drawn here.
+  app.loading.status = new Promise(() => {});
+  app.loadingNext.status = Promise.resolve();
+  const sent = server(path => (path === '/api/control/owners-state' ? state : (answer ?? state)));
+  app.showOwners();
+  await settle();
+  const content = byId('dialog-content');
+  const first = shown(content);
+  let question = null;
+  if (press) await keyedIn(content, press).clicked();
+  if (typed) {
+    const form = find(content, n => n.tag === 'form');
+    find(form, n => n.tag === 'input').value = typed;
+    await form.clicked({ preventDefault() {} });
+  }
+  if ((press || typed) && press !== 'owners-only-me') {
+    question = [byId('dialog-title').textContent, shown(content)];
+    await keyedIn(content, 'dialog-go').clicked();
+  }
+  await settle();
+  delete app.loading.status;
+  delete app.loadingNext.status;
+  return { first, question, after: shown(content), sent, said: byId('toast').textContent };
+};
+
+/* A reading the server refuses with this code: whether the page then loads itself again.
+   The page is drawn after each reading, which this stand-in does not have. */
+SPECIAL.reloadsAfter = async code => {
+  keptPage();
+  let reloads = 0;
+  globalThis.location.reload = () => {
+    reloads += 1;
+  };
+  globalThis.fetch = async () => ({
+    ok: false,
+    headers: { get: () => null },
+    text: async () => JSON.stringify({ error: code, message: '' })
+  });
+  await app.load('live').catch(() => null);
+  delete globalThis.location.reload;
+  return reloads;
 };
 
 /* One call after the other: the ones above each bring their own page and server. */

@@ -22,6 +22,9 @@ WRITE = {
     'nekoserver-app-backup.service',
     'nekoserver-app-resume.service',
     'nekoserver-cards.service',
+    # Who can see the dashboard, changed in its Settings: it saves the settings, one copy of
+    # them on the apps drive, which a drive change copies and saves too.
+    'nekoserver-dashboard-owners.service',
     'nekoserver-drive-return.service',
     # The download VPN switched on or off on the dashboard: it sets qBittorrent up again.
     'nekoserver-download-vpn.service',
@@ -137,7 +140,11 @@ class AtWorkTests(unittest.TestCase):
         self.stop(Systemd(at_work=['nekoserver-storage-finish.service']))
 
     def test_a_backup_at_work_still_holds_the_move_up(self):
-        for unit in ('nekoserver-app-backup.service', 'nekoserver-something-new.service'):
+        for unit in (
+            'nekoserver-app-backup.service',
+            'nekoserver-dashboard-owners.service',
+            'nekoserver-something-new.service',
+        ):
             systemd = Systemd(at_work=['nekoserver-storage.service', unit])
             busy = re.escape(unit) + ' is still running'
             with self.assertRaisesRegex(RuntimeError, busy):

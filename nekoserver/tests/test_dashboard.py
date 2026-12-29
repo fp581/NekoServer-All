@@ -105,6 +105,8 @@ class DashboardFilesTests(unittest.TestCase):
             'download': 'apps',
             # The Backups page's "Old backups may go".
             'old': 'old backups',
+            # "Who can see this dashboard" in Settings.
+            'owners': 'who can see',
         }
         self.assertEqual({page.split('-')[0] for page in ops}, set(words))
         guide = (ROOT / 'DASHBOARD.md').read_text()
@@ -1070,6 +1072,31 @@ class RemoteAccessLaterTests(unittest.TestCase):
             path.write_text('[Service]\nExecStart=/x serve --port 1\n')
             with mock.patch.object(dashboard, 'tailnet_name', return_value='neko.tail1234.ts.net'):
                 self.assertFalse(dashboard.refresh_public_host({}, logs.append, path))
+
+
+class OwnerLoginsTests(unittest.TestCase):
+    def test_the_collector_settings_say_whether_the_owner_has_chosen(self):
+        """The control service reads the list there, and the notice asks until there is one."""
+        cfg = json.loads((ROOT / 'config.json').read_text())
+        told = lambda: dashboard.collector_settings(cfg, 1800)['dashboard']  # noqa: E731
+        self.assertNotIn('owners', told())
+        self.assertNotIn('remote', told())
+        for owners in ([], ['sam@example.com', 'kim@github']):
+            cfg['dashboard']['owners'] = owners
+            self.assertEqual(told()['owners'], owners)
+        cfg['dashboard']['remote'] = False
+        self.assertIs(told()['remote'], False)
+
+    def test_the_change_runs_this_releases_program_with_both_settings_files(self):
+        unit = dashboard.owners_unit(Path('/srv/n'), Path('/home/amy/my-config.json'))
+        self.assertIn('/dashboard_owners.py --config /srv/n/installer/releases/', unit)
+        self.assertIn(' --request /run/nekoserver-control/owners/request.json --also "/home/amy/my-config.json"', unit)
+
+    def test_anything_but_a_list_of_logins_stops_setup(self):
+        wrong = ('sam@example.com', ['sam'], [7], ['a@b c'], ['a@b\nx'], ['a%n@b'], ['a@b'] * 21, None)
+        for owners in wrong:
+            with self.subTest(owners=owners), self.assertRaisesRegex(RuntimeError, '"owners" under "dashboard"'):
+                dashboard.options({'dashboard': {'owners': owners}})
 
 
 class TailscaleLookupTests(unittest.TestCase):

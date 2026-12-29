@@ -1,0 +1,8 @@
+[Unit]
+Description=NekoServer change who can see the dashboard (from the dashboard)
+RequiresMountsFor=/srv/nekoserver
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=100
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.16/dashboard_owners.py --config /srv/nekoserver/installer/releases/v2.0.0-rc.16/config.json --request /run/nekoserver-control/owners/request.json --also "/home/amy/NekoServer All/nekoserver/my-config.json"

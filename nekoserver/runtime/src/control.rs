@@ -1255,6 +1255,8 @@ pub struct Service {
     host: Arc<apps::Host>,
     /// The dashboard's Media folders page (media_folders.rs): one change at a time.
     media: media_folders::Folders,
+    /// "Who can see this dashboard" in Settings (owners.rs): one change at a time.
+    owners: crate::owners::Owners,
     /// The Drives page (storage.rs): one job at a time.
     storage: storage::Storage,
     /// The Restore page (restore.rs): one job at a time.
@@ -1315,6 +1317,7 @@ impl Service {
             actions: Arc::default(),
             host: Arc::default(),
             media: options.media,
+            owners: crate::owners::Owners::default(),
             storage: options.storage,
             restores: options.restores,
         })
@@ -1555,6 +1558,11 @@ fn nest_answer(service: &Service, op: &str, request: &Value) -> Value {
 pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
     let unavailable = || coded("E21");
     let op = request["op"].as_str().unwrap_or("");
+    // The web server's own question about each caller (owner.rs), never the page's: it does
+    // not wait for the PIN's lock.
+    if op == crate::owner::ADDED {
+        return crate::owners::added(service.config.as_deref());
+    }
     let Ok(mut gate) = service.gate.lock() else {
         return unavailable();
     };
@@ -1905,6 +1913,9 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         // Its Remove button: the same service, which takes the app away and keeps its data
         // (remove_apps.py).
         "app_remove" => start_remove(config, request),
+        // "Who can see this dashboard" in Settings (owners.rs).
+        "app_owners_state" => service.owners.state(config),
+        "app_owners_change" => service.owners.change(config, request),
         // "Join the beta" or "Leave the beta" on the Updates page.
         "app_release_channel" => match request["channel"].as_str() {
             Some(channel @ ("beta" | "stable")) => choose_channel(config, channel),

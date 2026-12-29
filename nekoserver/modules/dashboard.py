@@ -109,8 +109,28 @@ LIGHTING_UNITS = (OPENRGB, PROXY_SOCKET, PROXY)
 I2C_MODULES = Path('/etc/modules-load.d/nekoserver-i2c.conf')
 
 
+# A Tailscale login: an e-mail address, or a name at the service it signs in with
+# (amy@github).
+TAILSCALE_LOGIN = re.compile(r'[A-Za-z0-9._+-]{1,100}@[A-Za-z0-9.-]{1,99}')
+MOST_OWNERS = SHARED['dashboard_owners']['most']
+
+
+def owner_logins(cfg):
+    """The Tailscale logins that may see the dashboard beside the server's own account
+    ("owners" under "dashboard")."""
+    logins = cfg.get('dashboard', {}).get('owners', [])
+    good = isinstance(logins, list) and len(logins) <= MOST_OWNERS
+    if not good or not all(isinstance(login, str) and TAILSCALE_LOGIN.fullmatch(login) for login in logins):
+        raise RuntimeError(
+            f'"owners" under "dashboard" in my-config.json must be a list of up to {MOST_OWNERS} Tailscale logins, such as '
+            '["sam@example.com"]. Setup stops until it is fixed.'
+        )
+    return logins
+
+
 def options(cfg):
     values = cfg.get('dashboard', {})
+    owner_logins(cfg)  # refused before anything is changed
     port = values.get('port', DASHBOARD_DEFAULT_PORT)
     interval = values.get('interval_seconds', 60)
     smart = values.get('smart_interval_seconds', 1800)
@@ -374,6 +394,7 @@ def control_units(
         found[ADD_UNIT] = add_unit(data, settings)
         found[REMOVE_RESUME] = remove_resume_unit(data)
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
+        found[OWNERS] = owners_unit(data, settings)
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
         found[RESTORE_PAGE] = restore_unit(data)
@@ -507,6 +528,26 @@ def media_folders_unit(data, settings=None):
         # A copy into the library takes as long as the files are big: never cut off.
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
         + f'ExecStart={program} run {config} --request {request}{also}\n'
+    )
+
+
+# "Who can see this dashboard" in the dashboard's Settings (dashboard_owners.py).
+OWNERS = SHARED['dashboard_owners']['unit']
+
+
+def owners_unit(data, settings=None):
+    """The one-off service that adds or removes someone who may see the dashboard: this
+    release's dashboard_owners.py, given the settings kept with it and the file setup was
+    run from."""
+    facts = SHARED['dashboard_owners']
+    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    request = Path(facts['folder']) / facts['request']
+    also = settings_word(bundle, settings)
+    return (
+        '[Unit]\nDescription=NekoServer change who can see the dashboard (from the dashboard)\n'
+        + f'RequiresMountsFor={data}\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=100\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/dashboard_owners.py --config {bundle}/config.json --request {request}{also}\n'
     )
 
 
@@ -816,7 +857,7 @@ def choose_pin(binary, log, ask=getpass.getpass):
     print(
         '\nChoose a PIN for the dashboard: 6 to 8 digits, not an easy one like 123456.\n'
         'With it you can change fans and lights from your phone or tablet, and change apps on any device: restart or close them, '
-        'install their updates, use Ask Neko, delete old backups, and change media folders, drives and backup cards.\n'
+        'install their updates, use Ask Neko, delete old backups, change media folders, drives and backup cards, and choose who can see the dashboard.\n'
         'Press Enter to go on without a PIN. Fans and lights can then be changed only on the server itself, and none of those '
         'app changes can be made on the dashboard.'
     )
@@ -1014,6 +1055,12 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
         'interval_minutes': cfg.get('monitoring', {}).get('interval_minutes', 60),
     }
     clean['dashboard'] = {'smart_interval_seconds': smart, 'interval_seconds': interval}
+    # Who may see the dashboard beside the server's own account (runtime owners.rs). No
+    # "owners" at all means that the owner has not chosen yet, which the page asks about.
+    if 'owners' in cfg.get('dashboard', {}):
+        clean['dashboard']['owners'] = owner_logins(cfg)
+    if cfg.get('dashboard', {}).get('remote', True) is not True:
+        clean['dashboard']['remote'] = False
     maintenance = cfg.get('maintenance') if isinstance(cfg.get('maintenance'), dict) else {}
     clean['maintenance'] = {key: maintenance.get(key, default) for key, default in COLLECTOR_MAINTENANCE.items()}
     clean['heartbeat'] = {'interval_seconds': cfg.get('heartbeat', {}).get('interval_seconds', 300)}

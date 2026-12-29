@@ -3286,12 +3286,24 @@ fn backup_key_ready() -> bool {
 }
 /// Whether this server is still signed in to Tailscale, and when its sign-in runs out
 /// (`days_left`; none when key expiry is switched off). Null without Tailscale.
-fn tailscale_login(now: f64) -> Value {
+fn tailscale_login(cfg: &Value, now: f64) -> Value {
     let (code, out) = probe(&["tailscale", "status", "--json"], 10);
     if code != 0 && out.trim().is_empty() {
         return Value::Null;
     }
-    login_state(&serde_json::from_str(&out).unwrap_or(Value::Null), now)
+    let status = serde_json::from_str(&out).unwrap_or(Value::Null);
+    let mut login = login_state(&status, now);
+    login["owner_choice"] = json!(owner_choice(cfg, &status));
+    login
+}
+/// Why the owner still has to say who may see the dashboard (owner.rs choice_due); None too
+/// while the dashboard has no Tailscale address.
+fn owner_choice(cfg: &Value, status: &Value) -> Option<&'static str> {
+    let dashboard = &cfg["dashboard"];
+    if dashboard["remote"] == false {
+        return None;
+    }
+    crate::owner::choice_due(status, dashboard["owners"].is_array())
 }
 /// How many days before Tailscale's sign-in runs out the dashboard starts to warn.
 const EXPIRY_WARNING_DAYS: f64 = 14.0;
@@ -3756,6 +3768,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     internet_alerts(&mut out, s);
     delivery_alerts(&mut out, s);
     tailscale_alerts(&mut out, s);
+    owner_alert(&mut out, s);
     startup_alerts(&mut out, s);
     nas_target_alerts(&mut out, s);
     for a in s["arrays"].as_array().into_iter().flatten() {
@@ -4450,6 +4463,23 @@ fn tailscale_alerts(out: &mut Alerts, s: &Value) {
             ),
         );
     }
+}
+/// The dashboard opens for its owner only, and the owner has not said yet whether anyone
+/// else may see it. It goes once they add someone or choose "Keep it only for me".
+pub const OWNER_CHOICE: &str = "dashboard:owner";
+fn owner_alert(out: &mut Alerts, s: &Value) {
+    let (title, detail) = match s["tailscale"]["owner_choice"].as_str() {
+        Some("others") => (
+            "The dashboard now opens only for you",
+            "Other people in your Tailscale network can't open it any more, even if they used it before. Your own devices work as they did. To let someone in, press Choose who can see it and add them. To leave it as it is, press Keep it only for me there. This message then goes away.",
+        ),
+        Some("tagged") => (
+            "The dashboard opens only on the server itself",
+            "Your server has a tag in Tailscale, so it can't tell which account is yours. That is why your phone can't open the dashboard. On the server itself, press Choose who can see it and add yourself.",
+        ),
+        _ => return,
+    };
+    out.add(OWNER_CHOICE.into(), "warning", title.into(), detail);
 }
 /// The services that are down because a drive they need is away (shared.json "writers":
 /// each stops with its drives and starts again with them): said in that drive's alert, not
@@ -5899,7 +5929,7 @@ pub fn run(a: &Args) -> Result<()> {
         result["time_zone"] = json!({"schedules": zone, "this_pc": now});
     }
     result["shared_folders"] = shared_folders(data, ok);
-    result["tailscale"] = tailscale_login(now);
+    result["tailscale"] = tailscale_login(&cfg, now);
     result["home_network"] = home_network(&cfg);
     result["home_network"]["tailnet_ready"] = json!(tailnet_ready(
         &result["tailscale"],
@@ -7962,6 +7992,37 @@ mod os_tests {
             assert_eq!(off[0]["id"], "tailscale:off", "{state}");
             assert!(text(&off[0]["detail"]).contains(says), "{state}: {off}");
         }
+    }
+    /// Said while the owner has not chosen, and gone once they have: never with nobody else
+    /// in the network, nor for a dashboard without a Tailscale address.
+    #[test]
+    fn the_owner_is_told_that_others_can_no_longer_see_the_dashboard() {
+        let status = crate::owner::tests::server();
+        let shown = |cfg: Value, status: &Value| {
+            alerts(
+                &json!({"tailscale": {"state": "Running", "owner_choice": owner_choice(&cfg, status)}}),
+            )
+        };
+        let told = shown(json!({}), &status);
+        assert_eq!(told[0]["id"], OWNER_CHOICE);
+        assert_eq!(told[0]["title"], "The dashboard now opens only for you");
+        for chosen in [json!([]), json!(["sam@example.com"])] {
+            let cfg = json!({"dashboard": {"owners": chosen}});
+            assert_eq!(shown(cfg, &status), json!([]));
+        }
+        let local = json!({"dashboard": {"remote": false}});
+        assert_eq!(shown(local, &status), json!([]));
+        assert_eq!(
+            shown(json!({}), &json!({"BackendState": "Running"})),
+            json!([])
+        );
+        let mut tagged = status;
+        tagged["Self"]["Tags"] = json!(["tag:server"]);
+        let told = shown(json!({}), &tagged);
+        assert_eq!(
+            told[0]["title"],
+            "The dashboard opens only on the server itself"
+        );
     }
     #[test]
     fn a_tailscale_sign_in_that_runs_out_is_told() {

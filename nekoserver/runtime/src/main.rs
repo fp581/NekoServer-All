@@ -36,6 +36,8 @@ mod notify;
 mod openrgb;
 mod origin;
 mod os_policy;
+mod owner;
+mod owners;
 mod preferences;
 mod report;
 mod report_filter;

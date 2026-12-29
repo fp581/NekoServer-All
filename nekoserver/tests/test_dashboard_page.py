@@ -1013,6 +1013,57 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertTrue(words.endswith('word…'), words)
         self.assertEqual(kept, 'Short.')
 
+    def test_settings_show_who_can_see_the_dashboard_and_let_people_be_added_and_removed(self):
+        state = {
+            'ok': True,
+            'chosen': False,
+            'tailscale': True,
+            'account': {'login': 'amy@example.com', 'name': 'Amy'},
+            'owners': [{'login': 'kid@example.com', 'name': ''}],
+            'people': [{'login': 'sam@example.com', 'name': 'Sam'}],
+        }
+        after = {**state, 'chosen': True, 'people': [], 'message': 'Said.'}
+        add, typed, remove, only_me, tagged, refused = page(
+            ('ownersFlow', {'state': state, 'press': 'owner-add-sam@example.com', 'answer': after}),
+            ('ownersFlow', {'state': state, 'typed': ' new@example.com ', 'answer': after}),
+            ('ownersFlow', {'state': state, 'press': 'owner-remove-kid@example.com', 'answer': after}),
+            ('ownersFlow', {'state': state, 'press': 'owners-only-me', 'answer': after}),
+            ('ownersFlow', {'state': {**state, 'account': None}}),
+            (
+                'ownersFlow',
+                {
+                    'state': state,
+                    'press': 'owner-add-sam@example.com',
+                    'answer': {'ok': False, 'error': 'E47', 'message': 'Not now.'},
+                },
+            ),
+        )
+        first = add['first']
+        for words in (
+            'Amy (amy@example.com): your own account, which always works',
+            'kid@example.com',
+            'Add Sam (sam@example.com)',
+            'someone else’s Tailscale network',
+            'Tailscale tag',
+            'Keep it only for me',
+        ):
+            self.assertIn(words, first)
+        self.assertNotIn('owner-remove-amy@example.com', first)
+        self.assertEqual(add['question'][0], 'Let Sam (sam@example.com) see this dashboard?')
+        change = '/api/control/owners-change'
+        self.assertEqual(add['sent'][-1], [change, {'change': 'add', 'login': 'sam@example.com'}])
+        self.assertEqual(add['said'], 'Said.')
+        self.assertNotIn('Keep it only for me', add['after'])  # chosen: not asked again
+        self.assertEqual(typed['sent'][-1], [change, {'change': 'add', 'login': 'new@example.com'}])
+        self.assertEqual(remove['sent'][-1], [change, {'change': 'remove', 'login': 'kid@example.com'}])
+        self.assertEqual(only_me['sent'][-1], [change, {'change': 'only_me'}])
+        self.assertIn('Add yourself here', tagged['first'])
+        self.assertEqual(refused['said'], 'Not now. (E47)')
+
+    def test_a_page_that_is_no_longer_the_owners_loads_again(self):
+        # Its readings then leave the screen; any other refusal leaves the page as it is.
+        self.assertEqual(page(('reloadsAfter', 'E49'), ('reloadsAfter', 'E20')), [1, 0])
+
     def test_pin_refusals_say_the_tries_left_and_until_when_to_wait(self):
         """A refusal is composed from what the control service sends with it: the tries
         left, or whose wrong PINs it waits for (lockout) and until when (wait_seconds, as a
