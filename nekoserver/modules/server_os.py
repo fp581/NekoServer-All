@@ -41,8 +41,7 @@ MIRROR_START_TIMER = 'nekoserver-mirror-start.timer'
 # Puts the name lookup settings back that a power cut left with Tailscale (runtime name_lookup.rs).
 NAME_LOOKUP = 'nekoserver-name-lookup.service'
 # Tries every 10 minutes whether names on the internet can be looked up (runtime name_lookup.rs).
-LOOKUP_CHECK = 'nekoserver-name-lookup-check.service'
-LOOKUP_CHECK_TIMER = 'nekoserver-name-lookup-check.timer'
+LOOKUP_CHECK, LOOKUP_CHECK_TIMER = native_runtime.LOOKUP_CHECK, native_runtime.LOOKUP_CHECK_TIMER
 
 
 DEPENDENCIES = ['storage', 'recovery']

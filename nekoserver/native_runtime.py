@@ -644,6 +644,13 @@ def backup_guard(config):
 CONFIG_FLAG = '--config '
 
 
+# The check behind the dashboard's alerts about the internet (modules/server_os.py): nothing
+# else says so when it does not run.
+LOOKUP_COMMAND = 'name-lookup-check'
+LOOKUP_CHECK = 'nekoserver-name-lookup-check.service'
+LOOKUP_CHECK_TIMER = 'nekoserver-name-lookup-check.timer'
+
+
 def installed_jobs(config, modules):
     """The services whose program is installed under /usr/local/lib: (unit, program,
     command, whether it reads the backups' storage guard)."""
@@ -656,18 +663,11 @@ def installed_jobs(config, modules):
         ]
         if config.get('dashboard', {}).get('fan_control', True):
             jobs += [('nekoserver-control.service', code, 'control', False)]
-    if 'server_os' in modules and config.get('server_os', {}).get('hdd_policy', 'keep_spinning') in (
-        'keep_spinning',
-        'idle',
-    ):
-        jobs += [
-            (
-                'nekoserver-hdd-policy.service',
-                Path('/usr/local/lib/nekoserver-os') / ('v' + VERSION) / NAME,
-                'hdd-policy',
-                False,
-            )
-        ]
+    if 'server_os' in modules:
+        code = Path('/usr/local/lib/nekoserver-os') / ('v' + VERSION) / NAME
+        jobs += [(LOOKUP_CHECK, code, LOOKUP_COMMAND, False)]
+        if config.get('server_os', {}).get('hdd_policy', 'keep_spinning') in ('keep_spinning', 'idle'):
+            jobs += [('nekoserver-hdd-policy.service', code, 'hdd-policy', False)]
     if 'heartbeat' in modules:
         jobs += [
             (
@@ -815,6 +815,12 @@ def hdd_policy_ok(good, job, loaded, config, health):
         return good
 
 
+def lookup_check_ok(good, job, loaded, config, health):
+    """Its schedule is on too: without it the check never runs, and nothing would say so."""
+    rc, timer = health.run(['systemctl', 'show', LOOKUP_CHECK_TIMER, '--property=ActiveState,UnitFileState'])
+    return good and rc == 0 and {'ActiveState=active', 'UnitFileState=enabled'} <= set(timer.splitlines())
+
+
 def heartbeat_ok(good, job, loaded, config, health):
     try:
         private = safe_path('/etc/nekoserver-heartbeat/config.json')
@@ -848,6 +854,7 @@ COMMAND_CHECKS = {
     'app-snapshot': app_snapshot_ok,
     'host-snapshot': host_snapshot_ok,
     'hdd-policy': hdd_policy_ok,
+    LOOKUP_COMMAND: lookup_check_ok,
     'heartbeat': heartbeat_ok,
     'notify': notify_ok,
     'serve': serve_ok,
@@ -881,6 +888,27 @@ def job_ok(job, expected, config, health):
 
 TASK_CURRENT = 'This task runs the program of this NekoServer release.'
 TASK_OUT_OF_DATE = 'This task does not run the program of this NekoServer release, or is not set up. Run setup again.'
+# The lookup check ends well whatever it finds, so a run that failed is one that could not start.
+LOOKUP_CHECK_STOPPED = (
+    "This check can't start, so the dashboard can't tell you when your server has no internet. "
+    'To see why: sudo journalctl -u nekoserver-name-lookup-check.service -n 20'
+)
+
+
+def lookup_check_stopped(job, health):
+    if job[2] != LOOKUP_COMMAND:
+        return False
+    rc, state = health.run(['systemctl', 'show', job[0], '--property=Result'])
+    return rc == 0 and state.strip() not in ('', 'Result=success')
+
+
+def task_state(job, expected, config, health):
+    """(state, what is said) of one background task."""
+    if not job_ok(job, expected, config, health):
+        return 'needs_setup', TASK_OUT_OF_DATE
+    if lookup_check_stopped(job, health):
+        return 'warning', LOOKUP_CHECK_STOPPED
+    return 'pass', TASK_CURRENT
 
 
 def acceptance_checks(config, modules):
@@ -893,11 +921,11 @@ def acceptance_checks(config, modules):
         {
             'id': 'runtime:' + job[0],
             'name': filled('Background task: {task}', task=technical(job[0].removesuffix('.service'))),
-            'status': 'pass' if good else 'needs_setup',
-            'detail': TASK_CURRENT if good else TASK_OUT_OF_DATE,
+            'status': state,
+            'detail': detail,
         }
         for job in installed_jobs(config, modules) + ssd_jobs(config, modules)
-        for good in (job_ok(job, expected, config, health),)
+        for state, detail in (task_state(job, expected, config, health),)
     ]
 
 

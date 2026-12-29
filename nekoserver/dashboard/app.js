@@ -878,6 +878,8 @@ const ALERT_GUIDES = [
   [id => id.startsWith('job:') || ['backup-key', 'backups:not-on-drive'].includes(id), 'backup'],
   [id => id.startsWith('startup:'), 'startup'],
   [id => id.startsWith('download-vpn:'), 'vpn'],
+  [id => id === 'name-lookup', 'name_lookup'],
+  [id => id === 'internet', 'internet'],
   [id => id === 'jellyfin:streaming-key', 'streaming'],
   [id => id.includes('heartbeat'), 'heartbeat'],
   [id => id.includes('notif'), 'notifications'],
@@ -10462,6 +10464,32 @@ const GUIDES = {
     ],
     unit: 'docker.service',
     extra: 'sudo docker logs --tail 50 neko-qbittorrent-gluetun-1'
+  },
+  /* No name on the internet is found, or nothing on it answers (collect.rs internet_alerts). */
+  name_lookup: {
+    title: 'Your server can’t look up names on the internet',
+    intro:
+      'Your server reaches the internet, but it can’t find the addresses of websites by their names. This can happen after a power cut. Your files are safe, and your apps still work at home. Updates, new downloads and setup wait until it works again.',
+    steps: [
+      'Restart your server. As it starts, it repairs this by itself.',
+      'Wait 30 minutes. Your server checks every 10 minutes, and the alert goes away once names are found.',
+      'If the alert is back, restart your router. It usually looks up the names for your whole home.',
+      'If that doesn’t help either, open the guide below on your phone or another computer. It shows the repair by hand.'
+    ],
+    unit: 'nekoserver-name-lookup-check.service',
+    page: 'RECOVERY.md#no-name-lookup-after-a-power-cut'
+  },
+  internet: {
+    title: 'Your server can’t reach the internet',
+    intro:
+      'Your files are safe, and your apps still work at home. Updates and new downloads wait until the connection is back.',
+    steps: [
+      'Open a website on your phone, with the phone on your home Wi-Fi. If it doesn’t open, the whole home is offline. Restart your router, or ask your internet provider.',
+      'If other devices are online, check the network cable or the Wi-Fi of your server.',
+      'Restart your server. It checks the connection every 10 minutes, and the alert goes away once it is back.'
+    ],
+    unit: 'nekoserver-name-lookup-check.service',
+    page: 'RECOVERY.md#no-name-lookup-after-a-power-cut'
   },
   /* Streaming in Jellyfin without its TMDB key: the key is pasted on the Apps page's card. */
   streaming: {
