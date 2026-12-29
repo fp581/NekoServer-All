@@ -1927,12 +1927,8 @@ fn health(
                         "{app} is still starting after {after}. A new release may be updating its database. NekoServer waits up to {most} in total.",
                         &[
                             ("app", &app_name(name)),
-                            ("after", &counted(wait / 60, &common::MINUTES, &[])),
-                            ("most", &counted(
-                                MIGRATION_WAIT.max(wait) / 60,
-                                &common::MINUTES,
-                                &[],
-                            )),
+                            ("after", &common::duration_words(wait)),
+                            ("most", &common::duration_words(MIGRATION_WAIT.max(wait))),
                         ],
                     )
                 );
@@ -1971,7 +1967,7 @@ fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool) -> Error {
         sentence,
         &[
             ("app", &app_name(name)),
-            ("after", &counted(elapsed / 60, &common::MINUTES, &[])),
+            ("after", &common::duration_words(elapsed)),
             ("error", &e),
         ],
     ))
@@ -12533,9 +12529,10 @@ mod split_helpers {
             said,
             "Jellyfin was not ready after 2 minutes (refused). If it was still updating its database, give it more time: raise \"health_wait_seconds\" under \"maintenance\" in my-config.json (up to 1800), then run setup again: sudo bash install.sh"
         );
-        assert!(not_ready("navidrome", 60, &Error::new("x"), true)
+        // The check before an update waits half a minute: never "0 minutes".
+        assert!(not_ready("navidrome", 30, &Error::new("x"), true)
             .to_string()
-            .starts_with("Navidrome was not ready after 1 minute (x)."));
+            .starts_with("Navidrome was not ready after 30 seconds (x)."));
         // A container that stopped or kept restarting gets no advice to wait longer.
         assert_eq!(
             not_ready("qbittorrent", 300, &Error::new("refused"), false).to_string(),

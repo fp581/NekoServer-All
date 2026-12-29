@@ -28,6 +28,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **RECOVERY.md says when to close the USB backup drive** if you opened it by hand on a server without a desktop.
 - **The Family Nest guide says when the first backup starts**: by itself, also before you choose folders or save the Recovery Kit. It also says which account to use when Tailscale refuses the invite.
 - **The setup guide says that Arch may need a restart**, also when you run setup only to add an extra.
+- **A short wait is said in seconds**: an app that does not answer before an update is reported "not ready after 30 seconds", not "after 0 minutes".
 
 ## v2.0.0-rc.14
 
