@@ -1138,6 +1138,18 @@ class PhoneLayoutTests(unittest.TestCase):
         phone = css[css.index('@media (max-width: 700px)') :]
         self.assertNotIn('.chips { flex-wrap: nowrap', phone)
 
+    def test_the_vpn_cards_fields_fit_a_phone(self):
+        # In one column of the two on a phone, its file and login fields were cut off.
+        css = (ROOT / 'dashboard/style.css').read_text()
+
+        def rule(selector):
+            return css.split('\n' + selector + ' {')[1].split('}')[0]
+
+        cards = ':is(.streaming-key, .download-vpn)'
+        self.assertIn('grid-column: 1 / -1;', rule('.app-grid ' + cards))
+        self.assertIn('min-width: 0;', rule(cards + ' .field'))
+        self.assertIn('max-width: 100%;', rule(cards + ' .field input'))
+
     def test_a_greyed_out_menu_items_note_stays_readable(self):
         # Every disabled button is half see-through, which leaves a note under it too faint to
         # read (2.3:1 in Lamplight). The note says what to do, so only the item's label is dimmed.
@@ -1972,6 +1984,17 @@ class WhatShouldIDoTests(unittest.TestCase):
         }
         answers = page(*(('guideFor', i) for i in ids))
         self.assertEqual(dict(zip(ids, answers)), ids)
+
+    def test_the_monthly_check_is_never_called_a_backup(self):
+        done = time.time() - 3600
+        check, never, backup = page(
+            ('lastCompleted', {'id': 'maintenance', 'last_success': done}),
+            ('lastCompleted', {'id': 'maintenance'}),
+            ('lastCompleted', {'id': 'archive', 'last_success': done}),
+        )
+        self.assertTrue(check.startswith('Last completed run: '), check)
+        self.assertEqual(never, 'No run has completed yet.')
+        self.assertTrue(backup.startswith('Last completed backup: '), backup)
 
     def test_an_overdue_app_check_is_one_item(self):
         """The server's "media-stale" alert and the page's own item for the same overdue

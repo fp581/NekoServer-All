@@ -61,6 +61,7 @@ const CALLS = new Set([
   'sensorBadge',
   'temperatureName',
   'blockedNext',
+  'lastCompleted',
   'mediaOutcome',
   'appMenu',
   'cardsOn',
@@ -111,6 +112,7 @@ const CALLS = new Set([
   'speedText',
   // Family Nest: the folder a file brought back goes into, and a restore folder's number.
   'restoreNumber',
+  'newSpaceSize', // the size offered for a new space
   'withoutTrailingSlashes',
   // The Updates page's System tab: which system updates NekoServer installs by itself.
   'systemUpdatesNote',
@@ -194,6 +196,9 @@ const DETAILED = new Set([
   // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
   'backupsFlow',
   'nestFlow',
+  'nestPage',
+  'cardsPageOff',
+  'guideShown',
   // A drive array member's row: its badge.
   'memberBadge',
   // A row of the Processes table: its cells.
@@ -283,6 +288,7 @@ const ASK_PAGE = [
   'nestHostCard',
   'nestNewSlotCard',
   'nestForgetCard',
+  'showGuide',
   'memberRow',
   // Home drawn (homeSays below).
   'renderHome',
@@ -998,9 +1004,11 @@ SPECIAL.nestRestore = c => {
   return shown(app.nestRestoreCard(c));
 };
 
-// The nest machine's card: the host part of the page's state.
-SPECIAL.nestMachine = host => {
+// The nest machine's card: the host part of the page's state, with what the status says of
+// the nest's machines, when given.
+SPECIAL.nestMachine = ({ machines, ...host }) => {
   keptPage();
+  app.state.status = { nest: { enabled: true, machines } };
   return helpShown(app.nestMachineCard(host));
 };
 
@@ -1726,6 +1734,32 @@ SPECIAL.nestFlow = ({ card, c, steps = [], reply = { ok: true, message: 'Done.' 
     held,
     routes: routes.map(r => '/api/control/' + r)
   }).then(said => ({ ...said, picked: app.NEST.restorePick }));
+};
+/* The Family Nest page after `looks` ([quiet, the server's answer] each) one after the other:
+   its words and its links. */
+SPECIAL.nestPage = async ({ status, control = null, looks = [] }) => {
+  const byId = keptPage();
+  Object.assign(app.state, { route: 'nest', status, control });
+  Object.assign(app.NEST, { asked: true, answer: null, refused: null, drawn: '', library: null, libraryAsked: true });
+  await inTurn(looks, ([quiet, answer]) => {
+    server(() => answer);
+    return app.lookAtNest(quiet);
+  });
+  app.renderNest();
+  return helpShown(byId('nest-page'));
+};
+/* The guide `id` opened: its words and its links. */
+SPECIAL.guideShown = id => {
+  const byId = keptPage();
+  app.showGuide(id);
+  return helpShown(byId('dialog-content'));
+};
+/* The Backup cards page of a server with them switched off: its words and its links. */
+SPECIAL.cardsPageOff = status => {
+  const byId = keptPage();
+  Object.assign(app.state, { route: 'cards', status });
+  app.renderCards();
+  return helpShown(byId('cards-set'));
 };
 /* The Backups page (its old backups) from `status`, then `steps` (flow above). */
 SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They may go.' }, held = false }) => {

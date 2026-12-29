@@ -874,6 +874,7 @@ const ALERT_GUIDES = [
   [id => id.startsWith('integrity:'), 'integrity'],
   [id => id.startsWith('smart:'), 'health'],
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
+  [id => id === 'backups:old-kept', 'old_backups'],
   [id => id.startsWith('job:') || ['backup-key', 'backups:not-on-drive'].includes(id), 'backup'],
   [id => id.startsWith('startup:'), 'startup'],
   [id => id.startsWith('download-vpn:'), 'vpn'],
@@ -3329,13 +3330,13 @@ function lastElsewhere(earlier) {
     { when: ago(at) }
   );
 }
-/* When this job last completed: a backup, or a task that copies nothing (the checks). */
+/* When this job last completed: a backup, or a run of a task that is none (the monthly check, the updates). */
 function lastCompleted(job) {
   if (backupElsewhere(job)) {
     return lastElsewhere(job.earlier);
   }
   const when = { when: ago(job.last_success) },
-    run = COPIES_NOTHING.has(job.id);
+    run = NOT_BACKUPS.has(job.id);
   if (!numeric(job.last_success) || job.last_success <= 0) {
     return run ? 'No run has completed yet.' : 'No backup has completed yet.';
   }
@@ -3937,11 +3938,14 @@ function renderCards() {
     return;
   }
   if (!cardsOn(s)) {
-    put('cards-set', [
-      empty(
+    put(
+      'cards-set',
+      switchedOff(
+        'backup_cards',
+        'Backup cards are switched off. You can add them on the Add apps page.',
         'Backup cards are switched off. To switch them on, run setup again on your server and choose them on its first page, under Storage.'
       )
-    ]);
+    );
     put('cards-drives', []);
     return;
   }
@@ -4107,10 +4111,13 @@ async function lookAtNest(quiet = false) {
     );
   } else if (answer.error === 'E43') {
     // The unlock ran out while the page looked again by itself: what it showed goes, so a
-    // last state ("Uploading 40%") is not left up for good, and the page says why.
+    // last state ("Uploading 40%") is not left up for good, and the page says why. A page
+    // that showed nothing yet was never unlocked here, or was locked again.
+    const ranOut = NEST.answer !== null;
     forgetNest();
-    NEST.refused =
-      'Your unlock has run out, so this page no longer shows your Family Nest. Press Refresh Family Nest and enter your PIN.';
+    NEST.refused = ranOut
+      ? 'Your unlock has run out, so this page no longer shows your Family Nest. Press Refresh Family Nest and enter your PIN.'
+      : 'This page needs your PIN. Press Refresh Family Nest and enter it.';
   } else if (quiet !== true) {
     NEST.refused = controlMessage(answer);
   }
@@ -4724,7 +4731,7 @@ function nestSettingsCard(c) {
     field(
       'Upload speed limit (Mbps)',
       limit,
-      '0 means no limit. Home uploads are often 20 to 50 Mbps, so 10 leaves room for the rest of the house.'
+      '0 means no limit. Home uploads are often 20 to 50 Mbps, so 10 leaves room for the rest of the house. A lower limit is also easier on a small or old computer that stores your backups. A changed limit applies from the next backup.'
     ),
     ...nestAlwaysIncluded(object(c.status).always_included),
     field(
@@ -4794,6 +4801,10 @@ function restoreNumber(path, name) {
 function nestAskingForPoints(listed) {
   return numeric(listed.asking_at) && nowSeconds() - listed.asking_at < 900;
 }
+const RESTORED_UNDER_FULL_PATH = filled(
+  'Inside that folder, each file is under its full old path. For example, a file from {old} is in {now} there.',
+  { old: technical('/srv/photos'), now: technical('srv/photos') }
+);
 /* The restore card's heading, the last restore's words and how the list of restore points
    was asked for. */
 function nestRestoreHead(card, c, restore, listed) {
@@ -4813,6 +4824,10 @@ function nestRestoreHead(card, c, restore, listed) {
   card.append(cardHeading('Restore files', marked(badge(level, heading), 'restore:' + done)));
   if (restore.message) {
     card.append(el('p', restore.state === 'failed' ? 'reason' : '', restore.message));
+  }
+  // Setup's own restore ("original") puts each folder back in its place instead.
+  if (restore.state === 'completed' && restore.original !== true) {
+    card.append(hint(RESTORED_UNDER_FULL_PATH));
   }
   // The list job's own words, so a failed look (the nest offline) is said on the page.
   if (nestAskingForPoints(listed)) {
@@ -5292,6 +5307,12 @@ function nestKitCard(c) {
 }
 
 /* ---- the slots this server keeps ---- */
+/* The size offered for a new space: a space can grow but never shrink (nest/host.rs grow), so
+   it starts modest and leaves at least half of the drive's room (room_gb) free. */
+const NEW_SPACE_GB = 100;
+function newSpaceSize(room) {
+  return room === null ? NEW_SPACE_GB : Math.max(1, Math.min(NEW_SPACE_GB, Math.floor(room / 2)));
+}
 function nestNewSlotCard(h) {
   const card = el('article', 'card');
   card.append(el('h3', '', 'Store a family member’s backups here'));
@@ -5302,13 +5323,9 @@ function nestNewSlotCard(h) {
     card.append(el('p', 'reason', text(result.message, 'The space could not be made or changed.')));
   }
   const name = inputOf('text', '', { maxLength: 40, placeholder: 'Amy' });
-  // A size that fits: the nest refuses one bigger than the media drive's room (room_gb).
+  // The nest refuses a size bigger than the media drive's room (room_gb).
   const room = numeric(h.room_gb) ? h.room_gb : null;
-  const size = inputOf('number', room === null ? 200 : Math.max(1, Math.min(200, room)), {
-    min: 1,
-    max: 100000,
-    step: 1
-  });
+  const size = inputOf('number', newSpaceSize(room), { min: 1, max: 100000, step: 1 });
   const login = inputOf('email', '', { placeholder: 'amy@gmail.com' });
   const household = inputOf('text', text(h.household), { maxLength: 60, placeholder: 'Grandma’s house' });
   card.append(
@@ -5317,9 +5334,9 @@ function nestNewSlotCard(h) {
       'Size (GB)',
       size,
       room === null
-        ? 'This much room on the media drive is set aside for them now. You can make their space bigger later.'
+        ? 'This much room on the media drive is set aside for them now. You can make their space bigger later, but not smaller.'
         : filled(
-            'This much room on the media drive is set aside for them now. You can make their space bigger later. Up to {room} GB fits now.',
+            'This much room on the media drive is set aside for them now. You can make their space bigger later, but not smaller. Up to {room} GB fits now.',
             { room }
           )
     ),
@@ -5618,6 +5635,13 @@ function nestSlotCard(h, slot) {
   card.append(nestReachHelp(h, slot), nestSlotChange(slot, h.room_gb));
   return card;
 }
+/* Whether key expiry is known to be switched off for one of the nest's Tailscale machines, by
+   its suffix: signed in, with no day its sign-in ends (collect.rs login_state). */
+function keyExpiryOff(suffix) {
+  const machine = list(object(state.status?.nest).machines).find(m => m.suffix === suffix);
+  const login = object(machine?.login);
+  return login.state === TAILSCALE_RUNNING && login.days_left === null;
+}
 /* A Tailscale machine of the server's own (docs/family-sharing-design.md, ideas 1 and 6): signed
    in once by the owner, it is what family members are given. Shared with them, it lets
    them reach what it offers and nothing else of this server, with no access rule. `w`:
@@ -5633,7 +5657,9 @@ function machineCard(m, w) {
         ? [hint(filled('Its Tailscale address is {address}.', { address: technical(text(m.address)) }))]
         : []),
       hint(
-        'In the Tailscale admin console, under Machines, open its menu and choose Disable key expiry, so it stays signed in.'
+        keyExpiryOff(w.suffix)
+          ? 'Its key expiry is switched off, so it stays signed in.'
+          : 'In the Tailscale admin console, under Machines, open its menu and choose Disable key expiry, so it stays signed in.'
       )
     );
     return card;
@@ -5654,6 +5680,7 @@ function machineCard(m, w) {
   return card;
 }
 const NEST_MACHINE = {
+  suffix: 'nest',
   title: 'The nest on Tailscale',
   signIn: 'Sign the nest in to Tailscale',
   op: 'nest-machine-sign-in',
@@ -5927,6 +5954,7 @@ function libraryMachineCard(lib) {
   const offered = list(lib.apps).map(a => LIBRARY_APPS[a.app] || text(a.app));
   const names = listed(offered);
   return machineCard(object(lib.machine), {
+    suffix: 'library',
     title: 'The library on Tailscale',
     signIn: 'Sign the library in to Tailscale',
     op: 'nest-library-sign-in',
@@ -6446,11 +6474,14 @@ function nestClientNodes(c) {
 }
 function renderNest() {
   if (!nestOn()) {
-    put('nest-page', [
-      empty(
+    put(
+      'nest-page',
+      switchedOff(
+        'family_nest',
+        'Family Nest is switched off. You can add it on the Add apps page.',
         'Family Nest is switched off. To switch it on, run setup again on your server and choose it on its first page, under Optional extras.'
       )
-    ]);
+    );
     return;
   }
   if (!NEST.asked) {
@@ -6459,6 +6490,7 @@ function renderNest() {
   }
   const drawn = JSON.stringify([
     NEST.answer,
+    object(state.status.nest).machines,
     NEST.refused,
     NEST.invite,
     NEST.kit,
@@ -10329,6 +10361,8 @@ function installer(recover = false) {
   }
   return 'sudo bash ' + shellQuote(script) + (recover ? ' --recover' : '');
 }
+/* Where the longer guides are read: the same place the Add apps cards link to (add_apps.py). */
+const GUIDE_PAGES = 'https://github.com/fp581/NekoServer-All/blob/main/nekoserver/';
 const GUIDES = {
   general: {
     title: 'Find out what needs attention',
@@ -10420,6 +10454,19 @@ const GUIDES = {
       'Fix the cause, then wait for the next scheduled run, or run setup again.'
     ],
     unit: null
+  },
+  /* The backups held from before a drive change (collect.rs backups:old-kept). */
+  old_backups: {
+    title: 'Backups from before the drive change',
+    intro:
+      'New backups are saved beside these old ones. The old ones stay, because they may be the only copy of what was on the drive before.',
+    steps: [
+      'Check that your apps have everything they had before the drive change.',
+      'If something is missing, start the recovery menu with the command below. Its lists mark these backups as from before the drive change.',
+      'When you no longer need them, open Backups and select Delete old backups. Each new backup then deletes the oldest of them.'
+    ],
+    recover: true,
+    page: 'RECOVERY.md#backups-from-before-a-new-drive'
   },
   recovery: {
     title: 'Get your files back',
@@ -10706,6 +10753,7 @@ function showGuide(id, requestedUnit) {
     el('p', '', guide.intro),
     steps,
     ...guideCommands(guide, unit),
+    ...(guide.page ? [outsideLink(READ_GUIDE, GUIDE_PAGES + guide.page)] : []),
     note(
       'These commands run only when you paste them into a terminal on the server. Opening this guide changes nothing.'
     )
@@ -13874,6 +13922,17 @@ function addOffer(item, state, busy) {
     action = add(false);
   }
   return { lines, action };
+}
+/* What the page of a part that is switched off shows: where to add it. That is the Add apps
+ * page while it has a button for the part (`onAddApps`), and otherwise setup (`inSetup`). */
+function switchedOff(id, onAddApps, inSetup) {
+  const item = list(object(state.status?.add_apps).items).find(i => i.id === id);
+  if (!item || addOffer(item, text(item.state), false).action?.kind !== 'add') {
+    return [empty(inSetup)];
+  }
+  const open = el('a', 'button small secondary', 'Open Add apps');
+  open.href = '#add';
+  return [empty(onAddApps), open];
 }
 /* The tick an Add or Try again comes with, for a part that has one; null otherwise. A Try
  * again starts with the tick the last add of it was started with (the server's record,

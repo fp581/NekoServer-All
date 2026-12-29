@@ -26,6 +26,7 @@ import installer  # noqa: E402
 import upgrade  # noqa: E402
 from modules import account_credentials, dashboard, heartbeat, notifications, tv  # noqa: E402
 from neko_common import SHARED, media_group, media_services  # noqa: E402
+from test_dashboard_page import page  # noqa: E402
 
 
 def shipped():
@@ -942,6 +943,30 @@ class WithoutAKeyboardTests(unittest.TestCase):
             self.assertEqual(heartbeat.asked_if_needed(ctx, Path('/nonexistent'), ''), '')
         self.assertEqual(notifications.set_up_later()['status'], 'needs_setup')
         self.assertEqual(heartbeat.set_up_later()['status'], 'needs_setup')
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class SwitchedOffPageTests(unittest.TestCase):
+    """The pages of Family Nest and Backup cards while they are switched off: they send the
+    person to Add apps only when that page has a button that adds them."""
+
+    @staticmethod
+    def pages(state, way='add'):
+        items = [{'id': item, 'state': state, 'way': way} for item in ('family_nest', 'backup_cards')]
+        status = {'nest': {}, 'cards': {}, 'add_apps': {'items': items}}
+        return page(('nestPage', {'status': status}), ('cardsPageOff', status))
+
+    def test_they_point_to_add_apps_when_it_can_add_them(self):
+        for state in ('addable', 'unfinished'):
+            for said in self.pages(state):
+                self.assertIn('on the Add apps page', said['words'])
+                self.assertEqual(said['links'], ['#add'])
+
+    def test_they_name_setup_when_add_apps_has_no_button_for_them(self):
+        for state, way in (('not_here', 'add'), ('terminal', 'terminal')):
+            for said in self.pages(state, way):
+                self.assertIn('run setup again on your server', said['words'])
+                self.assertEqual(said['links'], [])
 
 
 if __name__ == '__main__':

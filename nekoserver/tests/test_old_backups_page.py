@@ -7,9 +7,13 @@ import real_computer_guard  # noqa: F401  (first of all: no test touches the rea
 import shutil
 import time
 import unittest
+from pathlib import Path
 
 from test_dashboard_page import page
 
+import add_apps
+
+ROOT = Path(__file__).resolve().parents[1]
 A = 'a' * 32
 B = 'b' * 32
 WORDS = (
@@ -113,6 +117,13 @@ class OldBackupsTests(unittest.TestCase):
         self.assertEqual(body['origins'], {'apps': [A], 'nextcloud': [A, B]})
         # The page drawn again shows the new kind, and offers the button for it.
         self.assertIn('Server settings (with Samba, Steam and any extra folders): 2 backups', said['page'])
+
+    def test_the_alert_opens_a_guide_of_its_own_that_links_the_fitting_section(self):
+        guide, said = page(('guideFor', 'backups:old-kept'), ('guideShown', 'old_backups'))
+        self.assertEqual(guide, 'old_backups')
+        self.assertIn('select Delete old backups', said['words'])
+        self.assertEqual(said['links'], [add_apps.GUIDES + 'RECOVERY.md#backups-from-before-a-new-drive'])
+        self.assertIn('\n### Backups from before a new drive\n', (ROOT / 'RECOVERY.md').read_text())
 
     def test_the_alert_names_the_button_the_page_shows(self):
         source = shutil.os.path.dirname(__file__) + '/../runtime/src/collect.rs'
