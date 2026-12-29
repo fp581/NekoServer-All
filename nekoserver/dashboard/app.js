@@ -596,6 +596,14 @@ const LOADERS = {
   }
 };
 const ERROR_FIELD = { status: 'statusError', live: 'liveError', processes: 'processError', control: 'controlError' };
+/* The server no longer takes this device for its owner's: the page is loaded again, so the
+ * readings already shown leave the screen, and the server answers with its page for
+ * everyone else. */
+function leaveWhenNotOwner(code) {
+  if (code === 'E49') {
+    location.reload();
+  }
+}
 const loading = {}; // kind: the reading on its way
 const loadingNext = {}; // kind: the one asked for meanwhile, which follows it
 /* A reading, then the page drawn. Asked for while one is on its way (after a change, or an
@@ -618,6 +626,7 @@ function load(kind, follow = true) {
       state[ERROR_FIELD[kind]] = null;
     } catch (error) {
       state[ERROR_FIELD[kind]] = error.code || 'E01';
+      leaveWhenNotOwner(error.code);
     } finally {
       loading[kind] = null;
       render();

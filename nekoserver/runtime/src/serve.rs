@@ -221,6 +221,46 @@ fn reply_error(stream: &mut TcpStream, code: &str, head: bool) {
     let (status, body) = error_body(code);
     reply(stream, status, &body, "application/json", head);
 }
+/// What anyone but the owner sees, whatever they open: who the page is for and what to do,
+/// and nothing about this server (not even which program it runs).
+const STRANGERS_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>For the owner only</title>
+</head>
+<body>
+<h1>Only the owner can see this page</h1>
+<p>This device is not signed in to Tailscale as the owner, or that could not be checked just now.</p>
+<p>Did someone share an app with you? Open the address they gave you for that app.</p>
+<p>Is this your own page? Sign this device in to Tailscale with the account you set the page up with. Then reload it.</p>
+</body>
+</html>
+"#;
+/// The one answer for everyone but the owner: STRANGERS_PAGE, or the coded refusal (E49) for
+/// anything under /api/. It is the same whether what was asked for exists or not, and
+/// nothing in its head comes from this server. No browser keeps a copy.
+fn refuse_stranger(stream: &mut TcpStream, path: &str, head: bool) {
+    let (mime, body) = if path.starts_with("/api/") {
+        ("application/json", error_body("E49").1)
+    } else {
+        (
+            "text/html; charset=utf-8",
+            STRANGERS_PAGE.as_bytes().to_vec(),
+        )
+    };
+    let header = format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: {CSP}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    if !head {
+        let _ = stream.write_all(&body);
+    }
+    end_unread(stream);
+}
 /// At most this much of a refused request is read and dropped after the answer, for at
 /// most this long, by at most DRAINERS threads at once.
 const UNREAD_BYTES: usize = 256 * 1024;
@@ -874,7 +914,8 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
     let body_start = match req.parse(&buf) {
         Ok(httparse::Status::Complete(n)) => n,
         _ => {
-            reply_error(&mut stream, "E42", false);
+            // Who sent a request that cannot be read is not known either.
+            refuse_stranger(&mut stream, "", false);
             return;
         }
     };
@@ -889,7 +930,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         Standing::Owner(owner) => {
             answer_owner(&mut stream, server, &req, &buf[body_start..], start, &owner);
         }
-        Standing::Stranger => refuse_unread(&mut stream, "E49", head),
+        Standing::Stranger => refuse_stranger(&mut stream, req.path.unwrap_or(""), head),
         Standing::WrongAddress => refuse_unread(&mut stream, "E41", head),
     }
 }
@@ -2787,7 +2828,7 @@ Sec-Fetch-Dest: document
         };
         // Tailscale does not answer yet: nobody but the server itself is let in.
         for path in ["/", "/api/status"] {
-            assert!(refused(&ask("GET", path, PHONE, 0)), "{path}");
+            assert!(refused(path, &ask("GET", path, PHONE, 0)), "{path}");
         }
         stand_in_tailscale(&root.join("tailscaled.sock"));
         let mut routes = all_routes();
@@ -2798,7 +2839,7 @@ Sec-Fetch-Dest: document
         for (who, address, uid) in STRANGERS {
             for (method, path) in &routes {
                 let answer = ask(method, path, address, *uid);
-                assert!(refused(&answer), "{method} {path} ({who}): {answer}");
+                assert!(refused(path, &answer), "{method} {path} ({who}): {answer}");
             }
         }
         // The owner's own devices go on as before, with no extra step.
@@ -2808,9 +2849,50 @@ Sec-Fetch-Dest: document
         }
         let _ = fs::remove_dir_all(&root);
     }
-    /// The refusal everyone but the owner gets.
-    fn refused(answer: &str) -> bool {
-        answer.starts_with("HTTP/1.1 403") && answer.contains("\"E49\"")
+    /// Whether `answer` is the refusal everyone but the owner gets for `path`, to the letter:
+    /// one for the pages and one for /api/, whatever was asked for.
+    fn refused(path: &str, answer: &str) -> bool {
+        let (mime, body) = if path.starts_with("/api/") {
+            (
+                "application/json",
+                r#"{"error":"E49","message":"Only the owner can see this"}"#,
+            )
+        } else {
+            ("text/html; charset=utf-8", STRANGERS_PAGE)
+        };
+        let head = format!(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: {CSP}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close",
+            body.len()
+        );
+        answer == format!("{head}\r\n\r\n{body}")
+    }
+    /// The page for everyone else names neither the program nor anything on the server, and
+    /// a request that cannot be read gets it too.
+    #[test]
+    fn the_page_for_everyone_else_says_nothing_about_the_server() {
+        let said = STRANGERS_PAGE.to_lowercase();
+        for word in [
+            "neko",
+            "version",
+            "drive",
+            "backup",
+            "jellyfin",
+            "immich",
+            "src=",
+            "href=",
+            "dashboard",
+        ] {
+            assert!(!said.contains(word), "{word}");
+        }
+        assert!(!said.contains(env!("CARGO_PKG_VERSION")));
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-unread-head-{}", std::process::id()));
+        let port = test_server(root.clone(), &root, root.join("control.sock"), None);
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(b"GET / nonsense\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        let _ = s.read_to_string(&mut answer);
+        assert!(refused("/", &answer), "{answer}");
     }
     /// The dashboard's Tailscale name without Tailscale, and a name that is not the
     /// dashboard's: not the server's own address, so not the server itself.

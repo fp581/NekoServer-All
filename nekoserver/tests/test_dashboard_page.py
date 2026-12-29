@@ -1013,6 +1013,10 @@ class UserPanelFindingsTests(unittest.TestCase):
         self.assertTrue(words.endswith('word…'), words)
         self.assertEqual(kept, 'Short.')
 
+    def test_a_page_that_is_no_longer_the_owners_loads_again(self):
+        # Its readings then leave the screen; any other refusal leaves the page as it is.
+        self.assertEqual(page(('reloadsAfter', 'E49'), ('reloadsAfter', 'E20')), [1, 0])
+
     def test_pin_refusals_say_the_tries_left_and_until_when_to_wait(self):
         """A refusal is composed from what the control service sends with it: the tries
         left, or whose wrong PINs it waits for (lockout) and until when (wait_seconds, as a

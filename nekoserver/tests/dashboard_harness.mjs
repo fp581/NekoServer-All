@@ -148,6 +148,7 @@ const DETAILED = new Set([
   'issueDetails',
   'themesKept',
   'askFlow',
+  'reloadsAfter',
   'approveFlow',
   'bugBoxCopy',
   'cutOffEntry',
@@ -1898,6 +1899,24 @@ SPECIAL.mediaBackupSaid = asked => {
   const share = said.textContent;
   box.said(true);
   return [share, said.textContent];
+};
+
+/* A reading the server refuses with this code: whether the page then loads itself again.
+   The page is drawn after each reading, which this stand-in does not have. */
+SPECIAL.reloadsAfter = async code => {
+  keptPage();
+  let reloads = 0;
+  globalThis.location.reload = () => {
+    reloads += 1;
+  };
+  globalThis.fetch = async () => ({
+    ok: false,
+    headers: { get: () => null },
+    text: async () => JSON.stringify({ error: code, message: '' })
+  });
+  await app.load('live').catch(() => null);
+  delete globalThis.location.reload;
+  return reloads;
 };
 
 /* One call after the other: the ones above each bring their own page and server. */
