@@ -34,7 +34,8 @@ lists_limit=1200
 limited=() # what retrying runs its command with; refresh_lists puts its time limit here
 # timeout's exit codes for a command it stopped, or had to kill.
 out_of_time() {
-  ((${#limited[@]} && ($1 == 124 || $1 == 137)))
+  local code=$1
+  ((${#limited[@]} && (code == 124 || code == 137)))
 }
 retrying() {
   local program="$1" attempt=1 waited=0 code output broken off='its line under /etc/apt/sources.list.d/'
@@ -152,6 +153,11 @@ refresh_lists() {
       # failing at once.
       echo 'Refreshing the package lists (zypper refresh).'
       zypper_run --quiet refresh
+      ;;
+    arch) ;; # nothing to do: it refreshes with its full update
+    *)
+      echo "Setup cannot refresh the package lists: it does not know the system family '$family'." >&2
+      return 1
       ;;
   esac
 }
