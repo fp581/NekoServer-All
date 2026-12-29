@@ -878,6 +878,8 @@ const ALERT_GUIDES = [
   [id => id.startsWith('job:') || ['backup-key', 'backups:not-on-drive'].includes(id), 'backup'],
   [id => id.startsWith('startup:'), 'startup'],
   [id => id.startsWith('download-vpn:'), 'vpn'],
+  [id => id === 'name-lookup', 'name_lookup'],
+  [id => id === 'internet', 'internet'],
   [id => id === 'jellyfin:streaming-key', 'streaming'],
   [id => id.includes('heartbeat'), 'heartbeat'],
   [id => id.includes('notif'), 'notifications'],
@@ -2755,16 +2757,17 @@ function bugBox(report) {
     el('p', 'hint', REPORT_CARE),
     area,
     keyed(
-      button('Copy report', async () => {
-        if (await copied(report)) {
-          toast('Report copied.');
-          return;
-        }
-        // The browser cannot copy here, or did not allow it: the report is selected instead.
-        area.select();
-        toast('Your browser could not copy it, so the report is selected. Copy it from there.');
-      }),
+      button('Copy report', () => copyReport(area)),
       'ask-copy-report'
+    ),
+    el(
+      'p',
+      'hint',
+      'Whoever helps you may need to know more about your server. The Help page makes a report for them, with versions, drives, apps and logs.'
+    ),
+    keyed(
+      button('Open the Help page', () => showPlace(['help', 'help-report'])),
+      'ask-full-report'
     )
   );
   return box;
@@ -6995,11 +6998,17 @@ function tokenHeader() {
   const t = controlToken();
   return t ? { 'X-Neko-Token': t } : {};
 }
+/* How long an answer is waited for: longer than the server waits for the control service
+ * (serve.rs CONTROL_WAIT, NEST_WAIT, REPORT_WAIT). */
+function controlWait(op) {
+  if (op.startsWith('nest-library') || ['nest-machine-sign-in', 'nest-state'].includes(op)) {
+    return 200000;
+  }
+  return op === 'diagnostic-report' ? 60000 : 20000;
+}
 async function postControl(op, body = {}) {
   const controller = new AbortController();
-  // Longer than the server waits for the control service (serve.rs CONTROL_WAIT, NEST_WAIT).
-  const wait = op.startsWith('nest-library') || ['nest-machine-sign-in', 'nest-state'].includes(op) ? 200000 : 20000;
-  const timer = setTimeout(() => controller.abort(), wait);
+  const timer = setTimeout(() => controller.abort(), controlWait(op));
   try {
     const response = await fetch('/api/control/' + op, {
       method: 'POST',
@@ -7181,6 +7190,7 @@ function forgetNest() {
 }
 function lockAgain() {
   forgetNest();
+  forgetReport();
   setControlToken('');
   toast('Locked on this device.');
   void load('control');
@@ -10455,6 +10465,32 @@ const GUIDES = {
     unit: 'docker.service',
     extra: 'sudo docker logs --tail 50 neko-qbittorrent-gluetun-1'
   },
+  /* No name on the internet is found, or nothing on it answers (collect.rs internet_alerts). */
+  name_lookup: {
+    title: 'Your server can’t look up names on the internet',
+    intro:
+      'Your server reaches the internet, but it can’t find the addresses of websites by their names. This can happen after a power cut. Your files are safe, and your apps still work at home. Updates, new downloads and setup wait until it works again.',
+    steps: [
+      'Restart your server. As it starts, it repairs this by itself.',
+      'Wait 30 minutes. Your server checks every 10 minutes, and the alert goes away once names are found.',
+      'If the alert is back, restart your router. It usually looks up the names for your whole home.',
+      'If that doesn’t help either, open the guide below on your phone or another computer. It shows the repair by hand.'
+    ],
+    unit: 'nekoserver-name-lookup-check.service',
+    page: 'RECOVERY.md#no-name-lookup-after-a-power-cut'
+  },
+  internet: {
+    title: 'Your server can’t reach the internet',
+    intro:
+      'Your files are safe, and your apps still work at home. Updates and new downloads wait until the connection is back.',
+    steps: [
+      'Open a website on your phone, with the phone on your home Wi-Fi. If it doesn’t open, the whole home is offline. Restart your router, or ask your internet provider.',
+      'If other devices are online, check the network cable or the Wi-Fi of your server.',
+      'Restart your server. It checks the connection every 10 minutes, and the alert goes away once it is back.'
+    ],
+    unit: 'nekoserver-name-lookup-check.service',
+    page: 'RECOVERY.md#no-name-lookup-after-a-power-cut'
+  },
   /* Streaming in Jellyfin without its TMDB key: the key is pasted on the Apps page's card. */
   streaming: {
     title: 'Give streaming in Jellyfin its TMDB key',
@@ -10882,66 +10918,92 @@ function installHelp() {
   }
   return box;
 }
-function tally(rows) {
-  const out = {};
-  for (const r of rows) {
-    const k = Object.hasOwn(LABELS, r.status) ? r.status : 'unknown';
-    out[k] = (out[k] || 0) + 1;
-  }
-  return out;
+/* ---------- the report for a helper (Help page) ---------- */
+/* Made by the server (report.rs) behind the PIN, and kept in this page alone. What is saved
+ * and copied is the text shown, never asked for a second time. `round` goes up when the
+ * report is forgotten, so one still being made then is not shown any more. */
+const REPORT = { answer: null, working: false, round: 0 };
+const REPORT_PIN =
+  'The report brings together details of your server, so it needs your PIN on every device, including the server.';
+function forgetReport() {
+  REPORT.answer = null;
+  REPORT.working = false;
+  REPORT.round += 1;
+  renderReport();
 }
-/* The support report's value for lights the control service has not reported on: a value
- * read by whoever helps, kept as it is in reports already sent, never translated. */
-const LIGHTS_NOT_CHECKED = 'not checked';
-function hardwareCounts() {
-  const live = state.live;
-  if (!live) {
-    return null;
-  }
-  return {
-    sensors: list(live.sensors).length,
-    gpus: list(live.gpus).length,
-    npus: list(live.npus).length,
-    lights: text(state.control?.lights?.status, LIGHTS_NOT_CHECKED)
-  };
-}
-function diagnostics() {
-  const s = state.status;
-  if (!s) {
-    toast('Wait for your server’s status, then try again.');
+async function makeReport() {
+  if (!signedIn()) {
+    unlockDialog(makeReport, 'HELP', REPORT_PIN);
     return;
   }
-  // A deliberate allowlist: counts and versions, never the whole snapshot.
-  const summary = {
-    format: 'neko-dashboard-support-v2',
-    server_version: RELEASE_NUMBER.test(s.version) ? s.version : 'unknown',
-    exported_at: new Date().toISOString(),
-    readings_current: !statusStale(),
-    problem: problem(),
-    apps: tally(serverApps(s).map(a => ({ status: appState(a) }))),
-    backups: tally(s.backups),
-    drives: {
-      connected: s.storage.filter(d => d.status === 'mounted').length,
-      other: s.storage.filter(d => d.status !== 'mounted').length
-    },
-    integrity: {
-      damaged_or_missing: s.integrity.reduce((n, c) => n + integrityBad(c), 0),
-      unchecked: s.integrity.reduce((n, c) => n + count(c.unverified), 0)
-    },
-    startup_off: s.startup.filter(u => !u.enabled).map(u => text(u.unit)),
-    hardware: hardwareCounts(),
-    note: 'Counts only. Read before sharing.'
-  };
-  const blob = new Blob([JSON.stringify(summary, null, 2) + '\n'], { type: 'application/json' }),
-    url = URL.createObjectURL(blob),
+  const round = (REPORT.round += 1);
+  REPORT.answer = null;
+  REPORT.working = true;
+  renderReport();
+  const answer = await postControl('diagnostic-report');
+  if (round !== REPORT.round) {
+    return;
+  }
+  REPORT.working = false;
+  REPORT.answer = answer.ok ? answer : null;
+  renderReport();
+  if (answer.error === 'E43' && state.control?.access?.pin_set) {
+    unlockDialog(makeReport, 'HELP', REPORT_PIN);
+  } else if (!answer.ok) {
+    toast(controlMessage(answer));
+  }
+}
+function saveReport({ text: shown, name }) {
+  const url = URL.createObjectURL(new Blob([shown], { type: 'text/plain;charset=utf-8' })),
     a = el('a');
   a.href = url;
-  a.download = 'nekoserver-summary-' + new Date().toISOString().slice(0, 10) + '.json';
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('Summary downloaded. Read it before you share it.');
+}
+async function copyReport(area) {
+  if (await copied(area.value)) {
+    toast('Report copied.');
+    return;
+  }
+  // The browser cannot copy here, or did not allow it: the report is selected instead.
+  area.select();
+  toast('Your browser could not copy it, so the report is selected. Copy it from there.');
+}
+function reportBox(answer) {
+  const area = el('textarea', 'report-text'),
+    actions = el('div', 'dialog-actions');
+  area.readOnly = true;
+  area.rows = 20;
+  area.value = answer.text;
+  area.setAttribute('aria-label', 'The report');
+  actions.append(
+    keyed(
+      button('Save the report', () => saveReport(answer), 'button'),
+      'report-save'
+    ),
+    keyed(
+      button('Copy the report', () => copyReport(area), 'button secondary'),
+      'report-copy'
+    ),
+    keyed(button('Close', forgetReport, 'button secondary'), 'report-close')
+  );
+  return [
+    el(
+      'p',
+      '',
+      'This report leaves out your passwords, keys, addresses, names and the names of your files. Read it before you send it. If you see anything private, do not send it, and tell us.'
+    ),
+    area,
+    actions
+  ];
+}
+function renderReport() {
+  $('report-make').disabled = REPORT.working;
+  put('report', REPORT.answer ? reportBox(REPORT.answer) : []);
+  $('report-working').hidden = !REPORT.working;
 }
 
 /* ---------- settings ---------- */
@@ -14340,7 +14402,7 @@ $('ask-form').addEventListener('submit', e => {
   sendQuestion();
 });
 $('ask-input').addEventListener('input', askNote);
-$('export').addEventListener('click', diagnostics);
+$('report-make').addEventListener('click', makeReport);
 $('close-dialog').addEventListener('click', () => $('dialog').close());
 $('dialog').addEventListener('close', () => {
   document.body.append($('toast'));

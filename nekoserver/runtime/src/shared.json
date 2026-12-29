@@ -446,6 +446,181 @@
     "_about": "How long the home-network gateway's start check (startup.rs wait_for_lan) waits for this server's home-network address to appear before it refuses. After a power cut the PC is up before the router hands out addresses again; refused at once, the gateway used up its tries and the home addresses stayed down until someone started it. The gateway's unit (gateway_tools.unit) gives the check this long.",
     "address_wait_seconds": 240
   },
+  "diagnostic_report": {
+    "_about": "The report for a helper (report.rs). It is deny-first: only the fields listed here may appear in it, each in the form its `kind` allows, and only the `words`, `steps`, `drives` and `notes` listed here are said as they are. Everything free goes through report_filter.rs. A field added here also goes on the list in tests/test_diagnostic_report.py, on purpose.",
+    "format": "neko-diagnostic-v1",
+    "sections": [
+      {
+        "id": "about",
+        "title": "About this report",
+        "fields": [
+          { "id": "made_at", "label": "Made", "kind": "time" },
+          { "id": "time_zone", "label": "Time zone", "kind": "zone" },
+          { "id": "readings_at", "label": "Readings from", "kind": "time" },
+          { "id": "not_read", "label": "Not read", "kind": "note" }
+        ]
+      },
+      {
+        "id": "nekoserver",
+        "title": "NekoServer",
+        "fields": [
+          { "id": "version", "label": "Version", "kind": "version" },
+          { "id": "channel", "label": "Release channel", "kind": "word" },
+          { "id": "newest_release", "label": "Newer release offered", "kind": "version" },
+          { "id": "release_checked_at", "label": "Releases checked", "kind": "time" },
+          { "id": "unfinished_job", "label": "Job left unfinished", "kind": "job" },
+          { "id": "unfinished_at", "label": "It stopped at", "kind": "text" },
+          { "id": "steps_done", "label": "Setup steps done", "kind": "count" },
+          { "id": "step", "label": "Setup step", "kind": "step" },
+          { "id": "step_reason", "label": "Reason", "kind": "text" }
+        ]
+      },
+      {
+        "id": "computer",
+        "title": "The computer",
+        "fields": [
+          { "id": "linux", "label": "Linux", "kind": "model" },
+          { "id": "kernel", "label": "Kernel", "kind": "model" },
+          { "id": "processor", "label": "Processor", "kind": "model" },
+          { "id": "memory", "label": "Memory", "kind": "size" },
+          { "id": "memory_used", "label": "Memory in use", "kind": "percent" },
+          { "id": "temperature", "label": "Processor temperature", "kind": "celsius" },
+          { "id": "uptime", "label": "Running for", "kind": "duration" },
+          { "id": "docker", "label": "Docker", "kind": "version" },
+          { "id": "docker_storage", "label": "Docker storage", "kind": "word" },
+          { "id": "containers_ours", "label": "NekoServer containers", "kind": "count" },
+          { "id": "containers_other", "label": "Other containers", "kind": "count" },
+          { "id": "tailscale", "label": "Tailscale", "kind": "version" },
+          { "id": "tailscale_state", "label": "Tailscale state", "kind": "word" }
+        ]
+      },
+      {
+        "id": "drives",
+        "title": "Drives",
+        "fields": [
+          { "id": "drive_state", "label": "State", "kind": "word" },
+          { "id": "size", "label": "Size", "kind": "size" },
+          { "id": "used", "label": "In use", "kind": "percent" },
+          { "id": "read_only", "label": "Read-only", "kind": "yes_no" },
+          { "id": "fs_errors", "label": "Filesystem errors", "kind": "count" },
+          { "id": "health", "label": "Health check", "kind": "word" },
+          { "id": "drive_temperature", "label": "Temperature", "kind": "celsius" },
+          { "id": "holds", "label": "Holds", "kind": "word" },
+          { "id": "mirror", "label": "State", "kind": "word" },
+          { "id": "nas", "label": "NAS disk", "kind": "word" },
+          { "id": "drive_job", "label": "Last change to the drives", "kind": "word" },
+          { "id": "drive_job_unfinished", "label": "A change to the drives waits to be finished", "kind": "yes_no" }
+        ]
+      },
+      {
+        "id": "apps",
+        "title": "Apps",
+        "fields": [
+          { "id": "app_state", "label": "State", "kind": "word" },
+          { "id": "app_health", "label": "Health check", "kind": "word" },
+          { "id": "answers", "label": "Answers", "kind": "yes_no" },
+          { "id": "restarts", "label": "Restarts by Docker", "kind": "count" },
+          { "id": "app_version", "label": "Version", "kind": "version" },
+          { "id": "waiting_version", "label": "Version waiting", "kind": "version" },
+          { "id": "waiting_since", "label": "Waiting since", "kind": "time" },
+          { "id": "last_update_at", "label": "Last update", "kind": "time" },
+          { "id": "last_update", "label": "Last update ended", "kind": "word" }
+        ]
+      },
+      {
+        "id": "checks",
+        "title": "Checks that did not pass",
+        "fields": [
+          { "id": "alert_now", "label": "Alert", "kind": "finding" },
+          { "id": "app_check", "label": "App check", "kind": "finding" },
+          { "id": "server_check", "label": "Server check", "kind": "finding" },
+          { "id": "server_check_detail", "label": "Detail", "kind": "text" },
+          { "id": "failed_unit", "label": "Failed service", "kind": "unit" }
+        ]
+      },
+      {
+        "id": "system",
+        "title": "Linux updates",
+        "fields": [
+          { "id": "system_checked_at", "label": "Checked", "kind": "time" },
+          { "id": "system_waiting", "label": "Updates waiting", "kind": "count" },
+          { "id": "restart", "label": "Restart", "kind": "word" }
+        ]
+      },
+      {
+        "id": "backups",
+        "title": "Backups and other jobs",
+        "fields": [
+          { "id": "job_state", "label": "State", "kind": "word" },
+          { "id": "job_started", "label": "Last started", "kind": "time" },
+          { "id": "job_finished", "label": "Last finished", "kind": "time" },
+          { "id": "job_success", "label": "Last success", "kind": "time" },
+          { "id": "job_stage", "label": "Stage", "kind": "text" },
+          { "id": "job_reason", "label": "Reason", "kind": "text" },
+          { "id": "job_missing", "label": "Files it could not copy", "kind": "count" },
+          { "id": "copy_checked", "label": "Last full check", "kind": "time" },
+          { "id": "copy_damaged", "label": "Damaged", "kind": "count" },
+          { "id": "copy_missing", "label": "Missing", "kind": "count" },
+          { "id": "copy_unchecked", "label": "Not checked yet", "kind": "count" },
+          { "id": "nest_state", "label": "State", "kind": "word" },
+          { "id": "nest_success", "label": "Last success", "kind": "time" },
+          { "id": "backup_password", "label": "Backup password set up", "kind": "yes_no" }
+        ]
+      },
+      {
+        "id": "alerts",
+        "title": "Alerts of the last 30 days",
+        "fields": [
+          { "id": "alert_seen", "label": "Alert", "kind": "alert" },
+          { "id": "phone", "label": "Alerts to the phone", "kind": "word" },
+          { "id": "phone_reason", "label": "Why not", "kind": "word" },
+          { "id": "phone_success", "label": "Last one that arrived", "kind": "time" }
+        ]
+      },
+      {
+        "id": "logs",
+        "title": "Logs",
+        "fields": [
+          { "id": "log_setup", "label": "Setup, last lines", "kind": "log" },
+          { "id": "log_job", "label": "Last run", "kind": "log" },
+          { "id": "log_failed", "label": "Failed service", "kind": "log" }
+        ]
+      }
+    ],
+    "words": [
+      "NeedsLogin", "NeedsMachineAuth", "NoState", "Running", "Starting", "Stopped", "add", "ambiguous",
+      "archive", "backups", "beta", "blocked", "btrfs", "cancelled", "change", "changed", "charger",
+      "checking", "cloud", "completed", "connected", "created", "critical", "current", "data_ssd", "dead",
+      "degraded", "delivery", "disabled", "docker_down", "done", "down", "empty", "exited", "expiry", "fail",
+      "failed", "failed_start", "failing", "finishing", "first", "fuse-overlayfs", "healthy", "held", "hold",
+      "info", "inspected", "installed", "library", "login", "login_waits", "lost", "media", "media_hdd",
+      "missing", "mounted", "movies", "music", "nas", "needs_setup", "needs_you", "nest", "none",
+      "not-applied", "not-on-drive", "not_configured", "not_connected", "not_required", "not_set_up", "off",
+      "ok", "old-kept", "os", "outdated", "overlay2", "overlayfs", "partial", "pass", "paused", "photos",
+      "planned", "quiet", "read_only", "ready", "rebuilding", "reconnecting", "refused", "required",
+      "restarting", "retrying", "running", "same-drive", "scanning", "silent", "skipped", "ssd", "stable",
+      "stale", "starting", "streaming-key", "success", "unavailable", "undone", "unfinished", "unhealthy",
+      "unknown", "unreachable", "unreached", "uploading", "usb", "usb_nextcloud", "usb_photos", "vfs",
+      "waiting", "waiting_retry", "warning", "working", "wrong_drive", "zfs"
+    ],
+    "steps": [
+      "system", "network_storage", "storage", "capacity", "recovery", "account_credentials", "server_os",
+      "docker", "recovery_checkpoint", "media", "photos", "photo_preservation", "photo_backup", "nextcloud",
+      "accounts", "hardware_video", "onboarding", "music", "assistant", "gateway_lan", "tailscale",
+      "gateway_tailnet", "samba", "media_monitor", "dashboard", "tv", "desktop", "app_backup",
+      "notifications", "heartbeat", "host_backup", "maintenance", "backup_cards", "family_nest",
+      "family_library", "music_backup"
+    ],
+    "drives": ["System drive", "Apps drive", "Media drive", "USB backup drive", "Extra drive"],
+    "notes": {
+      "settings": "NekoServer's settings could not be read, so most of this report is empty.",
+      "readings": "The dashboard's readings could not be read, so the drives, apps, backups and alerts are left out.",
+      "apps_drive": "The apps drive is not connected, so setup's log and the jobs' reports on it could not be read.",
+      "docker": "Docker gave no answer, so its version and containers are left out.",
+      "services": "Linux gave no answer about the services, so the failed ones are left out.",
+      "logs": "Some logs could not be read in time, so they are left out."
+    }
+  },
   "cats": {
     "_about": "The dashboard's cats (DASHBOARD.md, \"The cat\"): each mood has a big animation (\"home\": Home's status cat, the Processes cat, and the stand-in when a small one can't be fetched), a small animation and a still (\"pages\"). The runtime serves exactly these files, setup installs them.",
     "home": ["happy", "playful", "resting", "sleeping", "curious", "afraid", "listening", "breezy", "grooming"],

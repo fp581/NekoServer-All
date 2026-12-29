@@ -36,6 +36,10 @@ Setup follows the same list. Its first page says how well your Linux is supporte
 | **openSUSE Tumbleweed** / **Slowroll** | **Experimental** | **2.0 has not been run end to end on openSUSE yet.** The automatic tests cover only its package handling. Try it on a spare computer first, and tell us what happens. |
 | Anything else, or a processor that isn't x86-64 | **Not supported** | Setup checks this first and stops before changing anything. |
 
+## When something goes wrong
+
+Make a **report for a helper**: on the dashboard, open **Help** and press **Make a report**. When the dashboard doesn't open, run `sudo bash install.sh --report` in the NekoServer folder. It says which versions, drives and apps you have, what failed and why. Read it, then add it to your question or [issue](https://github.com/fp581/NekoServer-All/issues). It leaves out passwords, addresses, names and file names, and NekoServer never sends it anywhere by itself. [DASHBOARD.md](DASHBOARD.md#a-report-for-a-helper) says what is in it.
+
 ## When something moves between levels
 
 A choice becomes **tested** only after it has run on real servers through at least one stabilisation release (a release with fixes only, no new features). The [changelog](../CHANGELOG.md) says when one moves.

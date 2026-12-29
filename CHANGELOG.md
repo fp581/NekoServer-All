@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
+Changes for 2.1, the release after 2.0.0, go here, one plain line each, until its first tag.
 
 - **The reason an app was not ready for an update is true in two more cases**: an app that already had the whole hour for its database update is no longer told to raise `health_wait_seconds`, which could not help. An app that was already down before the update is no longer said to have a version that does not start.
 - **The dashboard says when your server cannot look up names on the internet**, as can happen after a power cut: your apps still work at home, but updates, downloads and setup hang. The alert says what to do, and another one says when the server cannot reach the internet at all. Your server checks this every 10 minutes.
@@ -16,6 +16,9 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **A request to a page that is switched off names Add apps**: Family Nest and Backup cards still answered with setup's first page.
 - **The Updates page lists a new app soon after the upgrade that brought it**: an upgrade that worked now ends with one check for app updates. Before, the app was missing until the next daily check.
 - **A new space for a family member says that it is ready**: "Ready", with the size you chose. Before, it said "In use, 17.9 MB of 19.5 GB used" for an empty space of 20 GB. Once backups come in, the page also shows the size you chose.
+- **A report for the person who helps you**: **Make a report** on the dashboard's Help page writes down your versions, drives, apps, failed checks and backups, and the end of NekoServer's own logs. It needs your PIN. It leaves out passwords, addresses, names and the names of your files, and you see all of it before you save or copy it. NekoServer never sends it anywhere. When the dashboard does not open, `sudo bash install.sh --report` makes the same report. It takes the place of **Download summary**, which only gave counts.
+- **The alerts about the internet and name lookup have guides of their own**: what still works, what to try first, and a link to the repair by hand. Before, they opened a general guide about missing drives.
+- **The server check covers the internet check**: it says when the check that runs every 10 minutes is off or can't start. Before, the dashboard said nothing about the internet then.
 
 ## v2.0.0-rc.16
 

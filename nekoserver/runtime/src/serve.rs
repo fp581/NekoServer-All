@@ -309,8 +309,13 @@ pub(crate) const CONTROL_WAIT: Duration = Duration::from_secs(15);
 /// and the new member's one-time password would be lost. "Let NekoServer control this
 /// fan" waits for another program to stop, and to start again when that didn't work.
 pub(crate) const NEST_WAIT: Duration = Duration::from_secs(190);
+/// The wait for the report for a helper: it takes up to report.rs TIME, and a drive that is
+/// slow to answer a little more.
+const REPORT_WAIT: Duration = Duration::from_secs(50);
 fn wait_for(op: &str) -> Duration {
-    if op.starts_with("nest_library")
+    if op == crate::control::REPORT {
+        REPORT_WAIT
+    } else if op.starts_with("nest_library")
         || matches!(
             op,
             "nest_machine_sign_in" | "nest_state" | crate::control::TAKE_FAN_OVER
@@ -1070,6 +1075,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("ask", "app_ask"),
     ("assist-check", "app_assist_check"),
     ("assist-run", "app_assist_run"),
+    ("diagnostic-report", crate::control::REPORT),
     ("media-state", "app_media_state"),
     ("media-change", "app_media_change"),
     ("media-browse", "app_media_browse"),

@@ -1432,6 +1432,8 @@ impl Service {
 
 /// "Let NekoServer control this fan" (serve.rs lets it take longer than a fan change).
 pub(crate) const TAKE_FAN_OVER: &str = "fan_take_over";
+/// The report for a helper (serve.rs waits longer for it too).
+pub(crate) const REPORT: &str = "diagnostic_report";
 fn fan_control_off(service: &Service) -> Option<Value> {
     (!service.fans_on).then(|| {
         refuse(
@@ -1591,6 +1593,15 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
         }
         drop(gate);
         return fan_control_off(service).unwrap_or_else(|| service.take_fan_over(request));
+    }
+    // The report for a helper only reads, but it brings together what is otherwise spread
+    // out: it needs the PIN on the server too.
+    if op == REPORT {
+        if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Report) {
+            return refused;
+        }
+        drop(gate);
+        return crate::report::answer(service.config.as_deref());
     }
     if op.starts_with("app_") || op.starts_with("desktop_") {
         if let Some(refused) = pin_page_refused(&mut gate, request, PinPage::Apps) {
@@ -1783,6 +1794,7 @@ enum PinPage {
     Nest,
     Apps,
     FanProgram,
+    Report,
 }
 /// Why a page that always needs the PIN refuses: no PIN chosen yet, or this browser not
 /// signed in.
@@ -1792,6 +1804,7 @@ fn pin_page_refused(gate: &mut Gate, request: &Value, page: PinPage) -> Option<V
             PinPage::Cards => "The Backup cards page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
             PinPage::Nest => "The Family Nest page needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
             PinPage::FanProgram => "Letting NekoServer control this fan switches off another program, so it needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
+            PinPage::Report => "The report needs a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
             PinPage::Apps => "App controls need a PIN, and this server has none yet. To choose one, run setup again in a terminal on the server: sudo bash install.sh",
         };
         return Some(refuse("E43", words));

@@ -8,6 +8,7 @@ Open an [issue](https://github.com/fp581/NekoServer-All/issues) with:
 
 - your Linux and its version, and the NekoServer version (the dashboard's **Updates** page, **NekoServer upgrade** tab, shows it);
 - what you did, what you expected, and what happened;
+- the **report for a helper** (the dashboard's **Help** page, **Make a report**; or `sudo bash install.sh --report`). Read it before you add it;
 - what the dashboard's **Alerts** page says (a screenshot helps), and the step's log if setup failed (setup prints where it is). Leave passwords and keys out.
 
 For a security problem, do not open an issue: see [SECURITY.md](SECURITY.md).

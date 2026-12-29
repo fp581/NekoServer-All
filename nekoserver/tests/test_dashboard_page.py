@@ -1778,9 +1778,10 @@ class AskNekoPageTests(unittest.TestCase):
         self.assertEqual(page(('copied', 'works'), ('copied', 'missing'), ('copied', 'refuses')), [True, False, False])
         app = (ROOT / 'dashboard/app.js').read_text()
         self.assertNotIn('navigator.clipboard?.writeText(report)', app)
-        box = app[app.index('function bugBox(report)') :][:900]
-        self.assertIn('if (await copied(report)) {', box)
-        self.assertIn('area.select();', box)
+        self.assertIn("button('Copy report', () => copyReport(area))", app)
+        copy = app[app.index('async function copyReport(area)') :][:400]
+        self.assertIn('if (await copied(area.value)) {', copy)
+        self.assertIn('area.select();', copy)
         # The other Copy button (a command to run) goes the same way.
         self.assertEqual(app.count('navigator.clipboard.writeText('), 1, 'only inside copied()')
         self.assertIn('(await copied(value))', app)

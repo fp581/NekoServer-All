@@ -957,7 +957,7 @@ pub const GUIDES: &[&str] = &[
     "The apps update automatically one night a week; the dashboard's Updates page, App updates, has Update now. NekoServer itself: the Updates page, NekoServer upgrade, has Upgrade NekoServer (with the PIN); or in a terminal in the NekoServer-All/nekoserver folder: git pull, then sudo bash install.sh (README.md, \"Updating to a newer release\"). Linux itself: the Updates page, Linux updates, shows what is waiting.",
     "A film on a TV: LG, Samsung and Roku TVs cannot reach the server (they have no Tailscale app): plug in a box or stick that has one, or connect the server to the TV with an HDMI cable. Casting from the phone does not work: use the Jellyfin app on the TV or stick, with the Jellyfin address ending in :8443 (GATEWAY.md, \"On a TV\").",
     "A new hard drive or a NAS folder for films, shows or music: connect it (for a NAS, mount its shared folder on the server), then on the dashboard's Media folders page (with the PIN): Add a folder, choose what is in it, type its path or press Pick a folder, choose Use it where it is, and tick New downloads go there to save new ones on it. The page says in plain words why a folder can't be used (DASHBOARD.md, \"Media folders\").",
-    "The dashboard's Help page has step-by-step guides.",
+    "The dashboard's Help page has step-by-step guides. For someone who helps with a problem, it also makes a report about the server: Make a report (with the PIN). It leaves out passwords, addresses, names and file names; read it before sending it. When the dashboard does not open, in a terminal in the NekoServer folder: sudo bash install.sh --report (DASHBOARD.md, \"A report for a helper\").",
 ];
 
 /// The messages for Ollama: what Neko is and may do, then the question with the readings
@@ -2834,6 +2834,9 @@ pub(crate) mod tests {
             "**Upgrade NekoServer** (with the PIN)",
             "**Update now**",
             "Step-by-step guides",
+            "## A report for a helper",
+            "**Make a report**",
+            "sudo bash install.sh --report",
         ] {
             assert!(
                 dashboard.contains(word),

@@ -561,13 +561,16 @@
             </div>
           </header>
           <div id="install-help"></div>
-          <div class="callout">
-            <strong>Share a summary for support</strong>
+          <div class="callout" id="help-report">
+            <strong>Make a report for a helper</strong>
             <p>
-              Download a short summary with only versions and status counts. It has no file paths, addresses or
-              passwords. Read it before you share it.
+              Someone is helping you with a problem? This report tells them which versions, drives and apps your server
+              has, and what went wrong. It takes a few seconds, and you see all of it here first. NekoServer never sends
+              it anywhere. You send it yourself, to the person who helps you.
             </p>
-            <button class="button secondary" type="button" id="export">Download summary</button>
+            <button class="button secondary" type="button" id="report-make">Make a report</button>
+            <p id="report-working" role="status" hidden>Making the report…</p>
+            <div id="report"></div>
           </div>
         </section>
 
