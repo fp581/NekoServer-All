@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **Setup checks the computer before it changes anything**: it shows what must be fixed first, what is good to know and what it is about to change, and waits for your yes. The full update on Arch and the repair of Debian's package sources now come after that yes. `sudo bash install.sh --readiness` runs only the check.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.

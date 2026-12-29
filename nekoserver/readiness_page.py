@@ -283,6 +283,10 @@ def reader():
 
 
 def main(argv):
+    # Setup's own input() from the start: looking for a NekoServer that is here loads the
+    # installer, which puts it in place, and a question asked with the one before it would
+    # not see the window's buttons (wizard.line_or_start).
+    setup_progress.own_prompts()
     options = reader().parse_args(argv)
     return ACTIONS[options.action](options)
 

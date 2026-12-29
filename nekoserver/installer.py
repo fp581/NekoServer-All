@@ -1322,8 +1322,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog='sudo bash install.sh',
         description='Set up NekoServer on this server. With no options it runs the guided setup (--wizard).',
-        epilog='To only see whether this computer is ready, with nothing changed: sudo bash install.sh --readiness. '
-        'The other options are for repairs and checks; README.md, "Other ways to run setup", lists each one.',
+        epilog='The other options are for repairs and checks; README.md, "Other ways to run setup", lists each one.',
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -1342,6 +1341,11 @@ def main(argv=None):
         '--wizard', action='store_true', help='Guided setup of everything (what `sudo bash install.sh` runs)'
     )
     mode.add_argument('--recover', action='store_true', help='Guided recovery from your backups')
+    mode.add_argument(
+        '--readiness',
+        action='store_true',
+        help='Only look: say whether this computer is ready and what setup would change; changes nothing',
+    )
     mode.add_argument(
         '--finish-update',
         action='store_true',
@@ -1363,6 +1367,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.finish_update:
         return finish_update()
+    if args.readiness:
+        import readiness_page
+
+        return readiness_page.main(['show'])
     if not (args.wizard or args.recover):
         args.config = settings_for(args, parser)
     if args.config:

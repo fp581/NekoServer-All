@@ -44,7 +44,9 @@ cd NekoServer-All/nekoserver
 sudo bash install.sh
 ```
 
-Setup first installs the tools it needs. Then it asks what you want and shows you a review. It installs the apps you chose once you say yes. On a computer with a desktop, you can answer in the setup window in your browser or in the terminal. On a server without a screen, use the terminal. Allow about an hour.
+Setup first checks whether the computer is ready, and changes nothing until you say yes to what it found. Then it installs the tools it needs, asks what you want and shows you a review. It installs the apps you chose once you say yes. On a computer with a desktop, you can answer in the setup window in your browser or in the terminal. On a server without a screen, use the terminal. Allow about an hour.
+
+To look first, without installing anything, run `sudo bash install.sh --readiness`.
 
 New to the terminal, or `sudo` or `git` not working? **[The install manual](nekoserver/README.md#install)** walks through every step, and **[the setup guide](nekoserver/GUIDED-SETUP.md)** explains every page of setup.
 

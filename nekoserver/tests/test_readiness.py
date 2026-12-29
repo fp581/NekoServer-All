@@ -4,7 +4,6 @@ finding, what each stops, and that looking changes nothing."""
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import datetime as dt
 import io
-import os
 import re
 import subprocess
 import sys
@@ -587,6 +586,13 @@ class PageTests(ReadinessCase):
                 self.assertEqual(readiness_page.show(self.options('show'), said.append), code)
             self.assertIn(readiness_page.NOTHING_CHANGED, '\n'.join(said))
 
+    def test_the_option_shows_the_page(self):
+        import installer
+
+        with mock.patch.object(readiness_page, 'main', return_value=1) as shown:
+            self.assertEqual(installer.main(['--readiness']), 1)
+        shown.assert_called_once_with(['show'])
+
     def test_stops_says_why_and_that_nothing_was_changed(self):
         said = []
         computer = self.computer(room=lambda path: 0)
@@ -678,6 +684,19 @@ class AskTests(ReadinessCase):
         _, _, said = self.ask('no', python_added=True)
         self.assertIn(readiness_page.ONLY_PYTHON, said)
         self.assertNotIn(readiness_page.NOTHING_CHANGED, said)
+
+    def test_looking_does_not_swap_the_prompt_the_window_answers(self):
+        program = (
+            'import builtins, readiness_page\n'
+            'def ask(options):\n'
+            '    before = builtins.input\n'
+            '    import installer\n'
+            '    return int(before is not builtins.input)\n'
+            "readiness_page.ACTIONS['ask'] = ask\n"
+            "raise SystemExit(readiness_page.main(['ask']))\n"
+        )
+        ran = subprocess.run([sys.executable, '-c', program], cwd=ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
 
     def test_install_sh_starts_again_with_the_yes_and_its_own_arguments(self):
         started = []
