@@ -1057,6 +1057,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("app-restart", "app_restart"),
     ("update-now", "app_update_now"),
     ("update-run", "app_update_run"),
+    ("update-not-now", "app_update_not_now"),
     ("update-check", "app_update_check"),
     ("upgrade-nekoserver", "app_upgrade_nekoserver"),
     ("update-sources", "app_recommended_sources"),

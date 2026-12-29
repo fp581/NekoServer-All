@@ -20,6 +20,7 @@ use std::{
 pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("maintenance"));
 use crate::common::MEDIA_APPS as MEDIA;
+pub(crate) mod immich_upgrade;
 mod nextcloud_probe;
 pub(crate) mod parts;
 mod release_files;
@@ -2465,11 +2466,13 @@ fn resume_committed(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()>
         &|file, name| live(file, name),
         &|file, name| health(file, &format!("neko-{name}"), name, wait, false, snapshot),
     )?;
-    finish_committed(journal, snapshot, Path::new(string(cfg, "data_mount")?));
+    let data = Path::new(string(cfg, "data_mount")?);
+    immich_upgrade::finish(data, journal);
+    finish_committed(journal, snapshot, data);
     fs::remove_file(*JOURNAL)?;
     fs::File::open(Path::new(*JOURNAL).parent().unwrap())?.sync_all()?;
     scrub_all(Path::new(string(cfg, "media_mount")?));
-    clear_work(Path::new(string(cfg, "data_mount")?));
+    clear_work(data);
     Ok(())
 }
 /// Every app of the run stopped (each stop finished), from its old model.
@@ -2605,8 +2608,11 @@ fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
     // that and stop every app on each hourly retry, so its apps are only started again
     // and looked at.
     let audit = journal["kind"] == "audit";
+    let mut photos_same = Value::Null;
     if ["updating", "restoring"].contains(&phase.as_str()) && !audit {
+        immich_upgrade::before_way_back(&journal)?;
         roll_back(cfg, &mut journal, &snapshot, &phase)?;
+        photos_same = immich_upgrade::photos_after_undo(cfg, &journal);
     }
     if phase == "snapshot" {
         // Cut off while the apps were being stopped: a stop Docker is still finishing
@@ -2630,10 +2636,12 @@ fn resume_unwell(cfgpath: &Path, cfg: &Value) -> Result<Option<String>> {
     if phase != "snapshot" && phase != "backed_up" {
         remove_spent_stages(cfg, &journal, &snapshot)?;
     }
+    let data = Path::new(string(cfg, "data_mount")?);
+    immich_upgrade::came_back(data, &journal, &phase, photos_same);
     fs::remove_file(*JOURNAL)?;
     fs::File::open(Path::new(*JOURNAL).parent().unwrap())?.sync_all()?;
     scrub_all(Path::new(string(cfg, "media_mount")?));
-    clear_work(Path::new(string(cfg, "data_mount")?));
+    clear_work(data);
     Ok(unwell)
 }
 /// An update cut off while it was `phase` ("updating" or "restoring") undone: every app
@@ -3278,30 +3286,6 @@ fn immich_releases(
         .filter_map(|tag| Some((immich_version(tag)?, tag.to_string())))
         .filter(|(version, _)| version[0] == major)
         .collect())
-}
-/// Whether the Immich release `tag` may be installed over the one the .env text names:
-/// the same major always; another major only while `immich_major_update` approves it.
-fn immich_release_allowed(cfg: &Value, env: &str, tag: &str) -> bool {
-    let installed = env
-        .lines()
-        .find_map(|line| line.strip_prefix("IMMICH_VERSION="))
-        .and_then(immich_major);
-    let Some(next) = immich_major(tag) else {
-        return false;
-    };
-    if installed == Some(next) {
-        return true;
-    }
-    let wanted = cfg["maintenance"]["immich_major_update"]
-        .as_str()
-        .unwrap_or("")
-        .trim();
-    immich_major_approved(wanted, tag, &next.to_string())
-}
-/// You approve a new Immich major by naming it ("v3") or its exact release ("v3.0.1").
-/// Naming the major keeps working when a fix release comes out before the night it runs.
-fn immich_major_approved(wanted: &str, tag: &str, major: &str) -> bool {
-    !wanted.is_empty() && (wanted == tag || wanted.strip_prefix('v') == Some(major))
 }
 /// The Nextcloud major worth running now: a brand-new x.0.0 or x.0.1 counts as the
 /// previous major, as on a fresh install.
@@ -4634,24 +4618,30 @@ fn download_updates(
                 nextcloud_step = Some((from, to));
             }
         }
-        for v in candidate["services"].as_object_mut().unwrap().values_mut() {
-            let image = string(v, "image")?.to_string();
-            retry_transient(PULL_WAITS, sleep_seconds, || docker(&["pull", &image]))?;
-            let info: Value = serde_json::from_str(&docker(&["image", "inspect", &image])?)?;
-            let id = info[0]["Id"]
-                .as_str()
-                .filter(|s| image_id(s))
-                .ok_or_else(|| {
-                    Error::new("NekoServer couldn't read the new version it downloaded")
-                })?;
-            // Noted at once: a run that stops later (the night ran out, a later download
-            // failed, a rollback) leaves no other record of what it downloaded.
-            remember_images(data, &[id.to_string()]);
-            v["image"] = json!(id);
-        }
+        pull_images(data, &mut candidate)?;
         updated[name] = candidate;
     }
     Ok((updated, immich_files, nextcloud_step, deferred))
+}
+/// Every image `model` names downloaded, and named by its ID instead.
+fn pull_images(data: &Path, model: &mut Value) -> Result<()> {
+    for v in model["services"].as_object_mut().unwrap().values_mut() {
+        v["image"] = json!(pull_image(data, string(v, "image")?)?);
+    }
+    Ok(())
+}
+/// The image downloaded: its ID.
+fn pull_image(data: &Path, image: &str) -> Result<String> {
+    retry_transient(PULL_WAITS, sleep_seconds, || docker(&["pull", image]))?;
+    let info: Value = serde_json::from_str(&docker(&["image", "inspect", image])?)?;
+    let id = info[0]["Id"]
+        .as_str()
+        .filter(|s| image_id(s))
+        .ok_or_else(|| Error::new("NekoServer couldn't read the new version it downloaded"))?;
+    // Noted at once: a run that stops later (the night ran out, a later download
+    // failed, a rollback) leaves no other record of what it downloaded.
+    remember_images(data, &[id.to_string()]);
+    Ok(id.to_string())
 }
 /// What a night's run does (MONTHLY-MAINTENANCE.md).
 pub(crate) enum Plan {
@@ -4674,6 +4664,8 @@ pub(crate) struct Candidate {
     pub(crate) model: Value,
     pub(crate) immich_files: Option<PathBuf>,
     pub(crate) nextcloud_step: Option<(u64, u64)>,
+    /// A new Immich major whose database must be upgraded (immich_upgrade.rs).
+    pub(crate) database_upgrade: Option<immich_upgrade::DatabaseUpgrade>,
     /// You chose "Update now" on the dashboard: it runs whatever the time of day.
     pub(crate) anytime: bool,
 }
@@ -4721,7 +4713,12 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     // without it they stay in data.tar so the snapshot can still be restored.
     let sealing = secrets_key_ready(Path::new(SECRETS_KEY_DIR));
     let paths = snapshot_paths(&names, data, sealing);
-    let mut retention = room(cfg, &folder, &names, &paths, audit)?;
+    let database_upgrade = match plan {
+        Plan::Audit => None,
+        Plan::Update(c) => c.database_upgrade.as_ref(),
+    };
+    let more_room = database_upgrade.is_some();
+    let mut retention = room(cfg, &folder, &names, &paths, audit, more_room)?;
     let run = format!("{}-{}", (common::now() * 1e6) as u128, std::process::id());
     common::directory(&folder, 0o700)?;
     let snapshot = folder.join(&run);
@@ -4768,6 +4765,22 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     if audit {
         clear_night_ran_out(data_root);
     }
+    let immich = match (plan, database_upgrade) {
+        (Plan::Update(c), Some(database)) => Some(immich_upgrade::Upgrade {
+            cfg,
+            data,
+            media,
+            snapshot: &snapshot,
+            work: &work,
+            sig: &c.sig,
+            version: &c.version,
+            database,
+        }),
+        _ => None,
+    };
+    if let Some(immich) = &immich {
+        immich.before_stop()?;
+    }
     common::directory(Path::new("/etc/nekoserver-backups"), 0o700)?;
     // The version an update installs, so a run cut off after its commit still marks it
     // installed (resume): it is not found and installed once more.
@@ -4781,6 +4794,9 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
     common::stage("stopping the apps so the snapshot is complete");
     stop(&rows)?;
     mounts(cfgpath, cfg, false)?;
+    if let Some(immich) = &immich {
+        immich.after_stop()?;
+    }
     write_snapshot(cfg, &snapshot, &work, &names, &paths, sealing, &models)?;
     set_phase("backed_up")?;
     // The isolated restore test is the monthly check's: an update's snapshot is checked
@@ -4792,6 +4808,9 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
             &snapshot.join("restore-tests.json"),
             &json!({"status":"pass","method":"isolated containers started from extracted backups with HTTP probes; Immich and Nextcloud databases restored and checked by SQL","at":common::now()}),
         )?;
+    }
+    if let Some(immich) = &immich {
+        immich.prove_snapshot(&models)?;
     }
     // An update waits for the next night when this one ended meanwhile. The monthly check
     // installs nothing: done here (the snapshot and its restore test passed), it starts
@@ -4813,9 +4832,15 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
         "starting the updated apps"
     });
     // Originals have remained stopped since the consistent backup; no writes are lost.
+    if let Some(immich) = &immich {
+        immich.upgrade_database(&updated["immich"], health_wait(cfg))?;
+    }
     let wait = ReadyWait::Started(health_wait(cfg));
     let start = |file: &Path, name: &str| live(file, name);
     let check = |file: &Path, name: &str| {
+        if let Some(immich) = &immich {
+            immich.step(immich_upgrade::Step::Check);
+        }
         health(file, &format!("neko-{name}"), name, wait, false, &snapshot)
     };
     go_live(
@@ -4834,6 +4859,9 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
             if media_run {
                 integrations(cfgpath, cfg, Some(&waiting), only)?;
             }
+            if let Some(immich) = &immich {
+                immich.photos_unchanged()?;
+            }
             mounts(cfgpath, cfg, false)
         },
         || {
@@ -4851,6 +4879,9 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
             )
         },
     )?;
+    if immich.is_some() {
+        immich_upgrade::finish(data, &load(Path::new(*JOURNAL))?);
+    }
     // The update is committed. Cleanup is best effort: a failure here must never be
     // mistaken for a failed update, and deletes only touch a re-verified USB drive.
     // Done while the journal still says "committed": checking the snapshots kept can
@@ -4947,14 +4978,16 @@ fn checks_first(
 /// snapshots by UPDATE_SNAPSHOTS), then each drive checked for room: the HDD for the
 /// snapshot, the SSD (and the drive an app is kept on) for a rollback copy of the app
 /// data, each keeping its reserve.
-/// For the monthly check, unfinished monthly snapshots are removed to make room. Returns
-/// the retention report.
+/// For the monthly check, unfinished monthly snapshots are removed to make room.
+/// `database_upgrade`: with the extra room Immich's needs (immich_upgrade.rs). Returns the
+/// retention report.
 fn room(
     cfg: &Value,
     folder: &Path,
     names: &[String],
     paths: &(Vec<String>, Vec<String>),
     audit: bool,
+    database_upgrade: bool,
 ) -> Result<Value> {
     // Before measuring, so a folder du can't read is not reported under the step before
     // ("while waiting for a weekly USB copy at work to finish").
@@ -4970,9 +5003,18 @@ fn room(
         prune_updates(data, media, &names[0], None)?
     };
     let (ssd, hdd) = space_needed(app_bytes, media_bytes, image_bytes(names)?, audit);
+    let (more_ssd, more_hdd) = if database_upgrade {
+        immich_upgrade::extra_room(app_bytes)
+    } else {
+        (0, 0)
+    };
     // The USB drive is not used by monthly maintenance.
     let one = common::same_filesystem(data, media);
-    let mut checks = space_checks(one, (data, ssd), (media, hdd));
+    let mut checks = space_checks(
+        one,
+        (data, ssd.saturating_add(more_ssd)),
+        (media, hdd.saturating_add(more_hdd)),
+    );
     // An update of an app kept on another drive copies its rollback copy there too
     // (stage_on_drive), beside the folder there now. That drive often holds media that
     // fills it, so it needs only room for that copy, not the reserve.
@@ -4984,7 +5026,7 @@ fn room(
     checks.extend(own.as_deref().map(|base| {
         (
             base,
-            app_bytes.saturating_add(1 << 30),
+            app_bytes.saturating_add(1 << 30).saturating_add(more_ssd),
             "drive the app is stored on",
         )
     }));
@@ -5423,6 +5465,9 @@ pub fn run(a: &Args, recover: bool) -> Result<()> {
         }
         Err(e) => return reported(e),
     };
+    if let Err(e) = immich_upgrade::cut_off(&data, &journal, installed) {
+        return if recover { Err(e) } else { reported(e) };
+    }
     // An app update put right at last, here or by the monthly check's own way back: its
     // report says so, never the monthly check's.
     if ours("update") {
@@ -5920,6 +5965,8 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
         }
         common::directory(folder, 0o700)?;
     }
+    immich_upgrade::close_left_record(data)?;
+    immich_upgrade::drop_old_copies(media, common::now());
     let mut pending = crate::updates::pending(data);
     let settle = crate::updates::settle_days(cfg);
     let mut said = vec![];
@@ -5984,7 +6031,7 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
         }
         let sig = crate::updates::signature(candidate);
         if sig == crate::updates::signature(current) {
-            crate::updates::forget(data, &mut pending, name)?;
+            crate::updates::forget_same_major(data, &mut pending, name)?;
             continue;
         }
         let release = match &immich_files {
@@ -6002,6 +6049,15 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
             step,
         )?;
         note_found(data, &mut pending, name, (&sig, &version), settle)?;
+    }
+    if names.iter().any(|name| name == "immich") {
+        said.extend(look_for_immich_major(
+            cfg,
+            (data, media),
+            &models["immich"],
+            &work,
+            &mut pending,
+        ));
     }
     let mut shown = names.clone();
     shown.extend(parts::look(cfg, data, &mut pending, settle, &mut said)?);
@@ -6022,6 +6078,36 @@ fn look_for_updates(cfg: &Value, data: &Path, media: &Path) -> Result<Vec<String
         ));
     }
     Ok(said)
+}
+/// The next major version of Immich, looked for beside the releases of the one installed,
+/// with the same two rules: only once its images are pinned, and only with room for the
+/// download. Returns what to say when it could not be looked up.
+fn look_for_immich_major(
+    cfg: &Value,
+    (data, media): (&Path, &Path),
+    model: &Value,
+    work: &Path,
+    pending: &mut Value,
+) -> Option<String> {
+    let app = "immich";
+    let no_room = no_download_room(cfg, data, app, drive_space(data), image_bytes).is_some();
+    if no_room || !pinned_by_id(data, app, model) {
+        return None; // said already, of the version installed (look_for_updates)
+    }
+    let looked = immich_upgrade::look(cfg, (data, media), work, pending);
+    looked.err().map(|e| {
+        println!(
+            "{}",
+            filled(
+                "NekoServer couldn't check for a new major version of Immich: {error}. The next check tries again.",
+                &[("error", &e)],
+            )
+        );
+        filled(
+            "Immich's new major version couldn't be checked: {error}",
+            &[("error", &e)],
+        )
+    })
 }
 /// The version `found` of `app` noted in `pending` (updates::record), and said in the
 /// check's log when it is new: when it installs by itself, or that a new major waits for
@@ -6247,17 +6333,6 @@ fn load_candidate(
     let mut immich_files = None;
     let source = match saved["immich_release"].as_str() {
         Some(tag) => {
-            // A new major only while you still approve it: an approval taken back after
-            // the check downloaded it keeps the cached version from being installed.
-            let installed =
-                String::from_utf8_lossy(&common::bytes(&current.join(".env"), 64000)?).into_owned();
-            if !immich_release_allowed(cfg, &installed, tag) {
-                println!("{}", filled(
-                    "Immich {tag} was not installed: it is a new major version that is no longer approved (\"immich_major_update\" under \"maintenance\").",
-                    &[("tag", &Technical(tag))],
-                ));
-                return Ok(None);
-            }
             // The new release's compose file, with today's .env (and graphics file)
             // naming the new release.
             let files = work.join("immich-candidate");
@@ -6269,7 +6344,7 @@ fn load_candidate(
                 0o600,
             )?;
             let major = immich_major(tag).unwrap_or_default();
-            let env = release_files::env_for(&installed, tag, major, data);
+            let env = release_files::env_for(&immich_env(data)?, tag, major, data);
             common::atomic(&files.join(".env"), env.as_bytes(), 0o600)?;
             keep_additions(&current, &files)?;
             immich_files = Some(files.clone());
@@ -6318,6 +6393,7 @@ fn load_candidate(
         model,
         immich_files,
         nextcloud_step: step,
+        database_upgrade: immich_upgrade::DatabaseUpgrade::saved(&folder),
         anytime: false,
     }))
 }
@@ -6395,7 +6471,12 @@ pub fn update_apps(a: &Args) -> Result<()> {
     // Anything a cut-off run left is finished first (or undone). One this release can't
     // finish is tried again by the service's stop step, which starts a newer release
     // that is due (see run).
-    if let Err(e) = resume(&cfgpath, &cfg) {
+    let left = load(Path::new(*JOURNAL)).unwrap_or_default();
+    let kept = committed();
+    let put_right = resume(&cfgpath, &cfg)
+        .and_then(|()| immich_upgrade::cut_off(&data, &left, kept))
+        .and_then(|()| immich_upgrade::close_left_record(&data));
+    if let Err(e) = put_right {
         return reported(e);
     }
     // Update now that waited behind the update night, which installed that very version:
@@ -6738,9 +6819,9 @@ fn install_due(
     standing: &Standing,
 ) -> Result<backup::Outcome> {
     let pending = crate::updates::pending(data);
-    let approved = crate::updates::approved(data);
     let settle = crate::updates::settle_days(cfg);
     let now = common::now();
+    let approved = immich_upgrade::choices(cfg, data, now);
     let work = data.join(crate::updates::FOLDER).join(WORK);
     let (mut done, mut failed) = (vec![], Failures::default());
     // How many of `failed` are updates undone.
@@ -6765,6 +6846,7 @@ fn install_due(
             continue;
         };
         let (sig, version) = (candidate.sig.clone(), candidate.version.clone());
+        let upgrades_database = candidate.database_upgrade.is_some();
         println!("{}", filled(
             "Updating {app} to {version} ({why}). NekoServer takes a snapshot of {app}, installs the update and checks that the app works.",
             &[
@@ -6803,8 +6885,13 @@ fn install_due(
                 // A version chosen on the dashboard (for the night, or with Update now) that
                 // got as far as installing is chosen no more, also when putting the earlier
                 // one back failed: later nights install the newest settled version instead.
-                if rolled_back(phase) {
+                // Immich's database upgrade is never tried again by itself, however far it got.
+                if rolled_back(phase) || (upgrades_database && !night_was_over(&failure)) {
                     crate::updates::unchoose(data, &app, &sig)?;
+                }
+                let ended = immich_upgrade::Ended::of(resumed.is_ok(), &failure, phase);
+                if upgrades_database && !installed {
+                    immich_upgrade::failed(data, &version, &failure, ended);
                 }
                 if let Err(e) = resumed {
                     if !installed {
@@ -6847,10 +6934,12 @@ fn install_due(
                     let aside = rolled_back(phase)
                         .then(|| set_aside(data, &app, run))
                         .flatten();
-                    failed.push(
-                        &app,
-                        not_installed(&app, &version, &failure, (phase, chosen), aside.as_deref()),
-                    );
+                    let line = if upgrades_database {
+                        immich_upgrade::not_installed(&version, &failure, ended, aside.as_deref())
+                    } else {
+                        not_installed(&app, &version, &failure, (phase, chosen), aside.as_deref())
+                    };
+                    failed.push(&app, line);
                 }
             }
         }
@@ -8942,7 +9031,14 @@ pub(crate) mod tests {
         let paths = (vec!["compose/nextcloud".to_string()], vec![]);
         common::stage("waiting for a weekly USB copy to finish");
         let folder = root.join("hdd/backups/monthly");
-        let failed = room(&cfg, &folder, &["nextcloud".to_string()], &paths, true);
+        let failed = room(
+            &cfg,
+            &folder,
+            &["nextcloud".to_string()],
+            &paths,
+            true,
+            false,
+        );
         let stage = common::current_stage();
         let _ = fs::remove_dir_all(&root);
         assert!(failed.is_err());
@@ -10499,56 +10595,6 @@ pub(crate) mod tests {
         assert_eq!(done.partial, Some(json!([sonarr])));
         let _ = fs::remove_dir_all(&root);
     }
-    #[test]
-    fn a_cached_immich_major_needs_its_approval_still_when_installed() {
-        let root =
-            crate::testkit::temp_dir().join(format!("neko-immich-revoke-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let data = root.join("ssd");
-        fs::create_dir_all(data.join("compose/immich")).unwrap();
-        fs::write(
-            data.join("compose/immich/.env"),
-            "IMMICH_VERSION=v2.5.0\nDB_PASSWORD=x\n",
-        )
-        .unwrap();
-        let folder = crate::updates::candidate_folder(&data, "immich", "s1");
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("compose.yaml"), "services: {}\n").unwrap();
-        fs::write(
-            folder.join("candidate.json"),
-            json!({"format": "neko-update-candidate-v1", "app": "immich", "images": {}, "immich_release": "v3.0.1"}).to_string(),
-        )
-        .unwrap();
-        let found = json!({"sig": "s1", "version": "v3.0.1"});
-        let cfg = |wanted: &str| json!({"media_mount": "/mnt/m", "maintenance": {"immich_major_update": wanted}});
-        // The approval was taken back after the check downloaded it: not installed.
-        let revoked = load_candidate(&cfg(""), &data, "immich", &found, &root.join("work"));
-        assert!(matches!(revoked, Ok(None)));
-        // Still approved: it goes on to be loaded (this fake one then fails its model).
-        let approved = load_candidate(&cfg("v3"), &data, "immich", &found, &root.join("work"));
-        assert!(!matches!(approved, Ok(None)));
-        // The same major needs no approval.
-        assert!(immich_release_allowed(
-            &cfg(""),
-            "IMMICH_VERSION=v2.5.0",
-            "v2.6.1"
-        ));
-        assert!(!immich_release_allowed(
-            &cfg(""),
-            "IMMICH_VERSION=v2.5.0",
-            "v3.0.1"
-        ));
-        assert!(!immich_release_allowed(
-            &cfg("v3"),
-            "IMMICH_VERSION=v2.5.0",
-            "nonsense"
-        ));
-        fs::remove_dir_all(root).unwrap();
-    }
-    #[test]
-    fn nextcloud_major_notice_waits_for_early_fixes() {
-        assert!(immich_major_approved("v3", "v3.0.2", "3"));
-    }
     /// GitHub's API as the update check asks it: `latest` is its latest release.
     fn immich_on_github(latest: &'static str) -> impl Fn(&str) -> Result<String> {
         move |url: &str| {
@@ -10604,10 +10650,9 @@ pub(crate) mod tests {
         let mut beta = latest("v3.1.0");
         beta["prerelease"] = json!(true);
         assert!(immich_next("v3.0.2", &beta).is_err());
-        assert!(immich_major_approved("v3.0.2", "v3.0.2", "3"));
-        assert!(!immich_major_approved("v3.0.1", "v3.0.2", "3"));
-        assert!(!immich_major_approved("v2", "v3.0.2", "3"));
-        assert!(!immich_major_approved("", "v3.0.2", "3"));
+    }
+    #[test]
+    fn nextcloud_major_notice_waits_for_early_fixes() {
         assert_eq!(nextcloud_recommended_major("v32.0.0"), Some(31));
         assert_eq!(nextcloud_recommended_major("v32.0.2"), Some(32));
         assert_eq!(nextcloud_recommended_major("v32.1.0"), Some(32));
@@ -11790,7 +11835,7 @@ pub(crate) mod tests {
             .find("crate::updates::unchoose(data, &app, &sig)?;")
             .unwrap();
         assert!(dropped < due.find("let broken = left_broken(").unwrap());
-        assert!(due[..dropped].contains("if rolled_back(phase) {"));
+        assert!(due[..dropped].contains("if rolled_back(phase) || (upgrades_database"));
         // Whether a choice is dropped is read from the chosen versions themselves, as
         // Update now's version never carries the night's "approved" mark.
         assert!(due[..dropped].contains("approved(data)[\"apps\"][&app] == sig.as_str()"));

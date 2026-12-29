@@ -1842,6 +1842,11 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
             (Some(app), Some(sig)) => update_now(config, app, sig),
             _ => refuse("E42", "Which update? Reload the page and try again."),
         },
+        // A version chosen for the update night, chosen no more.
+        "app_update_not_now" => match (request["app"].as_str(), request["sig"].as_str()) {
+            (Some(app), Some(sig)) => update_not_now(config, app, sig),
+            _ => refuse("E42", "Which update? Reload the page and try again."),
+        },
         // Both start a background service, so closing the page stops nothing; the
         // Updates page shows its progress (its job report).
         "app_upgrade_nekoserver" => match request["tag"].as_str() {
@@ -2126,6 +2131,23 @@ fn update_now(config: &Path, app: &str, sig: &str) -> Value {
             let next = crate::collect::timer_of("nekoserver-updates")["next_run_at"].as_f64();
             json!({"ok": true, "message": format!("{app} {version} will be installed at the next update night ({}). Your server checks it afterwards and goes back to the old version if it fails.", update_night(&cfg, next))})
         }
+        Err(e) => refuse("E42", &e.to_string()),
+    }
+}
+/// "Don't install it" for a version chosen for the update night. The PIN is already checked.
+fn update_not_now(config: &Path, app: &str, sig: &str) -> Value {
+    let cfg = common::json(config, 64000);
+    let still_chosen = guarded_ssd(config, &cfg).and_then(|data| {
+        crate::updates::unchoose(&data, app, sig)?;
+        let chosen = crate::maintenance::immich_upgrade::choices(&cfg, &data, common::now());
+        Ok(chosen["apps"][app] == sig)
+    });
+    match still_chosen {
+        Ok(false) => json!({"ok": true, "message": filled(
+            "{app} stays as it is at the next update night. You can choose this version again on the Updates page.",
+            &[("app", &apps::app_name(app))],
+        )}),
+        Ok(true) => refuse("E42", "This version is also approved in my-config.json, with \"immich_major_update\" under \"maintenance\". Empty that setting, then run setup again: sudo bash install.sh"),
         Err(e) => refuse("E42", &e.to_string()),
     }
 }

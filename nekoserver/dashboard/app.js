@@ -9743,13 +9743,207 @@ const INSTALLS_NEXT = new Set(['chosen', 'next_night']);
 function waitingWhen(w, waiting, now = nowSeconds()) {
   return filled(WAITING_SAID[waitingState(w, waiting, now)], { day: day(w.installs_from) });
 }
-function waitingRow(app, name, w, waiting = [w]) {
+/* ---------- Immich's next major version (maintenance/immich_upgrade.rs) ----------
+ * It upgrades the photo database, which cannot be undone by going back a version, so it is
+ * chosen in a dialog that says so. `needs` on a waiting version marks it: the minutes the
+ * photos are unavailable, and the room each drive needs and has. */
+const PHOTO_DRIVES = { data: 'apps drive', media: 'media drive', both: 'drive' };
+function majorNumber(version) {
+  return text(version).replace(/^v/, '').split('.')[0];
+}
+function lacksRoom(drive) {
+  return drive.free < drive.needed;
+}
+function roomLine(drive) {
+  const named = {
+    drive: PHOTO_DRIVES[drive.drive],
+    needed: bytes(drive.needed),
+    free: bytes(drive.free),
+    more: bytes(drive.needed - drive.free)
+  };
+  return filled(
+    lacksRoom(drive)
+      ? 'Your {drive} needs {needed} free, and {free} is free. Free up {more} more on it, then select Check for updates.'
+      : 'Your {drive} needs {needed} free, and {free} is free.',
+    named
+  );
+}
+function needsOf(w) {
+  const needs = object(w.needs);
+  return { minutes: needs.minutes, drives: list(needs.drives).filter(d => Object.hasOwn(PHOTO_DRIVES, d.drive)) };
+}
+function immichUpgradeWords(installed, w) {
+  const { minutes, drives } = needsOf(w);
+  const named = { next: majorNumber(w.version), now: majorNumber(installed) };
+  return [
+    filled(
+      'Immich {next} changes how your photo database is stored, and Immich {now} can’t read it after that. So NekoServer first makes two copies of the database and tests one of them. If anything goes wrong, Immich {now} comes back by itself.',
+      named
+    ),
+    'Your photos and videos are not changed. Only the database is: your albums, faces, places and who shared what. NekoServer checks afterwards that every photo file is still there, unchanged.',
+    ...(numeric(minutes)
+      ? [
+          counted(minutes, {
+            one: 'Your photos are unavailable for about {count} minute. Phones keep new photos and upload them afterwards.',
+            other:
+              'Your photos are unavailable for about {count} minutes. Phones keep new photos and upload them afterwards.'
+          })
+        ]
+      : []),
+    ...drives.map(roomLine),
+    '“Update tonight” starts it at the next update night, which may be a later day. “Update now” starts it at once.',
+    filled(
+      'Once Immich {next} runs and your phones have used it, you can’t go back to Immich {now} without losing what was added since. Phones need version 3 or newer of the Immich app.',
+      named
+    )
+  ];
+}
+function confirmImmichUpgrade(installed, w) {
+  const next = majorNumber(w.version),
+    sig = text(w.sig),
+    full = needsOf(w).drives.some(lacksRoom);
+  const choose = (label, op, starting) => {
+    const b = button(
+      label,
+      () => {
+        $('dialog').close();
+        withPin(() => appAction(op, { app: 'immich', sig }, filled(starting, { next })));
+      },
+      'button'
+    );
+    b.disabled = full;
+    return b;
+  };
+  const cancel = button('Not now', () => $('dialog').close(), 'button secondary');
+  const actions = el('div', 'dialog-actions');
+  actions.append(
+    keyed(
+      choose('Update tonight', 'update-now', 'Immich {next} will install at the next update night'),
+      'immich-tonight'
+    ),
+    keyed(choose('Update now', 'update-run', 'Updating to Immich {next}…'), 'immich-now'),
+    cancel
+  );
+  openDialog('', filled('Update to Immich {next}?', { next }), [
+    ...immichUpgradeWords(installed, w).map(line => el('p', '', line)),
+    notesLink('immich', text(w.version)),
+    actions
+  ]);
+  requestAnimationFrame(() => cancel.focus());
+}
+function immichUpgradeActions(installed, w) {
+  const about = filled('About Immich {next}…', { next: majorNumber(w.version) });
+  return [
+    keyed(
+      button(about, () => confirmImmichUpgrade(installed, w)),
+      'about-immich'
+    )
+  ];
+}
+const IMMICH_STEPS = {
+  copy: 'Copying your photo database',
+  test: 'Checking the copy',
+  upgrade: 'Upgrading the database',
+  start: 'Starting the new Immich',
+  check: 'Checking that it works',
+  photos: 'Checking that your photos are all there'
+};
+function photosChecked(record) {
+  if (!numeric(record.files)) {
+    return '';
+  }
+  return counted(
+    record.files,
+    {
+      one: 'Your photos were checked: the {count} file is there and unchanged.',
+      other: 'Your photos were checked: all {count} files are there and unchanged.'
+    },
+    { count: record.files.toLocaleString(LOCALE) }
+  );
+}
+const IMMICH_ENDED = {
+  installed: 'Immich {next} is running.',
+  undone: 'Immich {next} could not be set up, so the previous Immich is back, as it was before.',
+  stopped: 'Immich {next} was not installed. Nothing was changed.',
+  broken:
+    'Immich {next} could not be set up, and NekoServer couldn’t bring the previous Immich back yet. It tries again every hour. Your photo files are safe, and two copies of the database are on your media drive.'
+};
+function immichEnded(record) {
+  const next = majorNumber(record.version);
+  const same = record.state === 'installed' || (record.state === 'undone' && record.photos_same === true);
+  const again = ['undone', 'stopped'].includes(record.state)
+    ? filled('NekoServer does not try again by itself. To try again, select About Immich {next}….', { next })
+    : '';
+  return [
+    filled(IMMICH_ENDED[record.state], { next }),
+    same ? photosChecked(record) : '',
+    text(record.reason) ? filled('The reason: {reason}.', { reason: withoutStop(text(record.reason)) }) : '',
+    again
+  ].filter(Boolean);
+}
+/* What the Immich card says of this update: the steps while it runs, then how it ended. */
+function immichUpgradeNote(record) {
+  const box = marked(el('div', 'callout'), 'immich-upgrade');
+  if (record.state === 'running') {
+    const steps = Object.keys(IMMICH_STEPS),
+      at = steps.indexOf(record.step);
+    const shown = el('ol');
+    shown.append(
+      ...steps.map((step, i) => {
+        const line = el('li', '', IMMICH_STEPS[step]);
+        if (i === at) line.setAttribute('aria-current', 'step');
+        if (i < at) line.append(' ✓');
+        return line;
+      })
+    );
+    box.append(
+      el('strong', '', filled('Updating to Immich {next}', { next: majorNumber(record.version) })),
+      shown,
+      el('p', '', 'This can’t be stopped half way. If anything fails, the previous Immich comes back by itself.')
+    );
+    return [box];
+  }
+  if (!Object.hasOwn(IMMICH_ENDED, text(record.state))) {
+    return [];
+  }
+  box.append(...immichEnded(record).map(line => el('p', '', line)));
+  return [box];
+}
+function notesLink(app, version) {
+  const link = el('a', 'text-button', 'What changed');
+  link.href = releaseNotes(app, version);
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+/* A version chosen for the update night, chosen no more. */
+function notTonight(app, name, w) {
+  return button('Don’t install it', () =>
+    withPin(() =>
+      appAction(
+        'update-not-now',
+        { app, sig: text(w.sig) },
+        filled('{app} stays as it is at the next update night', { app: asGiven(name) })
+      )
+    )
+  );
+}
+function waitingRow(app, name, w, waiting = [w], installed = '') {
   const row = el('div', 'row update-row');
   const when = waitingWhen(w, waiting);
   row.append(
     el('span', '', joined([text(w.version, 'new version'), filled('found {day}', { day: day(w.first_seen) }), when]))
   );
   const actions = el('div', 'update-actions');
+  const state = waitingState(w, waiting);
+  if (state === 'chosen') {
+    actions.append(notTonight(app, name, w));
+  }
+  if (app === 'immich' && w.needs) {
+    actions.append(...immichUpgradeActions(installed, w));
+    row.append(actions);
+    return row;
+  }
   if (!(app in PART_NAMES)) {
     actions.append(
       keyed(
@@ -9758,7 +9952,7 @@ function waitingRow(app, name, w, waiting = [w]) {
       )
     );
   }
-  if (!INSTALLS_NEXT.has(waitingState(w, waiting))) {
+  if (!INSTALLS_NEXT.has(state)) {
     actions.append(
       button('Install at the next update night', () =>
         withPin(() =>
@@ -9771,13 +9965,8 @@ function waitingRow(app, name, w, waiting = [w]) {
       )
     );
   }
-  const notes = releaseNotes(app, text(w.version));
-  if (notes) {
-    const link = el('a', 'text-button', 'What changed');
-    link.href = notes;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    actions.append(link);
+  if (releaseNotes(app, text(w.version))) {
+    actions.append(notesLink(app, text(w.version)));
   }
   row.append(actions);
   return row;
@@ -9803,7 +9992,7 @@ function jobLine(label, job) {
   const named = { job: label, state: text(jobLabel(job), LABELS.ambiguous), why: text(job.reason) };
   return job.reason ? filled('{job}: {state} ({why})', named) : filled('{job}: {state}', named);
 }
-function updateCard(u) {
+function updateCard(u, immichUpgrade = {}) {
   const app = text(u.app),
     name = APP_NAMES[app] || PART_NAMES[app] || app;
   const card = el('div', 'card');
@@ -9836,9 +10025,14 @@ function updateCard(u) {
       )
     );
   }
+  if (app === 'immich') {
+    card.append(...immichUpgradeNote(immichUpgrade));
+  }
   const waiting = list(u.waiting);
   card.append(
-    ...(waiting.length ? waiting.map(w => waitingRow(app, name, w, waiting)) : [el('p', '', 'No update waiting.')])
+    ...(waiting.length
+      ? waiting.map(w => waitingRow(app, name, w, waiting, text(u.installed)))
+      : [el('p', '', 'No update waiting.')])
   );
   return card;
 }
@@ -9866,7 +10060,7 @@ function appsTab(s) {
     joined([jobLine('Update night', job), check ? filled('Last check {time}', { time: ago(check.last_success) }) : ''])
   );
   const cards = found.apps.length
-    ? found.apps.map(updateCard)
+    ? found.apps.map(u => updateCard(u, object(found.immich_upgrade)))
     : [empty('No app versions are listed yet. Select Check for updates to look now.')];
   const grid = el('div', 'card-grid two');
   grid.append(...cards);

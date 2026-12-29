@@ -3195,11 +3195,9 @@ fn updates(cfg: &Value, data_ok: bool) -> Value {
         return json!([]);
     }
     let mut out = vec![];
-    for (app, name) in [("immich", "Immich"), ("nextcloud", "Nextcloud")] {
-        let pending = common::json(&run.join(format!("{app}-major-pending.json")), 64000);
-        if pending["status"] == "manual_major_upgrade_required" {
-            out.push(json!({"app":app,"name":name,"current":chars(text(&pending["current"]),40),"available":chars(text(&pending["available"]),40)}));
-        }
+    let pending = common::json(&run.join("nextcloud-major-pending.json"), 64000);
+    if pending["status"] == "manual_major_upgrade_required" {
+        out.push(json!({"app":"nextcloud","name":"Nextcloud","current":chars(text(&pending["current"]),40),"available":chars(text(&pending["available"]),40)}));
     }
     json!(out)
 }
@@ -5704,7 +5702,10 @@ pub fn run(a: &Args) -> Result<()> {
     };
     // New app versions waiting to be installed, and when each installs by itself.
     result["waiting_updates"] = if ok {
-        let mut shown = crate::updates::for_dashboard(data, crate::updates::settle_days(&cfg), now);
+        let settle = crate::updates::settle_days(&cfg);
+        let chosen = crate::maintenance::immich_upgrade::choices(&cfg, data, now);
+        let mut shown = crate::updates::for_dashboard(data, settle, now, &chosen);
+        shown["immich_upgrade"] = crate::maintenance::immich_upgrade::for_dashboard(data);
         if media_ok {
             let media = Path::new(text(&cfg["media_mount"]));
             for app in shown["apps"].as_array_mut().into_iter().flatten() {

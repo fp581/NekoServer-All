@@ -2,11 +2,16 @@
 //! with the port and the cache folder led to this server, and the .env that names the
 //! release. Setup does the same for a new install (modules/photos.py).
 use crate::common::{self, Error, Result};
-use std::path::Path;
+use crate::words::{filled, Technical};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 pub(super) const RELEASE_SETTING: &str = "IMMICH_VERSION=";
 const UNKNOWN_PORT: &str = "Immich's new settings file opens its port in a way NekoServer doesn't know, so this version is not installed";
 const UNKNOWN_CACHE: &str = "Immich's new settings file names its cache folder in a way NekoServer doesn't know, so this version is not installed";
+const FOREIGN_CACHE: &str = "The folder {folder} holds files NekoServer did not put there, and Immich needs that place. Move the folder somewhere else, then try again";
 const MARKER_TEXT: &[u8] = b"NekoServer made this folder for files Immich can download again.\n";
 
 /// One fact about Immich's cache folder (shared.json "immich_cache").
@@ -78,6 +83,19 @@ pub(super) fn release_of(env: &str) -> Option<&str> {
         .find_map(|line| line.strip_prefix(RELEASE_SETTING))
         .map(str::trim)
 }
+/// Refused when the cache folder's place holds files NekoServer did not put there.
+pub(super) fn cache_place_free(data: &Path) -> Result<()> {
+    let folder = data.join(cache_path());
+    let ours = folder.join(cache("marker")).exists();
+    let empty = !folder.exists() || fs::read_dir(common::safe(&folder)?)?.next().is_none();
+    if ours || empty {
+        return Ok(());
+    }
+    Err(Error::new(&filled(
+        FOREIGN_CACHE,
+        &[("folder", &Technical(folder.display()))],
+    )))
+}
 /// The cache folder, made when Immich's settings `env` name one, with the file that says
 /// NekoServer made it.
 pub(super) fn make_cache(data: &Path, env: &str) -> Result<()> {
@@ -85,7 +103,7 @@ pub(super) fn make_cache(data: &Path, env: &str) -> Result<()> {
     if !env.lines().any(|line| line.starts_with(&setting)) {
         return Ok(());
     }
-    let folder = data.join(cache_path());
+    let folder: PathBuf = data.join(cache_path());
     common::directory(&folder, 0o700)?;
     let marker = folder.join(cache("marker"));
     if marker.exists() {
@@ -154,13 +172,22 @@ mod tests {
         assert_eq!(release_of(&new), Some("v4.0.1"));
     }
     #[test]
-    fn the_cache_folder_is_made_only_when_the_settings_name_one() {
+    fn a_cache_folder_nekoserver_did_not_make_is_never_used() {
         let data = crate::testkit::temp_dir().join(format!("neko-cache-{}", std::process::id()));
-        let marker = data.join(cache_path()).join(cache("marker"));
+        let _ = fs::remove_dir_all(&data);
+        let folder = data.join(cache_path());
+        assert!(cache_place_free(&data).is_ok());
+        fs::create_dir_all(&folder).unwrap();
+        assert!(cache_place_free(&data).is_ok()); // empty
+        fs::write(folder.join("holiday.jpg"), b"x").unwrap();
+        let refused = cache_place_free(&data).unwrap_err().to_string();
+        assert!(refused.contains("appdata/immich/cache"), "{refused}");
+        fs::remove_file(folder.join("holiday.jpg")).unwrap();
         make_cache(&data, "IMMICH_VERSION=v3.4.3\n").unwrap();
-        assert!(!marker.exists());
+        assert!(!folder.join(cache("marker")).exists());
         make_cache(&data, "IMMICH_CACHE_LOCATION=/x\n").unwrap();
-        assert!(marker.is_file());
-        std::fs::remove_dir_all(data).unwrap();
+        fs::write(folder.join("places.bin"), b"x").unwrap();
+        assert!(cache_place_free(&data).is_ok()); // NekoServer's own
+        fs::remove_dir_all(data).unwrap();
     }
 }
