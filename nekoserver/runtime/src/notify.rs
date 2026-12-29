@@ -78,6 +78,9 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         crate::collect::STORAGE_CHANGE => "A change on the Drives page needs attention.",
         crate::collect::MEDIA_CHANGE => "A change to your media folders didn't go as planned.",
         crate::collect::ADD_CHANGE => "An app added from the Add apps page needs attention.",
+        crate::collect::WAY_BACK_STOPPED => {
+            "The NekoServer upgrade failed, and so did going back to the earlier release."
+        }
         crate::collect::STREAMING_KEY_NEEDED => "Streaming in Jellyfin needs a free TMDB key.",
         "home-network" => "Your server's address on your home network changed.",
         "name-lookup" => "Your server can't look up names on the internet.",
@@ -300,11 +303,20 @@ fn watched_ids() -> BTreeSet<String> {
         .filter(|id| label(id).is_some())
         .collect()
 }
+/// The id an alert has on the phone, where its words follow from its id alone: an upgrade
+/// that could not be put back is told from one that only failed.
+fn phone_id<'a>(s: &Value, id: &'a str) -> &'a str {
+    if id == crate::collect::WAY_BACK_ALERT && crate::collect::way_back_stopped(s) {
+        crate::collect::WAY_BACK_STOPPED
+    } else {
+        id
+    }
+}
 /// The snapshot's alerts that have a message of their own, by id, with their level.
 fn active_alerts(s: &Value) -> BTreeMap<String, String> {
     let mut active = BTreeMap::new();
     for alert in s["alerts"].as_array().into_iter().flatten().take(100) {
-        let id = alert["id"].as_str().unwrap_or("");
+        let id = phone_id(s, alert["id"].as_str().unwrap_or(""));
         let level = alert["level"].as_str().unwrap_or("");
         if label(id).is_some() && ["critical", "warning"].contains(&level) {
             active.insert(id.into(), level.into());
@@ -422,6 +434,10 @@ fn not_known_yet(s: &Value, unknown: &mut BTreeSet<String>) {
     // dropped quietly (retired).
     if s["heartbeat"]["status"] == "unknown" && s["heartbeat"]["timer"]["installed"] == true {
         unknown.insert("heartbeat:delivery".into());
+    }
+    // An upgrade that could not be put back is over only once its record is gone.
+    if s["nekoserver_release"]["upgrading"] != false {
+        unknown.insert(crate::collect::WAY_BACK_STOPPED.into());
     }
     tailscale_not_known(s, unknown);
     connections_not_known(s, unknown);
@@ -719,7 +735,8 @@ impl Seen<'_> {
     }
 }
 /// A problem that is active now: its entry kept (made on its first sight), and whether a
-/// message is due: it lasted the debounce time (a drive that is gone at once), and was
+/// message is due: it lasted the debounce time (a drive that is gone and an upgrade that
+/// could not be put back: at once), and was
 /// never sent, was sent `repeat` seconds ago, or got worse (warning to critical).
 fn problem_due(
     entries: &mut Value,
@@ -745,7 +762,8 @@ fn problem_due(
         .filter(|t| t.is_finite() && *t <= now);
     let due = sent.is_none_or(|t| now - t >= repeat as f64)
         || (level == "critical" && row["sent_level"] == "warning");
-    due && (now - first >= debounce as f64 || id.starts_with("mount:"))
+    let at_once = id.starts_with("mount:") || id == crate::collect::WAY_BACK_STOPPED;
+    due && (now - first >= debounce as f64 || at_once)
 }
 /// A recovery is sent once it lasted as long as a problem must before it is sent, so one
 /// that lasts a moment does not send RECOVERED and then the alert again.
@@ -872,6 +890,10 @@ fn go_to(id: &str) -> &'static str {
         crate::collect::STORAGE_CHANGE => return "Check the drive change in Drives.",
         crate::collect::ADD_CHANGE => return "Open Add apps to review the installation.",
         crate::collect::MEDIA_CHANGE => return "Open Media folders.",
+        // What failed is its label; this is what still works and the one thing to do.
+        crate::collect::WAY_BACK_STOPPED => {
+            return "The dashboard shows which apps are running. Open Updates for the command that fixes it."
+        }
         "memory-pressure" => return "Open Processes.",
         "temperature" => return "Open Fans & lights.",
         "media-stale" | "media-failure" => return "Open Server health.",
@@ -1415,6 +1437,46 @@ mod tests {
             43200,
         );
         assert_eq!(e.len(), 1);
+    }
+    /// The upgrade failed and going back failed too: said at once, with where to go, and
+    /// "Fixed" only once the upgrade's record is gone.
+    #[test]
+    fn a_way_back_that_stopped_is_sent_at_once_and_fixed_when_its_record_is_gone() {
+        let alert = json!([{"id": "backup:upgrade", "level": "critical"}]);
+        let mut s = snapshot(1000., alert.clone());
+        s["nekoserver_release"] =
+            json!({"upgrading": true, "upgrade_progress": {"phase": "back_failed"}});
+        let (mut state, events) = plan(&s, &json!({}), 1000., 180, 43200);
+        assert_eq!(
+            events,
+            vec![(
+                crate::collect::WAY_BACK_STOPPED.to_string(),
+                false,
+                "critical".to_string()
+            )]
+        );
+        assert_eq!(
+            health_message(&events, &state["entries"]),
+            "NekoServer health update\nUrgent: The NekoServer upgrade failed, and so did going back to the earlier release. The dashboard shows which apps are running. Open Updates for the command that fixes it."
+        );
+        record_sent(&mut state, &events, 1000., 300);
+        // A reading without the apps drive says nothing about it.
+        let (state, events) = plan(&snapshot(1100., json!([])), &state, 1100., 0, 43200);
+        assert!(events.is_empty(), "{events:?}");
+        let mut done = snapshot(1200., json!([]));
+        done["nekoserver_release"] = json!({"upgrading": false, "upgrade_progress": null});
+        let (_, events) = plan(&done, &state, 1200., 0, 43200);
+        assert_eq!(
+            events,
+            vec![(
+                crate::collect::WAY_BACK_STOPPED.to_string(),
+                true,
+                "recovered".to_string()
+            )]
+        );
+        // An upgrade that only failed keeps its own message, after the usual wait.
+        let (_, events) = plan(&snapshot(1000., alert), &json!({}), 1000., 180, 43200);
+        assert!(events.is_empty(), "{events:?}");
     }
     #[test]
     fn unsent_recovery_is_silent() {

@@ -3,6 +3,7 @@
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import importlib.util
 import io
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -10,6 +11,10 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import back_blockers  # noqa: E402
+import neko_common  # noqa: E402
+
 spec = importlib.util.spec_from_file_location('dashboard_upgrade', ROOT / 'lab/dashboard_upgrade.py')
 lab = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lab)
@@ -55,6 +60,40 @@ class FailingLateTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'made to fail'):
             module.run('context')
         self.assertEqual(module.done, ['context'])
+
+
+class NextReleaseTests(unittest.TestCase):
+    def test_every_number_of_the_release_is_the_next_ones(self):
+        """The files that say it (tests/test_release_number.py), and no old number left."""
+        now = neko_common.VERSION
+        kept = {}
+        files = lambda path: (ROOT.parent / path).read_bytes()
+        with mock.patch.object(lab, 'committed', files), mock.patch.object(lab, 'changed', kept.update):
+            lab.next_release(now, 'nekoservers')
+        self.assertEqual(sorted(kept), sorted((*lab.NUMBERED, lab.LAST_STEP)))
+        for path, before in lab.NUMBERED.items():
+            self.assertIn((before + lab.NEXT).encode(), kept[path], path)
+            self.assertNotIn((before + now).encode(), kept[path], path)
+
+    def test_the_step_does_its_work_then_takes_sonarrs_port_and_fails(self):
+        for blocker, name in lab.BLOCKERS.items():
+            adds = lab.BLOCKS_PORT % {'sonarr': lab.SONARR, 'port': lab.SONARR_PORT, 'name': name}
+            ran = []
+            with tempfile.TemporaryDirectory() as tmp:
+                file = Path(tmp) / 'blocking_step.py'
+                file.write_text('done = []\n\n\ndef run(context):\n    done.append(context)\n' + adds)
+                step_spec = importlib.util.spec_from_file_location('blocking_step', file)
+                step = importlib.util.module_from_spec(step_spec)
+                step_spec.loader.exec_module(step)
+            step.docker = lambda *words, ran=ran: ran.append(words) or 'sha256:1'
+            with self.assertRaisesRegex(RuntimeError, 'made to fail'):
+                step.run('context')
+            self.assertEqual(step.done, ['context'])
+            self.assertEqual([words[0] for words in ran], ['inspect', 'stop', 'run'])
+            self.assertIn(f'com.docker.compose.project={name}', ran[2])
+            # Only NekoServer's own is one the second try may stop.
+            self.assertEqual(name.startswith(back_blockers.PROJECTS), blocker == 'nekoservers')
+        self.assertIn('8989:8989', (ROOT / 'compose/sonarr.yaml').read_text())
 
 
 if __name__ == '__main__':

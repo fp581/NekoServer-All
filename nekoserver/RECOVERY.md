@@ -29,6 +29,7 @@ The technical tools behind it (photo snapshots, test restores, replacing Linux, 
 | **I want older Steam saves or shared-folder settings** | Recovery menu → **1. Restore something from a backup** → **Steam and Samba settings, from a nightly backup**. |
 | **A backup copy failed the file check** (the dashboard says files are damaged or missing) | Recovery menu → **2. Check or repair a drive** → **3. Fix damaged backup copies**. It says how many copies on which drive, and starts after your yes. |
 | **A drive stopped taking new files** (the dashboard shows it as **Not taking new files**, after the NAS or a cable was disconnected, say) | Recovery menu → **2. Check or repair a drive** → **1. Check a drive that stopped taking new files**. See [Check or repair a drive](#check-or-repair-a-drive) below before you choose **2. Repair a drive**. |
+| **A NekoServer upgrade failed, and going back failed too** (the dashboard and your phone say so) | Run the one command the **Updates** page shows. See [An upgrade failed, and going back failed too](#an-upgrade-failed-and-going-back-failed-too). |
 | **After a power cut, the server can't look up names on the internet** (the dashboard says so, setup hangs while it refreshes its package lists, or updates fail) | See [No name lookup after a power cut](#no-name-lookup-after-a-power-cut). |
 | **I am replacing Linux** (a new system drive; the apps drive and the media drive are fine) | Follow [Replace the OS and reattach the existing store](#replace-the-os-and-reattach-the-existing-store), step by step. Your apps and files on the drives stay as they are. Before you sign the new Linux in to Tailscale, remove the old machine in the Tailscale admin console (Machines), so the new one gets the same name and your app addresses stay the same. The nightly backups of the old Linux's Steam saves and Samba accounts stay too, beside the new Linux's, until you restore from them or delete them with **Delete old backups** ([Backups from before a new drive](#backups-from-before-a-new-drive)). |
 | **I am moving NekoServer to another computer** (a new PC) | Put the apps drive and the media drive (and the USB drive) into the new PC, and install Linux on the new PC's own system drive. Then it is the same as replacing Linux: follow [Replace the OS and reattach the existing store](#replace-the-os-and-reattach-the-existing-store), starting with step 1 on the old PC while it still works. Before you sign the new PC in to Tailscale, remove the old PC in the Tailscale admin console (Machines), so the new one gets the same name and your app addresses stay the same. The graphics chip for video is found again on the new PC ([HARDWARE-VIDEO.md](HARDWARE-VIDEO.md)). |
@@ -181,6 +182,32 @@ What the menu never does:
 If a check or repair stops half way, the apps may still be stopped. Run `sudo bash install.sh` to connect the drives and start them again.
 
 ---
+
+## An upgrade failed, and going back failed too
+
+When a NekoServer upgrade fails, your server goes back to the release it had. If that fails too, NekoServer clears what is known to get in the way, then tries once more by itself. It stops the newer release's apps and services, waits for other installations and for a busy computer, and makes room on a nearly full apps drive by deleting the newer release's download. It does not try a third time, also not after a restart.
+
+If the second try fails as well, you get an alert on the dashboard and, if phone alerts are set up, on your phone.
+
+- **What still works:** the alert names the apps that are running. Your photos, files and backups stay on their drives: going back deletes none of them. App updates and the monthly check are paused until this is fixed.
+- **What to do:** open the dashboard's **Updates** page, **NekoServer upgrade** tab. It shows one command. Run it in a terminal on the server. It looks like this, with the release your server had:
+
+  ```bash
+  sudo bash /srv/nekoserver/installer/releases/v2.0.0-rc.16/install.sh
+  ```
+
+  It sets that release up again, and the alert goes away once your server passes its check.
+
+**If the dashboard does not open,** the same command is at the end of the newest log: `sudo journalctl -u 'nekoserver-upgrade*' -n 40`.
+
+**If the command stops too,** it says why. These causes need you, so NekoServer does not clear them by itself:
+
+- **A drive is not connected.** Connect it, restart the server, and run the command again.
+- **Another program uses an app's port.** The message names the port and the program. Stop that program, and run the command again.
+- **A Linux installation was cut off.** On Debian and Ubuntu the message shows the command that finishes it (`sudo dpkg --configure -a`).
+- **The server is slow to answer.** Wait until it is less busy, and run the command again.
+
+You can also go forward instead: download the newest release as in [README.md](README.md#install), and run `sudo bash install.sh` in its folder.
 
 ## No name lookup after a power cut
 

@@ -21,7 +21,9 @@ it got, so a power cut at any point is put right at the next start):
 4. Checks the result: every step that was done before is done again, the services run
    the new release, and the dashboard answers with the new version.
 5. If setup failed or the check did not pass, runs the previous release's setup again
-   (kept on the SSD), so the server is back on the release it had."""
+   (kept on the SSD), so the server is back on the release it had. If that fails too, it
+   clears what is known to get in the way (back_blockers.py) and tries once more
+   (BACK_ATTEMPTS in all, also across restarts), then stops and says what to do."""
 
 import argparse
 import datetime as dt
@@ -36,6 +38,7 @@ import sys
 import tarfile
 import time
 import zlib
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from neko_common import (
@@ -71,10 +74,11 @@ from neko_common import (
     tag_rank,
 )
 from neko_common import Fact, mounted_here, start_aside, take_places
-from translatable import filled, listed, technical
+from translatable import counted, filled, listed, technical
 
 # Every module the upgrade uses is loaded now, before any setup runs: a way back runs an
 # older release's setup, and that one may delete this release's folder as a spare.
+import back_blockers
 import host
 import installer
 import storage_jobs
@@ -641,7 +645,11 @@ def added_units(before, units=None, run=None):
         if not nekoservers(unit):
             kept.append(unit.name)
             continue
-        if not stopped_for_good(unit.name, run):
+        try:
+            stopped = stopped_for_good(unit.name, run)
+        except (OSError, subprocess.SubprocessError):  # it did not stop within its time
+            stopped = False
+        if not stopped:
             stuck.append(unit.name)
             continue
         unit.unlink(missing_ok=True)
@@ -675,9 +683,22 @@ def tidy(work, journal=JOURNAL, keep_logs=KEEP_LOGS):
     unpacked from it go, with the release's build folder (gigabytes): the release it set up
     keeps its own copy on the SSD (installer/releases). Only the newest logs stay. Nothing
     else in the folder is touched, and nothing while an upgrade is unfinished."""
-    import shutil
-
     if Path(journal).exists() or not Path(work).is_dir():
+        return []
+    removed = drop_downloads(work)
+    logs = sorted(
+        (p for p in Path(work).glob('*.log') if p.is_file() and not p.is_symlink()), key=lambda p: p.stat().st_mtime
+    )
+    for old in logs[:-keep_logs] if keep_logs else logs:
+        old.unlink()
+        removed.append(old.name)
+    return removed
+
+
+def drop_downloads(work):
+    """The downloaded releases in `work` (installer/upgrades) removed, with what was unpacked
+    and built from them; nothing else there is touched. Returns their names."""
+    if not Path(work).is_dir():
         return []
     removed = []
     for entry in sorted(Path(work).iterdir()):
@@ -690,12 +711,6 @@ def tidy(work, journal=JOURNAL, keep_logs=KEEP_LOGS):
         else:
             continue
         removed.append(entry.name)
-    logs = sorted(
-        (p for p in Path(work).glob('*.log') if p.is_file() and not p.is_symlink()), key=lambda p: p.stat().st_mtime
-    )
-    for old in logs[:-keep_logs] if keep_logs else logs:
-        old.unlink()
-        removed.append(old.name)
     return removed
 
 
@@ -820,6 +835,7 @@ def upgrade_held(
         failing=failing,
         unfinished=steps_unfinished(config),
         units=[unit.name for unit in installed_units()],
+        containers=back_blockers.names_now(),
     )
     if not downloaded:
         out(f'Downloading NekoServer {tag}...')
@@ -950,89 +966,223 @@ def verify(config, tag, before):
     return works_on(config, tag, before, lambda wanted: dashboard_version(config, wanted), services_behind)
 
 
+# How often the previous release's setup is run to put it back: once, and once more after
+# what is known to get in its way is cleared (back_blockers.py). Counted in the upgrade's
+# record before each try, so a restart in the middle never starts the count again.
+BACK_ATTEMPTS = 2
+WHY_KEPT = 600  # characters of a try's reason kept in the record, which the dashboard reads whole
+
+
+@dataclass(frozen=True)
+class WayBack:
+    """What putting the previous release back needs, the same for every try."""
+
+    previous: Path
+    settings: Path
+    account: str | None
+    log_file: Path
+    config: dict
+    before: tuple
+    journal: Path
+    setup: object  # run_setup, or a test's own
+    check: object  # verify for the previous release, or a test's own
+    out: object
+
+    def passes(self):
+        """None when the server runs the previous release whole; else why it does not."""
+        return checked(self.check or (lambda: verify(self.config, self.previous.name, self.before)))
+
+
+def attempts_of(saved):
+    """The tries to put the previous release back that the record `saved` holds: each with
+    its number and time, what was cleared before it, and why it failed (none yet: cut off)."""
+    rows = (saved or {}).get('attempts')
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
 def go_back(previous, settings, account, log_file, out=print, setup=run_setup, journal=JOURNAL, before=(), check=None):
     """The previous release's setup again, from its copy on the SSD, then the same check
     as after an upgrade: every step that worked before works again, and the dashboard and
-    every service run that release. Only then is the upgrade's record removed; otherwise
-    it stays, and nothing else (app updates, the monthly check) starts until you have
-    finished it."""
-    saved = record('going_back', journal)
+    every service run that release. Only then is the upgrade's record removed. A try that
+    fails is followed by another, up to BACK_ATTEMPTS in all; then the record stays, and
+    nothing else (app updates, the monthly check) starts until you have finished it."""
     config = json.loads(settings_path(settings).read_text())
+    way = WayBack(previous, settings, account, log_file, config, tuple(before), journal, setup, check, out)
+    used = len(attempts_of(read(journal)))
+    for number in range(used + 1, BACK_ATTEMPTS + 1):
+        code = try_back(way, number)
+        if code is not None:
+            return code
+    # Every try was used before this run (a restart since): a slow server may have become
+    # ready after the last one, so it is looked at again, and nothing is set up.
+    if used >= BACK_ATTEMPTS and way.passes() is None:
+        return went_back(way)
+    return gave_up(way)
+
+
+def try_back(way, number):
+    """One try, in the record from before it starts: the exit code when it ended the way
+    back (done, or waiting for a restart or for you), None when it failed."""
+    earlier = attempts_of(read(way.journal))
+    row = {'number': number, 'at': time.time()}
+    saved = record('going_back', way.journal, attempts=[*earlier, row])
+    if number > 1:
+        way.out(filled(TRY_AGAIN, release=way.previous.name, number=number, tries=BACK_ATTEMPTS))
+        row['cleared'] = clear_blockers(way, saved)
+        saved = record('going_back', way.journal, attempts=[*earlier, row])
+    stuck = switch_off_newer(way, saved)
+    if stuck and number == BACK_ATTEMPTS:
+        return waits(way, earlier, stuck_words(way, stuck))
+    problem = (
+        filled(STILL_RUNNING, units=listed([technical(unit) for unit in stuck])) if stuck else set_up_again(way, saved)
+    )
+    if isinstance(problem, SetupRefused) and restart_pending():
+        # A system update during the upgrade owes a restart, and every setup refuses until
+        # then: the resume service finishes the way back as the computer starts.
+        return waits(way, earlier, RESTART_FIRST.format(release=way.previous.name))
+    if problem is None:
+        return went_back(way, number)
+    row['problem'] = str(problem)[:WHY_KEPT]
+    record('going_back', way.journal, attempts=[*earlier, row])
+    way.out(
+        filled(TRY_FAILED, release=way.previous.name, number=number, tries=BACK_ATTEMPTS, why=without_stop(problem))
+    )
+    return None
+
+
+TRY_AGAIN = 'Going back to {release}, try {number} of {tries}: clearing what may be in the way first...'
+TRY_FAILED = 'Going back to {release} did not pass (try {number} of {tries}): {why}'
+STILL_RUNNING = 'these services of the newer release did not stop: {units}'
+PROGRAM_NOT_BACK = "the newer release's program could not be given its own name back ({reason})"
+DOWNLOAD_REMOVED = 'The apps drive was nearly full, so the downloaded files of the newer release were deleted'
+
+
+def clear_blockers(way, saved):
+    """What may have kept the last try from passing, cleared: back_blockers.py's, and the
+    newer release's download and build when the apps drive is nearly full. What was done,
+    in words, said and for the record."""
+    done = back_blockers.clear(saved.get('containers'))
+    try:
+        if room_short(way.config) and drop_downloads(ssd(way.config) / UPGRADES):
+            done.append(DOWNLOAD_REMOVED)
+    except OSError as exc:
+        way.out(f'The download of the newer release could not be deleted ({exc})')
+    for line in done:
+        way.out(line)
+    return done
+
+
+def switch_off_newer(way, saved):
+    """The services the newer release added, switched off and removed (added_units), and
+    noted in the record; returns those that did not stop. The older setup never runs beside
+    a newer release's service still at work."""
     removed, stuck, kept = added_units(units_before(saved))
-    record('going_back', journal, removed=sorted({*saved.get('removed', ()), *removed}))
+    record('going_back', way.journal, removed=sorted({*saved.get('removed', ()), *removed}))
     for name in removed:
-        out(f'Removed {name}: the newer release added it')
+        way.out(f'Removed {name}: the newer release added it')
     for name in kept:
-        out(f'Kept {name}: it was added during the upgrade, but not by NekoServer, so it was not touched')
-    if stuck:
-        # The older setup never runs beside a newer release's service still at work, so a
-        # failure here stops before it. It waits for you ("back_waits"): some services may
-        # be removed already, and resume finishes it.
-        record('back_waits', journal)
-        out(
-            filled(
-                'Going back to {release} stopped before its setup ran: these services of the newer release did not '
-                'stop: {units}. Stop them ({command}), then run  {resume}  to finish going back. '
-                'App updates and the monthly check wait until then.',
-                release=previous.name,
-                units=listed([technical(unit) for unit in stuck]),
-                command=technical('sudo systemctl stop ' + ' '.join(stuck)),
-                resume=technical(f'sudo python3 {previous}/upgrade.py resume'),
-            )
-        )
-        return 2
-    show_hidden(ssd(config) / 'installer/runtime')
+        way.out(f'Kept {name}: it was added during the upgrade, but not by NekoServer, so it was not touched')
+    return stuck
+
+
+def set_up_again(way, saved):
+    """The previous release's setup, then its check: why it did not pass, or None. An error
+    on the way is a try that failed, so the next one follows and the end is always said."""
+    try:
+        show_hidden(ssd(way.config) / 'installer/runtime')
+    except (OSError, RuntimeError) as exc:
+        return filled(PROGRAM_NOT_BACK, reason=str(exc))
     # A step the previous release had not finished before the upgrade (failed, waiting for
     # you, or cut off) failing again is not the way back's doing.
     unfinished = {*saved.get('unfinished', ()), *saved.get('failing', ())}
-    problem = setup_problem(setup, previous, settings, account, log_file, unfinished)
-    if isinstance(problem, SetupRefused) and restart_pending():
-        # A system update during the upgrade owes a restart, and every setup refuses until
-        # then. It waits ("back_waits"): the resume service finishes it as the computer starts.
-        record('back_waits', journal)
-        out(
-            f'Going back to {previous.name} needs a restart first: a Linux update asked for one. Restart this '
-            'server. Going back then finishes by itself as it starts. App updates and the monthly check wait '
-            'until then.'
-        )
-        return 2
-    if problem is None:
-        problem = checked(check or (lambda: verify(config, previous.name, before)))
-    if problem is None:
-        journal.unlink(missing_ok=True)
-        # The last line said is the report's reason, the one the dashboard shows until an
-        # upgrade succeeds: what to do and when it goes away come first (the report keeps
-        # 300 characters), then why the upgrade did not go in.
-        to = saved.get('to') or 'the newer release'
-        why = f'did not pass: {saved["problem"]}' if saved.get('problem') else 'was cut off before it was checked'
-        out(
-            f'The upgrade to {to} was not installed: this server went back to {previous.name.lstrip("v")} and passed '
-            "its check. Try the upgrade again when you're ready; this note goes away once one succeeds. "
-            f'The upgrade {why}'
-        )
-        return 1
-    # Said apart from a way back cut off or waiting: this one ended, and a person
-    # who then sets a release up by hand may close the record at the next start (settled).
-    record('back_failed', journal)
-    out(
-        filled(
+    problem = setup_problem(way.setup, way.previous, way.settings, way.account, way.log_file, unfinished)
+    return way.passes() if problem is None else problem
+
+
+def waits(way, earlier, words):
+    """The way back waits for a restart or for you ("back_waits"), and `upgrade.py resume`
+    (at the next start) goes on with it. The try that has to wait did not run the older
+    setup, so it does not count: the record keeps the `earlier` ones only."""
+    record('back_waits', way.journal, attempts=earlier)
+    way.out(words)
+    return 2
+
+
+def stuck_words(way, stuck):
+    return filled(
+        'Going back to {release} stopped before its setup ran: these services of the newer release did not '
+        'stop: {units}. Stop them ({command}), then run  {resume}  to finish going back. '
+        'App updates and the monthly check wait until then.',
+        release=way.previous.name,
+        units=listed([technical(unit) for unit in stuck]),
+        command=technical('sudo systemctl stop ' + ' '.join(stuck)),
+        resume=technical(f'sudo python3 {way.previous}/upgrade.py resume'),
+    )
+
+
+RESTART_FIRST = (
+    'Going back to {release} needs a restart first: a Linux update asked for one. Restart this '
+    'server. Going back then finishes by itself as it starts. App updates and the monthly check wait '
+    'until then.'
+)
+
+
+def went_back(way, number=1):
+    """The previous release runs and passed its check: the record goes, and it is said."""
+    saved = read(way.journal) or {}
+    way.journal.unlink(missing_ok=True)
+    # The last line said is the report's reason, the one the dashboard shows until an
+    # upgrade succeeds: what to do and when it goes away come first (the report keeps
+    # 300 characters), then why the upgrade did not go in.
+    if number > 1:
+        way.out(filled('Going back worked on try {number}', number=number))
+    to = saved.get('to') or 'the newer release'
+    why = f'did not pass: {saved["problem"]}' if saved.get('problem') else 'was cut off before it was checked'
+    way.out(
+        f'The upgrade to {to} was not installed: this server went back to {way.previous.name.lstrip("v")} and passed '
+        "its check. Try the upgrade again when you're ready; this note goes away once one succeeds. "
+        f'The upgrade {why}'
+    )
+    return 1
+
+
+def gave_up(way):
+    """Every try failed: the record stays ("back_failed"), and it says what to do. Said
+    apart from a way back cut off or waiting: this one ended, and a person who then sets a
+    release up by hand may close the record at the next start (settled)."""
+    saved = record('back_failed', way.journal)
+    tries = attempts_of(saved)
+    why = tries[-1].get('problem') if tries else None
+    way.out(
+        counted(
+            len(tries),
             BOTH_FAILED,
-            release=previous.name,
-            command=technical(f'sudo bash {previous}/install.sh'),
-            why=without_stop(problem),
-            log=technical(str(log_file)),
+            to=technical(saved.get('to') or 'the newer release'),
+            release=way.previous.name,
+            command=technical(f'sudo bash {way.previous}/install.sh'),
+            why=without_stop(why or 'the last try was cut off when the server stopped'),
+            log=technical(str(way.log_file)),
         )
     )
     return 2
 
 
-# Said when the way back failed too. The command names setup by its full path: only root can
-# open the folder it is in, so an ordinary account cannot go there first.
-BOTH_FAILED = (
-    'The upgrade did not pass, and going back to {release} did not pass either. App updates and the monthly check are '
-    'paused until this is fixed. On the server, run  {command}  (it carries on where it stopped). Why: {why}. '
-    'The log: {log}'
-)
+# Said when the way back failed too, and NekoServer tries no more. The command names setup by
+# its full path: only root can open the folder it is in, so an ordinary account cannot go
+# there first. The report keeps 300 characters: what happened, what goes on and the command
+# come before the reason.
+BOTH_FAILED = {
+    'one': (
+        'The upgrade to {to} failed. Going back to {release} was tried {count} time and failed too. App updates and the '
+        'monthly check are paused. On the server, run  {command}  (it carries on where it stopped). The Apps page of '
+        'the dashboard shows which apps run now. Why: {why}. The log: {log}'
+    ),
+    'other': (
+        'The upgrade to {to} failed. Going back to {release} was tried {count} times and failed too. App updates and the '
+        'monthly check are paused. On the server, run  {command}  (it carries on where it stopped). The Apps page of '
+        'the dashboard shows which apps run now. Why: {why}. The log: {log}'
+    ),
+}
 
 
 # The upgrade tool of a 1.2 release moves the newer release's runtime copy to a hidden
@@ -1094,7 +1244,8 @@ def resume_held(settings, out, setup, journal):
     if settled(config, out, journal, saved=saved):
         return 0
     previous = kept_release(config, saved.get('previous', ''))
-    out(filled('An upgrade was cut off before it was checked. Going back to {release}...', release=previous.name))
+    if len(attempts_of(saved)) < BACK_ATTEMPTS:
+        out(filled('An upgrade was cut off before it was checked. Going back to {release}...', release=previous.name))
     log_file = upgrade_log(ssd(config) / UPGRADES, saved.get('to') or 'resume')
     before = [step for step in saved.get('before') or [] if isinstance(step, str)]
     settings = settings_of(previous, settings)

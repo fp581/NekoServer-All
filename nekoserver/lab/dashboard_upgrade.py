@@ -5,6 +5,15 @@ earlier release installed (.github/workflows/real-apps.yml, job real-setup).
   sudo python3 lab/dashboard_upgrade.py                the upgrade
   sudo python3 lab/dashboard_upgrade.py --fail-late    the same with a release whose last
                                                        step fails, to see the old one put back
+  sudo python3 lab/dashboard_upgrade.py --blocks-port nekoservers
+  sudo python3 lab/dashboard_upgrade.py --blocks-port someones
+                                                       the same with a made-up next release
+                                                       (this commit under NEXT) that fails and
+                                                       leaves a container on Sonarr's port, so
+                                                       the first way back fails too: one of
+                                                       NekoServer's own, which the second try
+                                                       clears, or someone else's, which it must
+                                                       leave alone, and stop
 
 Run in the NekoServer folder of the release being upgraded to. The button starts the
 upgrade service of the release the server runs (nekoserver-upgrade@<tag>), which runs
@@ -72,25 +81,99 @@ def run(context):
 """
 
 
-def failing_late():
-    """The checked-out commit's files with FAILS_LATE added to its last step, as a git tree:
-    nothing else differs, and neither the folder nor its branch is changed."""
-    step = git('hash-object', '-w', '--stdin', input=git('show', f'HEAD:{LAST_STEP}') + FAILS_LATE).decode().strip()
+# --blocks-port: the container on Sonarr's port, by whose it is: its name and its Docker
+# project. NekoServer knows its own by the project's name (back_blockers.PROJECTS).
+BLOCKERS = {'nekoservers': 'neko-lab-newer', 'someones': 'someones-app'}
+SONARR = 'neko-sonarr-sonarr-1'
+SONARR_PORT = 8989
+# Sonarr's own image, so nothing is downloaded; it only sleeps.
+BLOCKS_PORT = """
+
+import subprocess
+
+
+def docker(*words):
+    return subprocess.run(['docker', *words], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def fails(context):
+    image = docker('inspect', '--format', '{{.Image}}', '%(sonarr)s')
+    docker('stop', '%(sonarr)s')
+    labels = ['com.docker.compose.project=%(name)s', 'com.docker.compose.service=app']
+    docker(
+        'run', '--detach', '--name', '%(name)s', '--restart', 'unless-stopped',
+        *(word for label in labels for word in ('--label', label)),
+        '--publish', '%(port)d:%(port)d', '--entrypoint', 'sleep', image, 'infinity',
+    )
+    raise RuntimeError('This step is made to fail (lab/dashboard_upgrade.py --blocks-port).')
+
+
+whole_step = run
+
+
+def run(context):
+    whole_step(context)
+    fails(context)
+"""
+# The release after this one, for a server that runs this commit already: every file that
+# says the release's number (tests/test_release_number.py), with the words before it there.
+NEXT = '99.0.0'
+NUMBERED = {
+    'nekoserver/neko_common.py': "\nVERSION = '",
+    'nekoserver/config.json': 'NekoServer v',
+    'nekoserver/runtime/Cargo.toml': '\nversion = "',
+    'nekoserver/runtime/Cargo.lock': 'name = "nekoserver-runtime"\nversion = "',
+}
+
+
+def committed(path):
+    return git('show', f'HEAD:{path}')
+
+
+def changed(files):
+    """The checked-out commit's files with `files` ({path: bytes}) in place of its own, as a
+    git tree: nothing else differs, and neither the folder nor its branch is changed."""
     with tempfile.TemporaryDirectory() as own:
         index = {**os.environ, 'GIT_INDEX_FILE': str(Path(own) / 'index')}
         git('read-tree', 'HEAD', env=index)
-        git('update-index', '--cacheinfo', f'100644,{step},{LAST_STEP}', env=index)
+        for path, content in files.items():
+            blob = git('hash-object', '-w', '--stdin', input=content).decode().strip()
+            git('update-index', '--cacheinfo', f'100644,{blob},{path}', env=index)
         return git('write-tree', env=index).decode().strip()
+
+
+def failing_late():
+    """This commit with FAILS_LATE added to its last step."""
+    return changed({LAST_STEP: committed(LAST_STEP) + FAILS_LATE})
+
+
+def next_release(version, blocker):
+    """This commit under the number NEXT, with BLOCKS_PORT added to its last step."""
+    files = {
+        path: committed(path).replace((before + version).encode(), (before + NEXT).encode(), 1)
+        for path, before in NUMBERED.items()
+    }
+    adds = BLOCKS_PORT % {'sonarr': SONARR, 'port': SONARR_PORT, 'name': BLOCKERS[blocker]}
+    return changed({**files, LAST_STEP: committed(LAST_STEP) + adds.encode()})
+
+
+def offered(asked):
+    """(version, git tree) of the release the upgrade is to."""
+    version = new_version()
+    if asked.blocks_port:
+        return NEXT, next_release(version, asked.blocks_port)
+    return version, failing_late() if asked.fail_late else 'HEAD'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--fail-late', action='store_true', help="the offered release's last step fails")
+    parser.add_argument('--blocks-port', choices=tuple(BLOCKERS), help="the offered release blocks Sonarr's port")
     asked = parser.parse_args()
     old = installed_release()
-    version = new_version()
+    version, tree = offered(asked)
     tag = 'v' + version
-    payload = packed(version, failing_late() if asked.fail_late else 'HEAD')
+    payload = packed(version, tree)
     print(f'Upgrading from {old.name} to {tag}, as the dashboard does ({len(payload) // 1024} KB packed)', flush=True)
 
     # The old release's own code, as its upgrade service runs it (never this folder's).

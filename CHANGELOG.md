@@ -24,6 +24,8 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **A published release can no longer be changed.** From this release on, GitHub locks its files and its tag, and signs a record of them. The install guide says how to check your download against it.
 - **Setup checks the computer before it changes anything**: it shows what must be fixed first, what is good to know and what it is about to change, and waits for your yes. The full update on Arch and the repair of Debian's package sources now come after that yes. `sudo bash install.sh --readiness` runs only the check.
 
+- **A failed upgrade gets a second try at going back by itself.** When an upgrade fails and the server cannot go back to the release it had, NekoServer clears what is known to get in the way and tries once more. If that fails too, it stops, and the dashboard and your phone say at once what failed, which apps still run and the one command that fixes it. An upgrade is run by the release your server has now, so this helps from the first upgrade after this one.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.

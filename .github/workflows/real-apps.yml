@@ -323,6 +323,85 @@ jobs:
             echo "::endgroup::"
           done
 
+  real-way-back:
+    # An upgrade that fails, and whose way back fails too. This release is installed, and
+    # offered a made-up next one (lab/dashboard_upgrade.py --blocks-port) whose last step
+    # fails and leaves a container on Sonarr's port. NekoServer's own container: the second
+    # try clears it and the server is back by itself. Someone else's: it is left alone, and
+    # the upgrade stops with an alert and one command, which then puts the server right.
+    name: Setup for real (a failed upgrade that cannot be undone at once)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: The settings of a person with one disk who chose the media apps
+        working-directory: nekoserver
+        run: python3 lab/real_setup.py config
+
+      - name: A PC whose Docker holds nothing yet
+        # As in real-setup: setup never takes over a Docker that holds someone's things.
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo rm -rf /var/lib/docker
+          sudo systemctl start docker.service
+
+      - name: No fstab line for a disk this runner does not have
+        # As in real-setup: Azure's temporary disk at /mnt, which some runners lack.
+        run: |
+          if ! mountpoint -q /mnt; then
+            sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
+            sudo systemctl daemon-reload
+            sudo systemctl reset-failed mnt.mount || true
+          fi
+
+      - name: Install this release, at a terminal
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: |
+          sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 lab/at_a_terminal.py
+          release="v$(python3 -c 'from neko_common import VERSION; print(VERSION)')"
+          echo "INSTALLED=/srv/nekoserver/installer/releases/$release" >>"$GITHUB_ENV"
+          echo "LAB=$PWD/lab" >>"$GITHUB_ENV"
+
+      - name: An upgrade whose first way back fails, and whose second works
+        # Exit code 1: the release before was put back and passed its check.
+        working-directory: nekoserver
+        run: |
+          done=0
+          sudo python3 lab/dashboard_upgrade.py --blocks-port nekoservers </dev/null || done=$?
+          [[ "$done" == 1 ]]
+          sudo sh -c 'cd "$1" && python3 "$2" healed' sh "$INSTALLED" "$LAB/real_setup.py"
+          sudo docker rm neko-lab-newer
+
+      - name: An upgrade whose way back fails twice
+        # Exit code 2: it stopped, and needs a person.
+        working-directory: nekoserver
+        run: |
+          done=0
+          sudo python3 lab/dashboard_upgrade.py --blocks-port someones </dev/null || done=$?
+          [[ "$done" == 2 ]]
+          sudo sh -c 'cd "$1" && python3 "$2" stopped' sh "$INSTALLED" "$LAB/real_setup.py"
+
+      - name: The port freed, and the command the alert gives
+        timeout-minutes: 45
+        run: |
+          sudo docker rm --force someones-app
+          sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" \
+            sh -c 'cd "$1" && python3 "$2"' sh "$INSTALLED" "$LAB/at_a_terminal.py"
+          sudo sh -c 'cd "$1" && python3 "$2" finished_by_hand' sh "$INSTALLED" "$LAB/real_setup.py"
+
+      - name: Setup's log and the apps, when something failed
+        if: failure()
+        run: |
+          sudo tail -n 300 /srv/nekoserver/installer/state/install.log || true
+          sudo sh -c 'tail -n 300 /srv/nekoserver/installer/upgrades/*.log' || true
+          sudo cat /etc/nekoserver-backups/upgrade.json || true
+          systemctl --failed --no-pager || true
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
+
   real-home:
     # Setup itself, as a person runs it, with photos, files and music in place of films and
     # shows (nekoserver/lab/real_home.py says what it checks): Immich, Nextcloud and

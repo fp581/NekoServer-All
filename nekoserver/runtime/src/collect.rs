@@ -3770,11 +3770,16 @@ pub(crate) fn alerts(s: &Value) -> Value {
             app_alert(&mut out, a);
         }
     }
+    let stopped = way_back_stopped(s);
     for j in s["backups"].as_array().into_iter().flatten() {
-        // Waiting for a missing drive: its alert says what to do.
-        if !j["blocked"].is_string() {
+        // Waiting for a missing drive: its alert says what to do. An upgrade that could not
+        // be put back has an alert of its own.
+        if !j["blocked"].is_string() && !(stopped && j["id"] == "upgrade") {
             job_alert(&mut out, s, j);
         }
+    }
+    if stopped {
+        way_back_alert(&mut out, s);
     }
     key_alerts(&mut out, s);
     integrity_alerts(&mut out, s);
@@ -4923,6 +4928,63 @@ fn job_alert(out: &mut Alerts, s: &Value, j: &Value) {
         );
     }
 }
+/// The alert of an upgrade whose way back stopped, on the phone (notify.rs); the dashboard
+/// shows it as the upgrade's own (WAY_BACK_ALERT).
+pub(crate) const WAY_BACK_STOPPED: &str = "upgrade:stopped";
+pub(crate) const WAY_BACK_ALERT: &str = "backup:upgrade";
+/// The upgrade failed, the release before could not be put back, and NekoServer tries no
+/// more: upgrade.py wrote "back_failed" into the upgrade's record (gave_up there).
+pub(crate) fn way_back_stopped(s: &Value) -> bool {
+    s["nekoserver_release"]["upgrade_progress"]["phase"] == "back_failed"
+}
+/// What failed, what still works (the apps that run now, by this reading), and the one
+/// thing to do.
+fn way_back_alert(out: &mut Alerts, s: &Value) {
+    let upgrade = &s["nekoserver_release"]["upgrade_progress"];
+    let previous = text(&upgrade["previous"]);
+    let release = Path::new(previous)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let title = if release.is_empty() {
+        "The NekoServer upgrade failed, and so did going back".to_string()
+    } else {
+        filled(
+            "The NekoServer upgrade failed, and so did going back to {release}",
+            &[("release", &Technical(&release))],
+        )
+    };
+    let running: Vec<&str> = s["applications"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["state"] == "running")
+        .map(|a| text(&a["name"]))
+        .filter(|name| !name.is_empty())
+        .collect();
+    let apps = if running.is_empty() {
+        "The Apps page shows how your apps are.".to_string()
+    } else {
+        filled(
+            "Running now: {apps}.",
+            &[("apps", &listed(&running, How::And))],
+        )
+    };
+    let command = if previous.is_empty() {
+        "sudo bash install.sh".to_string()
+    } else {
+        format!("sudo bash {previous}/install.sh")
+    };
+    out.add(
+        WAY_BACK_ALERT.into(),
+        "critical",
+        title,
+        &filled(
+            "NekoServer has stopped trying. {apps} App updates and the monthly check are paused. To fix it, run this in a terminal on your server: {command}",
+            &[("apps", &apps), ("command", &Technical(&command))],
+        ),
+    );
+}
 /// What a job's alert says happened: failed, overdue, done in part, or (the USB copy) its
 /// drive not plugged in, or (an app update) undone.
 fn job_state_title(j: &Value, away: bool) -> &'static str {
@@ -5914,6 +5976,8 @@ fn upgrade_progress(journal: &Path, progress: &Path) -> Value {
         "phase": phase,
         "to": saved["to"],
         "previous": saved["previous"],
+        // How often putting the previous release back was tried, the try at work included.
+        "tries": saved["attempts"].as_array().map_or(0, Vec::len),
         "runtime": if fresh { json!({
             "state": runtime["runtime"],
             "source": runtime["source"],
@@ -6835,6 +6899,13 @@ mod upgrade_progress_tests {
         assert_eq!(shown["runtime"]["state"], "building");
         assert_eq!(shown["runtime"]["crates_done"], 40);
         assert_eq!(shown["runtime"]["crates_total"], 160);
+        assert_eq!(shown["tries"], 0);
+        fs::write(
+            &journal,
+            r#"{"phase":"going_back","started_at":100,"attempts":[{"number":1},{"number":2}]}"#,
+        )
+        .unwrap();
+        assert_eq!(upgrade_progress(&journal, &progress)["tries"], 2);
         // The file build.py and upgrade.py write is the one shared.json names.
         assert!(common::shared_text("upgrade_progress").starts_with("/run/"));
         fs::remove_dir_all(&dir).unwrap();
@@ -10766,6 +10837,66 @@ mod split_helpers {
             job_reason("external", &saved, ("fail", true), true, true),
             Some(with_full_usb_advice("external", failure_reason(&saved)))
         );
+    }
+}
+/// An upgrade that failed and could not be put back: one alert, with its three parts.
+#[cfg(test)]
+mod way_back_tests {
+    use super::*;
+
+    fn reading(phase: &str, previous: &str) -> Value {
+        json!({
+            "nekoserver_release": {"upgrade_progress": {"phase": phase, "previous": previous}},
+            "backups": [{"id": "upgrade", "name": "NekoServer upgrade", "status": "fail", "reason": "It failed: x"}],
+            "applications": [
+                {"id": "jellyfin", "name": "Jellyfin", "state": "running"},
+                {"id": "immich", "name": "Immich", "state": "running"},
+                {"id": "sonarr", "name": "Sonarr", "state": "exited"},
+            ],
+        })
+    }
+    fn upgrades(s: &Value) -> Vec<Value> {
+        alerts(s)
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["id"] == WAY_BACK_ALERT)
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn a_way_back_that_stopped_says_what_failed_what_runs_and_what_to_do() {
+        let found = upgrades(&reading("back_failed", "/srv/x/releases/v2.0.0"));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["level"], "critical");
+        assert_eq!(
+            found[0]["title"],
+            "The NekoServer upgrade failed, and so did going back to v2.0.0"
+        );
+        assert_eq!(
+            found[0]["detail"],
+            "NekoServer has stopped trying. Running now: Jellyfin and Immich. App updates and the monthly check are paused. To fix it, run this in a terminal on your server: sudo bash /srv/x/releases/v2.0.0/install.sh"
+        );
+        // Still trying: the upgrade's own row speaks for it.
+        let trying = upgrades(&reading("going_back", "/srv/x/releases/v2.0.0"));
+        assert_eq!(trying[0]["title"], "NekoServer upgrade failed");
+    }
+    #[test]
+    fn a_damaged_record_and_no_running_app_still_give_the_command() {
+        let mut s = reading("back_failed", "");
+        s["applications"] = json!([]);
+        let found = upgrades(&s);
+        assert_eq!(
+            found[0]["title"],
+            "The NekoServer upgrade failed, and so did going back"
+        );
+        let detail = text(&found[0]["detail"]);
+        assert!(
+            detail.contains("The Apps page shows how your apps are."),
+            "{detail}"
+        );
+        assert!(detail.ends_with("sudo bash install.sh"), "{detail}");
     }
 }
 /// What each row of `backups` takes from its job's report and setting, pinned so the

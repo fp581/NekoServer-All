@@ -31,6 +31,12 @@ Two of these jobs, from v1.2.10 and v2.0.0-rc.13, first try the upgrade with a r
 last step fails (`lab/dashboard_upgrade.py --fail-late`), with a settings backup cut off before
 it: `lab/real_setup.py way_back` then wants the older release back by its own setup, every saved
 login accepted, Bazarr stopped and a true message, before the upgrade is tried again.
+Its **a failed upgrade that cannot be undone at once** job (`real-way-back`) installs this release and
+offers it a made-up next one that fails and leaves a container on Sonarr's port
+(`lab/dashboard_upgrade.py --blocks-port`), so going back fails the first time. When the container is
+NekoServer's own, the second try must put the server back by itself (`lab/real_setup.py healed`). When it is
+someone else's, the upgrade must stop after the second try, leave that container alone and say so on the
+dashboard (`stopped`); the command it gives must then put the server right (`finished_by_hand`).
 Its **Setup for real (photos, files and music)** job (`real-home`) is a fresh install, at a
 terminal, of a person who chose Photos (Immich), Personal files (Nextcloud) and Music
 (Navidrome, without finding and downloading) on one disk; `lab/real_home.py` says what it
