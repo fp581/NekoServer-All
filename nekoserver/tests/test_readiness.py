@@ -545,7 +545,7 @@ class ChangesTests(ReadinessCase):
 
 class PageTests(ReadinessCase):
     def options(self, *argv):
-        return readiness_page.reader().parse_args(argv)
+        return readiness_page.read(argv)
 
     def shown(self, short=False, **more):
         computer = self.computer(**more)
@@ -633,7 +633,7 @@ class AskTests(ReadinessCase):
         """(exit code, whether install.sh was started again, what was said) for these lines
         typed in the terminal; `computers`: the one each look finds."""
         lines, looks = iter(typed), iter(computers or [self.computer()] * 9)
-        options = readiness_page.reader().parse_args(
+        options = readiness_page.read(
             ['ask', *(['--unattended'] * unattended), *(['--python-added'] * python_added), '--', '--wizard']
         )
         said, started = [], []
@@ -700,7 +700,7 @@ class AskTests(ReadinessCase):
 
     def test_install_sh_starts_again_with_the_yes_and_its_own_arguments(self):
         started = []
-        options = readiness_page.reader().parse_args(['ask', '--', '--profile', 'full', '--apply'])
+        options = readiness_page.read(['ask', '--', '--profile', 'full', '--apply'])
         readiness_page.start_setup(options, {'WINDOW': 'x'}, lambda *given: started.append(given))
         [(program, argv, env)] = started
         self.assertEqual((program, argv), ('bash', ['bash', str(ROOT / 'install.sh'), '--profile', 'full', '--apply']))
