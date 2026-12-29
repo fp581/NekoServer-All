@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **A failed upgrade gets a second try at going back by itself.** When an upgrade fails and the server cannot go back to the release it had, NekoServer clears what is known to get in the way and tries once more. If that fails too, it stops, and the dashboard and your phone say at once what failed, which apps still run and the one command that fixes it. An upgrade is run by the release your server has now, so this helps from the first upgrade after this one.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.
