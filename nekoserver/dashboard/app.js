@@ -5537,33 +5537,45 @@ function nestLastBackup(h, slot) {
   }
   return lines;
 }
-function nestSlotCard(h, slot) {
+/* How a space stands: the colour and the words of its badge. */
+const SLOT_BADGES = {
+  away: ['warning', 'Its drive is not connected'],
+  nearly_full: ['warning', 'Nearly full'],
+  ready: ['pass', 'Ready'],
+  in_use: ['pass', 'In use']
+};
+function slotStands(slot) {
   const usage = object(slot.usage);
-  const away = usage.mounted === false;
-  const said = firstOf(
+  return firstOf(
     [
-      [away, 'Its drive is not connected'],
-      [usage.nearly_full, 'Nearly full']
-    ],
-    'In use'
-  );
-  const card = el('article', 'card');
-  card.id = 'nest-slot-' + text(slot.id);
-  const use = firstOf(
-    [
-      [away, 'away'],
-      [usage.nearly_full, 'nearly_full']
+      [usage.mounted === false, 'away'],
+      [usage.nearly_full, 'nearly_full'],
+      [!numeric(slot.last_backup), 'ready']
     ],
     'in_use'
   );
-  card.append(
-    cardHeading(
-      asGiven(text(slot.name, slot.id)),
-      marked(badge(away || usage.nearly_full ? 'warning' : 'pass', said), 'slot:' + use)
-    )
-  );
+}
+const BYTES_PER_GB = 1e9;
+/* How much of a space is used, of the size its owner chose. The space is a file system of its own
+   (nest/host.rs make), which keeps a few percent of that size for itself and holds a few MB
+   before the first backup: a space without a backup shows only its size. */
+function slotUsage(slot, stands) {
+  const usage = object(slot.usage);
+  const chosen = numeric(slot.quota_gb);
+  if (stands === 'ready') {
+    const named = { size: slotSize(slot.quota_gb), name: nameOr(slot.name, 'the family member') };
+    return chosen ? [el('p', '', filled('{size} GB is set aside for {name}.', named))] : [];
+  }
+  const total = chosen ? slot.quota_gb * BYTES_PER_GB : usage.total;
+  return nestUsage(usage, filled('{used} of {total} used', { used: bytes(usage.used), total: bytes(total) }), slot);
+}
+function nestSlotCard(h, slot) {
+  const stands = slotStands(slot);
+  const card = el('article', 'card');
+  card.id = 'nest-slot-' + text(slot.id);
+  card.append(cardHeading(asGiven(text(slot.name, slot.id)), marked(badge(...SLOT_BADGES[stands]), 'slot:' + stands)));
   const named = { name: nameOr(slot.name, 'the family member'), room: h.room_gb };
-  if (away) {
+  if (stands === 'away') {
     card.append(
       el(
         'p',
@@ -5592,10 +5604,7 @@ function nestSlotCard(h, slot) {
       )
     );
   }
-  card.append(
-    ...nestUsage(usage, filled('{used} of {total} used', { used: bytes(usage.used), total: bytes(usage.total) }), slot)
-  );
-  card.append(...nestLastBackup(h, slot));
+  card.append(...slotUsage(slot, stands), ...nestLastBackup(h, slot));
   if (slot.invite_waiting) {
     card.append(
       el('p', '', 'The invite is ready. It is shown once, then deleted from your server.'),

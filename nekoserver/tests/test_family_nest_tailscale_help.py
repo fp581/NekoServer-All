@@ -136,6 +136,22 @@ class LastBackupTests(unittest.TestCase):
         self.assertNotIn('slot:in_use', marks('nestSlot', {'host': {}, 'slot': slot}))
         self.assertIn('no backup from Amy can arrive', card)
 
+    def test_a_space_without_a_backup_is_ready_and_shows_the_size_that_was_chosen(self):
+        """A new 20 GB space said "In use, 17.9 MB of 19.5 GB used" beside "No backup received yet":
+        its file system's own few MB, and its own share of the 20 GB."""
+        usage = {'mounted': True, 'used': 17.9e6, 'total': 19.5e9, 'percent': 0.1}
+        empty = {'id': 's1', 'name': 'Amy', 'quota_gb': 20, 'usage': usage, 'created': time.time()}
+        used = {**empty, 'usage': {**usage, 'used': 5e9, 'percent': 25.6}, 'last_backup': time.time()}
+        new, later = page(('nestSlot', {'host': {}, 'slot': empty}), ('nestSlot', {'host': {}, 'slot': used}))
+        for said in ('Ready', '20 GB is set aside for Amy.', 'No backup received yet.'):
+            self.assertIn(said, new)
+        for wrong in ('In use', '17.9 MB', '19.5'):
+            self.assertNotIn(wrong, new)
+        self.assertIn('slot:ready', marks('nestSlot', {'host': {}, 'slot': empty}))
+        # Once a backup is there: what it takes, of the same size.
+        self.assertIn('In use', later)
+        self.assertIn('5.0\xa0GB of 20.0\xa0GB used', later)
+
     def test_a_slot_left_copy_on_write_says_to_make_a_new_one(self):
         slot = {'id': 's1', 'name': 'Amy', 'usage': {'mounted': True}, 'created': 1}
         [plain, old] = page(

@@ -58,6 +58,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **Family Nest's card says what else comes with it**: on a server with Jellyfin or Navidrome, setup also gets Share your library ready, with a Tailscale machine of its own.
 - **A request to a page that is switched off names Add apps**: Family Nest and Backup cards still answered with setup's first page.
 - **The Updates page lists a new app soon after the upgrade that brought it**: an upgrade that worked now ends with one check for app updates. Before, the app was missing until the next daily check.
+- **A new space for a family member says that it is ready**: "Ready", with the size you chose. Before, it said "In use, 17.9 MB of 19.5 GB used" for an empty space of 20 GB. Once backups come in, the page also shows the size you chose.
 
 ## v2.0.0-rc.14
 
