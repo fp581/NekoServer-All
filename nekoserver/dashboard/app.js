@@ -5843,7 +5843,7 @@ function nestReachHelp(h, slot) {
       'p',
       'reason',
       filled(
-        'The rule limits {name} to the backup service only if your Tailscale policy is strict. A new Tailscale account lets everyone you share your server with reach all of it, including the dashboard and every app’s sign-in page. To share only the backup service, make a new space for {name}. Its invite names the nest’s own machine. Send them that invite, and delete this space once their backups reach the new one.',
+        'The rule limits {name} to the backup service only if your Tailscale policy is strict. A new Tailscale account lets everyone you share your server with reach every app’s sign-in page too. The dashboard stays closed to them. To share only the backup service, make a new space for {name}. Its invite names the nest’s own machine. Send them that invite, and delete this space once their backups reach the new one.',
         named
       )
     )
