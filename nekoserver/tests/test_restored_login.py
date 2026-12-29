@@ -132,7 +132,7 @@ class RestoredTests(unittest.TestCase):
             return 'c'
 
         with (
-            mock.patch.object(account_store, 'restored_login', lambda app: ('ana', OLD)),
+            mock.patch.object(account_store, 'restored_login', return_value=('ana', OLD)),
             mock.patch.object(questions, 'ask', ask),
             mock.patch.object(accounts.guided_setup, 'checkpoint', side_effect=AssertionError('sent to its page')),
         ):
@@ -144,7 +144,7 @@ class RestoredTests(unittest.TestCase):
         self.entry().update(allow_create=False)
         pending = self.provision()
         with (
-            mock.patch.object(account_store, 'restored_login', lambda app: ('ana', OLD)),
+            mock.patch.object(account_store, 'restored_login', return_value=('ana', OLD)),
             mock.patch.object(questions, 'ask', side_effect=['']),
             mock.patch.object(accounts.guided_setup, 'checkpoint', return_value=False) as page,
         ):
