@@ -14,6 +14,7 @@
 //! neither can ever delay a fan step or the emergency full-speed response.
 use crate::{
     apps, assist,
+    collect::{not_here_now, packages_installed},
     common::{self, Error, Result},
     fan_programs::{FanPrograms, Refused},
     fans::{self, Controller, Setting},
@@ -2475,7 +2476,7 @@ fn start_add(config: &Path, request: &Value) -> Value {
     let listed = cfg["add_apps"]["items"]
         .as_array()
         .and_then(|items| items.iter().find(|i| i["id"] == item));
-    if let Some(why) = listed.and_then(|i| i["not_here"].as_str()) {
+    if let Some(why) = listed.and_then(|i| not_here_now(i, &packages_installed)) {
         return refuse(
             "E42",
             &filled(

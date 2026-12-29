@@ -920,7 +920,7 @@ def own_archive_folder(cfg):
 def collector_settings(cfg, smart, interval=60, not_here=None):
     """What the dashboard collector reads, including the fingerprint of the settings an
     acceptance report must match. `not_here`: the parts of setup's first page this PC
-    can't have, with why (add_apps.not_here_reasons), for the Add apps page."""
+    can't have, with why (add_apps.not_here_reasons, each an add_apps.NotHere), for the Add apps page."""
     clean = {k: cfg[k] for k in ('data_mount', 'media_mount', 'external_backup_mount', 'storage')}
     clean.update(placed_on_other_drives(cfg))
     # Where each kind of files is, with two drives too: the Drives page shows it from here

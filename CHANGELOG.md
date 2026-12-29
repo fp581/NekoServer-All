@@ -53,6 +53,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
 - **Family Nest can be added from the dashboard on Arch before restic is installed**: setup then downloads restic from its makers. The card used to refuse the add.
 - **Add apps says that Arch may need a restart**: when an extra needs a new package, its card says that a new Linux kernel makes setup stop until you restart the server.
+- **Add apps notices packages you installed yourself**: once the packages a card asks for are there, the card offers Add within a minute. Before, it went on refusing until setup ran again.
 
 ## v2.0.0-rc.14
 

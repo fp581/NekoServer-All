@@ -98,6 +98,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": null
       },
@@ -118,6 +119,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": {
           "label": "Also find and download new ones",
           "hint": "Finds and downloads films and shows you are entitled to, and adds them to your library. You choose where it searches later.",
@@ -145,6 +147,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": null
       },
@@ -165,6 +168,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": {
           "label": "Also find and download new ones",
           "hint": "Finds and downloads music you are entitled to, and adds it to your library. You choose where it searches later.",
@@ -189,6 +193,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": null
       },
@@ -209,6 +214,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/NEXTCLOUD.md"
       },
@@ -227,6 +233,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": {
           "label": "Open Steam in Big Picture mode when this server starts",
           "hint": "Big Picture is Steam's full-screen view, made for a TV and a controller.",
@@ -249,6 +256,7 @@
         "why": "Setup asks for the address of your alerts topic, so phone alerts are added by running setup again in a terminal on the server.",
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/NOTIFICATIONS.md"
       },
@@ -267,6 +275,7 @@
         "why": "Setup asks for the check-in address of the outside service, so outage warnings are added by running setup again in a terminal on the server.",
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/HEARTBEAT.md"
       },
@@ -285,6 +294,7 @@
         "why": "Setup shows how much memory each model needs and asks which one to use, so the assistant is added by running setup again in a terminal on the server.",
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/ASSISTANT.md"
       },
@@ -303,6 +313,7 @@
         "why": "Switch it on with your VPN file on the Downloads through a VPN card, on the Apps page.",
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/DOWNLOAD-VPN.md"
       },
@@ -321,6 +332,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/FAMILY-NEST.md"
       },
@@ -339,6 +351,7 @@
         "why": "Setup asks for the NAS's address and which of its disks or folders to use, so a NAS is added by running setup again in a terminal on the server.",
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/STORAGE.md"
       },
@@ -357,6 +370,7 @@
         "why": null,
         "needs": null,
         "not_here": null,
+        "missing_packages": [],
         "choice": null,
         "guide": "https://github.com/fp581/NekoServer-All/blob/main/nekoserver/BACKUP-CARDS.md"
       }
