@@ -414,3 +414,70 @@ jobs:
             docker logs --tail 200 "$name" 2>&1 || true
             echo "::endgroup::"
           done
+
+  real-sync:
+    # A computer that keeps a folder the same as Nextcloud (nekoserver/lab/synced_computer.py
+    # says what it checks): Nextcloud's own command-line client, on a server set up as in
+    # real-home. Its files must stay when the media drive is replaced by an empty one, and
+    # when Nextcloud is brought back from a backup older than they are.
+    name: Synced computers after a restore (Nextcloud)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: The settings of a person with one disk who chose photos, files and music
+        # As in real-home.
+        working-directory: nekoserver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 lab/real_home.py config
+
+      - name: A PC whose Docker holds nothing yet
+        # As in real-setup: setup never takes over a Docker that holds someone's things.
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo rm -rf /var/lib/docker
+          sudo systemctl start docker.service
+          df -h /
+
+      - name: No fstab line for a disk this runner does not have
+        # As in real-setup: Azure's temporary disk at /mnt, which some runners lack.
+        run: |
+          if ! mountpoint -q /mnt; then
+            sudo sed -i -E '/^\S+\s+\/mnt\s/d' /etc/fstab
+            sudo systemctl daemon-reload
+            sudo systemctl reset-failed mnt.mount || true
+          fi
+
+      - name: Install, at a terminal
+        # As in real-home.
+        working-directory: nekoserver
+        timeout-minutes: 60
+        run: sudo NEKOSERVER_RELEASE_CHECKED=1 SUDO_USER="$(id -un)" python3 lab/at_a_terminal.py
+
+      - name: Nextcloud's client, as a computer has it
+        # Only now: setup never takes over a Docker that holds something.
+        working-directory: nekoserver
+        run: sudo python3 lab/synced_computer.py client
+
+      - name: The media drive replaced, setup run again, nothing restored yet
+        working-directory: nekoserver
+        timeout-minutes: 45
+        run: sudo python3 lab/synced_computer.py new_drive
+
+      - name: Nextcloud brought back from a backup older than the computer's files
+        if: ${{ !cancelled() }}
+        working-directory: nekoserver
+        timeout-minutes: 30
+        run: sudo python3 lab/synced_computer.py older
+
+      - name: Setup's log and the apps, when something failed
+        if: failure()
+        run: |
+          sudo tail -n 200 /srv/nekoserver/installer/state/install.log || true
+          df -h / || true
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' || true
+          docker logs --tail 100 neko-nextcloud-nextcloud-1 2>&1 || true
