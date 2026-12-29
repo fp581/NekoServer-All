@@ -38,6 +38,8 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The Drives page and Server health show the same free space for the system drive**: the small partitions your computer starts from no longer count.
 - **A drive pulled out during a change is no longer shown as connected**: the Drives page and the alert say that it is not connected, or that your server needs a restart when you have connected it again.
 - **Your server can look up names on the internet again after a power cut**: Tailscale could leave it without a name server, so setup hung and updates failed. NekoServer now puts the original settings back before Tailscale starts. RECOVERY.md has the repair by hand for older releases.
+- **An app that is not ready before an update gets advice that helps**: the message says that no app was changed and to look at that app. It no longer names a setting that does not change this 30-second wait.
+- **The phone message about a backup covers a schedule that is off**: before, it spoke only of a run that did not complete or is overdue.
 
 ## v2.0.0-rc.14
 
