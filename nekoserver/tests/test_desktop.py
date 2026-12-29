@@ -47,6 +47,14 @@ class DesktopShortcutTests(unittest.TestCase):
     def files(self, which=lambda name: None, launcher=None):
         return desktop.shortcuts(self.config, which, launcher or self.root / 'no-launcher')
 
+    def test_without_a_desktop_the_reason_is_about_shortcuts_not_the_tv(self):
+        ctx = mock.Mock(apply=True, config=self.config)
+        with mock.patch.object(desktop.tv, 'has_desktop', return_value=False):
+            result = desktop.run(ctx)
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertIn('no desktop, so there is no place for shortcuts', result['reason'])
+        self.assertNotIn('TV', result['reason'])
+
     def test_every_installed_app_gets_one(self):
         (self.data / 'compose/immich').mkdir(parents=True)
         (self.data / 'compose/immich/compose.yaml').write_text('services: {}\n')

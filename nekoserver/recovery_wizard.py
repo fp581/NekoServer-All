@@ -2316,7 +2316,7 @@ def restore_passwords(config, prompt, output):
 
 
 def list_time(run):
-    """When a password list (a "<time>-<number>" folder) was made, in seconds."""
+    """When a password list or a monthly snapshot (a "<time>-<number>" folder) was made, in seconds."""
     return run_time(Path(run).name.split('-')[0]) / 1e6
 
 
@@ -2618,6 +2618,7 @@ def restore_monthly(config, prompt, output):
     if not runs:
         output('There is no complete monthly snapshot on the media drive yet.')
         return
+    runs = backup_origin.marked(config, 'monthly', runs, list_time)
     run = choose('Which monthly snapshot? The newest is first.', [(p, d) for p, d in runs], prompt, output)
     if run is None:
         return
@@ -2651,6 +2652,7 @@ def restore_monthly(config, prompt, output):
     with part_way(target, output):
         done = tool('monthly-recovery.py', *args)
     if done:
+        backup_origin.restored_from(config, 'monthly', run, list_time(run))
         try:
             sealed = json.loads((Path(run) / MANIFEST).read_text()).get('password_files') != 'unencrypted_in_data_tar'
         except (OSError, ValueError, AttributeError):

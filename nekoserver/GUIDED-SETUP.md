@@ -48,7 +48,7 @@ How to answer:
 Setup installs its **setup tools** (the programs it needs itself), and looks for a ready-made NekoServer background program that matches this release. If there is none, or it fails its check, setup builds the program on the server.
 
 - The terminal shows a lot of text. You don't need to read it.
-- On Arch, the whole system is updated first.
+- On Arch, the whole system is updated first, each time you run setup. If that installs a new Linux kernel, setup stops and asks you to restart the server. Restart it, then run `sudo bash install.sh` again. This can also happen when you run setup only to add an extra.
 - There is no setup window yet during this part.
 
 If it stops with an error here, it says what went wrong. Most often it is the internet connection, or a website your network blocks. Fix that, then run `sudo bash install.sh` again.

@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 import account_setup  # noqa: E402
 import account_store  # noqa: E402
 import neko_common  # noqa: E402
+from modules import accounts  # noqa: E402
 
 # Immich's own words when a folder its database knows has lost its marker.
 LOOP = (
@@ -77,6 +78,20 @@ class PhotosFirstTests(unittest.TestCase):
             self.assertNotIn('may still be starting', said)
             self.assertIn('The saved login stays saved', said)
         self.assertIn(['logs', '--tail', '200', 'c0ffee12'], self.asked)
+
+    def test_the_accounts_step_gives_the_photos_as_the_reason_not_a_missing_account(self):
+        alone = accounts.why_waiting(self.config, ['immich'])
+        self.assertIn('its photos are not on this drive', alone)
+        self.assertIn('Restore the photos first', alone)
+        self.assertNotIn('not set up yet', alone)
+        both = accounts.why_waiting(self.config, ['immich', 'seerr'])
+        self.assertIn('Restore the photos first', both)
+        self.assertIn("This app's account is not set up yet: seerr.", both)
+        self.log = STARTING
+        self.assertIn(
+            'These accounts are not set up yet: immich and seerr.',
+            accounts.why_waiting(self.config, ['immich', 'seerr']),
+        )
 
     def test_a_fresh_install_that_is_slow_or_stopped_is_never_told_to_restore_photos(self):
         # A new Immich: its database has files, none of its folders is made yet (it makes

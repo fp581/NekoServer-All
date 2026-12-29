@@ -1217,6 +1217,8 @@ PHOTOS_FIRST = (
     '"Photos and videos (Immich)", and copy them back as it says. Immich starts once you run  '
     'sudo bash install.sh  again after that.',
 )
+# The same as whole sentences, for the accounts step's own reason (modules/accounts.py).
+PHOTOS_FIRST_SAID = '. '.join(PHOTOS_FIRST)
 
 
 def immich_waits_for_its_photos(config):

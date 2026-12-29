@@ -380,6 +380,8 @@ def bazarr_kept(bazarr):
     settings = bazarr.call(bazarr_setup.SETTINGS_API)
     providers = sorted(settings['general'].get('enabled_providers') or [])
     check(providers == sorted(bazarr_setup.PROVIDERS), 'the sources that need no account are on', providers)
+    names = settings['general'].get('allowed_hosts')
+    check(names == list(bazarr_setup.PAGE_NAMES), "Bazarr's page answers only under this server's own names", names)
     check(settings['backup'].get('frequency') == bazarr_setup.BACKUPS_OFF, "Bazarr's own weekly backup is off")
     return ours
 
