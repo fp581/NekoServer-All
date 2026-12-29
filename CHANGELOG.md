@@ -10,6 +10,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The advice after a Retry that failed can be followed**: it no longer sends you to "Scan for drives", which is off while a change waits to be finished. It says when to restart your server instead.
 - **The recovery menu dates your last backup correctly** when that backup found nothing new to save. It used to show the date of an earlier one.
 - **A rebuild goes on when the media drive you kept is nearly full**: setup no longer refuses it for having less than the 50 GB free a new media drive needs. It says how much room is left instead.
+- **Setup offers the Family Nest restore again when the apps drive is new**, also when Linux and the settings file survived: before, its review said that it would ask, and then it started the apps empty without asking. The review now lists this question only when setup really asks it.
 
 ## v2.0.0-rc.14
 

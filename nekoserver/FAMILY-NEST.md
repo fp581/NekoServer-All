@@ -628,9 +628,12 @@ Setup asks the same question when a folder chosen for the backups is missing on 
 Linux. It asks on that new Linux only, until you answer it. A folder renamed or a USB disk
 unplugged later, on a server that kept its Linux, does not bring the question back.
 
+A new apps drive, with the drive for Linux kept: the connection to the nest was on the old
+apps drive. So setup asks the question again, also when you answered it before.
+
 When the nest did not answer, or the restore did not finish, the next `sudo bash
 install.sh` asks again. If you chose **Continue without restoring**, or **Skip the restore** at the list of backups,
-setup does not ask again. The dashboard can also connect with the kit (**Invite or Recovery Kit**) and
+setup does not ask again until the server gets a new drive as above. The dashboard can also connect with the kit (**Invite or Recovery Kit**) and
 restore, but only **into a new folder** of your choice, never into the folders' own places.
 Copy the files back yourself afterwards, then choose **Start new backups**.
 

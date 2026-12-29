@@ -429,6 +429,11 @@ def run(ctx):
     binary = native_runtime.deploy_on_ssd(ctx.config)
     address, name = tailscale_address() if host else (None, None)
     kept = None if address or not host else address_kept(SETTINGS)
+    # Before the nest's folders and its settings in /etc are written: what is missing of them
+    # says that a drive is new. Saved at once, so a run cut off on the way still asks.
+    answer = restore_answer(ctx.config)
+    if answer is not saved_restore_answer(ctx.config):
+        mark_restore_offered(ctx, answer)
     project, auth = folders(ctx.config)
     manifest = project / MANIFEST
     new = not auth.parent.exists()
@@ -452,12 +457,6 @@ def run(ctx):
         )
     else:
         backup_service(ctx, host, address, manifest, auth)
-    # Backed-up folders missing on a Linux new on this server (a new system disk, the app
-    # SSD kept: the nest's settings in /etc are not there yet) ask the restore question
-    # again. Saved before those settings are written, so a run cut off on the way still asks;
-    # a folder renamed or a USB disk unplugged later is not a new server.
-    if not SETTINGS.exists() and folders_missing(ctx.config) and not unfinished_restore(nest_folder(ctx.config)):
-        mark_restore_offered(ctx, False)
     ensure_directory(SETTINGS.parent, 0o700)
     atomic_json(SETTINGS, settings(ctx.config, address, name, manifest, auth, restic))
     units = definitions(ctx.config, binary, SETTINGS)
@@ -488,14 +487,41 @@ def backups_after_restore(ctx, client, binary):
 
 
 def restore_question(ctx, binary):
-    """The paired server waits for its restore at work; any other is offered the restore."""
-    # A restore setup started that did not finish, or a nest that did not answer, sets
-    # restore_offered to false: the paired server is asked again, so the folders can go
-    # back into their own places, as is a new Linux whose backed-up folders are missing.
-    if paired(ctx.config) and ctx.config.get('family_nest', {}).get('restore_offered') is not False:
-        wait_for_running_restore(ctx)
-    else:
+    """The restore offered when the question is due; a paired server otherwise waits for its
+    restore at work."""
+    if restore_asked(ctx.config):
         offer_restore(ctx, binary)
+    elif paired(ctx.config):
+        wait_for_running_restore(ctx)
+
+
+def saved_restore_answer(config):
+    """What the settings file says of the restore question: True (answered, or the restore
+    has started), False (to be asked again, also on a paired server), None (never answered)."""
+    return config.get('family_nest', {}).get('restore_offered')
+
+
+def restore_answer(config, new_apps_drive=False):
+    """The saved answer as far as it still holds: it may be about a drive that is gone.
+    `new_apps_drive`: another apps drive is chosen, and not yet in the old one's place."""
+    # Every run of this step makes the login folder on the apps drive. Without it the drive is
+    # new, and the pairing with the nest went with the old one.
+    if new_apps_drive or not folders(config)[1].is_dir():
+        return None
+    # A new system drive, the apps drive kept: the nest's settings in /etc are not there yet.
+    # A folder renamed or a USB disk unplugged later is not a new server.
+    if not SETTINGS.exists() and folders_missing(config) and not unfinished_restore(nest_folder(config)):
+        return False
+    return saved_restore_answer(config)
+
+
+def restore_asked(config, new_apps_drive=False):
+    """Setup asks whether to restore from a Family Nest. Its review says so by this too
+    (explanations.asked_during), so the review and the step agree."""
+    if not wanted_sides(config)[1]:
+        return False
+    answer = restore_answer(config, new_apps_drive)
+    return answer is False or (answer is None and (new_apps_drive or not paired(config)))
 
 
 READY = "{title}: installed. Set it up on the dashboard's Family Nest page (it asks for your PIN)."
@@ -670,9 +696,7 @@ def restore_point_label(point):
 def offer_restore(ctx, binary, prompt=None, ask=None):
     """Setup's "Restore from a Family Nest": pair with the nest the Recovery Kit names,
     test the connection, choose a restore point and start restoring it in the background.
-    Asked once; the dashboard's Family Nest page does all of it later too."""
-    if ctx.config.setdefault('family_nest', {}).get('restore_offered'):
-        return
+    Asked once (restore_asked); the dashboard's Family Nest page does all of it later too."""
     wanted = questions.yes_no('nest_restore', prompt)
     if not wanted:
         declined_restore(ctx)
@@ -906,7 +930,7 @@ def said_how_it_ended(ctx, ended):
 
 def mark_restore_offered(ctx, offered=True):
     """Setup asks about a restore no more (answered no, or the restore has started), or
-    again (`offered` false: its restore did not finish)."""
+    again (`offered` false: its restore did not finish; None: a new apps drive)."""
     ctx.config.setdefault('family_nest', {})['restore_offered'] = offered
     guided_setup.save_settings(ctx)
 
