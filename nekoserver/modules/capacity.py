@@ -235,10 +235,17 @@ USB_LOCK = Path('/run/nekoserver-photo-backup.lock')
 
 def usb_room(uuid, pairs, fstype='ext4', lock=USB_LOCK):
     """(free bytes, bytes still to copy) on the USB drive, or None if it is not attached
-    or busy. A drive that is not open anywhere is opened read-only, measured and closed
+    or busy (look_on_usb): its numbers are changing then, and the next setup run measures
+    it."""
+    return look_on_usb(uuid, fstype, lambda root: measure(root, pairs), lock)
+
+
+def look_on_usb(uuid, fstype, look, lock=USB_LOCK):
+    """What `look` finds on the USB drive, given its folder; None if the drive is not attached
+    or busy. A drive that is not open anywhere is opened read-only, looked at and closed
     again; nothing on it is changed. While the weekly copy (or a restore from the drive)
     uses it, it is left alone: a read-only mount of it would make the weekly copy's own
-    mount fail, and its numbers are changing anyway. The next setup run measures it."""
+    mount fail."""
     device = Path('/dev/disk/by-uuid') / uuid
     if not uuid or not device.exists():
         return None
@@ -252,13 +259,13 @@ def usb_room(uuid, pairs, fstype='ext4', lock=USB_LOCK):
         os.close(fd)
         return None
     try:
-        return measure_usb(uuid, pairs, fstype)
+        return opened_usb(uuid, fstype, look)
     finally:
         os.close(fd)
 
 
-def measure_usb(uuid, pairs, fstype):
-    """usb_room's measurement, with the USB lock held."""
+def opened_usb(uuid, fstype, look):
+    """look_on_usb's look, with the USB lock held."""
     try:
         found = subprocess.run(
             ['findmnt', '-n', '-o', 'TARGET', '--source', BY_UUID + uuid],
@@ -269,7 +276,7 @@ def measure_usb(uuid, pairs, fstype):
         )
         targets = found.stdout.split('\n') if found.returncode == 0 else []
         if targets and targets[0].strip():
-            return measure(Path(targets[0].strip()), pairs)
+            return look(Path(targets[0].strip()))
         with tempfile.TemporaryDirectory(prefix='neko-usb-') as folder:
             opened = subprocess.run(
                 usb_mount_command(fstype, False, BY_UUID + uuid, folder),
@@ -280,7 +287,7 @@ def measure_usb(uuid, pairs, fstype):
             if opened.returncode:
                 return None
             try:
-                return measure(Path(folder), pairs)
+                return look(Path(folder))
             finally:
                 subprocess.run(['umount', folder], capture_output=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
