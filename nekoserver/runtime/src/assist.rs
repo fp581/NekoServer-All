@@ -1208,12 +1208,12 @@ pub(crate) fn operation_words(units: &str) -> (&'static str, &'static str) {
     (job.said, job.shown)
 }
 
-/// Why a backup cannot be started now, or None: a job that holds the operation lock
-/// (OPERATIONS) or setup is running, a job is at work or waits to be finished, or another
-/// NekoServer job is running (each job holds its own lock while it runs).
 /// Why a backup cannot start while setup runs (`job_blocked`); the page's refusal adds
 /// when to try again (control.rs).
 pub(crate) const SETUP_RUNNING: &str = "Setup is running.";
+/// Why a backup cannot be started now, or None: a job that holds the operation lock
+/// (OPERATIONS) or setup is running, a job is at work or waits to be finished, or another
+/// NekoServer job is running (each job holds its own lock while it runs).
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     // Before setup: an add, a removal and an upgrade run setup themselves.
     if held(operation_lock) {
