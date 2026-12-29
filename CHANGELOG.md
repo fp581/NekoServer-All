@@ -4,6 +4,12 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **You can remove an app from the dashboard, and its data stays**: each app on the Add apps page has a Remove button. It says first what goes, which apps go with it and which folders stay. No file, setting or backup is deleted. Add the app again later, and it starts as it was.
+- **Removing the last app with an address switches its addresses off.** Before, they stayed and led nowhere. The dashboard's Tailscale address stays.
+- **Jellyfin stops asking Seerr when you remove Seerr.** Before, setup told you to switch it off in two Jellyfin plugins yourself.
+- **Nextcloud's containers go when you switch Nextcloud off**, as every other app's do. Before, they were only stopped. Its files and its database stay.
+- **An app you add gets an address also when you listed the apps with an address yourself** ("services" under "gateway" in the settings).
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.
