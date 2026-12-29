@@ -5,7 +5,7 @@ change (readiness_changes.py), shown in the terminal before setup changes anythi
   python3 readiness_page.py ask ...       the page and its question; a yes starts install.sh again
   python3 readiness_page.py stops ...     what stops setup, looked at right before the first change
 
-install.sh runs it and passes what only it knows of this Linux (the options in reader()). The
+install.sh runs it and passes what only it knows of this Linux (the options in reader(), then setup's own after "--"). The
 terminal and the setup window show the same page (page()), so its words are here once."""
 
 import argparse
@@ -269,7 +269,7 @@ ACTIONS = {'show': show, 'ask': ask, 'stops': stops}
 
 
 def reader():
-    """What install.sh passes: the action, what it knows of this Linux, and setup's own arguments."""
+    """What install.sh passes before setup's own arguments: the action, what it knows of this Linux."""
     parser = argparse.ArgumentParser(prog='readiness_page.py')
     parser.add_argument('action', choices=ACTIONS)
     parser.add_argument('--packages-at', default='/', help='the folder packages are downloaded to')
@@ -278,8 +278,16 @@ def reader():
     parser.add_argument('--missing', default='', help='the packages of the small tools that are missing')
     parser.add_argument('--python-added', action='store_true', help='Python was installed for the check')
     parser.add_argument('--unattended', action='store_true', help='nobody is there to ask')
-    parser.add_argument('setup', nargs='*', help="setup's own arguments")
     return parser
+
+
+def read(argv):
+    """The options, with setup's own arguments (all after the first "--") as `setup`. Split off
+    here: the argparse of Python 3.11 (Debian 12) refuses them after an option."""
+    end = argv.index('--') if '--' in argv else len(argv)
+    options = reader().parse_args(argv[:end])
+    options.setup = argv[end + 1 :]
+    return options
 
 
 def main(argv):
@@ -287,7 +295,7 @@ def main(argv):
     # installer, which puts it in place, and a question asked with the one before it would
     # not see the window's buttons (wizard.line_or_start).
     setup_progress.own_prompts()
-    options = reader().parse_args(argv)
+    options = read(argv)
     return ACTIONS[options.action](options)
 
 
