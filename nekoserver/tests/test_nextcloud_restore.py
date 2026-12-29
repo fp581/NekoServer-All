@@ -198,6 +198,9 @@ class Server:
                 'compose_up',
                 side_effect=up or (lambda base, *a: self.calls.append((base + ['up'], b''))),
             ),
+            mock.patch.object(
+                nextcloud_restore, 'downloaded', side_effect=lambda base, log: self.calls.append((base + ['pull'], b''))
+            ),
             mock.patch.object(nextcloud_restore.time, 'sleep'),
             mock.patch('backup_secrets.asked_restore', side_effect=self.unseal),
         ):
@@ -331,6 +334,13 @@ class YesRestoresTests(unittest.TestCase):
             self.assertLess(database, load)
             self.assertLess(load, up)
             self.assertLess(up, scan)
+            # Synced computers are told to keep their files after the older database is in and
+            # before Nextcloud answers them, in a container that no computer reaches.
+            told = [i for i, c in enumerate(said) if c.endswith(' occ maintenance:data-fingerprint')]
+            self.assertEqual(len(told), 1)
+            self.assertIn(' run --rm -T -u www-data --entrypoint php nextcloud occ ', said[told[0]])
+            pulled = next(i for i, c in enumerate(said) if c.endswith(' pull'))
+            self.assertTrue(load < pulled < told[0] < up)
             self.assertEqual(server.calls[load][1], server.dump.read_bytes())
             self.assertTrue(any('RENAME TO nextcloud' in c for c in said))
             self.assertEqual(server.tree(server.files), files_before)
@@ -660,6 +670,7 @@ class FailedStepTests(unittest.TestCase):
 
         for case, kw in (
             ('the database copy does not load', {'fail': 'nextcloud_restoring --single-transaction'}),
+            ('synced computers cannot be told', {'fail': 'maintenance:data-fingerprint'}),
             ('Nextcloud does not start', {'up': broken_up}),
             ('the file scan fails', {'fail': 'files:scan'}),
             ('Nextcloud never answers as ready', {'status': never_ready}),

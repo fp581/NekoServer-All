@@ -328,6 +328,26 @@ class StepTests(unittest.TestCase):
             ncr.scanned_all(['compose'], failing)
         self.assertEqual(str(raised.exception), 'its file scan ended with error 2')
 
+    def test_synced_computers_are_told_to_keep_their_files(self):
+        occ = ['occ', 'maintenance:data-fingerprint']
+        for started, argv in (
+            (True, ['compose', 'exec', '-T', '-u', 'www-data', 'nextcloud', 'php', *occ]),
+            (False, ['compose', 'run', '--rm', '-T', '-u', 'www-data', '--entrypoint', 'php', 'nextcloud', *occ]),
+        ):
+            with self.subTest(started=started):
+                ncr.computers_keep_their_files(['compose'], self.run_recorded(), started)
+                self.assertEqual(
+                    self.ran, [(argv, {'capture_output': True, 'text': True, 'timeout': 600, 'check': False})]
+                )
+
+        def slow(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, kw['timeout'])
+
+        for run, why in ((self.run_recorded(2), 'error 2'), (slow, 'it did not answer within 10 minutes')):
+            with self.subTest(why), self.assertRaises(RuntimeError) as raised:
+                ncr.computers_keep_their_files(['compose'], run)
+            self.assertIn(f'on your synced computers ({why})', str(raised.exception))
+
     def test_the_containers_are_removed_when_the_ssd_is_put_back(self):
         with tempfile.TemporaryDirectory() as tmp:
             data, stage = Path(tmp) / 'ssd', Path(tmp) / 'stage'
@@ -345,6 +365,7 @@ class StepTests(unittest.TestCase):
             with (
                 mock.patch.object(ncr, 'checked_run', side_effect=lambda argv, wait, *a: waits.append(wait)),
                 mock.patch.object(ncr, 'compose_up', side_effect=lambda base, name, log, wait: waits.append(wait)),
+                mock.patch.object(ncr, 'downloaded'),
                 mock.patch.object(ncr.os, 'chown'),
                 mock.patch.object(ncr.time, 'sleep'),
             ):

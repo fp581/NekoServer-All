@@ -337,6 +337,10 @@ INSTALL_TOO_LONG = {
         'again in a few minutes. If this comes back, its log says why:  sudo docker logs neko-nextcloud-nextcloud-1'
     ),
 }
+NEW_NOT_TOLD = (
+    'Nextcloud is new and empty. If a computer of yours synced with an earlier Nextcloud, copy its Nextcloud folder to '
+    'another place before you connect it to this one. Otherwise its files could be deleted there.'
+)
 UNLISTED = (
     'Nextcloud did not say which accounts it has ({why}), so their folders on the new media drive were not made '
     'yet and uploads are still refused. Check that Nextcloud is running (sudo docker ps), then run  '
@@ -464,7 +468,9 @@ def account_folders_missing(base, files, log, run=subprocess.run):
 
 def folders_made(base, files, names, run=subprocess.run):
     """Each account's `files` folder made (Nextcloud's own, 755) and its file list
-    refreshed; an error naming the accounts left when one is not done."""
+    refreshed; an error naming the accounts left when one is not done. Synced computers are
+    told first to keep their files: the refresh drops the files that are gone."""
+    nextcloud_restore.computers_keep_their_files(base, run)
     left = []
     for name in names:
         folder = safe_path(files / name / 'files')
@@ -479,13 +485,24 @@ def folders_made(base, files, names, run=subprocess.run):
         raise RuntimeError(counted(len(left), FOLDERS_NOT_READY, accounts=listing(left)))
 
 
+def new_nextcloud(base, log):
+    """A new, empty Nextcloud may take the place of an earlier server's, whose synced computers
+    sign in to it again: they are told to keep their files. Setup goes on when that fails."""
+    try:
+        nextcloud_restore.computers_keep_their_files(base)
+    except RuntimeError:
+        log(NEW_NOT_TOLD)
+
+
 def account_folders(base, config, folder, fresh, given_back, log):
     """The accounts' folders after Nextcloud is up: all of them made again when the files
     folder was given back; else, on a Nextcloud set up before, those its database lists
     and the drive lacks."""
     if given_back:
         finish_files_folder(base, config, folder, log)
-    elif not fresh:
+    elif fresh:
+        new_nextcloud(base, log)
+    else:
         account_folders_missing(base, safe_path(cloud_files(config)), log)
 
 

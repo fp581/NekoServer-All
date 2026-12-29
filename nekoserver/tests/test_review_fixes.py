@@ -3479,6 +3479,8 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
             if 'user:list' in argv:
                 return mock.Mock(returncode=0, stdout=listed, stderr='')
             scans.append(argv[-3:])
+            if 'maintenance:data-fingerprint' in argv and errors.get('fingerprint'):
+                return mock.Mock(returncode=1, stdout='', stderr='')
             # occ files:scan ends with 0 even when its table counts errors.
             return mock.Mock(returncode=0, stdout=table.format(name=argv[-1], errors=errors.get(argv[-1], 0)))
 
@@ -3494,6 +3496,16 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
                 self.assertIn(['files:scan', '--', 'Mary Smith'], scans)
                 self.assertIn('4 accounts', said[0])
                 self.assertIn('so uploads work', said[0])
+                # Synced computers are told once to keep their files, before the first scan drops
+                # the lost files from the list. When that fails, no list is touched.
+                told = ['php', 'occ', 'maintenance:data-fingerprint']
+                self.assertEqual((scans[0], scans.count(told)), (told, 1))
+                errors['fingerprint'] = 1
+                scans.clear()
+                with self.assertRaisesRegex(RuntimeError, 'files on your synced computers \\(error 1\\)'):
+                    nextcloud.account_folders_given_back(['compose'], files, said.append, run=run)
+                self.assertEqual(scans, [told])
+                del errors['fingerprint']
                 # A scan that counts errors (exit code 0): not done, and said which.
                 errors["o'brien"] = 2
                 with self.assertRaisesRegex(RuntimeError, "o'brien \\(its file scan found 2 errors\\)"):
@@ -3550,12 +3562,13 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
             said = []
             with mock.patch.object(nextcloud, 'ensure_directory', ensure):
                 self.assertEqual(nextcloud.account_folders_missing(['compose'], files, said.append, run=run), 2)
-                self.assertEqual(scans, ['neko_530a354d3d6b', 'bob'])
+                self.assertEqual(scans, ['maintenance:data-fingerprint', 'neko_530a354d3d6b', 'bob'])
                 self.assertEqual([m[0] for m in made], [files / 'neko_530a354d3d6b/files', files / 'bob/files'])
                 self.assertTrue(all(m[1:] == (0o755, nextcloud.WWW_DATA, nextcloud.WWW_DATA) for m in made))
                 self.assertEqual((files / 'alice/files/note.txt').read_text(), 'mine')
                 self.assertIn('2 accounts', said[0])
-                # Every folder there: nothing made, nothing scanned, nothing said.
+                # Every folder there (an ordinary run): nothing made, scanned or said, and synced
+                # computers are told nothing.
                 scans.clear(), said.clear()
                 self.assertEqual(nextcloud.account_folders_missing(['compose'], files, said.append, run=run), 0)
                 self.assertEqual((scans, said), ([], []))
@@ -3574,19 +3587,25 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
         self.assertIn('could not check that every account has its folder', said[0])
         self.assertIn('ended with error 1', said[0])
 
-        # The step: a first install makes no folders; a given-back files folder makes them all;
+        # The step: a first install makes no folders and tells synced computers of an earlier
+        # server to keep their files; a given-back files folder makes them all;
         # any later run makes the missing ones.
         with (
             mock.patch.object(nextcloud, 'finish_files_folder') as given,
             mock.patch.object(nextcloud, 'account_folders_missing') as missing,
+            mock.patch.object(nextcloud.nextcloud_restore, 'computers_keep_their_files') as told,
             mock.patch.object(nextcloud, 'cloud_files', return_value='/nonexistent/cloud/files'),
         ):
             nextcloud.account_folders(['compose'], {}, Path('/x'), True, False, print)
-            self.assertEqual((given.call_count, missing.call_count), (0, 0))
+            self.assertEqual((given.call_count, missing.call_count, told.call_count), (0, 0, 1))
+            told.side_effect, said = RuntimeError('error 1'), []
+            nextcloud.account_folders(['compose'], {}, Path('/x'), True, False, said.append)
+            self.assertEqual(said, [nextcloud.NEW_NOT_TOLD])
+            told.reset_mock(side_effect=True)
             nextcloud.account_folders(['compose'], {}, Path('/x'), False, True, print)
             self.assertEqual((given.call_count, missing.call_count), (1, 0))
             nextcloud.account_folders(['compose'], {}, Path('/x'), False, False, print)
-            self.assertEqual((given.call_count, missing.call_count), (1, 1))
+            self.assertEqual((given.call_count, missing.call_count, told.call_count), (1, 1, 0))
         source = Path(nextcloud.__file__).read_text()
         self.assertIn('account_folders(base, config, folder, fresh, given_back, ctx.log)', source)
 

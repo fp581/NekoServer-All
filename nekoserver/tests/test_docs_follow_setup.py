@@ -147,6 +147,10 @@ class NextcloudDatabaseRestoreTests(unittest.TestCase):
         self.assertIn('createdb -U nextcloud -O DBUSER nextcloud', steps)
         self.assertIn('psql -U DBUSER -d nextcloud --single-transaction -v ON_ERROR_STOP=1', steps)
         self.assertNotIn('psql -U nextcloud', steps)
+        # Synced computers are told to keep their files before Nextcloud starts with the older copy.
+        told = steps.index('run --rm -u www-data --entrypoint php nextcloud occ maintenance:data-fingerprint')
+        self.assertLess(steps.index('--single-transaction'), told)
+        self.assertLess(told, steps.index('Start Nextcloud again with'))
 
 
 def root_only_steps(text):
@@ -196,8 +200,8 @@ class AfterALostDriveTests(unittest.TestCase):
 
     def test_the_upload_again_says_shared_links_do_not_come_back(self):
         recovery = doc('RECOVERY.md')
-        step5 = recovery.split("### Nextcloud's database")[1].split(chr(10) + '5. ')[1].split(chr(10))[0]
-        self.assertIn('Links you had shared to files you upload again do not come back', step5)
+        step6 = recovery.split("### Nextcloud's database")[1].split(chr(10) + '6. ')[1].split(chr(10))[0]
+        self.assertIn('Links you had shared to files you upload again do not come back', step6)
         self.assertIn('Links you had shared to those files do not come back with them', new_hdd_text(recovery))
 
     def test_a_new_hdd_says_how_jellyfin_forgets_the_lost_films(self):

@@ -115,7 +115,7 @@ class LoginsAfterARestoreTests(unittest.TestCase):
 
     def test_nextcloud_s_database_restore_says_setup_asks_for_the_old_login(self):
         part = doc('RECOVERY.md').split("### Nextcloud's database")[1].split('\n### ')[0]
-        step = part[part.index('5. Start Nextcloud') :]
+        step = part[part.index('6. Start Nextcloud') :]
         # The words of setup's own question (questions.py login_retry).
         self.assertIn("couldn't sign in to {app} with its saved login", doc('questions.py'))
         self.assertIn("couldn't sign in to Nextcloud with its saved login", step)
