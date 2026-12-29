@@ -374,6 +374,16 @@ SERVICE_SANDBOX = (
     'ProtectKernelLogs=yes\nProtectClock=yes\nRestrictNamespaces=yes\nLockPersonality=yes\n'
     'RestrictRealtime=yes\nSystemCallArchitectures=native\nSystemCallFilter=@system-service\n'
 )
+# The whole sandbox of a small service that only asks something on the internet (the outage
+# check-in, the name lookup check): no rights of its own, the internet and local sockets
+# only, never Docker's.
+INTERNET_ONLY_SANDBOX = (
+    'NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\n'
+    'PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
+    'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nCapabilityBoundingSet=\n'
+    + SERVICE_SANDBOX
+    + 'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
+)
 # How long a snapshot's recovery (its resume service, and its ExecStopPost) may take: the
 # 3-hour wait for the shared recovery lock while another job holds it (backup.rs
 # coordinate), plus the recovery itself. Without a journal to process it returns at once.
