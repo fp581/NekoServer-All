@@ -1126,55 +1126,62 @@ pub fn repair(
     }
 }
 
-/// A job that holds the operation lock: how its unit's name is known, what is said while it
-/// runs, and the page that shows how far it is ("" for one that takes a moment).
-struct Operation {
-    unit: &'static str,
-    said: &'static str,
-    shown: &'static str,
+/// The jobs that hold the operation lock. Whatever waits for one names it from here, so all
+/// say the same.
+#[derive(Clone, Copy)]
+pub(crate) enum Operation {
+    Remove,
+    Add,
+    MediaFolders,
+    Upgrade,
+    /// A Drives job, or one that has no unit (a drive move in a terminal).
+    Drives,
+    Owners,
+    Restore,
 }
-/// Every job that holds it in a unit of its own: whatever waits for one names it from here,
-/// so all say the same. The first that is at work is the one named: the Restore page's
-/// looks run in the unit of its restores, also during another job, so it comes last.
-const OPERATIONS: [Operation; 7] = [
-    Operation {
-        unit: ":remove",
-        said: "An app is being removed right now.",
-        shown: "The Add apps page shows its progress.",
-    },
-    Operation {
-        unit: "nekoserver-add@",
-        said: "An app is being added right now.",
-        shown: "The Add apps page shows its progress.",
-    },
-    Operation {
-        unit: "nekoserver-media-",
-        said: "A change from the Media folders page is still running. Copying files into the library can take hours.",
-        shown: "The Media folders page shows its progress.",
-    },
-    Operation {
-        unit: "nekoserver-upgrade",
-        said: "NekoServer is upgrading right now.",
-        shown: "The NekoServer upgrade section of the Updates page shows its progress.",
-    },
-    OTHER_OPERATION,
-    Operation {
-        unit: "nekoserver-dashboard-owners",
-        said: "A change of who can see the dashboard is being saved right now.",
-        shown: "",
-    },
-    Operation {
-        unit: "nekoserver-restore",
-        said: "A restore from a backup is running right now.",
-        shown: "The Restore page shows its progress.",
-    },
-];
-/// A Drives job; said too when the job has no unit (a drive move in a terminal).
-const OTHER_OPERATION: Operation = Operation {
-    unit: "nekoserver-storage",
-    said: "A change to your drives, or another NekoServer task, is running right now.",
-    shown: "",
-};
+impl Operation {
+    /// The one at work, from the units systemd lists (operation_units). The Restore page's
+    /// looks run in the unit of its restores, also during another job, so it is asked last.
+    pub(crate) fn of(units: &str) -> Operation {
+        let known = [
+            (":remove", Operation::Remove),
+            ("nekoserver-add@", Operation::Add),
+            ("nekoserver-media-", Operation::MediaFolders),
+            ("nekoserver-upgrade", Operation::Upgrade),
+            ("nekoserver-storage", Operation::Drives),
+            ("nekoserver-dashboard-owners", Operation::Owners),
+            ("nekoserver-restore", Operation::Restore),
+        ];
+        known
+            .iter()
+            .find(|(unit, _)| units.contains(unit))
+            .map_or(Operation::Drives, |(_, job)| *job)
+    }
+    /// What is said while it runs.
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Operation::Remove => "An app is being removed right now.",
+            Operation::Add => "An app is being added right now.",
+            Operation::MediaFolders => "A change from the Media folders page is still running. Copying files into the library can take hours.",
+            Operation::Upgrade => "NekoServer is upgrading right now.",
+            Operation::Drives => "A change to your drives, or another NekoServer task, is running right now.",
+            Operation::Owners => "A change of who can see the dashboard is being saved right now.",
+            Operation::Restore => "A restore from a backup is running right now.",
+        }
+    }
+    /// The page that shows how far it is, for a job that has one and takes a while.
+    pub(crate) fn shown(self) -> Option<&'static str> {
+        match self {
+            Operation::Remove | Operation::Add => Some("The Add apps page shows its progress."),
+            Operation::MediaFolders => Some("The Media folders page shows its progress."),
+            Operation::Upgrade => {
+                Some("The NekoServer upgrade section of the Updates page shows its progress.")
+            }
+            Operation::Restore => Some("The Restore page shows its progress."),
+            Operation::Drives | Operation::Owners => None,
+        }
+    }
+}
 /// The units those jobs run in, as systemd lists the ones at work; "" when it doesn't say.
 pub(crate) fn operation_units() -> String {
     let (code, units) = common::probe(
@@ -1200,24 +1207,16 @@ pub(crate) fn operation_units() -> String {
         String::new()
     }
 }
-/// (what is said of the job that holds the operation lock, the page that shows it), from
-/// the units at work (operation_units).
-pub(crate) fn operation_words(units: &str) -> (&'static str, &'static str) {
-    let named = OPERATIONS.iter().find(|job| units.contains(job.unit));
-    let job = named.unwrap_or(&OTHER_OPERATION);
-    (job.said, job.shown)
-}
-
 /// Why a backup cannot start while setup runs (`job_blocked`); the page's refusal adds
 /// when to try again (control.rs).
 pub(crate) const SETUP_RUNNING: &str = "Setup is running.";
 /// Why a backup cannot be started now, or None: a job that holds the operation lock
-/// (OPERATIONS) or setup is running, a job is at work or waits to be finished, or another
+/// (Operation) or setup is running, a job is at work or waits to be finished, or another
 /// NekoServer job is running (each job holds its own lock while it runs).
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
     // Before setup: an add, a removal and an upgrade run setup themselves.
     if held(operation_lock) {
-        return Some(operation_words(&operation_units()).0.into());
+        return Some(Operation::of(&operation_units()).said().into());
     }
     if common::setup_running() {
         return Some(SETUP_RUNNING.into());
@@ -2768,7 +2767,7 @@ pub(crate) mod tests {
         );
         // flock locks belong to the open file: this function's own open is another one.
         let said = job_blocked(&lock, &|_| false);
-        assert_eq!(said.as_deref(), Some(OTHER_OPERATION.said));
+        assert_eq!(said.as_deref(), Some(Operation::Drives.said()));
         drop(held_open);
         assert_eq!(job_blocked(&lock, &|_| false), None);
         let _ = std::fs::remove_file(&lock);

@@ -857,7 +857,7 @@ def choose_pin(binary, log, ask=getpass.getpass):
     print(
         '\nChoose a PIN for the dashboard: 6 to 8 digits, not an easy one like 123456.\n'
         'With it you can change fans and lights from your phone or tablet, and change apps on any device: add, remove, restart or close them, '
-        'install their updates, use Ask Neko, restore from backups and delete old ones, change media folders, drives and backup cards, and choose who can see the dashboard.\n'
+        'install their updates, use Ask Neko, restore from backups, delete old backups, change media folders, drives and backup cards, and choose who can see the dashboard.\n'
         'Press Enter to go on without a PIN. Fans and lights can then be changed only on the server itself, and none of those '
         'app changes can be made on the dashboard.'
     )

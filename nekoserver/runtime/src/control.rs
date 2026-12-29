@@ -1761,16 +1761,15 @@ fn job_waits(change: apps::Change, journals: &[&Path; 7]) -> Option<Value> {
 
 /// What a refused app change says: the job holding the operation lock, named from the
 /// units systemd lists as running (`units`), with the page that shows how far it is
-/// (assist::operation_words).
+/// (assist::Operation).
 fn held_words(units: &str) -> String {
-    let (job, shown) = assist::operation_words(units);
+    let job = assist::Operation::of(units);
     let said = [
         "Nothing was changed.",
-        job,
+        job.said(),
         "Try again when it is done.",
-        shown,
     ];
-    sentences(said.into_iter().filter(|part| !part.is_empty()))
+    sentences(said.into_iter().chain(job.shown()))
 }
 
 /// The same for Ask Neko's approved repairs that change an app, as the control each one
