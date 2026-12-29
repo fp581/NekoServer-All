@@ -34,8 +34,8 @@ class OrderTests(unittest.TestCase):
 
     def test_system_update_and_app_packages_come_before_the_installer(self):
         script = (ROOT / 'install.sh').read_text()
-        update = script.index('pacman -Syu --noconfirm')
-        refresh = script.index('apt_wait[@]}" update')
+        update = script.rindex('  update_arch\n')  # (the last call, after the check was agreed to)
+        refresh = script.index('|| refresh_lists')
         packages = script.index('host.py" bootstrap')
         start = script.index('exec python3')
         self.assertLess(update, packages)
@@ -52,6 +52,33 @@ class OrderTests(unittest.TestCase):
             self.assertNotIn(name, host.APP_PACKAGES)
         self.assertIn("family.install(['samba'])", (ROOT / 'modules/samba.py').read_text())
         self.assertIn("family.install(['caddy'])", (ROOT / 'gateway_tools.py').read_text())
+
+    def test_install_sh_changes_nothing_before_the_check_is_agreed_to(self):
+        """Read as text, beside the runs in test_integration: between the start and the check,
+        install.sh calls nothing that installs, updates, repairs or removes. (Only the finish
+        of an update that stopped half way is a job of its own.)"""
+        script = (ROOT / 'install.sh').read_text()
+        asked = script.index('    exec "${check[@]}"')
+        start = script.index('\napply=false\n')
+        before = script[start:asked]
+        finish = before[before.index('  if "$finish"; then') : before.index('  # A drive move at work')]
+        before = before.replace(finish, '')
+        code = '\n'.join(line for line in before.splitlines() if not line.lstrip().startswith(('#', 'echo ')))
+        for change in (
+            'repair_sources',
+            'refresh_lists',
+            'update_arch',
+            'install_packages',
+            'update_suse_python',
+            'retrying',
+            'host.py',
+            'take_release_build',
+            'rm -',
+        ):
+            self.assertNotIn(change, code)
+        after = script[asked:]
+        order = ['prepare_check stops', 'capabilities.py" preflight', 'repair_sources', 'update_arch']
+        self.assertEqual(sorted(order, key=after.index), order)
 
     def test_missed_weekly_backups_run_at_next_start(self):
         for name in ('photo_backup.py', 'photo_preservation.py'):
@@ -1519,7 +1546,7 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
 
     def test_install_sh_checks_before_the_system_update(self):
         text = (Path(installer.__file__).parent / 'install.sh').read_text()
-        self.assertLess(text.index('maintenance-resume.json'), text.index('pacman -Syu'))
+        self.assertLess(text.index('maintenance-resume.json'), text.rindex('  update_arch\n'))
         # Too old a Debian/Ubuntu is refused before apt runs; free space is measured in
         # MB (df rounds GB up); dpkg never asks about an edited settings file.
         self.assertLess(text.index('needs Debian 12 or newer'), text.index('|| refresh_lists'))
@@ -1556,8 +1583,11 @@ class UnfinishedMaintenanceTests(unittest.TestCase):
         import subprocess
 
         script = (Path(installer.__file__).parent / 'install.sh').read_text()
-        start = script.index("if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'")
-        check = script[start : script.index('\nfi\n', start) + 4]
+        check = ''.join(
+            script[script.index(f'\n{name}() {{') : script.index('\n}\n', script.index(f'\n{name}() {{')) + 3]
+            for name in ('python_new_enough', 'python_too_old')
+        )
+        check += 'python_new_enough || python_too_old\n'
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d) / 'python3'  # Linux Mint 21 (Ubuntu 22.04): Python 3.10
             fake.write_text('#!/bin/sh\ncase "$*" in *version_info*) exit 1;; *python_version*) echo 3.10.12;; esac\n')

@@ -603,6 +603,87 @@ class PageTests(ReadinessCase):
         self.assertFalse(computer.apps_ahead)
         self.assertTrue(computer.only_looking)
 
+    def test_a_part_that_needs_no_docker_is_told_apart(self):
+        config = readiness_page.read_settings(ROOT / 'config.json')
+        for arguments, apps in (
+            (['--wizard'], True),
+            (['--profile', 'full', '--apply'], True),
+            (['--profile=media', '--apply'], True),
+            (['--profile', 'remote_access', '--apply'], False),
+            (['--module', 'system', '--apply'], False),
+        ):
+            with self.subTest(arguments):
+                self.assertEqual(readiness_page.installs_apps(arguments, config), apps)
+
+
+class AskTests(ReadinessCase):
+    """The page before setup's first change, and what each answer does."""
+
+    def ask(self, *typed, computers=None, unattended=False, python_added=False):
+        """(exit code, whether install.sh was started again, what was said) for these lines
+        typed in the terminal; `computers`: the one each look finds."""
+        lines, looks = iter(typed), iter(computers or [self.computer()] * 9)
+        options = readiness_page.reader().parse_args(
+            ['ask', *(['--unattended'] * unattended), *(['--python-added'] * python_added), '--', '--wizard']
+        )
+        said, started = [], []
+
+        def prompt(question):
+            said.append(question)
+            try:
+                return next(lines)
+            except StopIteration:
+                raise EOFError from None
+
+        with (
+            mock.patch.object(readiness_page, 'this_computer', side_effect=lambda _: next(looks)),
+            mock.patch.object(readiness_page, 'start_setup', side_effect=started.append),
+        ):
+            code = readiness_page.ask(options, said.append, prompt)
+        return code, bool(started), '\n'.join(said)
+
+    def full(self):
+        return self.computer(room=lambda path: 0)
+
+    def test_only_a_yes_goes_on(self):
+        for typed, starts in ((['yes'], True), (['Y'], True), (['no'], False), ([], False), (['', 'no'], False)):
+            with self.subTest(typed):
+                code, started, said = self.ask(*typed)
+                self.assertEqual((code, started), (0, starts))
+        self.assertIn(readiness_page.TYPE_YES_OR_NO, said)  # Enter alone does nothing
+
+    def test_a_stop_offers_no_going_on(self):
+        for typed in ('yes', 'go_on', ''):
+            _, started, said = self.ask(typed, computers=[self.full()])
+            self.assertFalse(started)
+            self.assertNotIn('Go on to setup?', said)
+            self.assertIn(readiness_page.NOTHING_CHANGED, said)
+
+    def test_check_again_looks_from_scratch(self):
+        _, started, said = self.ask('again', 'yes', computers=[self.full(), self.computer()])
+        self.assertTrue(started)
+        self.assertEqual(said.count(readiness_page.LOOKING), 2)
+
+    def test_nobody_there_goes_on_unless_something_stops_setup(self):
+        code, started, said = self.ask(unattended=True)
+        self.assertTrue(started)
+        self.assertNotIn('Type yes', said)
+        self.assertEqual(self.ask(unattended=True, computers=[self.full()])[:2], (1, False))
+
+    def test_python_installed_for_the_check_is_not_called_no_change(self):
+        _, _, said = self.ask('no', python_added=True)
+        self.assertIn(readiness_page.ONLY_PYTHON, said)
+        self.assertNotIn(readiness_page.NOTHING_CHANGED, said)
+
+    def test_install_sh_starts_again_with_the_yes_and_its_own_arguments(self):
+        started = []
+        options = readiness_page.reader().parse_args(['ask', '--', '--profile', 'full', '--apply'])
+        readiness_page.start_setup(options, lambda *given: started.append(given))
+        [(program, argv, env)] = started
+        self.assertEqual((program, argv), ('bash', ['bash', str(ROOT / 'install.sh'), '--profile', 'full', '--apply']))
+        self.assertEqual((env['NEKOSERVER_AGREED'], env['NEKOSERVER_RELEASE_CHECKED']), ('1', '1'))
+        self.assertIn('"${NEKOSERVER_AGREED:-}"', (ROOT / 'install.sh').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -178,7 +178,7 @@ class Computer:
     least_free: int = 0
     clean_hint: str = ''
     missing_tools: tuple = ()
-    apps_ahead: bool = True  # this run installs the apps, not one step alone (--module)
+    apps_ahead: bool = True  # this run installs the apps, not a part that may do without Docker
     only_looking: bool = False  # install.sh --readiness: setup does not follow
     answers: dict | None = None  # how the sites answered, once asked
 

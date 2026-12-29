@@ -223,19 +223,197 @@ find_missing_packages() {
 python_new_enough() {
   command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
 }
-# The check of this computer (readiness_page.py), with what is known here of this Linux:
-# where its packages go, the room they need, and the small tools it lacks. It changes
-# nothing, so Python leaves no compiled files behind either (-B).
-readiness_page() {
+# The Python here is too old, and this Linux has no newer one: setup stops.
+python_too_old() {
+  echo "NekoServer needs Python 3.11 or newer; this system has $(python3 -c 'import platform; print(platform.python_version())')." >&2
+  echo 'It comes with Arch, Debian 12, Ubuntu 24.04, Fedora 42, RHEL 10 and openSUSE Leap 16 or newer (and Tumbleweed). A system based on an older release' >&2
+  echo '(such as Linux Mint 21, based on Ubuntu 22.04) does not get it from updates: upgrade to the next release first.' >&2
+  exit 1
+}
+# The parts of Python that NekoServer uses load, not only Python itself; the error is shown
+# when they do not.
+python_parts_load() {
+  python3 -c 'import ssl, sqlite3, pyexpat, xml.etree.ElementTree, zlib, lzma, bz2, ctypes, hashlib'
+}
+# The check of this computer can run. (Only openSUSE's Python can be there without its parts.)
+python_ready() {
+  python_new_enough && { [[ "$family" != suse ]] || python_parts_load 2>/dev/null; }
+}
+# openSUSE's Python packages name only the libraries' names, not their versions: on
+# a system not updated for a while, a freshly installed Python can meet libraries
+# too old for it (pyexpat, which the XML parser loads only when it first parses: "undefined symbol" in an old libexpat) and parts of it do not
+# load. Bringing the installed packages up to date within the release fixes that
+# (Tumbleweed and Slowroll are rolling and are brought up to date as a whole, as
+# Arch is).
+update_suse_python() {
+  echo 'Python is installed, but parts of it do not load with the libraries this system has (it needs updating).'
+  if [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
+    # A NekoServer upgrade or drive move from the dashboard never updates the system.
+    echo 'A NekoServer upgrade from the dashboard does not update the system. Run  sudo bash install.sh  in a terminal: it brings the system up to date first.' >&2
+    exit 4
+  elif [[ "${ID:-}" == opensuse-leap ]]; then
+    echo 'Bringing the installed packages up to date (zypper update). This can take a while.'
+    zypper_run update --no-recommends
+  else
+    echo 'Bringing the system up to date (zypper dist-upgrade). This can take a while.'
+    zypper_run dist-upgrade --no-recommends
+  fi
+  if ! python_parts_load; then
+    echo 'Parts of Python still do not load after the update; the lines above say which. Fix that, then run  sudo bash install.sh  again.' >&2
+    exit 1
+  fi
+}
+# The update and packages go on the system disk; the apps and data go on the SSD
+# and HDD, which the wizard checks once you have picked them. Stop before changing
+# anything when the system disk is too full for a safe update.
+# GNU df: --output cannot be combined with -P. A failed measurement is reported
+# plainly and does not stop the install (the package manager checks space again itself).
+# Measured in MB: df rounds GB up, so 4.1 GB would have read as 5.
+check_room() {
+  local system_free='' df_output
+  if df_output=$(df -BM --output=avail "$system_path" 2>&1); then
+    system_free=$(printf '%s\n' "$df_output" | tail -n 1 | tr -dc '0-9')
+  fi
+  if [[ -z "$system_free" ]]; then
+    echo "Could not measure the free space on the system drive ($system_path); going on." >&2
+    echo 'Make sure at least 5 GB is free there before the update.' >&2
+  elif ((system_free < least_free)); then
+    echo "The system drive has only $((system_free / 1024)) GB free. The Linux update and the packages" >&2
+    echo 'need at least 5 GB there (your apps and files go on the apps drive and the media drive instead).' >&2
+    echo "Free some space (for example: $clean_hint), then run  sudo bash install.sh  again." >&2
+    exit 1
+  fi
+}
+# Installs these packages with this Linux's package manager.
+install_packages() {
+  # Check the complete set before changing anything.
+  if [[ "$family" == debian ]]; then
+    retrying apt-get "${apt_wait[@]}" install -y --no-install-recommends -- "$@"
+  elif [[ "$family" == fedora || "$family" == rhel ]]; then
+    # (dnf5 takes no "--" before the names; these are fixed package names.)
+    retrying dnf install -y --setopt=install_weak_deps=False "$@"
+  elif [[ "$family" == suse ]]; then
+    zypper_run install --no-recommends "$@"
+  elif [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
+    echo "This release needs packages this system does not have yet ($*). On Arch they come only with a full Linux update, which a NekoServer upgrade from the dashboard does not do. Run  sudo bash install.sh  in a terminal: it updates the system first." >&2
+    exit 4
+  else
+    pacman -Si -- "$@" >/dev/null
+    retrying pacman -S --needed --noconfirm --noprogressbar -- "$@"
+  fi
+}
+# An older NekoServer could leave a second definition of Docker's or Tailscale's
+# repository, which stops apt from working at all: removed before apt first runs.
+repair_sources() {
+  if [[ "$family" == debian ]] && command -v python3 >/dev/null; then
+    python3 "$ROOT/host.py" repair
+  fi
+}
+# The command that checks this computer (readiness_page.py), in `check`, with what is known
+# here of this Linux: where its packages go, the room they need, and the small tools it
+# lacks. It changes nothing, so Python leaves no compiled files behind either (-B).
+prepare_check() {
   local action=$1
   find_missing_packages
-  python3 -B "$ROOT/readiness_page.py" "$action" --packages-at "$system_path" --least-free "$least_free" --clean-hint "$clean_hint" --missing "${packages[*]}"
+  check=(python3 -B "$ROOT/readiness_page.py" "$action"
+    --packages-at "$system_path" --least-free "$least_free" --clean-hint "$clean_hint" --missing "${packages[*]}")
+}
+# The check is written in Python. Where Python is missing, installing it is the one change
+# made before the check, and only after a yes.
+ask_for_python() {
+  local answer='' question='Install Python now?'
+  if ! command -v python3 >/dev/null; then
+    echo 'Setup first checks whether this computer is ready and shows you what it found. For that it needs Python 3, which this Linux does not have yet.'
+  elif python_new_enough; then
+    echo 'Setup first checks whether this computer is ready and shows you what it found. For that it needs Python 3, and parts of the Python here do not work until your Linux is brought up to date.'
+    question='Bring your Linux up to date now?'
+  elif [[ "$family" == arch ]]; then
+    echo 'Setup first checks whether this computer is ready and shows you what it found. For that it needs a newer Python than the one this Linux has.'
+  else
+    python_too_old
+  fi
+  if [[ "$family" == arch ]]; then
+    echo "On Arch-based Linux, installing Python means that all of your Linux's own programs are brought up to date first."
+  fi
+  echo 'Nothing else is changed before the check.'
+  while ! "$unattended" && [[ "$answer" != yes && "$answer" != y ]]; do
+    # (Nobody there for an hour, or no terminal to answer in: no.)
+    read -r -t 3600 -p "$question Type yes or no, then press Enter: " answer || answer=no
+    if [[ "$answer" == no || "$answer" == n ]]; then
+      echo
+      ((${#added[@]})) || echo 'Nothing on this computer has been changed.'
+      echo 'Setup stopped. Run  sudo bash install.sh  when you are ready.'
+      exit 0
+    fi
+  done
+  check_room
+  install_python
+}
+# Installs Python, or makes the one that is there work, with whatever that needs.
+install_python() {
+  if [[ "$family" == suse ]] && command -v python3 >/dev/null; then
+    update_suse_python
+  elif [[ "$family" == arch ]]; then
+    update_arch
+    install_packages python
+  else
+    refresh_lists
+    install_packages python3
+  fi
+  if ! python_new_enough; then
+    python_too_old
+  fi
 }
 # Nothing has pacman's lock open: libalpm, which pacman and the graphical updaters use,
 # keeps it open while it works, so a lock no program has open was left by a pacman that
 # was cut off (killed, or the PC lost power) and nothing would ever remove it.
 pacman_lock_abandoned() {
   command -v find >/dev/null && [[ -z "$(find /proc/[0-9]*/fd -lname "$pacman_lock" -print -quit 2>/dev/null)" ]]
+}
+# Arch supports only full upgrades: refresh and upgrade everything first, so the
+# apps and their dependencies install at their current versions and match each
+# other.
+update_arch() {
+  # pacman's lock is there while another pacman (an updater, say) works: wait for
+  # it. One older than this boot was left by an update cut off before the last
+  # restart, which nothing can still be running: removed, and -Syu finishes it.
+  local pacman_lock=/var/lib/pacman/db.lck boot_time='' waited=0 key value
+  while read -r key value _; do
+    if [[ "$key" == btime ]]; then boot_time=$value; fi
+  done </proc/stat
+  if [[ -e "$pacman_lock" && -n "$boot_time" ]] && (($(stat -c %Y "$pacman_lock") < boot_time)); then
+    rm -f -- "$pacman_lock"
+    echo "pacman's lock was left by an update cut off before the last restart: removed. The update below finishes that one."
+  fi
+  while [[ -e "$pacman_lock" ]] && ((waited < 600)); do
+    if pacman_lock_abandoned; then
+      rm -f -- "$pacman_lock"
+      echo "pacman's lock was left by a pacman that was cut off (no program has it open): removed. The update below finishes that one."
+      break
+    fi
+    ((waited)) || echo 'Another package installation is running; waiting for it to finish (up to 10 minutes)...'
+    sleep 5
+    waited=$((waited + 5))
+  done
+  if [[ -e "$pacman_lock" ]]; then
+    echo "pacman is still locked ($pacman_lock) after 10 minutes: another installation is running." >&2
+    echo 'Let it finish, then run  sudo bash install.sh  again. If nothing is installing, the lock is left' >&2
+    echo "from one that was cut off: remove it (sudo rm $pacman_lock), run  sudo pacman -Syu, then setup again." >&2
+    exit 1
+  fi
+  echo 'Updating the system first (pacman -Syu). This can take a while.'
+  if pacman -Q archlinux-keyring >/dev/null 2>&1; then
+    # Arch's recommended order: a current keyring before the upgrade it signs.
+    retrying pacman -Sy --needed --noconfirm --noprogressbar archlinux-keyring
+  fi
+  retrying pacman -Syu --noconfirm --noprogressbar
+  if [[ ! -d "/usr/lib/modules/$(uname -r)" ]]; then
+    echo
+    echo 'A new Linux kernel was installed by the update.'
+    echo 'Restart this server now (sudo reboot), then run  sudo bash install.sh  again.'
+    echo 'The system packages were updated; nothing of NekoServer was set up yet. It starts from here next time.'
+    exit 3
+  fi
 }
 # Why a step before the wizard stopped setup (the apps' packages: a site that could not
 # be reached, say). host.py writes it to this file; on the way out it is shown in the
@@ -282,6 +460,7 @@ recover=false
 finish=false
 full=false
 look=false
+guided=false
 help=false
 previous=''
 for arg in "$@"; do
@@ -290,6 +469,7 @@ for arg in "$@"; do
     --wizard)
       apply=true
       full=true
+      guided=true
       ;;
     --recover)
       apply=true
@@ -317,6 +497,18 @@ done
 if "$apply" && "$readonly_mode"; then
   echo 'Use --apply separately from --check, --dry-run, or --help.' >&2
   exit 2
+fi
+# The person has seen the check and said yes (readiness_page.py starts this script again
+# with it). Not handed on: only this run was agreed to.
+agreed=false
+if [[ -n "${NEKOSERVER_AGREED:-}" ]]; then
+  agreed=true
+  unset NEKOSERVER_AGREED
+fi
+# A run that names what to do (--apply) with nobody at a terminal is not asked.
+unattended=false
+if ! "$guided" && [[ ! -t 0 ]]; then
+  unattended=true
 fi
 # The processor first, for --check too, so --check never calls a configuration valid on
 # a board that setup itself would refuse.
@@ -356,7 +548,7 @@ if "$apply"; then
     fi
     exit 1
   fi
-  if ! "$look" && [[ -z "${SUDO_USER:-}" || "$SUDO_USER" == root ]] && [[ ! -e "$ROOT/my-config.json" ]]; then
+  if ! "$look" && ! "$agreed" && [[ -z "${SUDO_USER:-}" || "$SUDO_USER" == root ]] && [[ ! -e "$ROOT/my-config.json" ]]; then
     # Started as root, not with sudo from someone's account: setup cannot tell whose
     # account the server is for (the apps' files, the shared folder, the build).
     echo 'Started as root, not with sudo from your own account. To set the server up for your account, stop now (Ctrl+C) and run  SUDO_USER=<your account name> bash install.sh  instead (or  sudo bash install.sh  from your account).'
@@ -476,7 +668,8 @@ if "$apply"; then
       echo 'To show you what it found, setup first needs Python 3.11 or newer, which this Linux does not have yet. Nothing on this computer has been changed. Run  sudo bash install.sh : it asks before it installs Python, then shows you the check.' >&2
       exit 1
     fi
-    readiness_page show
+    prepare_check show
+    "${check[@]}"
     exit
   fi
   if [[ "$family" == debian && -e /run/reboot-required ]]; then
@@ -486,12 +679,6 @@ if "$apply"; then
     echo 'A restart is needed first. A Linux update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.' >&2
     exit 3
   fi
-  if [[ "$family" == debian ]] && ! "$recover" && command -v python3 >/dev/null; then
-    # An older NekoServer could leave a second definition of Docker's or Tailscale's
-    # repository, which stops apt from working at all: removed before apt first runs.
-    # Recovery skips it: it must open from local backups, also without a network.
-    python3 "$ROOT/host.py" repair
-  fi
   if "$finish"; then
     # Only an unfinished monthly update, finished by this release: its runtime is built
     # (when needed) and its resume run; no system update, package or other step.
@@ -499,6 +686,7 @@ if "$apply"; then
       echo 'No app update is waiting to be finished. Run  sudo bash install.sh  as usual.'
       exit 0
     fi
+    repair_sources
     if python3 "$ROOT/native_runtime.py" needs-build && ! take_release_build; then
       echo "Building this release's background program to finish the app update that stopped half way (needs the internet)."
       python3 "$ROOT/host.py" toolchain || no_build_tools
@@ -565,33 +753,37 @@ if "$apply"; then
     ! python3 "$ROOT/release_folder.py" server-newer; then
     exit 1
   fi
+  if ! "$recover" && ! "$agreed" && [[ -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
+    # Nothing on this computer has been changed up to here. The person sees what the check
+    # found and what setup is about to change, and after their yes this script starts
+    # again with NEKOSERVER_AGREED (readiness_page.py). Never asked in a run from the
+    # dashboard (NEKOSERVER_KEEP_SYSTEM): nobody is at the PC, and it updates no system.
+    added=()
+    while ! python_ready; do
+      ask_for_python
+      added=(--python-added)
+    done
+    prepare_check ask
+    if "$unattended"; then
+      check+=(--unattended)
+    fi
+    exec "${check[@]}" "${added[@]}" -- "$@"
+  fi
   if ! "$recover"; then
-    # The update and packages go on the system disk; the apps and data go on the SSD
-    # and HDD, which the wizard checks once you have picked them. Stop before changing
-    # anything when the system disk is too full for a safe update.
-    # GNU df: --output cannot be combined with -P. A failed measurement is reported
-    # plainly and does not stop the install (the package manager checks space again itself).
-    # Measured in MB: df rounds GB up, so 4.1 GB would have read as 5.
-    system_free=''
-    if df_output=$(df -BM --output=avail "$system_path" 2>&1); then
-      system_free=$(printf '%s\n' "$df_output" | tail -n 1 | tr -dc '0-9')
+    if "$agreed"; then
+      # What stops setup, looked at once more right before the first change: a container
+      # started or a disk filled since the check, say.
+      prepare_check stops
+      "${check[@]}" -- "$@" || exit 1
     fi
-    if [[ -z "$system_free" ]]; then
-      echo "Could not measure the free space on the system drive ($system_path); going on." >&2
-      echo 'Make sure at least 5 GB is free there before the update.' >&2
-    elif ((system_free < least_free)); then
-      echo "The system drive has only $((system_free / 1024)) GB free. The Linux update and the packages" >&2
-      echo 'need at least 5 GB there (your apps and files go on the apps drive and the media drive instead).' >&2
-      echo "Free some space (for example: $clean_hint), then run  sudo bash install.sh  again." >&2
-      exit 1
-    fi
-    # Recovery skips this so restoring never depends on the network.
+    check_room
     if python_new_enough; then
       # What setup cannot run without (an older systemd, a pending restart, SELinux
       # enforcing outside Fedora, RHEL and openSUSE), said before the system update when Python is already here; with
       # no Python yet, it is said as soon as it is installed (below).
       python3 "$ROOT/capabilities.py" preflight || exit 1
     fi
+    repair_sources
     if [[ "$family" != arch ]]; then
       # Install just what is needed. A run from the dashboard (an upgrade, a drive change,
       # an app added) refreshes the lists only when a package is missing (below): most need
@@ -604,72 +796,14 @@ if "$apply"; then
       # own, which you start yourself. A missing package then stops setup (below).
       echo 'Leaving the system packages as they are (a NekoServer upgrade from the dashboard).'
     else
-      # Arch supports only full upgrades: refresh and upgrade everything first, so the
-      # apps and their dependencies install at their current versions and match each
-      # other.
-      # pacman's lock is there while another pacman (an updater, say) works: wait for
-      # it. One older than this boot was left by an update cut off before the last
-      # restart, which nothing can still be running: removed, and -Syu finishes it.
-      pacman_lock=/var/lib/pacman/db.lck
-      boot_time=''
-      while read -r key value _; do
-        if [[ "$key" == btime ]]; then boot_time=$value; fi
-      done </proc/stat
-      if [[ -e "$pacman_lock" && -n "$boot_time" ]] && (($(stat -c %Y "$pacman_lock") < boot_time)); then
-        rm -f -- "$pacman_lock"
-        echo "pacman's lock was left by an update cut off before the last restart: removed. The update below finishes that one."
-      fi
-      waited=0
-      while [[ -e "$pacman_lock" ]] && ((waited < 600)); do
-        if pacman_lock_abandoned; then
-          rm -f -- "$pacman_lock"
-          echo "pacman's lock was left by a pacman that was cut off (no program has it open): removed. The update below finishes that one."
-          break
-        fi
-        ((waited)) || echo 'Another package installation is running; waiting for it to finish (up to 10 minutes)...'
-        sleep 5
-        waited=$((waited + 5))
-      done
-      if [[ -e "$pacman_lock" ]]; then
-        echo "pacman is still locked ($pacman_lock) after 10 minutes: another installation is running." >&2
-        echo 'Let it finish, then run  sudo bash install.sh  again. If nothing is installing, the lock is left' >&2
-        echo "from one that was cut off: remove it (sudo rm $pacman_lock), run  sudo pacman -Syu, then setup again." >&2
-        exit 1
-      fi
-      echo 'Updating the system first (pacman -Syu). This can take a while.'
-      if pacman -Q archlinux-keyring >/dev/null 2>&1; then
-        # Arch's recommended order: a current keyring before the upgrade it signs.
-        retrying pacman -Sy --needed --noconfirm --noprogressbar archlinux-keyring
-      fi
-      retrying pacman -Syu --noconfirm --noprogressbar
-      if [[ ! -d "/usr/lib/modules/$(uname -r)" ]]; then
-        echo
-        echo 'A new Linux kernel was installed by the update.'
-        echo 'Restart this server now (sudo reboot), then run  sudo bash install.sh  again.'
-        echo 'The system packages were updated; nothing of NekoServer was set up yet. It starts from here next time.'
-        exit 3
-      fi
+      update_arch
     fi
   fi
   find_missing_packages
   if ((${#packages[@]})); then
     [[ -z "${NEKOSERVER_KEEP_SYSTEM:-}" ]] || refresh_lists
     printf 'Checking repository availability for missing prerequisites: %s\n' "${packages[*]}"
-    # Check the complete set before changing anything.
-    if [[ "$family" == debian ]]; then
-      retrying apt-get "${apt_wait[@]}" install -y --no-install-recommends -- "${packages[@]}"
-    elif [[ "$family" == fedora || "$family" == rhel ]]; then
-      # (dnf5 takes no "--" before the names; these are fixed package names.)
-      retrying dnf install -y --setopt=install_weak_deps=False "${packages[@]}"
-    elif [[ "$family" == suse ]]; then
-      zypper_run install --no-recommends "${packages[@]}"
-    elif [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
-      echo "This release needs packages this system does not have yet (${packages[*]}). On Arch they come only with a full Linux update, which a NekoServer upgrade from the dashboard does not do. Run  sudo bash install.sh  in a terminal: it updates the system first." >&2
-      exit 4
-    else
-      pacman -Si -- "${packages[@]}" >/dev/null
-      retrying pacman -S --needed --noconfirm --noprogressbar -- "${packages[@]}"
-    fi
+    install_packages "${packages[@]}"
   fi
   for entry in "${prerequisites[@]}"; do
     for command_name in ${entry#*:}; do
@@ -685,35 +819,11 @@ if ! command -v python3 >/dev/null; then
   echo 'Read-only check/dry-run modes never install packages.' >&2
   exit 1
 fi
-if "$apply" && [[ "$family" == suse ]] && ! python3 -c 'import ssl, sqlite3, pyexpat, xml.etree.ElementTree, zlib, lzma, bz2, ctypes, hashlib' >/dev/null 2>&1; then
-  # openSUSE's Python packages name only the libraries' names, not their versions: on
-  # a system not updated for a while, a freshly installed Python can meet libraries
-  # too old for it (pyexpat, which the XML parser loads only when it first parses: "undefined symbol" in an old libexpat) and parts of it do not
-  # load. Bringing the installed packages up to date within the release fixes that
-  # (Tumbleweed and Slowroll are rolling and are brought up to date as a whole, as
-  # Arch is).
-  echo 'Python is installed, but parts of it do not load with the libraries this system has (it needs updating).'
-  if [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then
-    # A NekoServer upgrade or drive move from the dashboard never updates the system.
-    echo 'A NekoServer upgrade from the dashboard does not update the system. Run  sudo bash install.sh  in a terminal: it brings the system up to date first.' >&2
-    exit 4
-  elif [[ "${ID:-}" == opensuse-leap ]]; then
-    echo 'Bringing the installed packages up to date (zypper update). This can take a while.'
-    zypper_run update --no-recommends
-  else
-    echo 'Bringing the system up to date (zypper dist-upgrade). This can take a while.'
-    zypper_run dist-upgrade --no-recommends
-  fi
-  if ! python3 -c 'import ssl, sqlite3, pyexpat, xml.etree.ElementTree, zlib, lzma, bz2, ctypes, hashlib'; then
-    echo 'Parts of Python still do not load after the update; the lines above say which. Fix that, then run  sudo bash install.sh  again.' >&2
-    exit 1
-  fi
+if "$apply" && [[ "$family" == suse ]] && ! python_parts_load 2>/dev/null; then
+  update_suse_python
 fi
-if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
-  echo "NekoServer needs Python 3.11 or newer; this system has $(python3 -c 'import platform; print(platform.python_version())')." >&2
-  echo 'It comes with Arch, Debian 12, Ubuntu 24.04, Fedora 42, RHEL 10 and openSUSE Leap 16 or newer (and Tumbleweed). A system based on an older release' >&2
-  echo '(such as Linux Mint 21, based on Ubuntu 22.04) does not get it from updates: upgrade to the next release first.' >&2
-  exit 1
+if ! python_new_enough; then
+  python_too_old
 fi
 if "$apply" && ! "$recover"; then
   # What setup cannot run without (an older systemd, a restart an update is waiting

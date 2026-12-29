@@ -745,8 +745,12 @@ class UpgradeTests(unittest.TestCase):
 
     def test_opensuse_python_repair_never_updates_the_system_during_an_upgrade(self):
         script = (ROOT / 'install.sh').read_text()
-        start = script.index('if "$apply" && [[ "$family" == suse ]] && ! python3 -c')
-        block = script[start : script.index("\nif ! python3 -c 'import sys;", start)]
+        block = ''.join(
+            script[script.index(f'\n{name}() {{') : script.index('\n}\n', script.index(f'\n{name}() {{')) + 3]
+            for name in ('python_parts_load', 'update_suse_python')
+        )
+        start = script.index('if "$apply" && [[ "$family" == suse ]] && ! python_parts_load')
+        block += script[start : script.index('\nfi\n', start) + 4]
         bin_dir = self.dir / 'bin'
         bin_dir.mkdir()
         for name, body in (('python3', 'exit 1'), ('zypper', 'echo zypper "$@" >> "$CALLS"')):
@@ -1431,7 +1435,8 @@ class UpgradeTests(unittest.TestCase):
         # install.sh and host.py honour it: no "pacman -Syu", no new package on Arch.
         script = (ROOT / 'install.sh').read_text()
         self.assertIn('elif [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then', script)
-        self.assertLess(script.index('NEKOSERVER_KEEP_SYSTEM'), script.index('pacman -Syu --noconfirm'))
+        kept = script.index('elif [[ -n "${NEKOSERVER_KEEP_SYSTEM:-}" ]]; then\n      # An upgrade')
+        self.assertLess(kept, script.rindex('  update_arch\n'))
         import host
 
         arch = host.Arch()

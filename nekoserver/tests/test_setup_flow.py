@@ -127,7 +127,7 @@ class PreflightTests(unittest.TestCase):
     def test_install_sh_checks_before_the_packages_and_again_before_setup(self):
         script = (Path(installer.ROOT) / 'install.sh').read_text()
         first = script.index('capabilities.py" preflight')
-        self.assertLess(first, script.index('pacman -Syu --noconfirm'))  # before the system update
+        self.assertLess(first, script.rindex('  update_arch\n'))  # before the system update
         self.assertLess(first, script.index('|| refresh_lists'))  # the first call, not the function
         self.assertLess(first, script.index('host.py" bootstrap'))
         second = script.rindex('capabilities.py" preflight')
