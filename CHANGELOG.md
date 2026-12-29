@@ -35,6 +35,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **After a rebuild, setup offers an app's old login in the same run**, when you restored the list of app passwords before it. Before, it took two or three runs. Only an app that is still starting needs another run, and its line says so.
 - **RECOVERY.md's steps for setting the Immich version work on a new Linux**: they say where the settings file comes from, when to stop setup so it stays, and give the commands. They also say that the version must be set before setup installs Immich.
 - **Setup says when the music backup is off although there are music backups from before**, as after installing Linux again without the old settings file. RECOVERY.md names the backups to check after such a rebuild, and how to keep your old choices.
+- **The Backups page and the guides say that folders you made yourself on a drive are not backed up**, for example one on the media drive, and what to do to have them backed up.
 
 ## v2.0.0-rc.14
 

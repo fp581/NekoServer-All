@@ -541,6 +541,12 @@ class DashboardPageTests(unittest.TestCase):
         app = (ROOT / 'dashboard/app.js').read_text()
         self.assertIn("$('hero-greeting').hidden = professional();", app)
 
+    def test_the_backups_page_says_that_own_folders_are_not_backed_up(self):
+        html = ' '.join((ROOT / 'dashboard/index.html').read_text().split())
+        self.assertIn(
+            'folders you made yourself on a drive are not backed up, unless you chose them for a backup', html
+        )
+
     def test_the_usb_copy_says_the_app_settings_come_back_too(self):
         """The weekly USB copy carries the newest app settings; its card on the Backups page
         says what the USB drive brings back after losing both drives."""

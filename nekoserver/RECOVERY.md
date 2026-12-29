@@ -137,7 +137,7 @@ For the day the apps drive and the media drive are gone, perhaps with the system
    - **The other apps' settings** (Jellyfin's users and what was watched, Sonarr, Radarr and the others): they are in the folder step 3 restored. [APP-BACKUPS.md](APP-BACKUPS.md#putting-one-apps-settings-back) says how to put each one back.
    - **Nextcloud:** setup does not offer to bring it back, because its nightly backup was on the lost media drive. Load its database copy from the USB drive by hand, then put the files back: [Nextcloud's database](#nextclouds-database).
 
-What does not come back from the USB drive: films, shows and music (the music backup was on the media drive), the old server's own Linux settings (Steam saves, Samba accounts), and the dashboard PIN and the Tailscale sign-in, which you set again.
+What does not come back from the USB drive: films, shows and music (the music backup was on the media drive), folders you had made yourself on the lost drives, the old server's own Linux settings (Steam saves, Samba accounts), and the dashboard PIN and the Tailscale sign-in, which you set again.
 
 ## The recovery menu, step by step
 
