@@ -80,6 +80,8 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         crate::collect::ADD_CHANGE => "An app added from the Add apps page needs attention.",
         crate::collect::STREAMING_KEY_NEEDED => "Streaming in Jellyfin needs a free TMDB key.",
         "home-network" => "Your server's address on your home network changed.",
+        "name-lookup" => "Your server can't look up names on the internet.",
+        "internet" => "Your server can't reach the internet.",
         "notifications:delivery" => "Phone alerts couldn't be delivered for a while.",
         crate::collect::CARDS_QUIET => "No backup card written for a while.",
         "timezone:changed" => {
@@ -430,6 +432,11 @@ fn not_known_yet(s: &Value, unknown: &mut BTreeSet<String>) {
     // The home-network address: back only once the connections could be listed.
     if s["home_network"]["status"] == "unknown" {
         unknown.insert("home-network".into());
+    }
+    // Name lookup and the internet: back only once a name was found again. A missing or old
+    // result says nothing, and nor does the alert left out because another one says the same.
+    if s["name_lookup"]["status"] != crate::name_lookup::WORKS {
+        unknown.extend(["name-lookup", "internet"].map(String::from));
     }
     if !s["metrics"]["memory_percent"].is_number() {
         unknown.insert("memory-pressure".into());
@@ -1318,6 +1325,28 @@ mod tests {
             "{e:?}"
         );
     }
+    /// The lookup's result missing, old or changed to another failure is no recovery.
+    #[test]
+    fn name_lookup_and_the_internet_are_back_only_once_a_name_was_found() {
+        use crate::name_lookup::{INTERNET_DOWN, NOT_KNOWN, WORKS};
+        let sent = |id: &str| {
+            json!({"format":"neko-notifications-v1","attempts":0,
+                "entries":{id:{"first_seen":0.0,"last_sent":10.0,"sent_level":"warning"}}})
+        };
+        for id in ["name-lookup", "internet"] {
+            assert!(label(id).is_some(), "{id}");
+            let mut s = snapshot(1000., json!([]));
+            for not_back in [Value::Null, json!(NOT_KNOWN), json!(INTERNET_DOWN)] {
+                s["name_lookup"] = json!({"status": not_back});
+                let (state, e) = plan(&s, &sent(id), 1000., 0, 43200);
+                assert!(e.is_empty(), "{id}: {e:?}");
+                assert!(state["entries"][id].is_object(), "{id}");
+            }
+            s["name_lookup"] = json!({"status": WORKS});
+            let (_, e) = plan(&s, &sent(id), 1000., 0, 43200);
+            assert_eq!(e, [(id.to_string(), true, "recovered".to_string())]);
+        }
+    }
     /// A NAS connection recovers only when Linux says it is logged in again, and
     /// a connection no longer kept is dropped quietly; a read-only drive is not "back".
     #[test]
@@ -1634,6 +1663,7 @@ mod review_tests {
             let s = json!({
                 "notifications": {"status": "fail"},
                 "heartbeat": {"status": "stale"},
+                "name_lookup": {"status": crate::name_lookup::LOOKUP_DOWN},
                 "tailscale": {"state": state, "days_left": days_left},
                 "startup": crate::collect::STARTUP.iter().map(|(u, n)| json!({"unit": u, "name": n, "active": "failed", "enabled": false})).collect::<Vec<_>>(),
                 "storage": drives,
@@ -1656,6 +1686,7 @@ mod review_tests {
             "tailscale:expiry",
             "backup-key",
             "heartbeat:delivery",
+            "name-lookup",
         ] {
             assert!(ids.contains(id), "{id} not raised: {ids:?}");
         }

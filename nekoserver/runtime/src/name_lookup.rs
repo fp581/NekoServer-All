@@ -9,8 +9,19 @@
 //! nekoserver-name-lookup.service (modules/server_os.py) runs this before Tailscale starts:
 //! the original goes back, as Tailscale does when it is stopped normally. After a normal stop
 //! there is no saved original, and nothing is done.
+//!
+//! nekoserver-name-lookup-check.service tries every 10 minutes whether a name can be looked up
+//! (`check`), for whatever reason it may not. When it can't, the last address that was found
+//! tells a broken lookup from an internet that is down. The dashboard's collector, which has no
+//! network, reads the result (`reading`) and raises the alerts.
 use crate::common::{self, Result};
-use std::{fs, path::Path};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    net::{IpAddr, SocketAddr, TcpStream},
+    path::Path,
+    time::Duration,
+};
 
 const TAILSCALE: &str = "tailscaled.service";
 const SETTINGS: &str = "/etc/resolv.conf";
@@ -67,6 +78,306 @@ fn tailscales(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|found| found.is_file())
         && fs::read_to_string(path)
             .is_ok_and(|text| text.lines().next().map(str::trim_end) == Some(TAILSCALES_MARK))
+}
+
+/// The name looked up: the host the daily update check asks (updates.rs RELEASES), so nobody
+/// new hears of this server. Known limit: a network that blocks only this name looks like a
+/// broken lookup.
+const HOST: &str = "api.github.com";
+const HTTPS: u16 = 443;
+/// Seconds a lookup gets to answer.
+const LOOKUP_ANSWERS: u64 = 5;
+/// How long the saved address gets to accept a connection.
+const ADDRESS_ANSWERS: Duration = Duration::from_secs(3);
+/// getent's exit code for a name it could not find.
+const NAME_NOT_FOUND: i32 = 2;
+/// The check's folders: its last result, gone after a restart, and the last address found,
+/// which outlives a power cut.
+const CHECK_RUNTIME: &str = "/run/nekoserver-name-lookup-check";
+const CHECK_STATE: &str = "/var/lib/nekoserver-name-lookup-check";
+const RESULT_FILE: &str = "status.json";
+const ADDRESS_FILE: &str = "address";
+const RESULT_FORMAT: &str = "neko-name-lookup-v1";
+/// The most bytes read of the check's own files.
+const FILE_LIMIT: usize = 4_000;
+/// The same failure this many times in a row is no hiccup.
+const FAILURES_THAT_COUNT: u64 = 2;
+/// Seconds a result counts: two rounds of the timer, and some room.
+const RESULT_HOLDS: f64 = 1500.0;
+
+/// What one check found, in the result file and for the dashboard.
+pub(crate) const WORKS: &str = "works";
+/// No name is found, but the internet answers.
+pub(crate) const LOOKUP_DOWN: &str = "lookup_down";
+/// No name is found, and the internet does not answer either.
+pub(crate) const INTERNET_DOWN: &str = "internet_down";
+/// Nothing can be said: no address was saved yet, getent is missing, or there is no result.
+pub(crate) const NOT_KNOWN: &str = "unknown";
+
+/// What getent said.
+#[derive(Debug, PartialEq)]
+enum Lookup {
+    /// The name was found, with the first address on the internet it gave, if any.
+    Found(Option<IpAddr>),
+    Failed,
+    /// getent could not be asked.
+    NotAsked,
+}
+
+/// One check, and its result saved for the collector.
+pub fn check() -> Result<()> {
+    let result_file = common::unit_folder(Path::new(CHECK_RUNTIME)).join(RESULT_FILE);
+    let address_file = common::unit_folder(Path::new(CHECK_STATE)).join(ADDRESS_FILE);
+    let asked = common::command(&["getent", "ahosts", HOST], LOOKUP_ANSWERS);
+    let lookup = lookup_of(&asked);
+    let found = finding(&lookup, || saved_address(&address_file).map(accepts));
+    if found != WORKS {
+        println!("Name lookup check: {found}");
+    }
+    let previous = common::json(&result_file, FILE_LIMIT);
+    let result = serde_json::to_vec(&next_result(&previous, found, common::now()))?;
+    common::atomic(&result_file, &result, 0o644)?;
+    match lookup {
+        Lookup::Found(Some(address)) => save_address(&address_file, address),
+        _ => Ok(()),
+    }
+}
+
+/// What the check says now, for the dashboard's status and alerts.
+pub(crate) fn reading(now: f64) -> Value {
+    let result_file = common::unit_folder(Path::new(CHECK_RUNTIME)).join(RESULT_FILE);
+    json!({"status": judged(&common::json(&result_file, FILE_LIMIT), now)})
+}
+
+/// getent's answer. One that takes too long is a failed lookup, as an unreachable name server
+/// makes it; any other error says nothing about the lookup.
+fn lookup_of(asked: &Result<(i32, String)>) -> Lookup {
+    match asked {
+        Ok((0, addresses)) => Lookup::Found(internet_address(addresses)),
+        Ok((NAME_NOT_FOUND, _)) => Lookup::Failed,
+        Err(e) if common::took_too_long(e) => Lookup::Failed,
+        _ => Lookup::NotAsked,
+    }
+}
+
+/// The first address on the internet in getent's lines ("140.82.121.6  STREAM api.github.com").
+fn internet_address(said: &str) -> Option<IpAddr> {
+    said.lines()
+        .filter_map(|line| line.split_whitespace().next()?.parse::<IpAddr>().ok())
+        .find(on_the_internet)
+}
+
+/// Not an address of this server, of a home network, or the 0.0.0.0 of a name server that
+/// blocks a name: those say nothing about the internet.
+fn on_the_internet(address: &IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => {
+            let [first, second, ..] = v4.octets();
+            // 100.64.0.0/10: shared by providers, and Tailscale's.
+            let shared = first == 100 && (64..128).contains(&second);
+            !(first == 0
+                || shared
+                || v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast())
+        }
+        // 2000::/3, all that is given out on the internet.
+        IpAddr::V6(v6) => v6.segments()[0] & 0xe000 == 0x2000,
+    }
+}
+
+/// The address saved by the last lookup that worked; a damaged file counts as none.
+fn saved_address(file: &Path) -> Option<IpAddr> {
+    let saved = common::bytes(file, FILE_LIMIT).ok()?;
+    internet_address(&String::from_utf8_lossy(&saved))
+}
+
+/// Written only when it changed: the file is on the system drive.
+fn save_address(file: &Path, address: IpAddr) -> Result<()> {
+    if saved_address(file) == Some(address) {
+        return Ok(());
+    }
+    common::atomic(file, address.to_string().as_bytes(), 0o600)
+}
+
+fn accepts(address: IpAddr) -> bool {
+    TcpStream::connect_timeout(&SocketAddr::new(address, HTTPS), ADDRESS_ANSWERS).is_ok()
+}
+
+/// What one check found. `internet_answers`: whether the saved address takes a connection
+/// (None: no address saved), asked only after a failed lookup.
+fn finding(lookup: &Lookup, internet_answers: impl FnOnce() -> Option<bool>) -> &'static str {
+    match lookup {
+        Lookup::Found(_) => WORKS,
+        Lookup::NotAsked => NOT_KNOWN,
+        Lookup::Failed => match internet_answers() {
+            Some(true) => LOOKUP_DOWN,
+            Some(false) => INTERNET_DOWN,
+            None => NOT_KNOWN,
+        },
+    }
+}
+
+/// The result to save: the finding, and how many checks in a row found it.
+fn next_result(previous: &Value, found: &str, now: f64) -> Value {
+    let before = match previous["finding"] == found {
+        true => previous["in_a_row"].as_u64().unwrap_or(0),
+        false => 0,
+    };
+    json!({"format": RESULT_FORMAT, "finding": found, "in_a_row": before.saturating_add(1), "checked_at": now})
+}
+
+/// What a saved result says at `now`: a failure only once it was found twice in a row, and
+/// nothing when the result is missing, too old, or dated far ahead by a wrong clock.
+fn judged(result: &Value, now: f64) -> &'static str {
+    let holds = result["checked_at"]
+        .as_f64()
+        .is_some_and(|at| (now - at).abs() <= RESULT_HOLDS);
+    if result["format"] != RESULT_FORMAT || !holds {
+        return NOT_KNOWN;
+    }
+    let lasting = result["in_a_row"]
+        .as_u64()
+        .is_some_and(|times| times >= FAILURES_THAT_COUNT);
+    match result["finding"].as_str() {
+        Some(WORKS) => WORKS,
+        Some(LOOKUP_DOWN) if lasting => LOOKUP_DOWN,
+        Some(INTERNET_DOWN) if lasting => INTERNET_DOWN,
+        _ => NOT_KNOWN,
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+    use crate::common::{Error, ErrorKind};
+
+    const NOW: f64 = 1_800_000_000.0;
+    const GITHUB: &str = "140.82.121.6";
+
+    fn address(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn the_name_is_the_one_the_update_check_asks() {
+        assert!(crate::updates::RELEASES.starts_with(&format!("https://{HOST}/")));
+    }
+
+    #[test]
+    fn only_a_name_not_found_or_no_answer_in_time_is_a_failed_lookup() {
+        let found = format!("{GITHUB}    STREAM {HOST}\n{GITHUB}    DGRAM\n");
+        assert_eq!(
+            lookup_of(&Ok((0, found))),
+            Lookup::Found(Some(address(GITHUB)))
+        );
+        assert_eq!(lookup_of(&Ok((2, String::new()))), Lookup::Failed);
+        let late = Error::of(ErrorKind::TimedOut, "late");
+        assert_eq!(lookup_of(&Err(late)), Lookup::Failed);
+        // getent used wrongly, killed, or not installed.
+        for code in [1, 3, -1] {
+            assert_eq!(lookup_of(&Ok((code, String::new()))), Lookup::NotAsked);
+        }
+        assert_eq!(lookup_of(&Err(Error::new("missing"))), Lookup::NotAsked);
+    }
+
+    #[test]
+    fn only_an_address_on_the_internet_is_saved() {
+        for elsewhere in [
+            "0.0.0.0",
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.1.1",
+            "100.100.100.100",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fe80::1",
+            "fd7a:115c:a1e0::1",
+            "ff02::1",
+            "words",
+            "",
+        ] {
+            assert_eq!(internet_address(elsewhere), None, "{elsewhere}");
+        }
+        for there in [GITHUB, "100.63.0.1", "100.128.0.1", "2606:50c0:8000::154"] {
+            assert_eq!(internet_address(there), Some(address(there)), "{there}");
+        }
+        // The first of them, past one that is not.
+        let mixed = format!("0.0.0.0 STREAM\n{GITHUB} STREAM\n140.82.121.5 STREAM\n");
+        assert_eq!(internet_address(&mixed), Some(address(GITHUB)));
+        // A name server that blocks the name still answers: the lookup works.
+        let blocked = lookup_of(&Ok((0, "0.0.0.0 STREAM\n".into())));
+        assert_eq!(blocked, Lookup::Found(None));
+        assert_eq!(finding(&blocked, || None), WORKS);
+    }
+
+    #[test]
+    fn the_last_address_is_kept_and_a_damaged_file_is_none() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-lookup-address-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join(ADDRESS_FILE);
+        assert_eq!(saved_address(&file), None);
+        for text in [GITHUB, "140.82.121.5"] {
+            save_address(&file, address(text)).unwrap();
+            assert_eq!(saved_address(&file), Some(address(text)));
+        }
+        fs::write(&file, "0.0.0.0").unwrap();
+        assert_eq!(saved_address(&file), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_saved_address_tells_a_broken_lookup_from_an_internet_that_is_down() {
+        assert_eq!(finding(&Lookup::Failed, || Some(true)), LOOKUP_DOWN);
+        assert_eq!(finding(&Lookup::Failed, || Some(false)), INTERNET_DOWN);
+        assert_eq!(finding(&Lookup::Failed, || None), NOT_KNOWN);
+        // Nothing is connected to when the lookup did not fail.
+        let never = || -> Option<bool> { panic!("asked") };
+        assert_eq!(finding(&Lookup::Found(None), never), WORKS);
+        assert_eq!(finding(&Lookup::NotAsked, never), NOT_KNOWN);
+    }
+
+    #[test]
+    fn a_failure_counts_the_second_time_in_a_row() {
+        for failure in [LOOKUP_DOWN, INTERNET_DOWN] {
+            let first = next_result(&json!({}), failure, NOW);
+            assert_eq!(judged(&first, NOW), NOT_KNOWN, "{failure}");
+            let second = next_result(&first, failure, NOW);
+            assert_eq!(judged(&second, NOW), failure);
+            // One good lookup ends it, and the count starts again after it.
+            let good = next_result(&second, WORKS, NOW);
+            assert_eq!(judged(&good, NOW), WORKS);
+            assert_eq!(
+                judged(&next_result(&good, failure, NOW), NOW),
+                NOT_KNOWN,
+                "{failure}"
+            );
+        }
+        // The internet back, but no name found yet: that is seen twice too.
+        let down = next_result(&json!({}), INTERNET_DOWN, NOW);
+        let back = next_result(&down, LOOKUP_DOWN, NOW);
+        assert_eq!(judged(&back, NOW), NOT_KNOWN);
+    }
+
+    #[test]
+    fn a_missing_old_or_foreign_result_says_nothing() {
+        let good = next_result(&json!({}), WORKS, NOW);
+        assert_eq!(judged(&good, NOW + 1499.0), WORKS);
+        assert_eq!(judged(&good, NOW + 1501.0), NOT_KNOWN);
+        assert_eq!(judged(&good, NOW - 1501.0), NOT_KNOWN);
+        assert_eq!(judged(&json!({}), NOW), NOT_KNOWN);
+        let mut foreign = good;
+        foreign["format"] = json!("another");
+        assert_eq!(judged(&foreign, NOW), NOT_KNOWN);
+    }
 }
 
 #[cfg(test)]

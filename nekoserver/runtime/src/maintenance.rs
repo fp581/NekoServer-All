@@ -1980,16 +1980,23 @@ fn app_service(name: &str) -> &str {
 }
 /// An app that was not ready in time: with what to do when its container ran all along
 /// (`steady`), else that it stopped or kept restarting. Only the wait after a start can be
-/// made longer.
+/// made longer, and not past MIGRATION_WAIT. Before a change, the app runs the version it
+/// had all along, so nothing is said against that version.
 fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool, ready_wait: ReadyWait) -> Error {
     let sentence = match (steady, ready_wait) {
+        (true, ReadyWait::Started(_)) if elapsed >= MIGRATION_WAIT => {
+            "{app} was not ready after {after} ({error}). NekoServer never waits longer than {most} for a database update, so a higher \"health_wait_seconds\" would not help. Look at this app on the dashboard"
+        }
         (true, ReadyWait::Started(_)) => {
             "{app} was not ready after {after} ({error}). If it was still updating its database, give it more time: raise \"health_wait_seconds\" under \"maintenance\" in my-config.json (up to 1800), then run setup again: sudo bash install.sh"
         }
         (true, ReadyWait::BeforeChange) => {
             "{app} was not ready after {after} ({error}). No app was changed, because this is checked first. Look at this app on the dashboard"
         }
-        (false, _) => {
+        (false, ReadyWait::BeforeChange) => {
+            "{app} was not ready after {after} ({error}). Its container is stopped, or it restarted by itself. No app was changed, because this is checked first. Look at this app on the dashboard"
+        }
+        (false, ReadyWait::Started(_)) => {
             "{app} was not ready after {after} ({error}). Its container stopped or kept restarting, so this version doesn't start on your server"
         }
     };
@@ -1999,6 +2006,7 @@ fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool, ready_wait: Read
             ("app", &app_name(name)),
             ("after", &common::duration_words(elapsed)),
             ("error", &e),
+            ("most", &common::duration_words(MIGRATION_WAIT)),
         ],
     ))
 }
@@ -12606,6 +12614,24 @@ mod split_helpers {
             not_ready("qbittorrent", 300, &refused, false, started).to_string(),
             "qBittorrent was not ready after 5 minutes (refused). Its container stopped or kept restarting, so this version doesn't start on your server"
         );
+        // Before an update that version is the one already installed: nothing against it.
+        assert_eq!(
+            not_ready("qbittorrent", before.seconds(), &refused, false, before).to_string(),
+            "qBittorrent was not ready after 30 seconds (refused). Its container is stopped, or it restarted by itself. No app was changed, because this is checked first. Look at this app on the dashboard"
+        );
+    }
+    /// An app that had the whole hour for its database update: the setting ends at half an
+    /// hour, so raising it could not help.
+    #[test]
+    fn an_app_that_had_the_longest_wait_is_not_told_to_raise_the_setting() {
+        let refused = Error::new("refused");
+        let started = ReadyWait::Started(1800);
+        assert_eq!(
+            not_ready("immich", MIGRATION_WAIT + 4, &refused, true, started).to_string(),
+            "Immich was not ready after 60 minutes (refused). NekoServer never waits longer than 60 minutes for a database update, so a higher \"health_wait_seconds\" would not help. Look at this app on the dashboard"
+        );
+        let before_the_hour = not_ready("immich", MIGRATION_WAIT - 1, &refused, true, started);
+        assert!(before_the_hour.to_string().contains("give it more time"));
     }
 }
 #[cfg(test)]

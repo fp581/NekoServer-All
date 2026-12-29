@@ -690,6 +690,7 @@ QUIET = frozenset(
         'nekoserver-nas-watch.service',
         'nekoserver-hdd-policy.service',
         'nekoserver-name-lookup.service',
+        'nekoserver-name-lookup-check.service',
         'nekoserver-media-health.service',
         'nekoserver-update-check.service',
         'nekoserver-system-check.service',

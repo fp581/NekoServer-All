@@ -4,6 +4,9 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **The reason an app was not ready for an update is true in two more cases**: an app that already had the whole hour for its database update is no longer told to raise `health_wait_seconds`, which could not help. An app that was already down before the update is no longer said to have a version that does not start.
+- **The dashboard says when your server cannot look up names on the internet**, as can happen after a power cut: your apps still work at home, but updates, downloads and setup hang. The alert says what to do, and another one says when the server cannot reach the internet at all. Your server checks this every 10 minutes.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.

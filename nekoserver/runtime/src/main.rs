@@ -153,7 +153,7 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
@@ -173,7 +173,7 @@ fn entry() -> Result<()> {
         "check-compose" => vec!["config", "app", "model", "upload", "database"],
         "check-drives" => vec!["config", "drives", "writable"],
         "download-vpn" => vec!["config", "file", "login"],
-        "name-lookup" => vec![],
+        "name-lookup" | "name-lookup-check" => vec![],
         "nest" => vec!["config", "job"],
         "nest-kit" => vec!["kit", "find"],
         "notify" => vec!["config", "snapshot", "state", "runtime", "test"],
@@ -288,6 +288,7 @@ fn entry() -> Result<()> {
         "drive-return" => drive_return::run(&a),
         "nas-watch" => nas_watch::run(&a),
         "name-lookup" => name_lookup::run(),
+        "name-lookup-check" => name_lookup::check(),
         "heartbeat" => heartbeat::run(&a),
         "home-address" => home_address::run(&a),
         "host-snapshot" => host_snapshot::run(&a),

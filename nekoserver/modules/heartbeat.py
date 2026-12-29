@@ -14,7 +14,7 @@ import outside_request
 from neko_common import (
     NEEDS_CURL,
     NEEDS_ROOT,
-    SERVICE_SANDBOX,
+    INTERNET_ONLY_SANDBOX,
     SHARED,
     VERSION,
     atomic_json,
@@ -237,11 +237,7 @@ def definitions(config, binary, private):
             'RuntimeDirectory=nekoserver-heartbeat\nRuntimeDirectoryMode=0755\nRuntimeDirectoryPreserve=yes\n'
             f'LoadCredential=config:{private}\n'
             f'ExecStart={binary} heartbeat --config {private}\n'
-            'TimeoutStartSec=40\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\n'
-            'PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
-            'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nCapabilityBoundingSet=\n'
-            + SERVICE_SANDBOX
-            + 'InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock\n'
+            'TimeoutStartSec=40\n' + INTERNET_ONLY_SANDBOX
         ),
         'nekoserver-heartbeat.timer': (
             '[Unit]\nDescription=NekoServer availability heartbeat schedule\n'

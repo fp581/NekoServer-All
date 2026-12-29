@@ -87,6 +87,7 @@ NOT_CHECKED = {
     'notify': 'phone alerts: its state is under /var/lib and /run, on the system disk by design',
     'heartbeat': 'the outage check-in: its state is under /run, and it must work with no drive at all',
     'name-lookup': 'name lookup before Tailscale starts: it writes only in /etc, on the system disk',
+    'name-lookup-check': 'the check of the name lookup: it writes only in /run and /var/lib, on the system disk',
     'check-drives': 'it is the drive check, run by setup',
     'check-compose': "a check of an app's compose file, run by setup",
     'nest': (
