@@ -400,6 +400,18 @@ class DashboardPageTests(unittest.TestCase):
         self.assertEqual(sorted(i['id'] for i in failed), ['job:weekly', 'timer:weekly'])
         self.assertEqual([i['id'] for i in late], ['job:weekly'])  # overdue with its schedule on
 
+    def test_a_schedule_paused_by_a_change_to_the_drives_is_not_off(self):
+        """A change to the drives stops every schedule and starts it again at its end: the
+        collector says so ("paused"), and no page calls the schedule off."""
+        off = {'installed': True, 'active': False, 'known': True}
+        weekly = {'id': 'weekly', 'name': 'Weekly', 'status': 'pass', 'last_success': 1000.0, 'timer': off}
+        paused, stopped = page(
+            ('collectIssues', status(backups=[{**weekly, 'paused': True}])),
+            ('collectIssues', status(backups=[weekly])),
+        )
+        self.assertEqual([i['id'] for i in paused], [])
+        self.assertEqual([i['id'] for i in stopped], ['timer:weekly'])
+
     def test_a_timer_systemd_was_too_busy_to_tell_about_is_not_off(self):
         """When systemd answers too slowly, the collector sends the timer as not known
         ("known": false). Home then lists no "schedule is off", Backups stays "All OK" and the card

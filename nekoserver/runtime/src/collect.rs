@@ -1752,6 +1752,17 @@ fn utc_seconds(shown: &str) -> Option<f64> {
 fn scheduled(key: &str) -> bool {
     !matches!(key, "upgrade" | "system_updates" | "system_updates_monthly")
 }
+/// A schedule that does not run now, switched off or gone, as systemd says (timer_of).
+fn schedule_off(timer: &Value) -> bool {
+    timer["known"] == true && timer["active"] != true
+}
+/// `schedule_off`, but not gone.
+fn set_up_but_off(timer: &Value) -> bool {
+    schedule_off(timer) && timer["installed"] == true
+}
+/// What a backup that worked says while its schedule is paused (JobSeen::paused).
+const PAUSED_BY_A_CHANGE: &str =
+    "Its schedule is paused until the change to your drives is finished. Then it runs at its usual times again.";
 /// A schedule that stopped while its job is still wanted: switched off, or gone after it
 /// had run. None while it is in place (or systemd could not be asked).
 fn schedule_stopped(timer: &Value, known: bool, ever_ran: bool) -> Option<String> {
@@ -1984,6 +1995,9 @@ struct JobSeen {
     success: Value,
     start: Value,
     timer: Value,
+    /// Its schedule is stopped by NekoServer itself: a change to the drives is at work or
+    /// waits to be finished, which stops every schedule until its end.
+    paused: bool,
     stale: bool,
     /// From when on a restore test of it counts (backup_here::tests_count_from).
     tests_from: Option<f64>,
@@ -2066,6 +2080,7 @@ impl JobSeen {
             !(earlier.is_some() && SAID_BY_THE_DRIVE.contains(&key))
                 && job_overdue(weekly, ran, installed, &timer, now, max)
         };
+        let paused = crate::storage::JOURNAL.exists() && scheduled(key) && set_up_but_off(&timer);
         JobSeen {
             key,
             unit,
@@ -2074,7 +2089,8 @@ impl JobSeen {
             success,
             start,
             timer,
-            stale,
+            paused,
+            stale: stale && !paused,
             tests_from,
             earlier: earlier.map(|earlier| {
                 let drive = match key {
@@ -2098,7 +2114,7 @@ impl JobSeen {
             now,
         );
         let state = if unrun.is_some() { "fail" } else { state };
-        let stopped = if ["fail", "running"].contains(&state) {
+        let stopped = if self.paused || ["fail", "running"].contains(&state) {
             None
         } else {
             schedule_stopped(
@@ -2108,7 +2124,8 @@ impl JobSeen {
             )
         };
         let state = if stopped.is_some() { "stale" } else { state };
-        let reason = unrun.or(stopped).or_else(|| {
+        let waits = (self.paused && status == "pass").then(|| PAUSED_BY_A_CHANGE.to_string());
+        let reason = unrun.or(stopped).or(waits).or_else(|| {
             if let (Some((_, drive)), "unknown" | "running") = (&self.earlier, status) {
                 return Some(no_backup_here(self.key, drive, self.stale));
             }
@@ -2156,6 +2173,9 @@ impl JobSeen {
         // upgrade's schedule as off after every upgrade that worked).
         if !scheduled(key) {
             row["scheduled"] = json!(false);
+        }
+        if self.paused {
+            row["paused"] = json!(true);
         }
         if let Some(drive) = away {
             row["blocked"] = json!(blocked_words(key, drive));
@@ -4877,6 +4897,8 @@ fn job_state_title(j: &Value, away: bool) -> &'static str {
     }
     match text(&j["status"]) {
         "fail" => "{job} failed",
+        // It may have run today: only its next runs are missing.
+        "stale" if schedule_off(&j["timer"]) => "{job}: its schedule is off",
         "stale" => "{job} is overdue",
         _ => "{job} finished only in part",
     }
@@ -8410,6 +8432,43 @@ mod os_tests {
         // Its schedule on, whatever this computer's systemd has (none on CI: "gone").
         job.timer = json!({"installed": true, "active": true});
         assert_eq!(job.verdict(now).0, "partial");
+        let _ = fs::remove_dir_all(&data);
+    }
+    /// The schedules a change to the drives stopped are paused, not off: a backup that worked
+    /// is neither called overdue nor sent to setup, which the change would refuse. A schedule
+    /// off for another reason still is, but the job is not called overdue for it.
+    #[test]
+    fn a_schedule_paused_by_a_change_to_the_drives_is_no_overdue_backup() {
+        let data = crate::testkit::temp_dir().join(format!("neko-paused-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(data.join("reports/jobs")).unwrap();
+        let cfg = json!({"data_mount": data.to_string_lossy()});
+        let now = 1_000_000.0;
+        let saved = json!({"status": "pass", "last_success": now - 100.0});
+        fs::write(
+            data.join("reports/jobs/applications.json"),
+            saved.to_string(),
+        )
+        .unwrap();
+        let of = ("applications", "nekoserver-app-backup", 172800.0);
+        let mut job = JobSeen::read(&cfg, (now, true, true), of);
+        job.timer = json!({"known": true, "installed": true, "active": false});
+        job.paused = true;
+        assert_eq!(
+            job.verdict(now),
+            ("pass", Some(PAUSED_BY_A_CHANGE.to_string()))
+        );
+        let mut row = json!({});
+        job.mark(&mut row, "pass", None);
+        assert_eq!(row["paused"], true);
+        job.paused = false;
+        let (state, reason) = job.verdict(now);
+        assert_eq!(state, "stale");
+        assert!(reason.unwrap().starts_with("Its schedule is off."));
+        let off = json!({"status": "stale", "timer": job.timer});
+        assert_eq!(job_state_title(&off, false), "{job}: its schedule is off");
+        let late = json!({"status": "stale", "timer": {"known": true, "active": true}});
+        assert_eq!(job_state_title(&late, false), "{job} is overdue");
         let _ = fs::remove_dir_all(&data);
     }
     /// The USB drive taken away: the weekly copy finds it missing. That is a warning that

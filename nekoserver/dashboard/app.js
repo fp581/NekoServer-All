@@ -1140,9 +1140,13 @@ function jobLabel(job) {
 function onDemand(job) {
   return job.scheduled === false;
 }
-/* A timer systemd was too busy to tell about is not known to be off (timer.known). */
+/* A timer systemd was too busy to tell about is not known to be off (timer.known), and one
+ * NekoServer stopped for a change to the drives starts again by itself (job.paused). */
 function backupScheduleOff(job) {
   const timer = object(job.timer);
+  if (job.paused === true) {
+    return false;
+  }
   return !onDemand(job) && timer.known !== false && (timer.installed || numeric(job.last_success)) && !timer.active;
 }
 function backupJobIssues(job, add) {
@@ -3288,7 +3292,7 @@ function backupCard(job, fresh) {
   if (job.blocked) {
     card.append(el('p', 'reason', text(job.blocked)));
   }
-  if (timer.installed && timer.known !== false && !timer.active && job.status !== 'disabled') {
+  if (timer.installed && backupScheduleOff(job) && job.status !== 'disabled') {
     card.append(el('p', 'reason', 'The schedule is off, so this does not run by itself.'));
   }
   if (job.reason) {

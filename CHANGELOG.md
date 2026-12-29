@@ -32,6 +32,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The daily check's log no longer calls a beta the newest stable release**: it names the release your server runs, and says that your channel has no newer one.
 - **App updates that could not start at night say which hours they need**, and no longer guess that the night ended while other tasks ran.
 - **The note about old backups is true for Immich's database copies**: they stay until you delete them, also after you restored one by hand.
+- **A backup is no longer called overdue while a change to your drives stops its schedule**: the Backups page says that the schedule is paused until the change is finished. A schedule that is off is called off, not overdue.
 
 ## v2.0.0-rc.14
 
