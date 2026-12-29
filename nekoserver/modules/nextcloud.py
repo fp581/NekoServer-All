@@ -337,6 +337,10 @@ INSTALL_TOO_LONG = {
         'again in a few minutes. If this comes back, its log says why:  sudo docker logs neko-nextcloud-nextcloud-1'
     ),
 }
+NEW_NOT_TOLD = (
+    'Nextcloud is new and empty. If a computer of yours synced with an earlier Nextcloud, copy its Nextcloud folder to '
+    'another place before you connect it to this one. Otherwise its files could be deleted there.'
+)
 UNLISTED = (
     'Nextcloud did not say which accounts it has ({why}), so their folders on the new media drive were not made '
     'yet and uploads are still refused. Check that Nextcloud is running (sudo docker ps), then run  '
@@ -464,7 +468,9 @@ def account_folders_missing(base, files, log, run=subprocess.run):
 
 def folders_made(base, files, names, run=subprocess.run):
     """Each account's `files` folder made (Nextcloud's own, 755) and its file list
-    refreshed; an error naming the accounts left when one is not done."""
+    refreshed; an error naming the accounts left when one is not done. Synced computers are
+    told first to keep their files: the refresh drops the files that are gone."""
+    nextcloud_restore.computers_keep_their_files(base, run)
     left = []
     for name in names:
         folder = safe_path(files / name / 'files')
@@ -479,13 +485,24 @@ def folders_made(base, files, names, run=subprocess.run):
         raise RuntimeError(counted(len(left), FOLDERS_NOT_READY, accounts=listing(left)))
 
 
+def new_nextcloud(base, log):
+    """A new, empty Nextcloud may take the place of an earlier server's, whose synced computers
+    sign in to it again: they are told to keep their files. Setup goes on when that fails."""
+    try:
+        nextcloud_restore.computers_keep_their_files(base)
+    except RuntimeError:
+        log(NEW_NOT_TOLD)
+
+
 def account_folders(base, config, folder, fresh, given_back, log):
     """The accounts' folders after Nextcloud is up: all of them made again when the files
     folder was given back; else, on a Nextcloud set up before, those its database lists
     and the drive lacks."""
     if given_back:
         finish_files_folder(base, config, folder, log)
-    elif not fresh:
+    elif fresh:
+        new_nextcloud(base, log)
+    else:
         account_folders_missing(base, safe_path(cloud_files(config)), log)
 
 
@@ -813,6 +830,13 @@ EARLIER_DATA = (
 )
 
 
+# After a failed try to bring Nextcloud back (nextcloud_restore.TryAgain), said last.
+EMPTY_INSTEAD = (
+    'Only if you do not want your earlier Nextcloud back, start with a new, empty one: move its files away with  '
+    'sudo mv {folder} {folder}.before , run setup again, and upload your files in Nextcloud afterwards.'
+)
+
+
 def start_cut_off_setup_again(ctx, data, partial):
     """Setup stopped while writing Nextcloud's settings (compose.yaml is written last, so
     it marks a finished step). Containers start only after that, so with no app data yet
@@ -829,6 +853,15 @@ def start_cut_off_setup_again(ctx, data, partial):
     ctx.log('Nextcloud: an earlier setup stopped half way. Setup finishes it now.')
 
 
+def holds_data(folder, found):
+    """Why setup makes no new Nextcloud over `folder`, with what it `found` of a backup."""
+    named = technical(str(folder))
+    if isinstance(found, nextcloud_restore.TryAgain):
+        return found + ' ' + filled(EMPTY_INSTEAD, folder=named)
+    said = filled(EARLIER_DATA, folder=named)
+    return f'{said} {found}' if found else said
+
+
 def first_install(ctx, opts, chosen, image, paths, found=None):
     """A new Nextcloud's folders and its three setting files, compose.yaml last; never
     over data that is there already. `chosen`: the administrator's saved login, or None;
@@ -843,10 +876,7 @@ def first_install(ctx, opts, chosen, image, paths, found=None):
     for existing in (data / HTML, data / POSTGRES, cloud_files(config)):
         safe_path(existing)
         if existing.exists() and any(existing.iterdir()):
-            said = [filled(EARLIER_DATA, folder=technical(str(existing)))]
-            if found and existing == cloud_files(config):
-                said.append(found)
-            raise RuntimeError(' '.join(said))
+            raise RuntimeError(holds_data(existing, found if existing == cloud_files(config) else None))
     image = resolve_image(image)
     payload = json.dumps(model(config, image), indent=2) + '\n'
     for target, mode in (

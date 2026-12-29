@@ -312,6 +312,29 @@ class StepTests(unittest.TestCase):
                     ncr.database_loaded(['compose'], 'oc_admin', dump, failing)
                 self.assertEqual(str(raised.exception), f'its database copy did not load: {said}')
 
+    def test_the_copy_waits_for_the_real_database_not_the_one_that_only_makes_it(self):
+        # The Postgres image's first server answers on its socket alone: asked over the network,
+        # it does not answer, so the copy waits.
+        answers, asked = [2, 2, 0], []
+
+        def run(argv, **kw):
+            asked.append(argv)
+            return subprocess.CompletedProcess(argv, answers.pop(0), b'', b'')
+
+        with mock.patch.object(ncr.time, 'sleep') as sleep:
+            ncr.database_started(['compose'], run)
+        self.assertEqual([len(asked), sleep.call_count], [3, 2])
+        self.assertEqual(asked[0][:7], ['compose', 'exec', '-T', 'database', 'pg_isready', '-q', '-h'])
+        self.assertEqual(asked[0][7], '127.0.0.1')
+        never_ready = self.run_recorded(2)
+        with (
+            mock.patch.object(ncr.time, 'sleep'),
+            mock.patch.object(ncr.time, 'monotonic', side_effect=[0, 1, ncr.DATABASE_WAIT + 1]),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            ncr.database_started(['compose'], never_ready)
+        self.assertEqual(str(raised.exception), 'its database did not start within 10 minutes')
+
     def test_the_file_scan_runs_as_nextcloud_with_six_hours(self):
         ncr.scanned_all(['compose'], self.run_recorded())
         self.assertEqual(
@@ -327,6 +350,26 @@ class StepTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             ncr.scanned_all(['compose'], failing)
         self.assertEqual(str(raised.exception), 'its file scan ended with error 2')
+
+    def test_synced_computers_are_told_to_keep_their_files(self):
+        occ = ['occ', 'maintenance:data-fingerprint']
+        for started, argv in (
+            (True, ['compose', 'exec', '-T', '-u', 'www-data', 'nextcloud', 'php', *occ]),
+            (False, ['compose', 'run', '--rm', '-T', '-u', 'www-data', '--entrypoint', 'php', 'nextcloud', *occ]),
+        ):
+            with self.subTest(started=started):
+                ncr.computers_keep_their_files(['compose'], self.run_recorded(), started)
+                self.assertEqual(
+                    self.ran, [(argv, {'capture_output': True, 'text': True, 'timeout': 600, 'check': False})]
+                )
+
+        def slow(argv, **kw):
+            raise subprocess.TimeoutExpired(argv, kw['timeout'])
+
+        for run, why in ((self.run_recorded(2), 'error 2'), (slow, 'it did not answer within 10 minutes')):
+            with self.subTest(why), self.assertRaises(RuntimeError) as raised:
+                ncr.computers_keep_their_files(['compose'], run)
+            self.assertIn(f'on your synced computers ({why})', str(raised.exception))
 
     def test_the_containers_are_removed_when_the_ssd_is_put_back(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -345,6 +388,7 @@ class StepTests(unittest.TestCase):
             with (
                 mock.patch.object(ncr, 'checked_run', side_effect=lambda argv, wait, *a: waits.append(wait)),
                 mock.patch.object(ncr, 'compose_up', side_effect=lambda base, name, log, wait: waits.append(wait)),
+                mock.patch.object(ncr, 'downloaded'),
                 mock.patch.object(ncr.os, 'chown'),
                 mock.patch.object(ncr.time, 'sleep'),
             ):

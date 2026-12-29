@@ -56,7 +56,12 @@ password files sealed for a backup key (setup at a terminal makes none, so they 
 `data.tar`), setup finding the Immich and Nextcloud releases itself when GitHub's limit for
 the runner's shared address is nearly used up (the lab then pins the releases setup would
 find, looked up with the job's token), an upgrade with
-these apps, or the gateways, Tailscale and Samba (not in its steps). Before a commit is handed in, CI's steps are run
+these apps, or the gateways, Tailscale and Samba (not in its steps). Its **Synced computers after a
+restore (Nextcloud)** job (`real-sync`) sets up the same server and keeps a folder the same as
+Nextcloud with Nextcloud's own command-line client (`lab/synced_computer.py`). The files on that
+computer must stay when the media drive is replaced by an empty one and setup runs again, and
+when setup's Nextcloud step brings Nextcloud back from a backup older than they are. It does not
+prove what a phone does, or the desktop client's windows. Before a commit is handed in, CI's steps are run
 locally with CI's own versions (ruff 0.16.8, the pinned Rust). Everything here simulates the
 hardware. It holds the unit suites, the golden-file tests (the setup window and dashboard
 page harnesses `tests/setup_window_harness.mjs` and `tests/dashboard_harness.mjs`, the

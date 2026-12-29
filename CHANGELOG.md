@@ -4,6 +4,13 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.17
+
+Two fixes on top of rc.16, found by a test with Nextcloud's own sync program and by the disaster tests.
+
+- **Bringing Nextcloud back works at the first try on a slow drive**: setup now waits until the new database has really started before it loads the copy. If bringing Nextcloud back fails for another reason, setup tells you to try again first, and names a new, empty Nextcloud last.
+- **Your computers keep their Nextcloud files after a restore**: when the media drive is new, or Nextcloud comes back from a backup, setup tells the computers that sync with it. They upload what the server lost instead of deleting their own copies. RECOVERY.md says what to do first, and what this can't protect on phones.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.
