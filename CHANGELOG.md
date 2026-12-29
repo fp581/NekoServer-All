@@ -8,6 +8,14 @@ Changes merged after the newest tag below go here, one plain line each, until th
 - **The dashboard says when your server cannot look up names on the internet**, as can happen after a power cut: your apps still work at home, but updates, downloads and setup hang. The alert says what to do, and another one says when the server cannot reach the internet at all. Your server checks this every 10 minutes.
 - **Setup shows the way to the short Family Nest guide**: beside the Family Nest switch, and at the end of setup as five short steps with a link to the guide. The steps are left out once your Family Nest is in use.
 - **The end of setup says how to open your dashboard on your other devices**: Tailscale with the same account, the address to bookmark, and what the PIN is for, where to see it and how to change it. When the server is not signed in to Tailscale yet, it says to do that first. DASHBOARD.md has the same short guide.
+- **Family Nest can be added from the dashboard on Arch before restic is installed**: setup then downloads restic from its makers. The card used to refuse the add.
+- **Add apps says that Arch may need a restart**: when an extra needs a new package, its card says that a new Linux kernel makes setup stop until you restart the server.
+- **Add apps notices packages you installed yourself**: once the packages a card asks for are there, the card offers Add within a minute. Before, it went on refusing until setup ran again.
+- **Add apps shows the end of an add within seconds**: the page used to stay on an earlier step for up to a minute after setup had finished.
+- **Family Nest's card says what else comes with it**: on a server with Jellyfin or Navidrome, setup also gets Share your library ready, with a Tailscale machine of its own.
+- **A request to a page that is switched off names Add apps**: Family Nest and Backup cards still answered with setup's first page.
+- **The Updates page lists a new app soon after the upgrade that brought it**: an upgrade that worked now ends with one check for app updates. Before, the app was missing until the next daily check.
+- **A new space for a family member says that it is ready**: "Ready", with the size you chose. Before, it said "In use, 17.9 MB of 19.5 GB used" for an empty space of 20 GB. Once backups come in, the page also shows the size you chose.
 
 ## v2.0.0-rc.16
 

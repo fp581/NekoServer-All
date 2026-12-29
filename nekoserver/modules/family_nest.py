@@ -147,6 +147,15 @@ RESTIC_OLD = (
 )
 
 
+def packages(family):
+    """The system's packages Family Nest needs. restic is left out when this run can't install it
+    (host.Arch, in an add from the dashboard or an upgrade): restic_program then downloads its
+    official release, and a later setup run in a terminal installs the system's own."""
+    if family.adds_new_packages() or family.installed('restic'):
+        return ['restic', 'openssl']
+    return ['openssl']
+
+
 def restic_program(log, run=subprocess.run, fetch=download, release=RELEASE, system=SYSTEM_RESTIC):
     """The restic Family Nest uses: the system's own when it is new enough, else restic's
     official release from GitHub (shared.json "restic_release"), checked against its
@@ -424,7 +433,8 @@ def run(ctx):
     verify_storage(ctx.config)
     import host as host_os
 
-    host_os.current().install(['restic', 'openssl'])
+    family = host_os.current()
+    family.install(packages(family))
     restic = restic_program(ctx.log)
     binary = native_runtime.deploy_on_ssd(ctx.config)
     address, name = tailscale_address() if host else (None, None)

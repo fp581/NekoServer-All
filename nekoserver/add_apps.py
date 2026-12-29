@@ -47,7 +47,7 @@ from neko_common import (
     atomic_json,
     checked_settings,
     ensure_directory,
-    find_program,
+    fresh_readings,
     hold_operation,
     immich_wanted,
     read_settings,
@@ -144,16 +144,29 @@ def needs_said(extra):
     return listed([explanations.EXTRA_BY_ID[other]['title'] for other in extra.get('needs', ())], 'or')
 
 
+class NotHere(NamedTuple):
+    """Why a part can't be on this PC (`why`, None when it can). `packages`: the ones that must be
+    installed first, when that is all it waits for. The dashboard looks for them again on each
+    reading and each Add (collect.rs not_here_now), as `why` is written only when setup runs."""
+
+    why: str | None
+    packages: tuple = ()
+
+
+CAN_BE_HERE = NotHere(None)
+
+
 def catalogue(config, not_here=None):
     """The Add apps page's list, from setup's first page (explanations.EXTRAS) in its own
     words: what each part does and needs, whether the settings have it on, how it is added
-    from the dashboard and, in `not_here`, why one can't be on this PC ({id: reason}).
+    from the dashboard and, in `not_here`, why one can't be on this PC ({id: NotHere}).
     Whether each one is installed is read live by the collector (collect.rs add_apps)."""
     now = {extra['id']: switched_on(config, extra) for extra in explanations.EXTRAS}
     items = []
     for extra in explanations.shown():
         offered = not extra.get('needs') or any(explanations.counts(now, other) for other in extra['needs'])
         way = extra.get('dashboard', 'terminal')
+        absent = (not_here or {}).get(extra['id'], CAN_BE_HERE)
         items.append(
             {
                 'id': extra['id'],
@@ -169,7 +182,8 @@ def catalogue(config, not_here=None):
                 'way': way if way != 'add' or extra['id'] in ITEMS else 'terminal',
                 'why': extra.get('dashboard_why'),
                 'needs': None if offered else needs_said(extra),
-                'not_here': (not_here or {}).get(extra['id']),
+                'not_here': absent.why,
+                'missing_packages': list(absent.packages),
                 'choice': choice_of(extra, now, config),
                 'guide': explanations.GUIDES + extra['guide'] if extra.get('guide') else None,
             }
@@ -184,30 +198,22 @@ REMOVE = (
 
 
 def not_here_reasons(config, tv_reason=None):
-    """{id: why it can't be on this PC} for the parts that depend on the PC: Steam on your
-    TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way),
-    and Family Nest on Arch needs restic already installed."""
-    reasons = {'tv': tv_reason() if tv_reason else tv_not_here(config), 'family_nest': nest_not_here()}
-    return {item: reason for item, reason in reasons.items() if reason}
+    """{id: why it can't be on this PC (NotHere)} for the part that depends on the PC: Steam on your
+    TV needs a desktop and a Linux that has Steam (modules/tv.py decides it the same way)."""
+    absent = tv_reason() if tv_reason else tv_not_here(config)
+    return {'tv': absent} if absent.why else {}
 
 
-def nest_not_here():
-    """Why Family Nest can't be added on this PC, or None. Its step installs restic, and an
-    add on Arch can't install a new package (host.Arch refuses without a full update)."""
-    import host
-
-    try:
-        family = host.current()
-    except (host.Unsupported, OSError, RuntimeError):
-        return None
-    if family.name == 'arch' and not find_program('restic'):
-        # Only Family Nest's own step installs restic, so it is switched on in that setup run.
-        return f'restic is not installed yet. {host.ARCH_NEW_PACKAGES} On its first page, switch Family Nest on.'
-    return None
+# Said after host.ARCH_NEW_PACKAGES: the update it speaks of can bring a new Linux kernel, and
+# install.sh then stops until the server has restarted.
+ARCH_MAY_RESTART = (
+    'If the update installs a new Linux kernel, setup stops and asks you to restart the server. Restart it, then '
+    'run the command again.'
+)
 
 
 def tv_not_here(config):
-    """Why Steam on your TV can't be set up on this PC, or None. A Flatpak Steam counts as
+    """Why Steam on your TV can't be set up on this PC (NotHere). A Flatpak Steam counts as
     Steam: the TV step uses it. On Arch every package the step would install must already
     be installed. Elsewhere the repositories are not asked here, as that refreshes the
     package lists on every setup run: the add's TV step says what to switch on, and its
@@ -218,14 +224,14 @@ def tv_not_here(config):
     try:
         family = host.current()
     except (host.Unsupported, OSError, RuntimeError):
-        return None
+        return CAN_BE_HERE
     reason = tv.unavailable_reason(family)
     if reason:
-        return reason
+        return NotHere(reason)
     if not tv.has_desktop():
-        return tv.NO_DESKTOP
+        return NotHere(tv.NO_DESKTOP)
     if family.name != 'arch':
-        return None
+        return CAN_BE_HERE
     try:
         flatpak = tv.flatpak_steam(tv.desktop_user(config)[1])
     except (OSError, RuntimeError):
@@ -242,14 +248,14 @@ def tv_not_here(config):
         unoffered.remove('steam-devices')
     # The TV step installs whatever of its packages is missing, and an add can't on Arch.
     if not missing:
-        return None
+        return CAN_BE_HERE
     sentences = [
         filled('Steam on your TV needs packages that are not installed yet: {packages}.', packages=_names(missing))
     ]
     if unoffered:
         sentences.append(filled('To get {packages}: {how}', packages=_names(unoffered), how=tv.steam_source(family)))
-    sentences += [host.ARCH_NEW_PACKAGES, 'On its first page, switch Steam on your TV on.']
-    return ' '.join(sentences)
+    sentences += [host.ARCH_NEW_PACKAGES, ARCH_MAY_RESTART, "On setup's first page, switch Steam on your TV on."]
+    return NotHere(' '.join(sentences), tuple(name for wanted in missing for name in family.names(wanted)))
 
 
 def _names(packages):
@@ -774,6 +780,9 @@ def main(argv=None):
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         print(f'The add stopped: {exc}', file=sys.stderr)
         return 1
+    finally:
+        # Without them the page shows the step setup was on for up to a minute after its end.
+        fresh_readings()
     # What happened is in the report the page shows; the service itself ends well.
     return 0
 

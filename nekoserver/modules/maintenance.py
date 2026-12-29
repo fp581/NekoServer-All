@@ -36,6 +36,7 @@ RETRY_SERVICE = 'nekoserver-maintenance-retry.service'
 RETRY_TIMER = 'nekoserver-maintenance-retry.timer'
 UPDATES_TIMER = 'nekoserver-updates.timer'
 CHECK_TIMER = 'nekoserver-update-check.timer'
+UPDATE_CHECK = 'nekoserver-update-check.service'
 SYSTEM_TIMER = 'nekoserver-system-check.timer'
 UPGRADE_RESUME = 'nekoserver-upgrade-resume.service'
 # Streaming in Jellyfin: what the plugin writes into its two libraries' folders is brought
@@ -272,7 +273,7 @@ def definitions(config, binary, guard):
         '[Install]\nWantedBy=timers.target\n',
         # The daily look for new versions, while the apps run: it downloads them and notes
         # the day each was first seen; it stops and changes nothing.
-        'nekoserver-update-check.service': '[Unit]\nDescription=NekoServer daily check for app updates\n'
+        UPDATE_CHECK: '[Unit]\nDescription=NekoServer daily check for app updates\n'
         + shared
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=4h\n'
         + f'ExecStart={binary} update-check --config {guard}\n',

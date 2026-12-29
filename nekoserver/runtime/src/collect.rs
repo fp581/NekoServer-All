@@ -5968,6 +5968,9 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
         .flatten()
         .map(|item| {
             let mut shown = item.clone();
+            if not_here_now(item, &packages_installed).is_none() {
+                shown["not_here"] = Value::Null;
+            }
             // Setup's answer for the download VPN is older than the dashboard's switch,
             // which the Apps page's card turns on and off: the switch counts.
             if item["id"] == "download_vpn" {
@@ -6005,6 +6008,32 @@ fn add_apps(cfg: &Value, data: Option<&Path>, active: &dyn Fn(&str) -> bool) -> 
     json!({"items": items, "remove": cfg["add_apps"]["remove"], "last": last.map(|(id, ..)| id),
         "job": job})
 }
+/// Why this PC can't have a part of the Add apps list (`not_here`, written when setup runs), or
+/// None. When the reason is only that packages are missing (`missing_packages`, add_apps.py
+/// NotHere), it is over once `installed` finds them all: the person installed them since.
+pub(crate) fn not_here_now<'a>(
+    item: &'a Value,
+    installed: &dyn Fn(&[&str]) -> bool,
+) -> Option<&'a str> {
+    let why = item["not_here"].as_str()?;
+    let missing = item["missing_packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    (missing.is_empty() || !installed(&missing)).then_some(why)
+}
+/// Whether every one of these packages is installed. Only Arch's packages are asked for (add_apps.py
+/// tv_not_here): elsewhere an add installs what is missing itself.
+pub(crate) fn packages_installed(names: &[&str]) -> bool {
+    let mut question = vec!["pacman", "-Q"];
+    question.extend(names);
+    probe(&question, 30).0 == 0
+}
+/// The most characters of the reason a part can't be on this PC: on Arch it says how to get the
+/// packages that are missing, step by step (add_apps.py tv_not_here).
+const LONGEST_NOT_HERE: usize = 1000;
 /// One part's state: "installed", "needs_you" (set up, with something left that only a
 /// person can do: `reason`), "unfinished" (switched on, its setup did not finish),
 /// "not_here" (this PC can't have it), "needs_first" (what it needs is off), or how it is
@@ -6020,7 +6049,7 @@ fn add_state(
     failed_by: &Value,
 ) -> (&'static str, Option<String>) {
     if let Some(why) = item["not_here"].as_str() {
-        return ("not_here", Some(chars(why, 400)));
+        return ("not_here", Some(chars(why, LONGEST_NOT_HERE)));
     }
     if let Some((_, state, reason)) = last.filter(|(id, ..)| item["id"] == id.as_str()) {
         return (state, reason.clone());
@@ -6613,6 +6642,25 @@ mod add_apps_tests {
         log.set_modified(at(1_796_637_590.0)).unwrap();
         assert_eq!(shown(0)["state"], "unfinished");
         fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn a_part_that_waited_for_packages_is_offered_once_they_are_installed() {
+        let mut steam = item("tv", "tv", &[], false, "add");
+        assert_eq!(not_here_now(&steam, &|_| true), None);
+        steam["not_here"] = json!("Steam needs packages");
+        steam["missing_packages"] = json!(["steam", "bluez"]);
+        let only_steam = |names: &[&str]| names.iter().all(|name| *name == "steam");
+        assert_eq!(
+            not_here_now(&steam, &only_steam),
+            Some("Steam needs packages")
+        );
+        assert_eq!(not_here_now(&steam, &|_| true), None);
+        // A reason no package ends (no desktop) stands, as does a list from an older setup.
+        steam["missing_packages"] = json!([]);
+        assert!(not_here_now(&steam, &|_| true).is_some());
+        steam["missing_packages"] = Value::Null;
+        assert!(not_here_now(&steam, &|_| true).is_some());
     }
 
     #[test]

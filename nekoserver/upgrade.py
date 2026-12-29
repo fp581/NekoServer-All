@@ -70,7 +70,7 @@ from neko_common import (
     settings_path,
     tag_rank,
 )
-from neko_common import Fact, mounted_here, take_places
+from neko_common import Fact, mounted_here, start_aside, take_places
 from translatable import filled, listed, technical
 
 # Every module the upgrade uses is loaded now, before any setup runs: a way back runs an
@@ -79,7 +79,7 @@ import host
 import installer
 import storage_jobs
 from modules import samba, tv
-from modules.maintenance import FINISHING
+from modules.maintenance import FINISHING, UPDATE_CHECK
 
 JOURNAL = RECOVERY['upgrade'][0]
 ROOT = Path(__file__).resolve().parent
@@ -1352,10 +1352,21 @@ def main():
         print(f'Nothing was upgraded: {exc}', file=sys.stderr)
         return 2
     if args.action == 'resume':
-        return service_code(reported(config, RESUME_UNIT, lambda out: resume(args.config, out)))
-    recovery = ssd(config) / 'installer/recovery.lock'
-    unit = 'nekoserver-upgrade@' + args.tag
-    return service_code(reported(config, unit, lambda out: upgrade(args.tag, args.config, out, recovery=recovery)))
+        code = reported(config, RESUME_UNIT, lambda out: resume(args.config, out))
+    else:
+        recovery = ssd(config) / 'installer/recovery.lock'
+        unit = 'nekoserver-upgrade@' + args.tag
+        code = reported(config, unit, lambda out: upgrade(args.tag, args.config, out, recovery=recovery))
+    look_for_app_updates(code)
+    return service_code(code)
+
+
+def look_for_app_updates(code, start=start_aside):
+    """After an upgrade that passed, the daily update check once, now: the Updates page lists the
+    apps the last check found, so an app the release brought would be missing there for up to a
+    day. The upgrade has ended and its report is written, so the check changes neither."""
+    if code == 0:
+        start(UPDATE_CHECK)
 
 
 def service_code(code, journal=JOURNAL):

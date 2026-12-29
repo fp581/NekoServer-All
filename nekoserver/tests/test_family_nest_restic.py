@@ -6,16 +6,20 @@ instead, checked against its checksum."""
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import bz2
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import host  # noqa: E402
 from modules import family_nest  # noqa: E402
+from test_host import FakePacman  # noqa: E402
 
 PROGRAM = b'#!/bin/sh\necho restic 0.18.1 compiled with go1.25 on linux/amd64\n'
 PACKED = bz2.compress(PROGRAM)
@@ -50,6 +54,20 @@ class ResticTests(unittest.TestCase):
         return family_nest.restic_program(
             lambda _line: None, run=says(versions), fetch=self.fetch, release=self.release, system='/usr/bin/restic'
         )
+
+    def test_an_add_on_arch_leaves_a_missing_restic_to_the_download(self):
+        """An add from the dashboard installs no new package on Arch, so the step refused there and
+        the person had to install restic first, while setup can download it."""
+        dashboard_add = mock.patch.dict(os.environ, {'NEKOSERVER_KEEP_SYSTEM': '1'})
+        without, with_it = (host.Arch(FakePacman(installed=there)) for there in ({'openssl'}, {'openssl', 'restic'}))
+        with dashboard_add:
+            self.assertEqual(family_nest.packages(without), ['openssl'])
+            self.assertEqual(family_nest.packages(with_it), ['restic', 'openssl'])
+            without.install(family_nest.packages(without))  # refuses nothing: nothing new is asked for
+        # In a terminal, setup installs the system's own.
+        with mock.patch.dict(os.environ):
+            os.environ.pop('NEKOSERVER_KEEP_SYSTEM', None)
+            self.assertEqual(family_nest.packages(without), ['restic', 'openssl'])
 
     def test_a_new_enough_system_restic_is_used_and_nothing_is_downloaded(self):
         # Fedora 45's restic 0.19.1.

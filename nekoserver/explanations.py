@@ -306,7 +306,10 @@ EXTRAS = (
         'explanation': 'Back up the folders you choose to a family member\'s NekoServer in another house, and keep '
         'room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them '
         'cleans up old ones. You set it up on the dashboard.',
-        'small': 'No ports are opened on your router.',
+        # modules/family_library.py sets the second part up, on a server with either app.
+        'small': 'No ports are opened on your router. If this server has Jellyfin or Navidrome, Share your library '
+        'comes with it, so you can let family stream the films, shows and music you choose. Family Nest and Share '
+        'your library each get their own Tailscale machine. Nothing is shared until you set it up on the dashboard.',
         'requires': 'This server signed in to Tailscale, and a family member who runs NekoServer too.',
         'dashboard': 'add',
         'guide': 'FAMILY-NEST.md',

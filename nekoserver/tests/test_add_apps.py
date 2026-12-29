@@ -57,7 +57,9 @@ class CatalogueTests(unittest.TestCase):
     def test_each_part_knows_its_apps_its_tick_and_what_it_needs_first(self):
         config = shipped()
         config['media_apps'] = {'movies': False, 'music': True, 'music_downloads': False, 'photos': True}
-        listed = {i['id']: i for i in add_apps.catalogue(config, {'tv': 'No desktop on this PC'})['items']}
+        listed = {
+            i['id']: i for i in add_apps.catalogue(config, {'tv': add_apps.NotHere('No desktop on this PC')})['items']
+        }
         self.assertEqual(listed['media_movies']['apps'], ['jellyfin'])
         self.assertEqual(listed['movies_downloads']['apps'], ['seerr', 'sonarr', 'radarr', 'bazarr'])
         self.assertEqual(listed['music_downloads']['apps'], ['lidarr'])
@@ -88,30 +90,14 @@ class CatalogueTests(unittest.TestCase):
         self.assertIn('run setup again', add_apps.catalogue(config)['remove'])
 
     def test_the_dashboard_gets_the_list_with_why_a_part_cant_be_here(self):
-        settings = dashboard.collector_settings(shipped(), 1800, 60, {'tv': 'No desktop'})
+        settings = dashboard.collector_settings(shipped(), 1800, 60, {'tv': add_apps.NotHere('No desktop', ('steam',))})
         listed = {i['id']: i for i in settings['add_apps']['items']}
         self.assertEqual(listed['tv']['not_here'], 'No desktop')
+        self.assertEqual(listed['tv']['missing_packages'], ['steam'])
         self.assertIsNone(dashboard.collector_settings(shipped(), 1800)['add_apps']['items'][0]['not_here'])
-        with mock.patch.object(add_apps, 'nest_not_here', return_value=None):
-            self.assertEqual(add_apps.not_here_reasons({}, lambda: None), {})
-            self.assertEqual(add_apps.not_here_reasons({}, lambda: 'No desktop'), {'tv': 'No desktop'})
-
-    def test_family_nest_is_not_offered_on_arch_before_restic_is_there(self):
-        """Its step installs restic, which an add on Arch can't: the switch it would leave
-        on would make every later upgrade and its way back fail on the same step."""
-        import host
-
-        arch = SimpleNamespace(name='arch')
-        with mock.patch.object(host, 'current', return_value=arch):
-            with mock.patch.object(add_apps, 'find_program', return_value=None):
-                self.assertIn('sudo bash install.sh', add_apps.nest_not_here())
-                # Only Family Nest's own step installs restic: it is switched on there too.
-                self.assertIn('switch Family Nest on', add_apps.nest_not_here())
-                self.assertIn('sudo bash install.sh', add_apps.not_here_reasons({}, lambda: None)['family_nest'])
-            with mock.patch.object(add_apps, 'find_program', return_value='/usr/bin/restic'):
-                self.assertIsNone(add_apps.nest_not_here())
-        with mock.patch.object(host, 'current', return_value=SimpleNamespace(name='debian')):
-            self.assertIsNone(add_apps.nest_not_here())
+        self.assertEqual(add_apps.not_here_reasons({}, lambda: add_apps.CAN_BE_HERE), {})
+        no_desktop = add_apps.NotHere('No desktop')
+        self.assertEqual(add_apps.not_here_reasons({}, lambda: no_desktop), {'tv': no_desktop})
 
     def test_steam_on_your_tv_is_not_offered_on_arch_before_its_packages_are_there(self):
         """An add never updates the system, and Arch installs new packages only with a full
@@ -121,7 +107,11 @@ class CatalogueTests(unittest.TestCase):
 
         def arch(have, unoffered=()):
             return SimpleNamespace(
-                name='arch', release={}, installed=lambda p: p in have, available=lambda p: p not in unoffered
+                name='arch',
+                release={},
+                installed=lambda p: p in have,
+                available=lambda p: p not in unoffered,
+                names=lambda p: [p],
             )
 
         everything = {'steam', 'steam-devices', 'vulkan-intel', 'lib32-vulkan-intel', 'bluez', 'bluez-utils'}
@@ -133,21 +123,26 @@ class CatalogueTests(unittest.TestCase):
             mock.patch('modules.tv.flatpak_steam', return_value=None),
         ):
             with mock.patch.object(host, 'current', return_value=arch(everything)):
-                self.assertIsNone(add_apps.tv_not_here({}))
+                self.assertIsNone(add_apps.tv_not_here({}).why)
             # Steam is there, but the Vulkan driver for the second graphics chip is not.
             with mock.patch.object(host, 'current', return_value=arch(everything - {'vulkan-intel'})):
-                reason = add_apps.tv_not_here({})
+                absent = add_apps.tv_not_here({})
+                # The dashboard looks for these again: once they are installed, it offers Add.
+                self.assertEqual(absent.packages, ('vulkan-intel',))
+                reason = absent.why
                 self.assertIn('vulkan-intel', reason)
+                # The full update may bring a new kernel, and setup then waits for a restart.
+                self.assertIn('asks you to restart the server', reason)
                 self.assertIn('switch Steam on your TV on', reason)
             with mock.patch.object(host, 'current', return_value=arch(everything - {'bluez-utils'})):
-                self.assertIn('bluez-utils', add_apps.tv_not_here({}))
+                self.assertIn('bluez-utils', add_apps.tv_not_here({}).why)
                 # Without Bluetooth the step does not install it.
-                self.assertIsNone(add_apps.tv_not_here({'tv': {'bluetooth': False}}))
+                self.assertIsNone(add_apps.tv_not_here({'tv': {'bluetooth': False}}).why)
             # Without multilib pacman offers no Steam: the page says what to switch on, never Add.
             with mock.patch.object(
                 host, 'current', return_value=arch(everything - {'steam'}, unoffered={'steam', 'lib32-vulkan-intel'})
             ):
-                reason = add_apps.tv_not_here({})
+                reason = add_apps.tv_not_here({}).why
                 self.assertIn('To get steam: Switch on the multilib repository', reason)
                 self.assertIn('sudo bash install.sh', reason)
             # Steam from Flathub is Steam: the TV step uses it.
@@ -159,7 +154,7 @@ class CatalogueTests(unittest.TestCase):
                 ),
                 mock.patch('modules.tv.flatpak_steam', return_value='flatpak run com.valvesoftware.Steam'),
             ):
-                self.assertIsNone(add_apps.tv_not_here({}))
+                self.assertIsNone(add_apps.tv_not_here({}).why)
 
     def test_steam_on_your_tv_never_asks_the_repositories_off_arch(self):
         """Off Arch an add installs what the TV step needs, and that step says what to switch
@@ -178,7 +173,7 @@ class CatalogueTests(unittest.TestCase):
             for name in ('fedora', 'debian', 'opensuse'):
                 family = SimpleNamespace(name=name, release={}, installed=lambda p: False, available=asked)
                 with mock.patch.object(host, 'current', return_value=family):
-                    self.assertIsNone(add_apps.tv_not_here({}), name)
+                    self.assertIsNone(add_apps.tv_not_here({}).why, name)
 
     def test_an_add_refused_for_the_shared_lock_names_every_job_that_holds_it(self):
         """The download VPN switch, the TMDB key and the download sources hold the backups'
@@ -212,7 +207,7 @@ class CatalogueTests(unittest.TestCase):
             mock.patch('modules.tv.has_desktop', return_value=False),
             mock.patch('modules.tv.desktop_user', side_effect=RuntimeError('no desktop account')),
         ):
-            self.assertEqual(add_apps.tv_not_here({}), tv.NO_DESKTOP)
+            self.assertEqual(add_apps.tv_not_here({}), add_apps.NotHere(tv.NO_DESKTOP))
 
     def test_the_add_unit_runs_this_releases_add_with_both_settings_files(self):
         unit = dashboard.add_unit('/srv/nekoserver', '/home/me/NekoServer-All/nekoserver/my-config.json')
@@ -760,6 +755,20 @@ class AddRunTests(unittest.TestCase):
         (state / 'state.json').write_text(json.dumps({'media': {'status': 'running'}}))
         (self.data / 'reports/jobs/add.json').write_text(json.dumps({'item': 'media_music', 'status': 'running'}))
         self.assertEqual(added('media_music', 'media', {'media': failed}), {'media': ['media_music']})
+
+    def test_an_add_that_ends_asks_for_fresh_readings_for_the_page(self):
+        """Otherwise the page went on saying "Step 25 of 36" for up to a minute after setup's end,
+        however the add ended."""
+        endings = ((None, 0), (RuntimeError('cut off'), 1))
+        for problem, code in endings:
+            with (
+                self.subTest(problem=problem),
+                mock.patch.object(add_apps.os, 'geteuid', return_value=0),
+                mock.patch.object(add_apps, 'add', side_effect=problem),
+                mock.patch.object(add_apps, 'fresh_readings') as asked,
+            ):
+                self.assertEqual(add_apps.main(['run', 'media_music', '--config', str(ROOT / 'config.json')]), code)
+                asked.assert_called_once_with()
 
     def test_a_second_request_while_an_add_runs_leaves_its_report_alone(self):
         seen = {}
