@@ -333,7 +333,7 @@ Everything works without editing anything. If you want to change something, edit
 | `"data_mount"`, `"media_mount"`, `"external_backup_mount"` | The folders where the apps drive, the media drive and the USB backup drive open (are mounted). Anywhere under `/srv` or `/mnt`. Not under `/home`, `/root` or `/run/user`, which NekoServer's services can't see. | `/srv/nekoserver`, `/mnt/nekoserver-media`, `/mnt/nekoserver-photos` |
 | `"enabled"` under `"nextcloud"` | Set to `false` if you don't want Nextcloud | on |
 | `"lan_ports"` under `"gateway"` | The home addresses' ports, written by setup only when the usual port (8442-8447) was taken by another program. Delete an entry to go back to the usual port once that program is gone. | none |
-| `"owners"` under `"dashboard"` | Other people in your Tailscale network who may see the dashboard, by their Tailscale login, such as `["sam@example.com"]`. See [DASHBOARD.md](DASHBOARD.md#who-can-see-the-dashboard). | none: only you |
+| `"owners"` under `"dashboard"` | Other people in your Tailscale network who may see the dashboard, by their Tailscale login, such as `["sam@example.com"]`. The dashboard's Settings change it too, without running setup. See [DASHBOARD.md](DASHBOARD.md#who-can-see-the-dashboard). | none: only you |
 | `"samba_user"` under `"networking"` | Whose login opens the shared folders from other computers. `"auto"` is the person who ran `sudo bash install.sh` the first time; later runs keep that account, whoever runs them. Put a username here to choose another. | `"auto"` |
 | `"services"` under `"gateway"` | Which apps get a private address at home and through Tailscale. Left as shipped, the list follows the apps you set up; a list you edit is used as it is. | all the apps |
 

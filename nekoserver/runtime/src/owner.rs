@@ -1,20 +1,20 @@
 //! Who may see the dashboard: the server's owner, and nobody else.
 //!
 //! The web server (serve.rs) asks here about every request before it looks at anything else
-//! in it. The answer is one of three (Standing): the owner, someone else, or a program on
-//! this computer that used a wrong address. Only this file can make an `Owner`, and
+//! in it. The answer is a Standing: the owner, someone else in the owner's own Tailscale
+//! network, anyone else, or a program on this computer that used a wrong address. Only this file can make an `Owner`, and
 //! serve.rs answers a route only when it is given one, so no route is without this check.
 //!
 //! The owner is whoever sits at the server itself, and a Tailscale device signed in with
-//! the account this server is signed in with (or with a login the owner named in the
-//! settings: "owners" under "dashboard"). A device shared in from another Tailscale
+//! the account this server is signed in with, or with a login the owner added (owners.rs:
+//! "owners" under "dashboard" in the settings). A device shared in from another Tailscale
 //! network, a tagged device (it belongs to no person) and a device Tailscale does not know
 //! are not. Whenever this cannot be found out, the answer is no.
 //!
 //! Tailscale is only asked, over its own local socket, and nothing in it is ever changed.
 //! Its answers are not kept: a device taken off Tailscale is out at its next request.
-use crate::serve::{connection_owner, Who};
-use serde_json::Value;
+use crate::serve::{ask_control, connection_owner, Who};
+use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
     net::{IpAddr, TcpStream},
@@ -28,13 +28,18 @@ use std::{
 pub const TAILSCALE: &str = "/run/tailscale/tailscaled.sock";
 /// The questions: who this server is, and whose device an address is.
 const THIS_SERVER: &str = "status?peers=false";
+/// This server and every device its network has.
+const EVERYONE: &str = "status";
 const WHOSE: &str = "whois?addr=";
 /// The longest wait for each part of an answer (it comes from this computer, in
 /// milliseconds), and the longest answer read.
 const WAIT: Duration = Duration::from_secs(2);
-const ANSWER_LIMIT: u64 = 1_000_000;
+const ANSWER_LIMIT: u64 = 8_000_000;
 /// The account Tailscale's own service runs as: root.
 const TAILSCALE_ACCOUNT: u32 = 0;
+/// The control service's answer to "who did the owner add?" (owners.rs). Only this web
+/// server asks it: no page can.
+pub const ADDED: &str = "owners_added";
 /// The longest login name taken.
 const LOGIN_MOST: usize = 200;
 
@@ -57,6 +62,8 @@ impl Owner {
 /// What a request's sender is to this server.
 pub enum Standing {
     Owner(Owner),
+    /// Someone else in the owner's own Tailscale network, whom the owner could add.
+    Neighbour,
     /// Not the owner, or it cannot be told.
     Stranger,
     /// A browser or program on this computer, at an address that is not the dashboard's own.
@@ -78,16 +85,16 @@ pub struct Door {
     tables: Vec<PathBuf>,
     /// Tailscale's socket (TAILSCALE).
     tailscale: PathBuf,
-    /// The logins that count as the owner beside the server's own account.
-    logins: Vec<String>,
+    /// The control service's socket: it reads the settings, with the people the owner added.
+    control: PathBuf,
 }
 
 impl Door {
-    pub fn new(tables: Vec<PathBuf>, tailscale: PathBuf, logins: Vec<String>) -> Self {
+    pub fn new(tables: Vec<PathBuf>, tailscale: PathBuf, control: PathBuf) -> Self {
         Door {
             tables,
             tailscale,
-            logins,
+            control,
         }
     }
 
@@ -97,7 +104,7 @@ impl Door {
         if sender.forwarded {
             return self
                 .device(stream, sender.forwarded_for)
-                .map_or(Standing::Stranger, Standing::Owner);
+                .unwrap_or(Standing::Stranger);
         }
         if sender.host.is_some_and(own_name) {
             Standing::Owner(self.at_the_server(stream))
@@ -119,37 +126,34 @@ impl Door {
         }
     }
 
-    /// The owner's own device, or None for any other and whenever it cannot be told. The
-    /// address counts only when Tailscale itself passed the request on.
-    fn device(&self, stream: &TcpStream, forwarded_for: &[&[u8]]) -> Option<Owner> {
+    /// Whose device this is, or None whenever it cannot be told. The address counts only
+    /// when Tailscale itself passed the request on.
+    fn device(&self, stream: &TcpStream, forwarded_for: &[&[u8]]) -> Option<Standing> {
         if connection_owner(&self.tables, stream) != Some(TAILSCALE_ACCOUNT) {
             return None;
         }
         let address = last_address(forwarded_for)?;
         let server = ask(&self.tailscale, THIS_SERVER)?;
         let caller = ask(&self.tailscale, &format!("{WHOSE}{address}"))?;
-        if !owned(&server, &caller, &self.logins) {
-            return None;
-        }
-        Some(Owner {
-            who: Who {
-                local: false,
-                source: Some(format!("ip:{address}")),
-            },
-            login: login_of(&caller).map(str::to_string),
+        Some(match relation(&server, &caller) {
+            Relation::Outsider => Standing::Stranger,
+            Relation::Neighbour if !self.added(&caller) => Standing::Neighbour,
+            Relation::Neighbour | Relation::Account => Standing::Owner(Owner {
+                who: Who {
+                    local: false,
+                    source: Some(format!("ip:{address}")),
+                },
+                login: login_of(&caller).map(str::to_string),
+            }),
         })
     }
-}
 
-/// The logins of `--owners`, separated by commas ("" for none); None when one is not a login.
-pub fn logins(given: &str) -> Option<Vec<String>> {
-    if given.is_empty() {
-        return Some(vec![]);
+    /// The owner added this device's login. Nobody is added while the control service does
+    /// not answer.
+    fn added(&self, caller: &Value) -> bool {
+        let answer = ask_control(&self.control, &json!({"op": ADDED})).unwrap_or(Value::Null);
+        login_of(caller).is_some_and(|login| listed(&answer["owners"], login))
     }
-    given
-        .split(',')
-        .map(|login| plain_login(login).then(|| login.to_string()))
-        .collect()
 }
 
 /// A Host that names this computer to itself.
@@ -185,15 +189,114 @@ fn ask(socket: &Path, question: &str) -> Option<Value> {
     serde_json::from_str(body.trim()).ok()
 }
 
-/// Whether the device in Tailscale's answer (`caller`) is the owner's: a person's device in
-/// this server's own Tailscale network, signed in with the server's account or with one of
-/// `logins`.
-fn owned(server: &Value, caller: &Value, logins: &[String]) -> bool {
+/// What the device in Tailscale's answer is to this server.
+#[derive(Debug, PartialEq)]
+enum Relation {
+    /// Signed in with the account this server is signed in with.
+    Account,
+    /// Another person's device in the same Tailscale network.
+    Neighbour,
+    /// Shared in from another network, tagged, or not told well enough.
+    Outsider,
+}
+fn relation(server: &Value, caller: &Value) -> Relation {
     let (own, node) = (&server["Self"], &caller["Node"]);
-    if server["BackendState"] != "Running" || tagged(node) || shared_in(node) {
-        return false;
+    let shared_in = said_yes(&node["Hostinfo"]["ShareeNode"]);
+    if server["BackendState"] != RUNNING || tagged(node) || shared_in {
+        Relation::Outsider
+    } else if same_account(own, &node["User"]) {
+        Relation::Account
+    } else if same_network(&own["DNSName"], &node["Name"]) {
+        Relation::Neighbour
+    } else {
+        Relation::Outsider
     }
-    same_account(own, node) || (same_network(own, node) && named(caller, logins))
+}
+/// Tailscale is signed in and connected.
+const RUNNING: &str = "Running";
+
+/// `login` is one of the logins in this list.
+pub fn listed(logins: &Value, login: &str) -> bool {
+    let logins = logins.as_array().into_iter().flatten();
+    logins
+        .filter_map(Value::as_str)
+        .any(|one| one.eq_ignore_ascii_case(login))
+}
+
+/// A person in this server's Tailscale network, as Tailscale names them.
+#[derive(Debug, PartialEq)]
+pub struct Person {
+    pub login: String,
+    pub name: String,
+}
+/// The people Tailscale knows of here. Names and logins only.
+#[derive(Debug, Default, PartialEq)]
+pub struct Network {
+    /// The account this server is signed in with; None for a tagged server.
+    pub account: Option<Person>,
+    /// The other people with a device of their own in the same network.
+    pub people: Vec<Person>,
+    /// The logins of devices that are here only because something was shared.
+    pub outsiders: Vec<String>,
+}
+
+/// The people in this server's network now, or None when Tailscale does not say.
+pub fn network(tailscale: &Path) -> Option<Network> {
+    let status = ask(tailscale, EVERYONE)?;
+    (status["BackendState"] == RUNNING).then(|| network_of(&status))
+}
+fn network_of(status: &Value) -> Network {
+    let own = &status["Self"];
+    let person = |id: &Value| person_of(&status["User"][id.to_string()]);
+    let mut found = Network::default();
+    if !tagged(own) {
+        found.account = person(&own["UserID"]);
+    }
+    for device in status["Peer"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+    {
+        if tagged(device) || same_account(own, &device["UserID"]) {
+            continue;
+        }
+        let Some(who) = person(&device["UserID"]) else {
+            continue;
+        };
+        let shared =
+            said_yes(&device["ShareeNode"]) || !same_network(&own["DNSName"], &device["DNSName"]);
+        if shared {
+            found.outsiders.push(who.login);
+        } else if !found.people.contains(&who) {
+            found.people.push(who);
+        }
+    }
+    found.people.sort_by(|a, b| a.login.cmp(&b.login));
+    found
+}
+fn person_of(profile: &Value) -> Option<Person> {
+    let login = profile["LoginName"].as_str().filter(|l| plain_login(l))?;
+    let name = profile["DisplayName"].as_str().unwrap_or("").trim();
+    let name = name.chars().filter(|c| !c.is_control()).take(NAME_MOST);
+    Some(Person {
+        login: login.to_string(),
+        name: name.collect(),
+    })
+}
+/// The longest name shown for a person.
+const NAME_MOST: usize = 80;
+
+/// Why the owner still has to say who may see the dashboard (the collector's alert): other
+/// people are in the network ("others"), or this server has a tag and so no account to go
+/// by ("tagged"). None otherwise, and once the owner has said (`chosen`).
+pub fn choice_due(status: &Value, chosen: bool) -> Option<&'static str> {
+    if chosen || status["BackendState"] != RUNNING {
+        None
+    } else if tagged(&status["Self"]) {
+        Some("tagged")
+    } else {
+        (!network_of(status).people.is_empty()).then_some("others")
+    }
 }
 
 /// A tagged device belongs to no person, whoever set it up.
@@ -205,36 +308,28 @@ fn tagged(device: &Value) -> bool {
     }
 }
 
-/// A device of another Tailscale network, here because something was shared with its owner.
-fn shared_in(node: &Value) -> bool {
-    !matches!(
-        node["Hostinfo"]["ShareeNode"],
-        Value::Null | Value::Bool(false)
-    )
+/// A mark Tailscale leaves out when it does not hold. Anything it may mean counts as yes.
+fn said_yes(mark: &Value) -> bool {
+    !matches!(mark, Value::Null | Value::Bool(false))
 }
 
-/// Signed in with the account this server is signed in with. A tagged server has none.
-fn same_account(own: &Value, node: &Value) -> bool {
+/// `user` is the account this server is signed in with. A tagged server has none.
+fn same_account(own: &Value, user: &Value) -> bool {
     let account = own["UserID"].as_u64().filter(|id| *id != 0);
-    !tagged(own) && account.is_some() && account == node["User"].as_u64()
+    !tagged(own) && account.is_some() && account == user.as_u64()
 }
 
 /// Both names end in the same Tailscale network's name.
-fn same_network(own: &Value, node: &Value) -> bool {
-    match (network(&own["DNSName"]), network(&node["Name"])) {
+fn same_network(own: &Value, other: &Value) -> bool {
+    match (network_name(own), network_name(other)) {
         (Some(ours), Some(theirs)) => ours.eq_ignore_ascii_case(theirs),
         _ => false,
     }
 }
 /// "tail1234.ts.net" of "phone.tail1234.ts.net."
-fn network(name: &Value) -> Option<&str> {
+fn network_name(name: &Value) -> Option<&str> {
     let (_, network) = name.as_str()?.trim_end_matches('.').split_once('.')?;
     Some(network).filter(|n| !n.is_empty())
-}
-
-/// The device's login is one of those the owner named.
-fn named(caller: &Value, logins: &[String]) -> bool {
-    login_of(caller).is_some_and(|login| logins.iter().any(|l| l.eq_ignore_ascii_case(login)))
 }
 
 /// The login Tailscale gives for a device, when it is plain text.
@@ -243,14 +338,13 @@ fn login_of(caller: &Value) -> Option<&str> {
         .as_str()
         .filter(|login| plain_login(login))
 }
-fn plain_login(login: &str) -> bool {
+pub fn plain_login(login: &str) -> bool {
     (1..=LOGIN_MOST).contains(&login.len()) && login.bytes().all(|b| b.is_ascii_graphic())
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use serde_json::json;
     use std::{
         io::{BufRead, BufReader},
         os::unix::net::UnixListener,
@@ -261,18 +355,38 @@ pub(crate) mod tests {
     pub(crate) const PHONE: &str = "100.64.0.7";
     pub(crate) const TABLET: &str = "100.64.0.9";
     pub(crate) const RELATIVE: &str = "100.64.0.20";
+    /// Another person in the same network, whom the tests' owner added (serve.rs).
+    pub(crate) const ADDED_DEVICE: &str = "100.64.0.21";
     pub(crate) const SHARED_IN: &str = "100.64.0.30";
     pub(crate) const TAGGED: &str = "100.64.0.40";
     pub(crate) const UNKNOWN: &str = "100.64.0.99";
     pub(crate) const OWNER_LOGIN: &str = "amy@example.com";
     pub(crate) const RELATIVE_LOGIN: &str = "sam@example.com";
+    pub(crate) const FRIEND_LOGIN: &str = "kim@example.com";
 
     const OWNER_ID: u64 = 7_000_000_000_000_001;
     const RELATIVE_ID: u64 = 7_000_000_000_000_002;
     const FRIEND_ID: u64 = 7_000_000_000_000_003;
+    const ADDED_ID: u64 = 7_000_000_000_000_004;
 
-    fn server() -> Value {
-        json!({"BackendState": "Running", "Self": {"UserID": OWNER_ID, "DNSName": "neko.tail1234.ts.net."}})
+    /// This server and the devices of its network, as Tailscale tells them.
+    pub(crate) fn server() -> Value {
+        json!({
+            "BackendState": "Running",
+            "Self": {"UserID": OWNER_ID, "DNSName": "neko.tail1234.ts.net."},
+            "User": {
+                (OWNER_ID.to_string()): {"LoginName": OWNER_LOGIN, "DisplayName": "Amy"},
+                (RELATIVE_ID.to_string()): {"LoginName": RELATIVE_LOGIN, "DisplayName": "Sam"},
+                (FRIEND_ID.to_string()): {"LoginName": FRIEND_LOGIN, "DisplayName": "Kim"},
+            },
+            "Peer": {
+                "a": {"UserID": OWNER_ID, "DNSName": "phone.tail1234.ts.net."},
+                "b": {"UserID": RELATIVE_ID, "DNSName": "sam.tail1234.ts.net."},
+                "c": {"UserID": RELATIVE_ID, "DNSName": "sams-tablet.tail1234.ts.net."},
+                "d": {"UserID": FRIEND_ID, "DNSName": "pc.tail9999.ts.net.", "ShareeNode": true},
+                "e": {"UserID": OWNER_ID, "DNSName": "tv.tail1234.ts.net.", "Tags": ["tag:tv"]},
+            },
+        })
     }
     fn device(user: u64, name: &str, login: &str) -> Value {
         json!({
@@ -284,8 +398,9 @@ pub(crate) mod tests {
         match address {
             PHONE | TABLET => Some(device(OWNER_ID, "phone.tail1234.ts.net.", OWNER_LOGIN)),
             RELATIVE => Some(device(RELATIVE_ID, "sam.tail1234.ts.net.", RELATIVE_LOGIN)),
+            ADDED_DEVICE => Some(device(ADDED_ID, "kid.tail1234.ts.net.", "kid@example.com")),
             SHARED_IN => {
-                let mut friend = device(FRIEND_ID, "pc.tail9999.ts.net.", "kim@example.com");
+                let mut friend = device(FRIEND_ID, "pc.tail9999.ts.net.", FRIEND_LOGIN);
                 friend["Node"]["Hostinfo"]["ShareeNode"] = json!(true);
                 Some(friend)
             }
@@ -319,7 +434,7 @@ pub(crate) mod tests {
                     .unwrap_or("");
                 let answer = match question.strip_prefix(WHOSE) {
                     Some(address) => whose(address),
-                    None => (question == THIS_SERVER).then(server),
+                    None => [THIS_SERVER, EVERYONE].contains(&question).then(server),
                 };
                 let _ = match answer {
                     Some(v) => write!(s, "HTTP/1.0 200 OK\r\n\r\n{v:#}\n"),
@@ -330,72 +445,60 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_device_of_the_servers_own_account_is_the_owners() {
-        assert!(owned(&server(), &whose(PHONE).unwrap(), &[]));
-        for address in [RELATIVE, SHARED_IN, TAGGED] {
-            assert!(
-                !owned(&server(), &whose(address).unwrap(), &[]),
-                "{address}"
-            );
-        }
+    fn each_kind_of_device_is_told_apart() {
+        let seen = |address: &str| relation(&server(), &whose(address).unwrap());
+        assert_eq!(seen(PHONE), Relation::Account);
+        assert_eq!(seen(RELATIVE), Relation::Neighbour);
+        assert_eq!(seen(SHARED_IN), Relation::Outsider);
+        assert_eq!(seen(TAGGED), Relation::Outsider);
     }
 
     #[test]
-    fn a_named_login_counts_only_inside_the_servers_own_network() {
-        let logins = [RELATIVE_LOGIN.to_uppercase()];
+    fn someone_from_another_network_or_a_tagged_device_is_never_a_neighbour() {
         let sam = whose(RELATIVE).unwrap();
-        assert!(owned(&server(), &sam, &logins));
-        // The same login on a device of another network, however it is told apart.
         let mut elsewhere = sam.clone();
         elsewhere["Node"]["Name"] = json!("sam.tail9999.ts.net.");
-        assert!(!owned(&server(), &elsewhere, &logins));
         let mut shared = sam.clone();
         shared["Node"]["Hostinfo"]["ShareeNode"] = json!(true);
-        assert!(!owned(&server(), &shared, &logins));
-        // A tag wins over a login.
         let mut tagged = sam;
         tagged["Node"]["Tags"] = json!(["tag:tv"]);
-        assert!(!owned(&server(), &tagged, &logins));
-    }
-
-    #[test]
-    fn the_named_logins_are_read_whole_or_not_at_all() {
-        assert_eq!(logins(""), Some(vec![]));
-        assert_eq!(
-            logins("sam@example.com,kim@github"),
-            Some(vec![
-                "sam@example.com".to_string(),
-                "kim@github".to_string()
-            ])
-        );
-        for wrong in ["sam@example.com,", ",", "sam @example.com"] {
-            assert_eq!(logins(wrong), None, "{wrong}");
+        for device in [elsewhere, shared, tagged] {
+            assert_eq!(relation(&server(), &device), Relation::Outsider, "{device}");
         }
     }
 
     #[test]
-    fn a_tagged_server_has_only_the_named_owners() {
+    fn a_tagged_server_has_no_account_of_its_own() {
         let mut server = server();
         server["Self"]["Tags"] = json!(["tag:server"]);
-        let phone = whose(PHONE).unwrap();
-        assert!(!owned(&server, &phone, &[]));
-        assert!(owned(&server, &phone, &[OWNER_LOGIN.to_string()]));
+        assert_eq!(
+            relation(&server, &whose(PHONE).unwrap()),
+            Relation::Neighbour
+        );
+        assert_eq!(network_of(&server).account, None);
+        assert_eq!(choice_due(&server, false), Some("tagged"));
+        assert_eq!(choice_due(&server, true), None);
     }
 
     #[test]
-    fn an_answer_that_says_too_little_is_a_no() {
+    fn an_answer_that_says_too_little_is_an_outsider() {
         let phone = whose(PHONE).unwrap();
-        let logins = [String::new()];
-        assert!(!owned(&json!({}), &json!({}), &logins));
-        assert!(!owned(&server(), &json!({}), &logins));
-        assert!(!owned(&json!({}), &phone, &logins));
-        // No account on either side is not the same account.
-        let nobody = json!({"BackendState": "Running", "Self": {"UserID": 0}});
-        assert!(!owned(&nobody, &json!({"Node": {"User": 0}}), &logins));
-        // Signed out, or still starting.
         let mut stopped = server();
         stopped["BackendState"] = json!("NeedsLogin");
-        assert!(!owned(&stopped, &phone, &logins));
+        let nobody = json!({"BackendState": "Running", "Self": {"UserID": 0}});
+        for (own, device) in [
+            (json!({}), json!({})),
+            (server(), json!({})),
+            (json!({}), phone.clone()),
+            (nobody, json!({"Node": {"User": 0}})),
+            (stopped, phone.clone()),
+        ] {
+            assert_eq!(
+                relation(&own, &device),
+                Relation::Outsider,
+                "{own} {device}"
+            );
+        }
         // Marks it does not understand count against the device.
         for (mark, value) in [
             ("Tags", json!("tag:tv")),
@@ -403,8 +506,39 @@ pub(crate) mod tests {
         ] {
             let mut odd = phone.clone();
             odd["Node"][mark] = value;
-            assert!(!owned(&server(), &odd, &logins), "{mark}");
+            assert_eq!(relation(&server(), &odd), Relation::Outsider, "{mark}");
         }
+    }
+
+    #[test]
+    fn the_network_names_each_person_once_and_outsiders_apart() {
+        let person = |login: &str, name: &str| Person {
+            login: login.into(),
+            name: name.into(),
+        };
+        assert_eq!(
+            network_of(&server()),
+            Network {
+                account: Some(person(OWNER_LOGIN, "Amy")),
+                people: vec![person(RELATIVE_LOGIN, "Sam")],
+                outsiders: vec![FRIEND_LOGIN.to_string()],
+            }
+        );
+        assert_eq!(network_of(&json!({})), Network::default());
+    }
+
+    #[test]
+    fn the_owner_is_asked_only_while_there_is_something_to_choose() {
+        assert_eq!(choice_due(&server(), false), Some("others"));
+        assert_eq!(choice_due(&server(), true), None);
+        // Nobody else in the network: a friend's shared-in device is no reason to ask.
+        let mut alone = server();
+        for theirs in ["b", "c"] {
+            alone["Peer"].as_object_mut().unwrap().remove(theirs);
+        }
+        assert_eq!(choice_due(&alone, false), None);
+        assert_eq!(choice_due(&json!({"BackendState": "Stopped"}), false), None);
+        assert_eq!(choice_due(&Value::Null, false), None);
     }
 
     #[test]

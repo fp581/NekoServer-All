@@ -148,6 +148,7 @@ const DETAILED = new Set([
   'issueDetails',
   'themesKept',
   'askFlow',
+  'ownersFlow',
   'reloadsAfter',
   'approveFlow',
   'bugBoxCopy',
@@ -301,7 +302,9 @@ const ASK_PAGE = [
   'speedWords',
   'updateOutputCard',
   'updateOtherProgram',
-  'takeOverDialog'
+  'takeOverDialog',
+  // Who can see this dashboard (ownersFlow below).
+  'showOwners'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -1899,6 +1902,35 @@ SPECIAL.mediaBackupSaid = asked => {
   const share = said.textContent;
   box.said(true);
   return [share, said.textContent];
+};
+
+/* "Who can see this dashboard", opened, one button pressed (by its key) or a login typed,
+   and confirmed; what the dialogs showed and what was sent. */
+SPECIAL.ownersFlow = async ({ state, press = null, typed = null, answer = null }) => {
+  const byId = keptPage();
+  // A reading on its way that never answers: the page is not drawn here.
+  app.loading.status = new Promise(() => {});
+  app.loadingNext.status = Promise.resolve();
+  const sent = server(path => (path === '/api/control/owners-state' ? state : (answer ?? state)));
+  app.showOwners();
+  await settle();
+  const content = byId('dialog-content');
+  const first = shown(content);
+  let question = null;
+  if (press) await keyedIn(content, press).clicked();
+  if (typed) {
+    const form = find(content, n => n.tag === 'form');
+    find(form, n => n.tag === 'input').value = typed;
+    await form.clicked({ preventDefault() {} });
+  }
+  if ((press || typed) && press !== 'owners-only-me') {
+    question = [byId('dialog-title').textContent, shown(content)];
+    await keyedIn(content, 'dialog-go').clicked();
+  }
+  await settle();
+  delete app.loading.status;
+  delete app.loadingNext.status;
+  return { first, question, after: shown(content), sent, said: byId('toast').textContent };
 };
 
 /* A reading the server refuses with this code: whether the page then loads itself again.

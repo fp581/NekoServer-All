@@ -37,6 +37,7 @@ mod openrgb;
 mod origin;
 mod os_policy;
 mod owner;
+mod owners;
 mod preferences;
 mod serve;
 mod shared_folders;
@@ -186,7 +187,6 @@ fn entry() -> Result<()> {
             "public-host",
             "control",
             "prefs",
-            "owners",
         ],
         "control" => vec![
             "restore",

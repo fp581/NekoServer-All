@@ -15,7 +15,7 @@ use crate::{
     common::{self, Error, Result},
     live::Live,
     owner::{self, Door, Owner, Sender, Standing},
-    words::sentences,
+    words::{filled, sentences},
     Args,
 };
 use serde_json::{json, Value};
@@ -223,6 +223,7 @@ fn reply_error(stream: &mut TcpStream, code: &str, head: bool) {
 }
 /// What anyone but the owner sees, whatever they open: who the page is for and what to do,
 /// and nothing about this server (not even which program it runs).
+/// NEIGHBOUR_LINE takes the place of its {more} for someone in the owner's own network.
 const STRANGERS_PAGE: &str = r#"<!doctype html>
 <html lang="en">
 <head>
@@ -234,21 +235,29 @@ const STRANGERS_PAGE: &str = r#"<!doctype html>
 <body>
 <h1>Only the owner can see this page</h1>
 <p>This device is not signed in to Tailscale as the owner, or that could not be checked just now.</p>
-<p>Did someone share an app with you? Open the address they gave you for that app.</p>
+<p>Did someone share an app with you? Open the address they gave you for that app.</p>{more}
 <p>Is this your own page? Sign this device in to Tailscale with the account you set the page up with. Then reload it.</p>
 </body>
 </html>
 "#;
+/// One more line for a person in the same Tailscale network as the owner: they know that
+/// already, and the owner can add them.
+const NEIGHBOUR_LINE: &str =
+    "\n<p>Should you be able to see it? Ask the owner to add you under Settings.</p>";
+fn strangers_page(neighbour: bool) -> String {
+    let more = if neighbour { NEIGHBOUR_LINE } else { "" };
+    filled(STRANGERS_PAGE, &[("more", &more)])
+}
 /// The one answer for everyone but the owner: STRANGERS_PAGE, or the coded refusal (E49) for
 /// anything under /api/. It is the same whether what was asked for exists or not, and
 /// nothing in its head comes from this server. No browser keeps a copy.
-fn refuse_stranger(stream: &mut TcpStream, path: &str, head: bool) {
+fn refuse_stranger(stream: &mut TcpStream, path: &str, head: bool, neighbour: bool) {
     let (mime, body) = if path.starts_with("/api/") {
         ("application/json", error_body("E49").1)
     } else {
         (
             "text/html; charset=utf-8",
-            STRANGERS_PAGE.as_bytes().to_vec(),
+            strangers_page(neighbour).into_bytes(),
         )
     };
     let header = format!(
@@ -360,7 +369,10 @@ fn wait_for(op: &str) -> Duration {
     if op.starts_with("nest_library")
         || matches!(
             op,
-            "nest_machine_sign_in" | "nest_state" | crate::control::TAKE_FAN_OVER
+            "nest_machine_sign_in"
+                | "nest_state"
+                | "app_owners_change"
+                | crate::control::TAKE_FAN_OVER
         )
     {
         NEST_WAIT
@@ -386,7 +398,10 @@ fn body_limit(path: &[u8]) -> usize {
 }
 
 /// Ask the control service (one JSON line each way).
-fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'static str> {
+pub(crate) fn ask_control(
+    socket: &Path,
+    request: &Value,
+) -> std::result::Result<Value, &'static str> {
     let mut stream = UnixStream::connect(socket).map_err(|_| "E21")?;
     // Longer than the control service may take itself: a lighting change waits for the
     // lighting lock (up to about 6 s while OpenRGB does not answer) and then up to 3 s
@@ -567,6 +582,10 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     }
     if op == "app_add" {
         copy_fields(&mut request, body, &ADD_FIELDS);
+    }
+    // "Who can see this dashboard": add, remove or only me, and whom.
+    if op == "app_owners_change" {
+        copy_fields(&mut request, body, &["change", "login"]);
     }
     // "Take these cards back": the set and the card numbers the page showed, which the
     // control service and the card job check against the cards plugged in (cards/tasks.rs).
@@ -915,7 +934,7 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         Ok(httparse::Status::Complete(n)) => n,
         _ => {
             // Who sent a request that cannot be read is not known either.
-            refuse_stranger(&mut stream, "", false);
+            refuse_stranger(&mut stream, "", false, false);
             return;
         }
     };
@@ -926,11 +945,13 @@ fn handle(mut stream: TcpStream, server: &Server, accepted: Instant, first: Vec<
         forwarded_for: &header_values(&req, "x-forwarded-for"),
     };
     // Before anything else about the request: what is asked for never shows in the refusal.
+    let asked = req.path.unwrap_or("");
     match server.door.standing(&stream, &sender) {
         Standing::Owner(owner) => {
             answer_owner(&mut stream, server, &req, &buf[body_start..], start, &owner);
         }
-        Standing::Stranger => refuse_stranger(&mut stream, req.path.unwrap_or(""), head),
+        Standing::Stranger => refuse_stranger(&mut stream, asked, head, false),
+        Standing::Neighbour => refuse_stranger(&mut stream, asked, head, true),
         Standing::WrongAddress => refuse_unread(&mut stream, "E41", head),
     }
 }
@@ -1091,6 +1112,9 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("download-vpn", "app_download_vpn"),
     ("old-backups-go", "app_old_backups_go"),
     ("app-add", "app_add"),
+    // "Who can see this dashboard" in Settings (owners.rs).
+    ("owners-state", "app_owners_state"),
+    ("owners-change", "app_owners_change"),
     ("desktop-close", "desktop_close"),
     ("desktop-force", "desktop_force"),
     ("ask", "app_ask"),
@@ -1390,23 +1414,19 @@ pub fn run(a: &Args) -> Result<()> {
             "The dashboard's Tailscale name is not valid. Run setup again: sudo bash install.sh",
         )),
     };
-    let Some(owners) = owner::logins(&a.value("owners", "")) else {
-        return Err(Error::new(
-            "The list of people who may see the dashboard is not valid. Run setup again: sudo bash install.sh",
-        ));
-    };
     let listener = listener(port)?;
+    let control = PathBuf::from(a.value("control", crate::control::SOCKET));
     let server = Arc::new(Server {
         assets,
         status,
-        control: PathBuf::from(a.value("control", crate::control::SOCKET)),
+        control: control.clone(),
         port,
         public,
         live: Mutex::new(Live::default()),
         door: Door::new(
             CONNECTION_TABLES.iter().map(PathBuf::from).collect(),
             PathBuf::from(owner::TAILSCALE),
-            owners,
+            control,
         ),
         prefs: match a.value("prefs", "").as_str() {
             "" => None,
@@ -1569,7 +1589,8 @@ pub fn hardware() -> Result<()> {
 pub(crate) mod tests {
     use super::*;
     use crate::owner::tests::{
-        stand_in_tailscale, OWNER_LOGIN, PHONE, RELATIVE, SHARED_IN, TABLET, TAGGED, UNKNOWN,
+        stand_in_tailscale, ADDED_DEVICE, OWNER_LOGIN, PHONE, RELATIVE, SHARED_IN, TABLET, TAGGED,
+        UNKNOWN,
     };
     #[test]
     fn tailscale_name_is_the_only_extra_host() {
@@ -1783,7 +1804,7 @@ pub(crate) mod tests {
     /// A door that finds neither the connection tables nor Tailscale: only the server
     /// itself is let in.
     fn closed_door() -> Door {
-        Door::new(vec![], PathBuf::from("/nonexistent"), vec![])
+        Door::new(vec![], PathBuf::from("/nonexistent"), PathBuf::new())
     }
     /// A server on a free port, answering on its own thread. Returns the port. It reads the
     /// connection table from root/tcp (`passed_on` writes it) and asks the Tailscale at
@@ -1794,11 +1815,15 @@ pub(crate) mod tests {
         let server = Server {
             assets,
             status: root.join("status.json"),
-            control,
+            control: control.clone(),
             port,
             public: public.map(str::to_string),
             live: Mutex::new(Live::default()),
-            door: Door::new(vec![root.join("tcp")], root.join("tailscaled.sock"), vec![]),
+            door: Door::new(
+                vec![root.join("tcp")],
+                root.join("tailscaled.sock"),
+                control,
+            ),
             prefs: Some(root.join("prefs")),
         };
         thread::spawn(move || {
@@ -2033,6 +2058,8 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// The one person the owner added, as the stand-in control service says.
+    const ADDED_LOGIN: &str = "kid@example.com";
     /// A stand-in control service that answers with the request it was given.
     fn stand_in_control(socket: &Path) {
         let service = std::os::unix::net::UnixListener::bind(socket).unwrap();
@@ -2043,7 +2070,9 @@ pub(crate) mod tests {
                     .read_line(&mut line)
                     .unwrap();
                 let request: Value = serde_json::from_str(&line).unwrap();
-                let answer = if request["pin"] == "0000" {
+                let answer = if request["op"] == owner::ADDED {
+                    json!({"ok": true, "owners": [ADDED_LOGIN]})
+                } else if request["pin"] == "0000" {
                     json!({"ok": false, "error": "E44", "message": "Wrong PIN"})
                 } else {
                     json!({"ok": true, "seen": request})
@@ -2281,6 +2310,22 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn whom_to_add_reaches_the_control_service_for_its_own_request_only() {
+        let who = Who::default();
+        let body = json!({"change": "add", "login": "sam@example.com", "owners": ["x"]});
+        let request = control_request("app_owners_change", &body, &who, None);
+        assert_eq!(
+            (&request["change"], &request["login"], &request["owners"]),
+            (&json!("add"), &json!("sam@example.com"), &Value::Null)
+        );
+        let other = control_request("app_owners_state", &body, &who, None);
+        assert_eq!(other["login"], Value::Null);
+        // It is made before the answer comes, so it is waited for longer.
+        assert_eq!(wait_for("app_owners_change"), NEST_WAIT);
+        // No page can ask the web server's own question.
+        assert!(!CONTROL_OPS.iter().any(|o| o.1 == owner::ADDED));
+    }
     #[test]
     fn the_add_apps_fields_reach_the_control_service_for_its_own_request_only() {
         let who = Who {
@@ -2833,7 +2878,7 @@ Sec-Fetch-Dest: document
         };
         // Tailscale does not answer yet: nobody but the server itself is let in.
         for path in ["/", "/api/status"] {
-            assert!(refused(path, &ask("GET", path, PHONE, 0)), "{path}");
+            assert!(refused(path, false, &ask("GET", path, PHONE, 0)), "{path}");
         }
         stand_in_tailscale(&root.join("tailscaled.sock"));
         let mut routes = all_routes();
@@ -2844,26 +2889,32 @@ Sec-Fetch-Dest: document
         for (who, address, uid) in STRANGERS {
             for (method, path) in &routes {
                 let answer = ask(method, path, address, *uid);
-                assert!(refused(path, &answer), "{method} {path} ({who}): {answer}");
+                assert!(
+                    refused(path, *address == RELATIVE, &answer),
+                    "{method} {path} ({who}): {answer}"
+                );
             }
         }
         // The owner's own devices go on as before, with no extra step.
-        for device in [PHONE, TABLET] {
+        // So do those of a person the owner added.
+        for device in [PHONE, TABLET, ADDED_DEVICE] {
             assert!(ask("GET", "/", device, 0).ends_with("the page"));
             assert!(ask("GET", "/api/status", device, 0).starts_with("HTTP/1.1 200"));
         }
         let _ = fs::remove_dir_all(&root);
     }
     /// Whether `answer` is the refusal everyone but the owner gets for `path`, to the letter:
-    /// one for the pages and one for /api/, whatever was asked for.
-    fn refused(path: &str, answer: &str) -> bool {
+    /// one for the pages and one for /api/, whatever was asked for. `neighbour`: the page has
+    /// its one line more.
+    fn refused(path: &str, neighbour: bool, answer: &str) -> bool {
+        let page = strangers_page(neighbour);
         let (mime, body) = if path.starts_with("/api/") {
             (
                 "application/json",
                 r#"{"error":"E49","message":"Only the owner can see this"}"#,
             )
         } else {
-            ("text/html; charset=utf-8", STRANGERS_PAGE)
+            ("text/html; charset=utf-8", page.as_str())
         };
         let head = format!(
             "HTTP/1.1 403 Forbidden\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: {CSP}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close",
@@ -2875,7 +2926,10 @@ Sec-Fetch-Dest: document
     /// a request that cannot be read gets it too.
     #[test]
     fn the_page_for_everyone_else_says_nothing_about_the_server() {
-        let said = STRANGERS_PAGE.to_lowercase();
+        let said = strangers_page(true).to_lowercase();
+        assert!(said.contains("ask the owner to add you under settings"));
+        assert!(!strangers_page(false).contains("Settings"));
+        assert!(!said.contains("{more}"));
         for word in [
             "neko",
             "version",
@@ -2897,7 +2951,7 @@ Sec-Fetch-Dest: document
         s.write_all(b"GET / nonsense\r\n\r\n").unwrap();
         let mut answer = String::new();
         let _ = s.read_to_string(&mut answer);
-        assert!(refused("/", &answer), "{answer}");
+        assert!(refused("/", false, &answer), "{answer}");
     }
     /// The dashboard's Tailscale name without Tailscale, and a name that is not the
     /// dashboard's: not the server's own address, so not the server itself.

@@ -110,9 +110,9 @@ I2C_MODULES = Path('/etc/modules-load.d/nekoserver-i2c.conf')
 
 
 # A Tailscale login: an e-mail address, or a name at the service it signs in with
-# (amy@github). It goes into the service's definition, so nothing else is taken.
+# (amy@github).
 TAILSCALE_LOGIN = re.compile(r'[A-Za-z0-9._+-]{1,100}@[A-Za-z0-9.-]{1,99}')
-MOST_OWNERS = 20
+MOST_OWNERS = SHARED['dashboard_owners']['most']
 
 
 def owner_logins(cfg):
@@ -393,6 +393,7 @@ def control_units(
     if data:
         found[ADD_UNIT] = add_unit(data, settings)
         found[MEDIA_FOLDERS] = media_folders_unit(data, settings)
+        found[OWNERS] = owners_unit(data, settings)
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
     return found
@@ -497,6 +498,26 @@ def media_folders_unit(data, settings=None):
         # A copy into the library takes as long as the files are big: never cut off.
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
         + f'ExecStart={program} run {config} --request {request}{also}\n'
+    )
+
+
+# "Who can see this dashboard" in the dashboard's Settings (dashboard_owners.py).
+OWNERS = SHARED['dashboard_owners']['unit']
+
+
+def owners_unit(data, settings=None):
+    """The one-off service that adds or removes someone who may see the dashboard: this
+    release's dashboard_owners.py, given the settings kept with it and the file setup was
+    run from."""
+    facts = SHARED['dashboard_owners']
+    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    request = Path(facts['folder']) / facts['request']
+    also = settings_word(bundle, settings)
+    return (
+        '[Unit]\nDescription=NekoServer change who can see the dashboard (from the dashboard)\n'
+        + f'RequiresMountsFor={data}\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=100\n'
+        + f'ExecStart=/usr/bin/python3 -Es {bundle}/dashboard_owners.py --config {bundle}/config.json --request {request}{also}\n'
     )
 
 
@@ -661,7 +682,7 @@ def lighting_units(proxyd):
 PREFS = 'nekoserver-dashboard-prefs'  # where the dashboard keeps each person's theme
 
 
-def units(data, code, config, port, interval, public=None, control=False, owners=()):
+def units(data, code, config, port, interval, public=None, control=False):
     serve = str(code / "nekoserver-runtime") + " serve"
     collect = str(code / "nekoserver-runtime") + " collect"
     common = 'NoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nPrivateTmp=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
@@ -704,8 +725,6 @@ def units(data, code, config, port, interval, public=None, control=False, owners
         # /var/lib/private, and the name in /var/lib is a link to it). Before --port: the
         # line ends with the port and the phone's address, which setup reads back.
         + f' --prefs /var/lib/private/{PREFS}'
-        # The logins that count as the owner beside the server's own Tailscale account.
-        + (' --owners ' + ','.join(owners) if owners else '')
         + f' --status /run/nekoserver-dashboard/status.json --port {port}'
         + (' --public-host ' + public if public else '')
         + f'\nStateDirectory={PREFS}\nStateDirectoryMode=0700'
@@ -788,7 +807,7 @@ def choose_pin(binary, log, ask=getpass.getpass):
     print(
         '\nChoose a PIN for the dashboard: 6 to 8 digits, not an easy one like 123456.\n'
         'With it you can change fans and lights from your phone or tablet, and change apps on any device: restart or close them, '
-        'install their updates, use Ask Neko, delete old backups, and change media folders, drives and backup cards.\n'
+        'install their updates, use Ask Neko, delete old backups, change media folders, drives and backup cards, and choose who can see the dashboard.\n'
         'Press Enter to go on without a PIN. Fans and lights can then be changed only on the server itself, and none of those '
         'app changes can be made on the dashboard.'
     )
@@ -986,6 +1005,12 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
         'interval_minutes': cfg.get('monitoring', {}).get('interval_minutes', 60),
     }
     clean['dashboard'] = {'smart_interval_seconds': smart, 'interval_seconds': interval}
+    # Who may see the dashboard beside the server's own account (runtime owners.rs). No
+    # "owners" at all means that the owner has not chosen yet, which the page asks about.
+    if 'owners' in cfg.get('dashboard', {}):
+        clean['dashboard']['owners'] = owner_logins(cfg)
+    if cfg.get('dashboard', {}).get('remote', True) is not True:
+        clean['dashboard']['remote'] = False
     maintenance = cfg.get('maintenance') if isinstance(cfg.get('maintenance'), dict) else {}
     clean['maintenance'] = {key: maintenance.get(key, default) for key, default in COLLECTOR_MAINTENANCE.items()}
     clean['heartbeat'] = {'interval_seconds': cfg.get('heartbeat', {}).get('interval_seconds', 300)}
@@ -1423,7 +1448,7 @@ def run(ctx):
     public = tailnet_name(cfg, public_host_of(installed_unit()))
     control, lighting = control_options(cfg)
     # The control service always runs: app controls need it even with fan control off.
-    definitions = units(data, code, config, port, interval, public, True, owner_logins(cfg))
+    definitions = units(data, code, config, port, interval, public, True)
     # The settings file setup runs from (the Media folders page saves its changes there too).
     settings = setup_file(data, getattr(ctx, 'original_config_path', None))
     nest = nest_enabled(cfg)

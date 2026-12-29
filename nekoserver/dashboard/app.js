@@ -431,7 +431,7 @@ const ERRORS = {
   E42: ['This request is not supported', 'Reload the page and try again.'],
   E43: [
     'Enter your dashboard PIN',
-    'Apps, updates, Ask Neko, media, drives, cards, old backups and Family Nest need it, even on the server.'
+    'Apps, updates, Ask Neko, media, drives, cards, old backups, Family Nest and who can see this need it.'
   ],
   E44: ['Incorrect PIN', 'Check your PIN and try again. Forgot it? See “Your PIN” in DASHBOARD.md.'],
   E45: ['Too many PIN attempts', 'Wait until the time shown, then try again.'],
@@ -877,13 +877,15 @@ const UPDATE_JOBS = new Set([
   'job:system_updates',
   'job:system_updates_monthly'
 ]);
+/* The alert that asks the owner who else may see the dashboard (collect.rs OWNER_CHOICE). */
+const OWNER_CHOICE = 'dashboard:owner';
 /* Which guide explains an alert, by its id. A step of setup that did not finish, a
  * shared folder that does not answer and Tailscale have guides of their own: the general
  * one (missing drives, stopped apps) did not help with those. */
 const ALERT_GUIDES = [
   [id => UPDATE_JOBS.has(id), 'updates'],
   [id => id.startsWith('setup:'), 'setup'],
-  [id => id.startsWith('tailscale:'), 'remote'],
+  [id => id.startsWith('tailscale:') || id === OWNER_CHOICE, 'remote'],
   [id => id.startsWith('integrity:'), 'integrity'],
   [id => id.startsWith('smart:'), 'health'],
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
@@ -2507,6 +2509,9 @@ function issueRow(issue) {
         'open-' + issue.id
       )
     );
+  }
+  if (issue.id === OWNER_CHOICE) {
+    actions.append(keyed(button('Choose who can see it', showOwners), 'open-' + issue.id));
   }
   actions.append(
     keyed(
@@ -7002,7 +7007,8 @@ function tokenHeader() {
 async function postControl(op, body = {}) {
   const controller = new AbortController();
   // Longer than the server waits for the control service (serve.rs CONTROL_WAIT, NEST_WAIT).
-  const wait = op.startsWith('nest-library') || ['nest-machine-sign-in', 'nest-state'].includes(op) ? 200000 : 20000;
+  const long = op.startsWith('nest-library') || ['nest-machine-sign-in', 'nest-state', 'owners-change'].includes(op);
+  const wait = long ? 200000 : 20000;
   const timer = setTimeout(() => controller.abort(), wait);
   try {
     const response = await fetch('/api/control/' + op, {
@@ -11416,8 +11422,135 @@ function preferences() {
       'This browser can alert you to urgent problems while this page is open. Phone alerts are separate, and you set them up in setup.'
     ),
     keyed(button(alertsOn() ? 'Turn off browser alerts' : 'Turn on browser alerts', toggleAlerts), 'browser-alerts'),
+    el('h3', 'sub-head', OWNERS_TITLE),
+    el('p', '', 'The dashboard opens only for you. You can also let other people in your Tailscale network see it.'),
+    keyed(button('Choose who can see it', showOwners), 'owners'),
     el('h3', 'sub-head', 'Use it like an app'),
     installHelp()
+  ]);
+}
+/* ---------- who can see this dashboard ---------- */
+/* The owner's own Tailscale account, and the people they added (runtime owners.rs). Reading
+ * the list and changing it both need the PIN, on the server too. */
+const OWNERS_TITLE = 'Who can see this dashboard';
+const OWNERS_PIN =
+  'You need your PIN on every device, including the server, to see or change who can open the dashboard.';
+const NO_OUTSIDERS =
+  'You can’t add a device from someone else’s Tailscale network, because your server can’t be sure who uses it. You can’t add a device with a Tailscale tag either, because it belongs to no person.';
+/* Asks the control service; `then` gets its answer. The PIN is asked for when it is needed. */
+async function askOwners(op, body, then) {
+  if (state.control?.access?.pin_set === false) {
+    toast('This needs a PIN, and your server has none yet. To choose one, run setup again on the server.');
+    return;
+  }
+  const answer = await postControl(op, body);
+  if (answer.ok) {
+    then(answer);
+  } else if (answer.error === 'E43') {
+    unlockDialog(() => void askOwners(op, body, then), '', OWNERS_PIN);
+  } else {
+    toast(controlMessage(answer));
+  }
+}
+function showOwners() {
+  void askOwners('owners-state', {}, ownersDialog);
+}
+function changeOwners(change, login) {
+  void askOwners('owners-change', { change, ...(login ? { login } : {}) }, answer => {
+    ownersDialog(answer);
+    toast(text(answer.message, 'Saved.'));
+    void load('status');
+  });
+}
+/* "Sam (sam@example.com)", or the login alone for someone without a name. */
+function personWords(person) {
+  const login = text(person.login),
+    name = text(person.name);
+  return name && name !== login ? filled('{name} ({login})', { name: asGiven(name), login: technical(login) }) : login;
+}
+function confirmAddOwner(person) {
+  const named = { person: asGiven(personWords(person)) };
+  confirmDialog(
+    '',
+    filled('Let {person} see this dashboard?', named),
+    [
+      'They will see everything you see here: your server’s status, drives and backups. If they know the PIN, they can also change everything.',
+      'You can remove them here at any time.'
+    ],
+    'Let them see it',
+    () => changeOwners('add', text(person.login))
+  );
+}
+function confirmRemoveOwner(person) {
+  confirmDialog(
+    '',
+    filled('Remove {person}?', { person: asGiven(personWords(person)) }),
+    'They can no longer open this dashboard. Their logins for your apps stay as they are.',
+    'Remove them',
+    () => changeOwners('remove', text(person.login))
+  );
+}
+function ownerRow(words, action = null) {
+  const row = el('div', 'update-actions');
+  row.append(el('span', '', words), ...(action ? [action] : []));
+  return row;
+}
+/* The server's own account: always in, so it has no button. */
+function ownAccountRow(answer) {
+  if (answer.account) {
+    return ownerRow(
+      filled('{person}: your own account, which always works', { person: asGiven(personWords(answer.account)) })
+    );
+  }
+  return hint(
+    answer.tailscale === true
+      ? 'Your server has a Tailscale tag, so it can’t tell which account is yours. Add yourself here.'
+      : 'Tailscale did not answer just now, so the people in your network can’t be shown. Try again in a minute.'
+  );
+}
+/* A login typed by hand, for someone Tailscale does not know here yet. */
+function ownerForm() {
+  const form = el('form', 'unlock'),
+    input = inputOf('text', '', { autocomplete: 'off', required: true, maxLength: 200 });
+  const add = button('Add this person', () => {}, 'button small');
+  add.type = 'submit';
+  form.append(field('Someone else’s Tailscale login', input, 'For example sam@example.com'), keyed(add, 'owner-typed'));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const login = input.value.trim();
+    if (login) {
+      confirmAddOwner({ login });
+    }
+  });
+  return form;
+}
+function ownersDialog(answer) {
+  const owners = list(answer.owners),
+    people = list(answer.people);
+  const remove = person =>
+    keyed(
+      button('Remove', () => confirmRemoveOwner(person)),
+      'owner-remove-' + text(person.login)
+    );
+  const add = person =>
+    keyed(
+      button(filled('Add {person}', { person: asGiven(personWords(person)) }), () => confirmAddOwner(person)),
+      'owner-add-' + text(person.login)
+    );
+  openDialog('', OWNERS_TITLE, [
+    ownAccountRow(answer),
+    ...owners.map(person => ownerRow(personWords(person), remove(person))),
+    ...(people.length ? [el('h3', 'sub-head', 'Other people in your Tailscale network'), ...people.map(add)] : []),
+    ownerForm(),
+    hint(NO_OUTSIDERS),
+    ...(answer.chosen === true
+      ? []
+      : [
+          keyed(
+            button('Keep it only for me', () => changeOwners('only_me')),
+            'owners-only-me'
+          )
+        ])
   ]);
 }
 function notify() {

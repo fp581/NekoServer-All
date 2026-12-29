@@ -22,13 +22,20 @@ Only you, the server's owner. You need no extra step on your own devices.
 | You, on the server itself | The dashboard |
 | Your phone, tablet or computer, signed in to Tailscale with the account your server uses | The dashboard |
 | A friend or relative you shared the server or an app with | A short page that says only the owner can see it |
-| Someone else in your Tailscale network, with a login of their own | The same short page, unless you add their login (below) |
+| Someone else in your Tailscale network, with a login of their own | The same short page, unless you add them (below). It tells them that you can |
 | A device with a Tailscale tag (Tailscale's own way to mark a device that belongs to nobody) | The same short page |
 | A device on your home network without Tailscale | Nothing: the dashboard has no home address |
 
 The short page does not name your server's apps, drives or backups. There is no PIN to type on it either, so an earlier PIN does not help. If your server can't check who is asking, it shows that page too.
 
-**Someone else should see it too?** For example, your partner has their own login in your Tailscale network. Add it to `my-config.json` as `"owners": ["sam@example.com"]` under `"dashboard"`, then run `sudo bash install.sh` again. They then see everything you see, and with the PIN they can change everything. This does not work for a device from another Tailscale network that you shared the server with.
+**Someone else should see it too?** For example, your partner has their own login in your Tailscale network. Open Settings (⚙) and press **Choose who can see it** under *Who can see this dashboard*. It needs your PIN on every device.
+
+- **Your own account** is at the top. It always works, so it can't be removed.
+- **Other people in your Tailscale network** each have an **Add** button, so you don't have to type a login. You can also type the Tailscale login of someone who will join later.
+- **Remove** takes someone off the list. They can't open the dashboard from their next click on.
+- **Keep it only for me** says that you want nobody else. The alert *The dashboard now opens only for you* then goes away. You see that alert only while other people are in your Tailscale network and you have not chosen yet.
+
+The people you add see everything you see, and with the PIN they can change everything. Two kinds of device can't be added. One is a device from someone else's Tailscale network that you shared the server with, because your server can't be sure who uses it. The other is a device with a Tailscale tag, because it belongs to no person. NekoServer only reads the names and logins from Tailscale. It changes nothing there.
 
 A TV or a tablet that is signed in to **your** Tailscale account counts as yours, whoever holds it.
 
@@ -137,7 +144,7 @@ To leave fans and lights completely alone, set `"fan_control": false` under `"da
 
 ## Your PIN
 
-**On the server itself**, anyone using the dashboard can change fans and lights. **Phones, tablets and other computers** can always look, but need the **PIN** chosen during setup to change anything. **Restarting or closing apps, updates, Ask Neko, the Media folders page, the Drives page, the Backup cards page, the Family Nest page and deleting old backups need the PIN on every device**, the server too. Once you unlock a device, it stays unlocked for 12 hours, or until you close the page.
+**On the server itself**, anyone using the dashboard can change fans and lights. **Phones, tablets and other computers** can always look, but need the **PIN** chosen during setup to change anything. **Restarting or closing apps, updates, Ask Neko, the Media folders page, the Drives page, the Backup cards page, the Family Nest page, deleting old backups and choosing who can see the dashboard need the PIN on every device**, the server too. Once you unlock a device, it stays unlocked for 12 hours, or until you close the page.
 
 After five wrong PINs, that device is locked out for 5 minutes (each further five, twice as long). Other devices, and the server itself, are not locked out. The PIN box says how many tries are left. When a device is locked out, it says how long it must wait and until what time (on that device's clock).
 
@@ -265,7 +272,7 @@ When something goes wrong, the dashboard says what happened at the top of the pa
 | E40 | Page not found | Choose a page from the menu. |
 | E41 | Use your dashboard address | Use 127.0.0.1:8787 on the server, or the Tailscale address. |
 | E42 | This request is not supported | Reload the page. (For a fan or light change, the message says what was wrong.) |
-| E43 | Enter your dashboard PIN | Phones, tablets and other computers need the PIN chosen during setup for fans and lights. Restarting or closing apps, updates, Ask Neko, the Media folders page, the Drives page, the Backup cards page, deleting old backups and the Family Nest page need it on every device. Press *Unlock changes* (for those, the page asks by itself). |
+| E43 | Enter your dashboard PIN | Phones, tablets and other computers need the PIN chosen during setup for fans and lights. Restarting or closing apps, updates, Ask Neko, the Media folders page, the Drives page, the Backup cards page, deleting old backups, the Family Nest page and choosing who can see the dashboard need it on every device. Press *Unlock changes* (for those, the page asks by itself). |
 | E44 | Incorrect PIN | Check the PIN and try again. The message says how many tries this device has left; after the last one, how long it must wait. Forgot it? "Your PIN" above says how to find it or choose a new one. |
 | E45 | Too many PIN attempts | The message says how long, and until what time. Five wrong PINs lock out that device for 5 minutes; each further five, twice as long. Other devices and the server itself are not locked out. When the message says that other devices together typed too many wrong PINs, phones and tablets get one more try every two hours; on the server itself you can still unlock. When it says the server itself typed too many, the server gets one more try every two hours; phones and tablets can still unlock, and choosing a new PIN (see *Want a new one?*) starts it over. |
 | E46 | Couldn’t save your change | Nothing was changed, because it wouldn't survive a restart. The server's system drive may be full or failing. |
@@ -302,7 +309,7 @@ The rest of this page is the technical reference.
 
 ### Remote access and the port
 
-The Tailscale address only shows the dashboard to the owner (Tailscale Serve, never Funnel). For each request, the web server asks Tailscale's own service on the server whose device it comes from (`/run/tailscale/tailscaled.sock`, questions only). The device must be signed in with the account the server is signed in with, or with a login in `"owners"` inside the same Tailscale network. A tagged device, a device shared in from another network, and one that Tailscale does not know are refused (E49), and so is everyone when Tailscale does not answer. If you gave the server itself a tag, it has no account of its own: put your login in `"owners"`. NekoServer changes nothing in your Tailscale account. The dashboard's port is held by systemd from the start of the computer (`nekoserver-dashboard.socket`), so no other program on the server can take it and pose as the dashboard. To keep the dashboard on the server only, set `"remote": false` under `"dashboard"` in your settings and run `sudo bash install.sh` again. Connecting Tailscale after the dashboard was installed is fine: the next setup run gives the dashboard its Tailscale address. The port 8787 can be changed with `"port"` under `"dashboard"`; when another program on the server already uses it, setup takes the next free port from 8788-8799 by itself, writes it there and says so (the end of setup and the app menu entry show the right address).
+The Tailscale address only shows the dashboard to the owner (Tailscale Serve, never Funnel). For each request, the web server asks Tailscale's own service on the server whose device it comes from (`/run/tailscale/tailscaled.sock`, questions only). The device must be signed in with the account the server is signed in with, or with a login in `"owners"` inside the same Tailscale network. Settings saves that list under `"dashboard"` in your settings, through a one-off service (`nekoserver-dashboard-owners.service`), and it counts from the next request. A tagged device, a device shared in from another network, and one that Tailscale does not know are refused (E49), and so is everyone when Tailscale does not answer. If you gave the server itself a tag, it has no account of its own: open Settings on the server itself and add yourself. NekoServer changes nothing in your Tailscale account. The dashboard's port is held by systemd from the start of the computer (`nekoserver-dashboard.socket`), so no other program on the server can take it and pose as the dashboard. To keep the dashboard on the server only, set `"remote": false` under `"dashboard"` in your settings and run `sudo bash install.sh` again. Connecting Tailscale after the dashboard was installed is fine: the next setup run gives the dashboard its Tailscale address. The port 8787 can be changed with `"port"` under `"dashboard"`; when another program on the server already uses it, setup takes the next free port from 8788-8799 by itself, writes it there and says so (the end of setup and the app menu entry show the right address).
 
 ### How sensors are found
 

@@ -442,6 +442,14 @@
       { "name": "macfanctld", "unit": "macfanctld.service", "needs_manual": false }
     ]
   },
+  "dashboard_owners": {
+    "_about": "\"Who can see this dashboard\" in the dashboard's Settings (DASHBOARD.md). The control service (owners.rs) checks a change, writes it to `request` in `folder` and starts `unit`, which runs dashboard_owners.py as root. It saves the settings (\"owners\" under \"dashboard\") and writes `result`. `most`: how many people may be added.",
+    "unit": "nekoserver-dashboard-owners.service",
+    "folder": "/run/nekoserver-control/owners",
+    "request": "request.json",
+    "result": "result.json",
+    "most": 20
+  },
   "gateway_start": {
     "_about": "How long the home-network gateway's start check (startup.rs wait_for_lan) waits for this server's home-network address to appear before it refuses. After a power cut the PC is up before the router hands out addresses again; refused at once, the gateway used up its tries and the home addresses stayed down until someone started it. The gateway's unit (gateway_tools.unit) gives the check this long.",
     "address_wait_seconds": 240

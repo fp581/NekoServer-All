@@ -105,6 +105,8 @@ class DashboardFilesTests(unittest.TestCase):
             'download': 'apps',
             # The Backups page's "Old backups may go".
             'old': 'old backups',
+            # "Who can see this dashboard" in Settings.
+            'owners': 'who can see',
         }
         self.assertEqual({page.split('-')[0] for page in ops}, set(words))
         guide = (ROOT / 'DASHBOARD.md').read_text()
@@ -1073,22 +1075,25 @@ class RemoteAccessLaterTests(unittest.TestCase):
 
 
 class OwnerLoginsTests(unittest.TestCase):
-    PLACES = (Path('/srv/n'), Path('/usr/local/lib/x'), Path('/etc/x.json'), 8787, 60)
+    def test_the_collector_settings_say_whether_the_owner_has_chosen(self):
+        """The control service reads the list there, and the notice asks until there is one."""
+        cfg = json.loads((ROOT / 'config.json').read_text())
+        told = lambda: dashboard.collector_settings(cfg, 1800)['dashboard']  # noqa: E731
+        self.assertNotIn('owners', told())
+        self.assertNotIn('remote', told())
+        for owners in ([], ['sam@example.com', 'kim@github']):
+            cfg['dashboard']['owners'] = owners
+            self.assertEqual(told()['owners'], owners)
+        cfg['dashboard']['remote'] = False
+        self.assertIs(told()['remote'], False)
 
-    def test_the_named_owners_reach_the_web_service(self):
-        cfg = {'dashboard': {'owners': ['sam@example.com', 'kim@github']}}
-        logins = dashboard.owner_logins(cfg)
-        web = dashboard.units(*self.PLACES, 'neko.tail1234.ts.net', owners=logins)[dashboard.SERVICE]
-        self.assertIn(' --owners sam@example.com,kim@github ', web)
-        # The line still ends with the port and the phone's address, which setup reads back.
-        self.assertIn(' --port 8787 --public-host neko.tail1234.ts.net\n', web)
-        self.assertEqual(dashboard.public_host_of(web), 'neko.tail1234.ts.net')
-        # Nobody named: only the server's own account, and nothing in the definition.
-        self.assertEqual(dashboard.owner_logins({}), [])
-        self.assertNotIn('--owners', dashboard.units(*self.PLACES)[dashboard.SERVICE])
+    def test_the_change_runs_this_releases_program_with_both_settings_files(self):
+        unit = dashboard.owners_unit(Path('/srv/n'), Path('/home/amy/my-config.json'))
+        self.assertIn('/dashboard_owners.py --config /srv/n/installer/releases/', unit)
+        self.assertIn(' --request /run/nekoserver-control/owners/request.json --also "/home/amy/my-config.json"', unit)
 
     def test_anything_but_a_list_of_logins_stops_setup(self):
-        wrong = ('sam@example.com', ['sam'], [7], ['a@b c'], ['a@b\nExecStartPre=/x'], ['a%n@b'], ['a@b'] * 21, None)
+        wrong = ('sam@example.com', ['sam'], [7], ['a@b c'], ['a@b\nx'], ['a%n@b'], ['a@b'] * 21, None)
         for owners in wrong:
             with self.subTest(owners=owners), self.assertRaisesRegex(RuntimeError, '"owners" under "dashboard"'):
                 dashboard.options({'dashboard': {'owners': owners}})
