@@ -403,6 +403,8 @@ def show_first_page(config, output, more=False):
         indent = '     ' if extra.get('under') else ''
         output(f"{indent} [{'x' if on else ' '}] {number:2d}. {extra['title']}")
         output(indent + '        ' + extra['explanation'])
+        if extra.get('short_guide_said'):
+            output(indent + '        ' + extra['short_guide_said'])
     if folded:
         output('')
         chosen = [extra['title'] for _, extra, on in folded if on]
@@ -842,13 +844,16 @@ def show_dashboard(config, output, pin_file=PIN_FILE):
     port = dashboard_port(config)
     if port:
         output(f'Dashboard:          http://127.0.0.1:{port}  (on this server)')
-        try:
-            pin = PIN_SET if pin_file.exists() else PIN_NOT_SET
-        except OSError:
-            # The PIN's folder is root-only; without root the answer is unknown, and
-            # the finishing screen is still shown.
-            pin = PIN_UNKNOWN
-        output(pin)
+        output(PIN_SAID[pin_chosen(pin_file)])
+
+
+def pin_chosen(pin_file=PIN_FILE):
+    """Whether the dashboard has a PIN; None when that is unknown: its folder is root-only, and
+    the finishing screen is still shown without root."""
+    try:
+        return pin_file.exists()
+    except OSError:
+        return None
 
 
 PIN_SET = 'Dashboard PIN:      set'
@@ -857,6 +862,7 @@ PIN_NOT_SET = (
     "Dashboard PIN:      not set. The dashboard can only show information: it can't restart apps or change fans "
     'and lights. To set a PIN, run  sudo bash install.sh  again.'
 )
+PIN_SAID = {True: PIN_SET, False: PIN_NOT_SET, None: PIN_UNKNOWN}
 
 
 # In place of the Tailscale addresses while the Tailscale step has not finished: what is left to do.
@@ -867,7 +873,9 @@ def show_addresses(data, output, no_tailscale=''):
     """The apps' addresses. `no_tailscale`: why the Tailscale step has not finished ('' when it
     has); the addresses an earlier Linux had are then not shown, as they do not work now."""
     lan = read_json(data / 'reports/gateway-lan.json').get('portal')
-    links = read_json(data / 'reports/gateway-tailnet.json').get('links') or {}
+    found = read_json(data / 'reports/gateway-tailnet.json').get('links') or {}
+    # The dashboard's own is in the guide to other devices, further down (show_guides).
+    links = {app: url for app, url in found.items() if app != 'dashboard'}
     if not (lan or links):
         return
     output('\nYour apps:')
@@ -1368,6 +1376,7 @@ def show_end(config, data, plan, states, page, output):
         output(filled(PHONE_PAGE_LINE, page=technical(str(page))))
     if not waiting('dashboard'):
         show_dashboard(config, output)
+    show_guides(config, {step for step in plan if waiting(step)}, output)
     # Only where there is a player (modules/onboarding.witness_playback), and never asked
     # during the run: said here with how to try it, until someone says it played.
     if (
@@ -1379,6 +1388,17 @@ def show_end(config, data, plan, states, page, output):
         output('\nPlayback not tested yet: the apps are set up and their automatic checks passed, but nobody has')
         output('played a video yet. Play a film or show in Jellyfin once. Then, in the setup window, answer')
         output(filled('"{question}" on the finishing page.', question=test_asked('play_video')['question']))
+
+
+def show_guides(config, left, output):
+    """The short guides to what comes after setup; `left`: the steps that did not finish."""
+    import finish_guides
+
+    # Without a PIN, the line above says so already (PIN_NOT_SET).
+    pin = finish_guides.pin_step(config, finish_guides.PIN_IN_TERMINAL) if pin_chosen() else ''
+    for guide in finish_guides.guides(config, left, pin):
+        for line in finish_guides.lines(guide):
+            output(line)
 
 
 def played(data):

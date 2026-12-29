@@ -13,6 +13,15 @@ The technical details (what runs behind it, how sensors are read, fan safety) ar
 
 The phone address works only on your own devices, signed in to your Tailscale account. Nothing is open to the internet.
 
+### Open it on your other devices
+
+This works on a phone, a tablet or another computer, at home and away.
+
+1. **Sign the server in to Tailscale**, if you skipped that in setup: run `sudo bash install.sh` again in a terminal on the server.
+2. **Install Tailscale on the other device** from [tailscale.com/download](https://tailscale.com/download). Sign in with the account your server uses, and leave Tailscale on.
+3. **Open the dashboard's address there and bookmark it.** It starts with `https://` and ends in `:8448/`. The end of setup shows it, and so does the phone setup page on the server (`/usr/local/share/nekoserver-pages/phone-setup.html`). The **Apps** page has a link to each of your everyday apps.
+4. **Have your PIN ready.** These devices can always look, but need the PIN to change anything. [Your PIN](#your-pin) says how to see it and how to change it.
+
 ### Use it like an app
 
 You can install the dashboard as an app. It then opens in its own window, with the cat icon and without tabs or an address bar.

@@ -15,10 +15,11 @@ two never say different things.
 
 from urllib.parse import urlsplit
 
+import finish_guides
 import guided_setup
 import phone_guide
 import wizard
-from finish_states import tailscale_report
+from finish_states import STEP_ID
 from neko_common import JOB_NAMES, with_stop
 from translatable import filled, technical
 
@@ -274,34 +275,20 @@ def later_shown(config):
     ]
 
 
-def dashboard_shown(config, pin_set, elsewhere=False):
-    """The dashboard's address and where it opens, and what its PIN is for, in plain words.
+def dashboard_shown(config, elsewhere=False):
+    """The dashboard's address and where it opens (its PIN is in the guide below it: guides_shown).
     Seen on another computer (`elsewhere`): its Tailscale address when it has one, else
     how to bring it there (it listens on the server itself only)."""
     port = wizard.dashboard_port(config)
     if not port:
         return None
-    pin = (
-        'Your dashboard has a PIN. With it, you can restart apps and change fans and lights from the dashboard.'
-        if pin_set
-        else "Your dashboard has no PIN yet, so it can only show information: it can't restart apps or change fans "
-        'and lights. To set a PIN, run setup again.'
-    )
     if not elsewhere:
-        return {'url': f'http://127.0.0.1:{port}', 'where': 'It opens on this server.', 'pin': pin}
-    away = tailscale_dashboard(config)
+        return {'url': f'http://127.0.0.1:{port}', 'where': 'It opens on this server.'}
+    away = finish_guides.tailscale_dashboard(config)
     if away:
-        return {'url': away, 'where': 'It opens on any computer or phone signed in to your Tailscale.', 'pin': pin}
+        return {'url': away, 'where': 'It opens on any computer or phone signed in to your Tailscale.'}
     words = ON_SERVER_ONLY.format(name='The dashboard', tunnel=wizard.tunnel(port), port=port)
-    return {'url': '', 'where': words, 'pin': pin}
-
-
-def tailscale_dashboard(config):
-    """The dashboard's Tailscale address, as the Tailscale step wrote it, or ''."""
-    report = tailscale_report(wizard.data_folder(config))
-    links = report.get('links') if report.get('status') == 'configured' else None
-    found = links.get('dashboard') if isinstance(links, dict) else None
-    return found if isinstance(found, str) and found.startswith('https://') else ''
+    return {'url': '', 'where': words}
 
 
 def backups_shown(summary):
@@ -356,11 +343,24 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
         'running': shown(running),
         # The optional extras left over: listed below, they hold nothing up.
         'optional': shown(optional),
-        'dashboard': dashboard_shown(config, pin_set, elsewhere),
+        'dashboard': dashboard_shown(config, elsewhere),
+        'guides': guides_shown(config, steps_left(summary), pin_set),
         # The server's own secrets chosen on the accounts page, each with Show login.
         'secrets': secrets_shown(config),
         'later': later_shown(config),
     }
+
+
+def steps_left(summary):
+    """The setup steps that did not finish."""
+    items = [*summary.get('attention', []), *summary.get('pending', [])]
+    return {item['id'].removeprefix(STEP_ID) for item in items if item['id'].startswith(STEP_ID)}
+
+
+def guides_shown(config, left, pin_set):
+    """The short guides to what comes after setup (finish_guides.py)."""
+    pin = finish_guides.pin_step(config, finish_guides.PIN_IN_WINDOW) if pin_set else finish_guides.NO_PIN
+    return finish_guides.guides(config, left, pin)
 
 
 def pending_split(pending):

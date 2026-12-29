@@ -225,6 +225,8 @@ Keep a copy somewhere safe, such as a password manager.
 | Nextcloud (files) | Nextcloud | `:8447` |
 | Dashboard (status) | Phone browser (add it to your home screen) | `:8448` |
 
+The short guide to this is in [DASHBOARD.md](DASHBOARD.md#open-it-on-your-other-devices).
+
 These addresses are **private**: they work only on devices signed in to your Tailscale account. Nothing is opened to the public internet, and your router needs no changes.
 
 **On a TV** Tailscale runs on Android TV, Google TV and Apple TV, but not on LG, Samsung or Roku TVs, and casting from the phone does not work: [GATEWAY.md](GATEWAY.md#on-a-tv) says what to do on each.

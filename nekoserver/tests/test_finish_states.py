@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import finish_states  # noqa: E402
+import finish_guides  # noqa: E402
 import finish_page  # noqa: E402
 import wizard  # noqa: E402
 from finish_states import ATTENTION, DONE, FAILED, LATER, NOT_TESTED, NOT_WORKING, PENDING, READY, SEEN, WAITING  # noqa: E402
@@ -311,9 +312,9 @@ class CollectTests(unittest.TestCase):
         self.write(('installer', 'state', 'state.json'), {'tailscale': {'status': 'needs_setup'}})
         found = finish_states.collect(self.config, PLAN, self.read)
         self.assertEqual([app['remote_url'] for app in found['apps'] if app['remote_url']], [])
-        self.assertEqual(finish_page.tailscale_dashboard(self.config), '')
+        self.assertEqual(finish_guides.tailscale_dashboard(self.config), '')
         self.write(('installer', 'state', 'state.json'), {'tailscale': {'status': 'success'}})
-        self.assertEqual(finish_page.tailscale_dashboard(self.config), address)
+        self.assertEqual(finish_guides.tailscale_dashboard(self.config), address)
 
     def test_immich_waiting_for_its_photos_is_never_called_still_starting(self):
         """A new media drive: Immich starts over and over until its photos are restored, and the

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from test_dashboard_page import page
 
-import add_apps
+import explanations
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = int(time.time())
@@ -148,7 +148,7 @@ class ShortGuideTests(unittest.TestCase):
         page_top = (
             (ROOT / 'dashboard/index.html').read_text().split('<!-- FAMILY NEST -->')[1].split('id="nest-page"')[0]
         )
-        self.assertIn(f'href="{add_apps.GUIDES}FAMILY-NEST.md#the-short-guide"', page_top)
+        self.assertIn(f'href="{explanations.GUIDES}FAMILY-NEST.md#the-short-guide"', page_top)
         self.assertIn('\n## The short guide\n', (ROOT / 'FAMILY-NEST.md').read_text())
 
 

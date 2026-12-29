@@ -296,6 +296,8 @@ The first line asks for the new password twice. With a USB backup drive, the sec
 
 Setup checks every app, runs each backup once straight away, and checks the whole server. This takes from a few minutes to an hour. Then it shows the **finishing page** (in the terminal, the same facts as a summary): what is done, anything that still needs you, and your app addresses.
 
+It ends with short guides to what comes next: how to open the dashboard on your other devices and what its PIN is for ([DASHBOARD.md](DASHBOARD.md#open-it-on-your-other-devices)), and, with Family Nest switched on and not in use yet, how to set it up ([FAMILY-NEST.md](FAMILY-NEST.md#the-short-guide)).
+
 If something still needs you, the finishing page says what. Fix it, then run `sudo bash install.sh` again. It redoes only what is not finished. In the setup window, a step setup can run again has a **Try this step again** button on that page.
 
 The page says **Setup complete** only when every needed step finished and nothing it checked failed. Optional extras that did not finish (the AI assistant, say) are listed apart ("Setup complete. You can finish these steps later.") and hold nothing up. Otherwise it says *Setup isn't finished yet*, with what is left.
