@@ -3,6 +3,7 @@ pub(crate) use crate::common::APPS;
 use crate::{
     backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
+    name_lookup,
     origin::RESTORED_BY_HAND,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
@@ -3754,6 +3755,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     let named = drive_alerts(&mut out, s, &held);
     replaced_drive_alert(&mut out, s);
     setup_alerts(&mut out, s);
+    internet_alerts(&mut out, s);
     delivery_alerts(&mut out, s);
     tailscale_alerts(&mut out, s);
     startup_alerts(&mut out, s);
@@ -4298,23 +4300,57 @@ fn battery_words(charger: &Value) -> BatteryWords {
         None => on_battery("Your server can't tell whether its charger is connected. When the battery runs out, your server switches off at once, even in the middle of a backup. Check that the charger is plugged in and that the power is on. During a power cut, shut down your server before the battery runs out: sudo poweroff"),
     }
 }
+/// Whether the phone alerts or the check-ins (`section`) ended in one of `states`. One
+/// switched off by choice keeps its last result in /run until a restart (its timer stopped,
+/// _schedules.switched_off): that result raises nothing now.
+fn ended(s: &Value, section: &str, states: &[&str]) -> bool {
+    timer_on(&s[section]["timer"]) && states.contains(&text(&s[section]["status"]))
+}
+fn phone_alerts_failed(s: &Value) -> bool {
+    ended(s, "notifications", &["fail"])
+}
+fn alert_server_unreached(s: &Value) -> bool {
+    phone_alerts_failed(s) && s["notifications"]["reason"] == "unreachable"
+}
+fn check_ins_failed(s: &Value) -> bool {
+    ended(s, "heartbeat", &["fail", "stale"])
+}
+/// Name lookup or the whole internet not working (name_lookup.rs). Raised before the alerts of
+/// what fails because of it: "run setup again" can't help while no name is found.
+fn internet_alerts(out: &mut Alerts, s: &Value) {
+    let status = &s["name_lookup"]["status"];
+    if *status == name_lookup::LOOKUP_DOWN {
+        out.add(
+            "name-lookup".into(),
+            "warning",
+            "Your server can't look up names on the internet".into(),
+            "Your apps still work at home. Updates, new downloads and setup can't reach the internet. Restart your server. If this alert is still here 30 minutes after the restart, RECOVERY.md shows the repair by hand, under \"No name lookup after a power cut\".",
+        );
+    }
+    // The phone alerts or the check-ins not getting out say the same already.
+    let said = alert_server_unreached(s) || check_ins_failed(s);
+    if *status == name_lookup::INTERNET_DOWN && !said {
+        out.add(
+            "internet".into(),
+            "warning",
+            "Your server can't reach the internet".into(),
+            "Updates and new downloads don't work until the connection is back. Check that your router is on, that your server is connected to it, and that other devices at home can reach the internet. If they can, restart your server.",
+        );
+    }
+}
 /// Phone alerts, the battery, the home network and the outside monitor.
 fn delivery_alerts(out: &mut Alerts, s: &Value) {
-    // A check-in switched off by choice keeps its last result in /run until a restart
-    // (its timer stopped, _schedules.switched_off): that result raises nothing now.
-    let on = |k: &str| timer_on(&s[k]["timer"]);
     // Alerts that fail to reach anyone are still said on the page.
     // The alert server not reached at all (the internet down for a day, say) is told
     // apart: running setup then could only fail its downloads too.
-    let failed = on("notifications") && s["notifications"]["status"] == "fail";
-    if failed && s["notifications"]["reason"] == "unreachable" {
+    if alert_server_unreached(s) {
         out.add(
             "notifications:delivery".into(),
             "warning",
             "Phone alerts are not being delivered".into(),
             "Your server couldn't reach your alert server. Check that your router and internet connection work, and that the server's clock is right (this command shows it: timedatectl). Waiting alerts are sent automatically once the alert server can be reached. If the internet works, run setup again: it sends a test message. Command: sudo bash install.sh",
         );
-    } else if failed {
+    } else if phone_alerts_failed(s) {
         out.add(
             "notifications:delivery".into(),
             "warning",
@@ -4352,7 +4388,7 @@ fn delivery_alerts(out: &mut Alerts, s: &Value) {
             ),
         );
     }
-    if on("heartbeat") && ["fail", "stale"].contains(&text(&s["heartbeat"]["status"])) {
+    if check_ins_failed(s) {
         out.add(
             "heartbeat:delivery".into(),
             "warning",
@@ -5657,6 +5693,7 @@ pub fn run(a: &Args) -> Result<()> {
     }
     result["docker_silent_since"] = json!(silent_since);
     result["notifications"] = notification_status(now);
+    result["name_lookup"] = name_lookup::reading(now);
     result["setup"] = setup_unfinished(&ssd_report("reports/setup-unfinished.json", 200_000));
     result["containers"] = containers;
     result["container_services"] = services;
@@ -7620,6 +7657,47 @@ mod os_tests {
             .len(),
             2
         );
+    }
+    #[test]
+    fn a_broken_name_lookup_is_said_before_the_alerts_it_causes() {
+        let ids = |s: Value| -> Vec<String> {
+            let shown = alerts(&s);
+            let rows = shown.as_array().unwrap();
+            rows.iter().map(|a| text(&a["id"]).to_string()).collect()
+        };
+        let unreached = json!({"status": "fail", "reason": "unreachable"});
+        let lookup = json!({"status": name_lookup::LOOKUP_DOWN});
+        let internet = json!({"status": name_lookup::INTERNET_DOWN});
+        assert_eq!(
+            ids(json!({"name_lookup": lookup, "notifications": unreached})),
+            ["name-lookup", "notifications:delivery"]
+        );
+        assert_eq!(ids(json!({"name_lookup": internet})), ["internet"]);
+        // Said by another alert already: not twice.
+        assert_eq!(
+            ids(json!({"name_lookup": internet, "notifications": unreached})),
+            ["notifications:delivery"]
+        );
+        assert_eq!(
+            ids(json!({"name_lookup": internet, "heartbeat": {"status": "stale"}})),
+            ["heartbeat:delivery"]
+        );
+        // A topic that refused the alerts, or phone alerts switched off, say nothing of the
+        // internet.
+        assert_eq!(
+            ids(
+                json!({"name_lookup": internet, "notifications": {"status": "fail", "reason": "refused"}})
+            ),
+            ["internet", "notifications:delivery"]
+        );
+        let off = json!({"status": "fail", "reason": "unreachable", "timer": {"active": false}});
+        assert_eq!(
+            ids(json!({"name_lookup": internet, "notifications": off})),
+            ["internet"]
+        );
+        for fine in [name_lookup::WORKS, name_lookup::NOT_KNOWN] {
+            assert!(ids(json!({"name_lookup": {"status": fine}})).is_empty());
+        }
     }
     /// An expiry already past while Tailscale still says "Running" is a server signed out,
     /// not "runs out soon"; Go's zero time is no expiry at all; a Tailscale switched off or
