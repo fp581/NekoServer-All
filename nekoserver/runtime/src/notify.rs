@@ -154,7 +154,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
     };
     let said = match kind {
         "mount" | "space" | "smart" => drive_words(kind),
-        "backup" => "{name}: the latest run didn't fully complete, or is overdue.",
+        "backup" => "{name}: the latest run didn't fully complete, a run is overdue, or its schedule is off.",
         "major-update" => "A new major version of {name} is available.",
         "integrity" => "{name}: some files failed the file check or are missing.",
         _ => "{name} needs attention.",
@@ -1183,7 +1183,7 @@ mod tests {
         }
         assert_eq!(
             label("backup:maintenance").unwrap(),
-            "Monthly check: the latest run didn't fully complete, or is overdue."
+            "Monthly check: the latest run didn't fully complete, a run is overdue, or its schedule is off."
         );
         assert_eq!(
             label("array-lost:md-md0").unwrap(),
@@ -1767,7 +1767,7 @@ mod review_tests {
     fn the_backup_cards_reminder_is_sent_without_a_sound() {
         assert_eq!(
             label("backup:cards").as_deref(),
-            Some("Backup cards: the latest run didn't fully complete, or is overdue.")
+            Some("Backup cards: the latest run didn't fully complete, a run is overdue, or its schedule is off.")
         );
         assert_eq!(
             label("cards:quiet").as_deref(),

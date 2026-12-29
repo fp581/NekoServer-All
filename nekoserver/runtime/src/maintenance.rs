@@ -1883,11 +1883,29 @@ fn health_wait(cfg: &Value) -> u64 {
         .as_u64()
         .unwrap_or(300)
 }
+/// How long an app gets to be ready.
+#[derive(Clone, Copy)]
+enum ReadyWait {
+    /// After NekoServer started it: "health_wait_seconds", in seconds.
+    Started(u64),
+    /// Before a run changes anything, while the app should be running already.
+    BeforeChange,
+}
+impl ReadyWait {
+    /// Fixed: "health_wait_seconds" does not change it.
+    const BEFORE_CHANGE_SECONDS: u64 = 30;
+    fn seconds(self) -> u64 {
+        match self {
+            ReadyWait::Started(seconds) => seconds,
+            ReadyWait::BeforeChange => ReadyWait::BEFORE_CHANGE_SECONDS,
+        }
+    }
+}
 fn health(
     file: &Path,
     project: &str,
     name: &str,
-    wait: u64,
+    ready_wait: ReadyWait,
     rehearsal: bool,
     scratch: &Path,
 ) -> Result<()> {
@@ -1902,6 +1920,7 @@ fn health(
         rehearsal,
         scratch,
     };
+    let wait = ready_wait.seconds();
     let start = Instant::now();
     let (mut seen, mut said) = (None, false);
     loop {
@@ -1922,7 +1941,7 @@ fn health(
                 let steady = container_state(file, project, service).is_some_and(|(_, s)| {
                     s["Running"] == true && s["Restarting"] != true && s["RestartCount"] == 0
                 });
-                return Err(not_ready(name, elapsed, &e, steady));
+                return Err(not_ready(name, elapsed, &e, steady, ready_wait));
             }
             if !said {
                 println!(
@@ -1959,13 +1978,20 @@ fn app_service(name: &str) -> &str {
         name
     }
 }
-/// An app that was not ready in time: with how to give it longer when its container ran
-/// all along (`steady`), else that it stopped or kept restarting.
-fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool) -> Error {
-    let sentence = if steady {
-        "{app} was not ready after {after} ({error}). If it was still updating its database, give it more time: raise \"health_wait_seconds\" under \"maintenance\" in my-config.json (up to 1800), then run setup again: sudo bash install.sh"
-    } else {
-        "{app} was not ready after {after} ({error}). Its container stopped or kept restarting, so this version doesn't start on your server"
+/// An app that was not ready in time: with what to do when its container ran all along
+/// (`steady`), else that it stopped or kept restarting. Only the wait after a start can be
+/// made longer.
+fn not_ready(name: &str, elapsed: u64, e: &Error, steady: bool, ready_wait: ReadyWait) -> Error {
+    let sentence = match (steady, ready_wait) {
+        (true, ReadyWait::Started(_)) => {
+            "{app} was not ready after {after} ({error}). If it was still updating its database, give it more time: raise \"health_wait_seconds\" under \"maintenance\" in my-config.json (up to 1800), then run setup again: sudo bash install.sh"
+        }
+        (true, ReadyWait::BeforeChange) => {
+            "{app} was not ready after {after} ({error}). No app was changed, because this is checked first. Look at this app on the dashboard"
+        }
+        (false, _) => {
+            "{app} was not ready after {after} ({error}). Its container stopped or kept restarting, so this version doesn't start on your server"
+        }
     };
     Error::new(&filled(
         sentence,
@@ -2224,7 +2250,14 @@ fn rehearse(
         .map_err(docker_refused)
         .and_then(|_| match table {
             Some(table) => database_probe(&file, &project, name, table, wait, report),
-            None => health(&file, &project, name, wait, true, report),
+            None => health(
+                &file,
+                &project,
+                name,
+                ReadyWait::Started(wait),
+                true,
+                report,
+            ),
         });
         let down = compose(&file, &project, &["down", "--volumes", "--remove-orphans"]);
         result.and(down).map_err(|e| {
@@ -2404,7 +2437,7 @@ fn resume_committed(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()>
         .keys()
         .cloned()
         .collect();
-    let wait = health_wait(cfg);
+    let wait = ReadyWait::Started(health_wait(cfg));
     open_up(
         &names,
         snapshot,
@@ -2632,7 +2665,7 @@ fn start_old_apps(cfg: &Value, journal: &Value, snapshot: &Path) -> Result<()> {
             &file,
             &format!("neko-{name}"),
             name,
-            health_wait(cfg),
+            ReadyWait::Started(health_wait(cfg)),
             false,
             snapshot,
         ) {
@@ -4827,7 +4860,7 @@ fn transaction(cfgpath: &Path, cfg: &Value, plan: &Plan) -> Result<Vec<String>> 
         "starting the updated apps"
     });
     // Originals have remained stopped since the consistent backup; no writes are lost.
-    let wait = health_wait(cfg);
+    let wait = ReadyWait::Started(health_wait(cfg));
     let start = |file: &Path, name: &str| live(file, name);
     let check = |file: &Path, name: &str| {
         health(file, &format!("neko-{name}"), name, wait, false, &snapshot)
@@ -5142,7 +5175,7 @@ fn running_models(cfg: &Value, names: &[String], snapshot: &Path) -> Result<(Val
             &snapshot.join(format!("{name}-old.json")),
             &format!("neko-{name}"),
             name,
-            30,
+            ReadyWait::BeforeChange,
             false,
             snapshot,
         )?;
@@ -12551,21 +12584,26 @@ mod split_helpers {
         );
     }
     #[test]
-    fn an_app_not_ready_in_time_is_told_how_to_wait_longer() {
+    fn an_app_not_ready_in_time_is_told_what_to_do() {
         assert_eq!(app_service("immich"), "immich-server");
         assert_eq!(app_service("jellyfin"), "jellyfin");
-        let said = not_ready("jellyfin", 125, &Error::new("refused"), true).to_string();
+        let refused = Error::new("refused");
+        let started = ReadyWait::Started(120);
+        let said = not_ready("jellyfin", 125, &refused, true, started).to_string();
         assert_eq!(
             said,
             "Jellyfin was not ready after 2 minutes (refused). If it was still updating its database, give it more time: raise \"health_wait_seconds\" under \"maintenance\" in my-config.json (up to 1800), then run setup again: sudo bash install.sh"
         );
-        // The check before an update waits half a minute: never "0 minutes".
-        assert!(not_ready("navidrome", 30, &Error::new("x"), true)
-            .to_string()
-            .starts_with("Navidrome was not ready after 30 seconds (x)."));
+        // The check before an update waits half a minute (never "0 minutes"), and no setting
+        // makes that longer.
+        let before = ReadyWait::BeforeChange;
+        assert_eq!(
+            not_ready("navidrome", before.seconds(), &refused, true, before).to_string(),
+            "Navidrome was not ready after 30 seconds (refused). No app was changed, because this is checked first. Look at this app on the dashboard"
+        );
         // A container that stopped or kept restarting gets no advice to wait longer.
         assert_eq!(
-            not_ready("qbittorrent", 300, &Error::new("refused"), false).to_string(),
+            not_ready("qbittorrent", 300, &refused, false, started).to_string(),
             "qBittorrent was not ready after 5 minutes (refused). Its container stopped or kept restarting, so this version doesn't start on your server"
         );
     }
