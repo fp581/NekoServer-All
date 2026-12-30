@@ -311,3 +311,22 @@ jobs:
           path: |
             ${{ env.RELEASE_DIR }}/runtime/bin/nekoserver-runtime
             ${{ env.RELEASE_DIR }}/runtime/build.json
+
+  deleted-files:
+    # Deleting an app's files on a drive, on real filesystems (tests/part-loop-tests.sh says what
+    # it needs): only here a real ext4, XFS and Btrfs answer the renames; the Python job uses
+    # plain folders.
+    name: Deleted files (loop devices)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ env.RELEASE_DIR }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - name: The filesystems a drive can have
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends btrfs-progs xfsprogs
+      - name: Loop device tests
+        run: sudo bash tests/part-loop-tests.sh
