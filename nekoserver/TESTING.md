@@ -81,6 +81,12 @@ database was really upgraded (a photo file changes while the new Immich is check
 must run again on PostgreSQL 14 with every photo and the album, and nothing may try again by
 itself. A second Update now must end with Immich 4 and the same photos. It does not prove: a
 large library or database, a power cut during the upgrade, or a drive that fills up.
+Its **Synced computers after a
+restore (Nextcloud)** job (`real-sync`) sets up the same server and keeps a folder the same as
+Nextcloud with Nextcloud's own command-line client (`lab/synced_computer.py`). The files on that
+computer must stay when the media drive is replaced by an empty one and setup runs again, and
+when setup's Nextcloud step brings Nextcloud back from a backup older than they are. It does not
+prove what a phone does, or the desktop client's windows.
 
 Before a commit is handed in, CI's steps are run
 locally with CI's own versions (ruff 0.16.8, the pinned Rust). Everything here simulates the

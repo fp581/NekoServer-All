@@ -80,7 +80,7 @@ So an app that was taken over (by a poisoned update, say) could not be reached f
 
 The private keys of the home-network certificates and the PIN's record are not copied into any backup.
 
-**What this means:** keep the media drive, the USB backup drive and the cards as safe as you would keep the photos themselves, and wipe a drive before you sell it or throw it away. Encrypting these copies is planned for release 2.1.
+**What this means:** keep the media drive, the USB backup drive and the cards as safe as you would keep the photos themselves, and wipe a drive before you sell it or throw it away. Encrypting these copies is planned for release 2.2.
 
 ## Updates: what they trust
 

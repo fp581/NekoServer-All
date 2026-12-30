@@ -1680,6 +1680,7 @@ class InterruptedSetupTests(unittest.TestCase):
                 )
             )
             stack.enter_context(mock.patch.object(nextcloud, 'finish_install'))
+            stack.enter_context(mock.patch.object(nextcloud.nextcloud_restore, 'computers_keep_their_files'))
             stack.enter_context(mock.patch.object(nextcloud, 'atomic_write', side_effect=track(real_write)))
             stack.enter_context(mock.patch.object(nextcloud, 'atomic_json', side_effect=track(real_json)))
             nextcloud.run(self.Ctx(cfg))

@@ -36,6 +36,13 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **Only the owner sees the dashboard.** It opens on the server itself and on devices signed in to Tailscale with the account your server uses, with no extra step. A friend or relative you shared the server or an app with gets a short page instead, which says nothing about your server's status, drives or backups. If your server can't check who is asking, it shows that page too.
 - **You choose who else can see the dashboard**, in its Settings, with your PIN. It lists the people in your Tailscale network, so you don't have to type a login. Until you add them, they can no longer open the dashboard, also when they used it before. An alert tells you so, and goes away once you have chosen. If you gave the server itself a Tailscale tag, add yourself there, on the server. DASHBOARD.md explains it ("Who can see the dashboard").
 
+## v2.0.0-rc.17
+
+Two fixes on top of rc.16, found by a test with Nextcloud's own sync program and by the disaster tests.
+
+- **Bringing Nextcloud back works at the first try on a slow drive**: setup now waits until the new database has really started before it loads the copy. If bringing Nextcloud back fails for another reason, setup tells you to try again first, and names a new, empty Nextcloud last.
+- **Your computers keep their Nextcloud files after a restore**: when the media drive is new, or Nextcloud comes back from a backup, setup tells the computers that sync with it. They upload what the server lost instead of deleting their own copies. RECOVERY.md says what to do first, and what this can't protect on phones.
+
 ## v2.0.0-rc.16
 
 One fix on top of rc.15, found by the checks that ran after rc.15 was published.
