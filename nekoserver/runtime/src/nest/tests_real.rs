@@ -274,6 +274,40 @@ fn backed_up_files_come_back_the_same() {
     assert!(again["message"].as_str().unwrap().contains("not empty"));
 }
 
+/// Immich's library goes along with no folder added, and stays out once it is unticked.
+#[test]
+#[ignore]
+fn the_photos_go_along_until_they_are_unticked() {
+    let mut nest = Nest::new("apps", 1);
+    let library = nest.files().join("library");
+    fs::create_dir_all(library.join("upload")).unwrap();
+    random_file(&library.join("upload/beach.jpg"), 3_000_000);
+    nest.family.settings["app_folders"] = json!({"photos": library});
+    nest.choose(&[], 0.0);
+    client::backup_now(&nest.family).unwrap();
+    let status = nest.status();
+    assert_eq!(status["state"], "completed", "{status}");
+    let point = nest.snapshots()[0].clone();
+    assert_eq!(point["paths"], json!([library]));
+    let into = nest.base.join("restored");
+    let restored = nest.restore(point["id"].as_str().unwrap(), &into);
+    assert_eq!(restored["state"], "completed", "{restored}");
+    let back = hashes(&into.join(library.strip_prefix("/").unwrap()));
+    assert_eq!(back, hashes(&library));
+    assert_eq!(back.len(), 1);
+    // Unticked, with a folder of the person's own: only that one goes.
+    let docs = nest.files().join("Documents");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("diary.txt"), "today").unwrap();
+    write(
+        &nest.family.client_file("settings.json"),
+        &json!({"folders": [docs], "time": "off", "opted_out": ["photos"]}),
+    )
+    .unwrap();
+    client::backup_now(&nest.family).unwrap();
+    assert_eq!(nest.snapshots()[0]["paths"], json!([docs]));
+}
+
 /// Acceptance test 3: the family's login cannot delete a backup; the host's maintenance
 /// removes exactly what its dry run listed, even when a new backup came in meanwhile.
 #[test]
@@ -445,6 +479,23 @@ fn a_full_slot_says_so_and_keeps_its_backups() {
         first.as_str(),
         "the failed backup is never a success"
     );
+
+    // The nest's clean-up frees what that upload left behind. The next backup then sends
+    // what the apps need before the rest, which still does not fit.
+    let (_, left) = crate::common::room(&mount).unwrap();
+    host::maintain(&nest.host, &host::slots(&nest.host)[0]).unwrap();
+    let (_, freed) = crate::common::room(&mount).unwrap();
+    eprintln!("free after the failed upload: {left}, after the clean-up: {freed}");
+    assert!(freed > left, "{freed} is not more than {left}");
+    let lists = nest.base.join("family-ssd/backups/password-lists");
+    fs::create_dir_all(&lists).unwrap();
+    random_file(&lists.join("list"), 12_000_000);
+    client::backup_now(&nest.family).unwrap();
+    let status = nest.status();
+    assert_eq!(status["error_kind"], "storage_full", "{status}");
+    let apps = nest.snapshots()[0].clone();
+    assert_eq!(apps["paths"], json!([lists]));
+    assert_eq!(status["always_saved"]["snapshot"], apps["id"], "{status}");
 
     // The backup made before is still whole.
     let into = nest.base.join("restored");

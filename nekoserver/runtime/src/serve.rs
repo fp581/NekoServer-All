@@ -406,7 +406,7 @@ const ADD_FIELDS: [&str; 2] = ["item", "option"];
 /// Kit's USB key and passphrase, and the nest's tidy-up. A field left out here never
 /// reaches the page from a real browser, even though the page's own tests (which call it
 /// directly) pass; the test every_field_the_nest_page_reads_is_passed_on guards this.
-const NEST_FIELDS: [&str; 39] = [
+const NEST_FIELDS: [&str; 40] = [
     "name",
     "quota_gb",
     "login",
@@ -420,6 +420,8 @@ const NEST_FIELDS: [&str; 39] = [
     "maintenance_time",
     "invite",
     "folders",
+    // The apps whose files are unticked ("photos", "cloud").
+    "opted_out",
     "time",
     "limit_mbps",
     "snapshot",

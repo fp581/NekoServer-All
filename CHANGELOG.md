@@ -4,6 +4,12 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.18
+
+Four changes on top of rc.17, found by the owner's own check of the remote backup and by the disaster tests.
+
+- **Family Nest backs up your photos and Nextcloud files by itself**: before, a backup held them only when you had typed their folders, and still said "Backup completed". Untick **Photos (Immich)** or **Nextcloud files** on the Family Nest page if you don't want them at the nest, and the page then says that they are not in this backup. The first backup after this upgrade takes longer and needs more space. If your space is too small, the page says what was not saved and what to do.
+- **A full space at the nest is said plainly, on your phone too**: the alert is now called "Your backup space at … is full", and the phone says that your space at a Family Nest is full. After a backup that did not fit, the next one sends what your apps need to come back first, so a full space can no longer keep those from being saved.
 - **Your computers keep their Nextcloud files also when Nextcloud's installation needed a second try**: the setup run that finishes the installation now tells the computers that sync with it. Before, only the first run did, so a slow drive could leave them untold.
 - **Setup says so when your earlier Nextcloud was not brought back**: this happens when the Family Nest answers only after setup made a new, empty Nextcloud. Setup now says that the accounts, calendars, contacts and shares from before are missing, and which copy brings them back. RECOVERY.md has the steps for that copy too.
 

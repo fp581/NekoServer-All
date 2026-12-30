@@ -300,8 +300,8 @@ EXTRAS = (
         'on_default': False,
         'step': 'family_nest',
         'title': 'Family Nest - backups with family',
-        'explanation': 'Back up the folders you choose to a family member\'s NekoServer in another house, and keep '
-        'room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them '
+        'explanation': 'Back up your photos, your Nextcloud files and other folders to a family member\'s NekoServer '
+        'in another house, and keep room here for theirs. Backups are encrypted and travel over Tailscale only. The server that stores them '
         'cleans up old ones. You set it up on the dashboard.',
         'small': 'No ports are opened on your router.',
         'requires': 'This server signed in to Tailscale, and a family member who runs NekoServer too.',

@@ -37,6 +37,8 @@ def nest(**more):
     }
 
 
+PHOTOS = {'id': 'photos', 'path': '/srv/nekoserver/photos/immich-library', 'chosen': True}
+CLOUD = {'id': 'cloud', 'path': '/mnt/nekoserver-media/cloud/files', 'chosen': True}
 HELD = {'at': NOW - 3600, 'old_points': 'held', 'found': FOUND}
 
 
@@ -257,6 +259,43 @@ class PointsAndUsageTests(unittest.TestCase):
         status = {'always_saved': {'at': NOW - 60, 'snapshot': 's1'}, 'last_success': {'at': NOW - 86400}}
         self.assertIn('saved only what your apps need', flow('nestBackupCard', nest(status=status))['page'])
 
+    def test_the_apps_files_are_ticked_and_shown_only_for_apps_the_server_has(self):
+        both = flow('nestSettingsCard', nest(app_folders=[PHOTOS, CLOUD]))['page']
+        self.assertIn('Photos (Immich)', both)
+        self.assertIn('Nextcloud files', both)
+        self.assertIn('Other folders on this server, one per line', both)
+        self.assertIn('the next backup reads every file again, so it takes longer', both)
+        self.assertNotIn('not in this backup', both)
+        self.assertNotIn('not in this backup', flow('nestBackupCard', nest(app_folders=[PHOTOS, CLOUD]))['page'])
+        self.assertNotIn('Nextcloud files', flow('nestSettingsCard', nest(app_folders=[PHOTOS]))['page'])
+        neither = flow('nestSettingsCard', nest())['page']
+        self.assertNotIn('Photos (Immich)', neither)
+        self.assertNotIn('Other folders', neither)
+
+    def test_unticked_files_are_said_on_both_cards(self):
+        no_photos, no_cloud = {**PHOTOS, 'chosen': False}, {**CLOUD, 'chosen': False}
+        for apps, words in (
+            ([no_photos, CLOUD], 'Your photos are not in this backup.'),
+            ([PHOTOS, no_cloud], 'Your Nextcloud files are not in this backup.'),
+            ([no_photos, no_cloud], 'Your photos and Nextcloud files are not in this backup.'),
+        ):
+            for card in ('nestBackupCard', 'nestSettingsCard'):
+                with self.subTest(card=card, words=words):
+                    self.assertIn(words, flow(card, nest(app_folders=apps))['page'])
+
+    def test_save_sends_what_is_unticked_and_never_an_app_s_folder_on_the_list(self):
+        typed = {'folders': [PHOTOS['path'], '/srv/nekoserver/shares/Family'], 'time': '02:00'}
+        saved = {'steps': [['press', 'Save settings']], 'routes': ['nest-settings']}
+        [[_, body]] = flow('nestSettingsCard', nest(settings=typed, app_folders=[PHOTOS, CLOUD]), **saved)['sent']
+        self.assertEqual(body['folders'], ['/srv/nekoserver/shares/Family'])
+        self.assertEqual(body['opted_out'], [])
+        apps = [{**PHOTOS, 'chosen': False}, CLOUD]
+        [[_, body]] = flow('nestSettingsCard', nest(settings=typed, app_folders=apps), **saved)['sent']
+        self.assertEqual(body['opted_out'], ['photos'])
+        # With no tick shown, nothing is said of them, so the server keeps what it has.
+        [[_, body]] = flow('nestSettingsCard', nest(settings=typed), **saved)['sent']
+        self.assertNotIn('opted_out', body)
+
     def test_a_backup_that_could_not_read_its_files_is_a_failure_with_what_to_check(self):
         status = {
             'state': 'failed',
@@ -404,6 +443,7 @@ class AlertPlaceTests(unittest.TestCase):
         cases = {
             'nest:kit:first': ['nest', 'nest-kit-first', 'Open the Family Nest page'],
             'nest:backup:n2': ['nest', 'nest-backups-n2', 'Open the Family Nest page'],
+            'nest:full:first': ['nest', 'nest-backups-first', 'Open the Family Nest page'],
             'nest:dated:first': ['nest', 'nest-restore-first', 'Open the Family Nest page'],
             'nest:check:nest-ab12': ['nest', 'nest-slot-nest-ab12', 'Open the Family Nest page'],
             'nest:future:nest-ab12': ['nest', 'nest-slot-nest-ab12', 'Open the Family Nest page'],
