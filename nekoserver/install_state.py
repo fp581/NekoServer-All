@@ -249,7 +249,9 @@ def missing_group_drives(config, by_uuid=BY_UUID):
                 }
             )
             made = sorted(set(made_rows(config, name)) - set(rows))
-            words = [placement.name_of(row) for row in rows]
+            # The backups' place has a name of its own in "locations".
+            named = {place: row for row, place in placement.OLD_LOCATIONS.items()}
+            words = [placement.name_of(named.get(row, row)) for row in rows]
             words += [f'{placement.name_of(row)}: a folder the Media folders page made' for row in made]
             found[name] = ' and '.join(words)
         return found

@@ -1851,6 +1851,20 @@ def step_promise(context):
     return FILES_LEFT if getattr(context, 'drives_changed', False) is True else NOTHING_CHANGED
 
 
+# What setup says of a folder whose drive the settings no longer name: an app's own, or the
+# backups' (backup_binds).
+GIVEN_UP_SAID = {
+    'appdata': (
+        '{target}: the drive this app was installed on is no longer in the settings, so setup installs the '
+        'app on the apps drive with empty settings. To bring its settings back from a backup, run  '
+        'sudo bash install.sh --recover  (RECOVERY.md says how).'
+    ),
+    'backups': (
+        '{target}: the drive your backups were on is no longer in the settings, so new backups go to the media drive.'
+    ),
+}
+
+
 def given_up(text, binds, log, run=subprocess.run, promise=NOTHING_CHANGED):
     """The apps the settings placed on another drive at an earlier run and no longer do.
     With the folder still mounted from that drive the app is set up there: setup stops
@@ -1869,11 +1883,7 @@ def given_up(text, binds, log, run=subprocess.run, promise=NOTHING_CHANGED):
             # Its owner and group only: the media step hands an empty folder of root's to the
             # app's user, as it makes new app folders (0o750).
             os.chmod(folder, 0o750)  # nosec B103  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - owner and group only; nothing for other accounts
-            log(
-                f'{target}: the drive this app was installed on is no longer in the settings, so setup installs the '
-                'app on the apps drive with empty settings. To bring its settings back from a backup, run  '
-                'sudo bash install.sh --recover  (RECOVERY.md says how).'
-            )
+            log(GIVEN_UP_SAID['appdata' if folder.parent.name == 'appdata' else 'backups'].format(target=target))
 
 
 # A drive a group's apps are installed on that is not connected, by the number of apps on it.

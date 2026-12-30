@@ -69,6 +69,26 @@ class LostGroupDriveTests(unittest.TestCase):
         self.config['storage']['d3']['network'] = {'transport': 'nfs', 'export': 'nas:/music'}
         self.assertEqual(install_state.missing_group_drives(self.config, self.by_uuid), {})
 
+    def test_a_lost_drive_with_the_backups_on_it_is_asked_about_too(self):
+        # "locations" calls them "backups", the table "backup": setup stopped at that drive
+        # and never asked which one replaces it.
+        self.config['locations'] = {'backups': 'd3', 'photos': 'd3'}
+        del self.config['install']
+        found = install_state.missing_group_drives(self.config, self.by_uuid)
+        self.assertEqual(found, {'d3': 'Backup and Photos (Immich)'})
+        said, chosen = [], {}
+        storage.lost_ahead(self.config, chosen, said.append, str(self.by_uuid) + '/')
+        self.assertTrue(said[0].startswith('The drive for Backup and Photos (Immich) (UUID lost-3)'), said[0])
+        self.assertNotIn('"d3"', json.dumps(self.config))
+        self.assertEqual(neko_common.drives_watched(self.config), [])
+        self.assertEqual(storage.backup_binds(self.config), [], 'new backups go to the media drive')
+        # Its folder on the media drive is opened again, and is never called an app's.
+        folder = self.top / 'hdd/backups'
+        folder.mkdir(parents=True)
+        begin, end = storage.INSTALL_BEGIN, storage.INSTALL_END
+        storage.given_up(f'{begin}\n/x {folder} none bind 0 0\n{end}\n', [], said.append, mock.Mock())
+        self.assertIn('new backups go to the media drive', said[-1])
+
     def test_the_storage_page_says_it_plainly_and_gives_the_drive_up_on_its_copy(self):
         said, chosen = [], {}
         draft = json.loads(json.dumps(self.config))
