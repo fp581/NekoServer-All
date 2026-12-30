@@ -379,6 +379,7 @@ const ROUTES = {
   updates: 'Updates',
   media: 'Media folders',
   drives: 'Drives',
+  broken: 'Broken or missing drive',
   cards: 'Backup cards',
   nest: 'Family Nest',
   themes: 'Themes',
@@ -400,6 +401,7 @@ const CONTROL_ROUTES = new Set([
   'restore',
   'media',
   'drives',
+  'broken',
   'cards',
   'nest',
   'updates'
@@ -2461,6 +2463,9 @@ function issuePlace(id) {
   }
   if (id === 'backups:not-on-drive') {
     return ['backups', '', 'Open the Backups page'];
+  }
+  if (kind === 'mount' && lostDrive(what)) {
+    return ['broken', 'broken-' + what, LOST_DRIVE_BUTTON];
   }
   if (kind !== 'nest') {
     return null;
@@ -11905,6 +11910,9 @@ function moreMenu() {
     if ((id === 'cards' && !cardsOn()) || (id === 'nest' && !nestOn())) {
       continue;
     }
+    if (id === 'broken') {
+      continue; // opened from the drive's alert and its card
+    }
     const a = el('a', id === state.route ? 'nav active' : 'nav', name);
     a.href = '#' + id;
     a.addEventListener('click', () => $('dialog').close());
@@ -11989,13 +11997,14 @@ async function restoreState() {
     RESTORE.asked = true; // not asked again by itself: the unlock ran out
     void load('control');
   }
-  if (state.route !== 'restore') {
+  const draw = { restore: renderRestore, broken: renderBroken }[state.route];
+  if (!draw) {
     return;
   }
   if (restoreWorking()) {
     RESTORE.timer = setTimeout(() => void restoreState(), RESTORE_POLL);
   }
-  withFocus(renderRestore);
+  withFocus(draw);
 }
 /* What was asked for here has ended: its answer is there, or its run was cut off. */
 function restoreAnswered(answer) {
@@ -13881,9 +13890,10 @@ function awayDriveCard(row, busy) {
     const actions = el('div', 'update-actions');
     actions.append(stop);
     card.append(actions);
-  } else if (row.why_not) {
-    card.append(hint(text(row.why_not)));
+  } else if (row.why_not && !lostDrive(row.drive)) {
+    card.append(hint(text(row.why_not))); // a drive that is gone has its page instead
   }
+  card.append(...lostDriveLink(row.drive));
   return card;
 }
 /* The apps drive and the media drive, when one is not mounted as it should be, by the
@@ -13904,6 +13914,20 @@ function mainDriveAwayCard(drive) {
   const card = el('article', 'card drive-disk'),
     [level, state, said] = mainDriveAwayWords(drive);
   card.append(cardHeading(text(drive.name, 'Drive'), badge(level, state)), el('p', '', said));
+  card.append(...lostDriveLink(drive.id));
+  return card;
+}
+/* A drive that was gone and has another in its place now: the way to its files. */
+function replacedDriveCard(row) {
+  const card = el('article', 'card drive-disk'),
+    actions = el('div', 'update-actions');
+  actions.append(
+    keyed(
+      button('Get your files back', () => showPlace(['broken', 'broken-replaced-' + row.id])),
+      'broken:replaced-' + row.id
+    )
+  );
+  card.append(cardHeading(text(row.name), badge(...LOST_BADGES.replaced)), hint(lostSince(row)), actions);
   return card;
 }
 /* The button for what NekoServer offers to do with a disk: use it as it is, or erase it. */
@@ -14682,6 +14706,14 @@ function mirrorCard(a, look, busy) {
     );
     return card;
   }
+  if (a.no_copies === true) {
+    // Its files are gone with the drive: what can come back is on the page about it.
+    card.append(
+      ...lostDrives()
+        .filter(row => row.array === a.id && row.state !== 'replaced')
+        .map(lostDriveButton)
+    );
+  }
   if (a.no_copies === true || !drivesReach(signedIn(), state.controlError, busy).draw) {
     return card; // which drive it is needs no PIN; a change does
   }
@@ -14982,6 +15014,10 @@ function renderDrives() {
   if (missing.length) {
     nodes.push(drivesGrid(missing, mainDriveAwayCard, 'Drives your server needs', ''));
   }
+  const replaced = lostDrives().filter(row => row.state === 'replaced');
+  if (replaced.length) {
+    nodes.push(drivesGrid(replaced, replacedDriveCard, 'Replaced drives', ''));
+  }
   const mirrors = list(s.arrays).filter(a => ['degraded', 'rebuilding'].includes(a.status));
   if (mirrors.length) {
     nodes.push(drivesGrid(mirrors, a => mirrorCard(a, look || {}, busy), 'A mirror lost a drive', ''));
@@ -15029,6 +15065,492 @@ function renderDrives() {
     nodes.push(again);
   }
   put('drives-page', nodes);
+}
+
+/* ---------- a broken or missing drive ---------- */
+/* The page about a drive that is gone (broken_drive.rs gives `lost_drives`): what to check
+ * first, what was on it and which copies are known, and the way to a new drive and back to the
+ * files. It only explains and leads on: setup, the Restore page, the recovery menu, Family Nest
+ * and the Drives page do the work, each with its own questions. Read without the PIN, as the
+ * alert is; only the look at the backups asks for it. */
+const LOST_DRIVE_BUTTON = 'This drive is broken or lost…';
+/* No new drive is put in from here: a network storage box, and a drive replaced already. */
+const NO_NEW_DRIVE = ['nas', 'replaced'];
+const LOST_BADGES = {
+  array: ['fail', 'One of its drives stopped working'],
+  replaced: ['neutral', 'Not in use any more']
+};
+const NOT_GONE =
+  'This does not mean that your files are gone. A loose cable, or a drive that is switched off, looks the same.';
+const FIRST_STEPS = [
+  'Shut your server down. Check the drive’s cable and power, then start your server.',
+  'If the drive is still not connected, try another cable or another port.'
+];
+const NOISES =
+  'Does the drive make clicking noises, or does it hold something you have no other copy of? Then stop trying and keep the drive. A repair company may still be able to read it.';
+const SEEN_NOT_OPENED = filled(
+  'Your server sees this drive, but cannot open the files on it. If a restart does not help, run {command} and choose “{menu}”, then “{choice}”. The check changes nothing on the drive.',
+  { command: technical(RECOVER_COMMAND), menu: MENU_DRIVES, choice: MENU_CHECK_DRIVE }
+);
+const NO_KNOWN_COPY = 'NekoServer knows of no copy of these files.';
+const ASK_A_REPAIR_COMPANY = 'Before you give this drive up, ask a repair company whether the files on it can be read.';
+const RECORDS_AWAY =
+  'NekoServer cannot tell whether the USB backup drive or a Family Nest has a copy, because its records are on the Apps drive.';
+/* What may still have what was added after the newest copy. */
+const ADDED_SINCE = {
+  photos: 'Photos added after the newest date are not in these copies. Phones may still have them.',
+  cloud:
+    'Files added or changed after the newest date are not in these copies. Computers that sync with Nextcloud may still have them.',
+  other: 'Anything added after the newest date is not in these copies.'
+};
+const SERVER_COPY = {
+  photos: 'The weekly photo copy on {drive} was last updated on {date}.',
+  music: 'The newest nightly music backup on {drive} is from {date}.',
+  apps: 'The newest nightly backup of the app settings on {drive} is from {date}.'
+};
+const MADE_MUSIC = 'The nightly music backup holds this folder only if you chose to back it up.';
+const LOST_BACKUPS =
+  'NekoServer cannot reach the backups on this drive. New backups start by themselves once a new drive is set up.';
+const OWN_FILES =
+  'NekoServer does not know what they were, and does not back them up by itself. If you chose their folder for a Family Nest, look there.';
+const PAUSE_THE_SYNC =
+  'On each computer that syncs with Nextcloud, pause the sync in the Nextcloud app’s menu, and copy its Nextcloud folder to another place. Start the sync again when setup is done.';
+const NEW_DRIVE_STEPS = [
+  'Connect a new drive. One at least as big as the old one is always big enough.',
+  'Open a terminal on your server, go to the NekoServer folder you downloaded, and run the command below. Setup says that the old drive is not connected, and asks which drive to use instead.',
+  'Setup never erases a drive. If the new drive is not ready for Linux yet, setup shows the command that prepares it. That command erases the drive you name in it, so compare the drive’s size first.'
+];
+const ONLY_MADE_STEPS = [
+  'Open Media folders, and press Disconnect folder for each folder on this drive.',
+  'Open Drives, and press Stop using this drive on its card.',
+  'Connect a new drive, and press Scan for drives on the Drives page. The page says how your server can use it. It erases nothing before you type the words it shows and your PIN.'
+];
+const KEEP_OLD_DRIVE =
+  'Only do this when the old drive is broken or lost for good. Keep the old drive as it is until you have your files back: do not erase or format it.';
+const IN_THE_BOX =
+  'This drive is in your network storage box, so NekoServer cannot replace it from here. Check that the box is on and connected to your network, and that it shows no fault of its own.';
+const SPREAD =
+  'Your server spreads the files of this drive over several drives without a second copy. It needs every one of them to open the files.';
+const LOST_GUIDE = GUIDE_PAGES + 'RECOVERY.md#the-apps-drive-or-the-media-drive-broke';
+
+function lostDrives() {
+  return list(state.status?.lost_drives);
+}
+/* The drive of the settings that is gone now, by its id ("media_hdd", "d3"). */
+function lostDrive(id) {
+  return lostDrives().find(row => row.id === id && row.state !== 'replaced');
+}
+function openLostDrive(id) {
+  showPlace(['broken', 'broken-' + id]);
+}
+/* The way to the page from the drive's own card. */
+function lostDriveButton(row) {
+  const open = keyed(
+    button(LOST_DRIVE_BUTTON, () => openLostDrive(row.id)),
+    'broken:' + row.id
+  );
+  open.setAttribute('aria-label', filled('{drive} is broken or lost…', { drive: text(row.name) }));
+  const actions = el('div', 'update-actions');
+  actions.append(open);
+  return actions;
+}
+function lostDriveLink(id) {
+  const row = lostDrive(id);
+  return row ? [lostDriveButton(row)] : [];
+}
+function numbered(steps) {
+  const rows = el('ol', 'media-next');
+  rows.append(...steps.map(step => el('li', '', step)));
+  return rows;
+}
+function goTo(label, route, key) {
+  return keyed(
+    button(label, () => (location.hash = '#' + route)),
+    'broken-' + key
+  );
+}
+
+/* ---- which drive it is ---- */
+function lostDisks(row) {
+  const disks = list(row.disks),
+    nodes = disks.map(d => el('p', '', namedDrive(d)));
+  if (!disks.length) {
+    return [hint('NekoServer did not note the make and serial number of this drive, so it cannot name it.')];
+  }
+  if (disks.some(d => d.serial)) {
+    nodes.push(hint('The serial number is printed on the drive’s label.'));
+  }
+  if (disks.some(d => d.case === true)) {
+    nodes.push(hint(CASE_SERIAL));
+  }
+  return nodes;
+}
+function lostSince(row) {
+  return row.state === 'replaced'
+    ? filled('NekoServer stopped using this drive on {date}. If you still have it, keep it as it is.', {
+        date: madeOn(row.replaced_at)
+      })
+    : filled('NekoServer noticed this {when}.', { when: ago(row.since) });
+}
+/* The harmless steps, before anything is said of a new drive. */
+function lostFirst(row) {
+  const nodes = [el('h4', '', 'First, check that it is really broken'), el('p', '', NOT_GONE), numbered(FIRST_STEPS)];
+  if (list(row.disks).length && list(row.disks).every(d => d.answers === true)) {
+    nodes.push(el('p', '', SEEN_NOT_OPENED));
+  }
+  nodes.push(
+    el(
+      'p',
+      '',
+      ['data_ssd', 'media_hdd'].includes(row.id)
+        ? 'When the drive is connected again, your apps start by themselves, and you do not have to restore anything.'
+        : 'When the drive is connected again, NekoServer uses it as before, and you do not have to restore anything.'
+    ),
+    hint(NOISES)
+  );
+  return nodes;
+}
+
+/* ---- what was on it ---- */
+/* What the Restore page's own look found of a kind, once it was asked for here or there: the
+ * only words about a backup that say it was looked at. */
+function lookedAt(kind) {
+  const found = restoreFound();
+  if (!signedIn() || found.state !== 'done' || !Array.isArray(found.kinds)) {
+    return null;
+  }
+  const places = list(list(found.kinds).find(k => k.kind === kind)?.places);
+  return { at: found.at, usb: found.usb === true, places };
+}
+function lookedWords(kind) {
+  const looked = lookedAt(kind);
+  if (!looked) {
+    return [];
+  }
+  const when = ago(looked.at),
+    said = looked.places.map(p =>
+      filled(
+        p.place === 'usb'
+          ? 'Checked {when}: the newest backup on the USB backup drive is from {date}.'
+          : 'Checked {when}: the newest backup on the media drive is from {date}.',
+        { when, date: text(p.date, 'a date NekoServer does not know') }
+      )
+    );
+  if (looked.usb && !looked.places.some(p => p.place === 'usb')) {
+    said.push(filled('Checked {when}: the USB backup drive holds no backup of these files.', { when }));
+  }
+  return said;
+}
+/* One copy as it is known from the backups' records: never said as looked at. */
+function copyWords(kind, copy) {
+  const named = {
+    drive: text(copy.drive),
+    date: numeric(copy.at) ? madeOn(copy.at) : 'a date NekoServer does not know',
+    from: asGiven(text(copy.from))
+  };
+  const said = {
+    server: SERVER_COPY[kind],
+    usb:
+      copy.here === true
+        ? 'The weekly copy to the USB backup drive last finished on {date}. NekoServer has not looked on it yet.'
+        : 'The weekly copy to the USB backup drive last finished on {date}. Connect that drive, so NekoServer can look on it.',
+    nest: copy.from
+      ? 'The Family Nest of {from} has a backup of this folder from {date}. It comes back over the internet, so it can take a day or more.'
+      : 'A Family Nest has a backup of this folder from {date}. It comes back over the internet, so it can take a day or more.',
+    cards: 'Your backup cards were last written on {date}. NekoServer cannot tell which of these files are on them.',
+    old: 'An older copy, left by a move, is on {drive}. It was last changed on {date}.'
+  }[copy.on];
+  return filled(said, named);
+}
+function copiesList(kind, copies, reports) {
+  const looked = lookedWords(kind),
+    // Once the USB backup drive was looked at, its record says nothing more.
+    known = copies.filter(c => c.on !== 'usb' || !lookedAt(kind)?.usb),
+    said = [...looked, ...known.map(c => copyWords(kind, c))],
+    nodes = [];
+  if (said.length) {
+    const rows = el('ul', 'media-next');
+    rows.append(...said.map(words => el('li', '', words)));
+    nodes.push(rows, hint(ADDED_SINCE[kind] || ADDED_SINCE.other));
+  }
+  if (!reports) {
+    nodes.push(el('p', '', RECORDS_AWAY));
+  } else if (!said.length) {
+    nodes.push(
+      el('p', '', ['photos', 'cloud'].includes(kind) ? sentences(NO_KNOWN_COPY, ASK_A_REPAIR_COMPANY) : NO_KNOWN_COPY)
+    );
+  }
+  return nodes;
+}
+function lostPart(title, ...nodes) {
+  const part = el('div', 'drive-old');
+  part.append(el('h5', '', title), ...nodes);
+  return part;
+}
+function lostKind(k, row) {
+  const size = numeric(k.bytes)
+    ? filled('{size}, measured {when}.', { size: bytes(k.bytes), when: ago(k.measured_at) })
+    : 'NekoServer did not measure how big these files were.';
+  const title = k.made
+    ? filled('{kind} in {folder}', { kind: text(k.words), folder: technical(k.folder) })
+    : text(k.words);
+  return lostPart(
+    title,
+    ...(k.made ? [] : [hint(size)]),
+    ...(k.kind === 'backups' ? [el('p', '', LOST_BACKUPS)] : copiesList(k.kind, list(k.copies), row.reports)),
+    ...(k.made && k.kind === 'music' ? [hint(MADE_MUSIC)] : [])
+  );
+}
+function lostContents(row) {
+  const nodes = [el('h4', '', 'What was on it, and what can come back')],
+    names = words(row.apps),
+    safe = list(row.safe).map(k => filled('{kind} ({drive})', { kind: text(k.words), drive: text(k.drive) }));
+  nodes.push(...list(row.kinds).map(k => lostKind(k, row)));
+  if (names.length) {
+    nodes.push(
+      lostPart(
+        'App settings and logins',
+        hint(filled('Of {apps}.', { apps: listed(names) })),
+        ...copiesList('apps', list(row.app_copies), row.reports)
+      )
+    );
+  }
+  nodes.push(lostPart('Files you put there yourself', el('p', '', OWN_FILES)));
+  if (safe.length) {
+    nodes.push(
+      el('p', '', filled('These are not on this drive, so they are still there: {kinds}.', { kinds: listed(safe) }))
+    );
+  }
+  return [...nodes, ...lookAtBackups(row)];
+}
+/* The Restore page's look, asked for from here: it reads the backups and changes nothing. That
+ * page's program is on the apps drive. */
+function lookAtBackups(row) {
+  const kinds = list(row.kinds).map(k => k.kind);
+  if (!row.reports || state.controlError || !(words(row.apps).length || kinds.some(k => RESTORE_WITH_FILES.has(k)))) {
+    return [];
+  }
+  const look = keyed(
+    button('Check these backups', () => void restoreAsk('look')),
+    'broken-look:' + row.id
+  );
+  look.disabled = restoreWorking();
+  const said = el('p', RESTORE.refused ? 'reason' : 'hint');
+  said.setAttribute('role', 'status');
+  said.textContent =
+    RESTORE.refused || (restoreWorking() ? RESTORE_WORKING.look : 'NekoServer looks which backups it can read now.');
+  const actions = el('div', 'update-actions');
+  actions.append(look);
+  return [said, actions];
+}
+
+/* ---- a new drive ---- */
+/* Whether setup has to ask where the files or apps of this drive go now. A drive with only
+ * folders the Media folders page made is given up on the dashboard. */
+function setupReplaces(row) {
+  return ['data_ssd', 'media_hdd'].includes(row.id) || words(row.apps).length > 0 || list(row.kinds).some(k => !k.made);
+}
+function olderCopy(row) {
+  return list(row.kinds).some(k => list(k.copies).some(c => c.on === 'old'));
+}
+function lostNewDrive(row) {
+  const nodes = [el('h4', '', 'Put in a new drive'), el('p', '', KEEP_OLD_DRIVE)];
+  if (!setupReplaces(row)) {
+    const actions = el('div', 'update-actions');
+    actions.append(goTo('Open Media folders', 'media', 'media'), goTo('Open Drives', 'drives', 'drives'));
+    return [...nodes, numbered(ONLY_MADE_STEPS), actions];
+  }
+  const names = words(row.apps),
+    [connect, run, prepare] = NEW_DRIVE_STEPS,
+    synced = names.includes('Nextcloud') || list(row.kinds).some(k => k.kind === 'cloud');
+  if (row.id !== 'data_ssd' && row.id !== 'media_hdd' && olderCopy(row)) {
+    nodes.push(
+      el(
+        'p',
+        '',
+        'There may be a quicker way: your server still has an older copy, left by a move. On the Drives page, the card of these files offers to use it again.'
+      ),
+      goTo('Open Drives', 'drives', 'drives')
+    );
+  }
+  nodes.push(
+    numbered([
+      connect,
+      ...(synced ? [PAUSE_THE_SYNC] : []),
+      ...(names.includes('Immich') ? ['You use Immich, so read the guide below before you run setup.'] : []),
+      run,
+      prepare
+    ]),
+    commandBox(SETUP_COMMAND)
+  );
+  return nodes;
+}
+
+/* ---- the files back ---- */
+/* The Restore page with this kind chosen. */
+function openRestore(what) {
+  Object.assign(RESTORE.form, newRestoreForm(), { what });
+  location.hash = '#restore';
+}
+function restoreStep(label, what) {
+  return keyed(
+    button(label, () => openRestore(what)),
+    'broken-restore:' + what
+  );
+}
+const RECOVERY_STEPS = {
+  photos:
+    'Photos: run the command below and choose “Photos and videos (Immich)”. When the photos are copied, the menu shows the command that puts them into Immich’s library. Run it, then run setup again. Immich may not start before its photos are back.',
+  music:
+    'Music: run the command below and choose “Music files, from the nightly music backup”. The menu then shows the command that puts the music back into your library.',
+  cards: filled('Backup cards: run the command below and choose “{choice}”.', { choice: 'From backup cards' })
+};
+/* With the apps drive gone, two apps come back in a way of their own. */
+const OWN_WAY_BACK = {
+  Immich: 'Immich: your photos show again once its database copy is loaded. The guide below has the steps.',
+  Nextcloud: 'Nextcloud: when setup finds its backup, it asks whether to bring Nextcloud back. Answer yes.'
+};
+function lostRestore(row) {
+  const kinds = list(row.kinds),
+    has = kind => kinds.some(k => k.kind === kind && (list(k.copies).length || lookedAt(kind)?.places.length)),
+    from = on => kinds.some(k => list(k.copies).some(c => c.on === on)),
+    // Without the apps drive no record says whether there is a backup of them.
+    apps = words(row.apps).length > 0 && (!row.reports || list(row.app_copies).length > 0),
+    menu = [has('photos') && 'photos', has('music') && 'music', from('cards') && 'cards'].filter(Boolean),
+    actions = el('div', 'update-actions'),
+    nodes = [el('h4', '', 'Get your files back')];
+  if (row.state !== 'replaced') {
+    nodes.push(
+      el(
+        'p',
+        '',
+        row.state === 'nas'
+          ? 'Do this only when the drive in the box cannot be used again.'
+          : 'Do this once the new drive is set up. This page keeps these steps for 30 days after that.'
+      )
+    );
+  }
+  if (menu.length) {
+    nodes.push(numbered(menu.map(step => RECOVERY_STEPS[step])), commandBox(installer(true) || RECOVER_COMMAND));
+  }
+  if (has('cloud')) {
+    nodes.push(
+      el(
+        'p',
+        '',
+        'Nextcloud files: let your computers finish syncing first. Then open Restore. It copies the files into a new folder and says how to put them back.'
+      )
+    );
+    actions.append(restoreStep('Restore Nextcloud files', 'cloud'));
+  }
+  if (apps) {
+    nodes.push(
+      el('p', '', 'App settings and logins: Restore copies them into a new folder and says how to put them back.')
+    );
+    actions.append(restoreStep('Restore app settings', 'apps'));
+  }
+  if (row.id === 'data_ssd') {
+    nodes.push(...words(row.apps).flatMap(app => (OWN_WAY_BACK[app] ? [el('p', '', OWN_WAY_BACK[app])] : [])));
+    actions.append(restoreStep('Restore app passwords', 'passwords'));
+  }
+  if (from('nest')) {
+    nodes.push(el('p', '', 'From a Family Nest: open the Family Nest page, and use its Restore files card.'));
+    actions.append(goTo('Open Family Nest', 'nest', 'nest'));
+  }
+  nodes.push(...(actions.children.length ? [actions] : []));
+  if (!menu.length && !actions.children.length) {
+    nodes.push(el('p', '', 'NekoServer knows of no backup to restore here.'));
+  }
+  nodes.push(
+    hint('A restore never replaces a file you have now. New backups start by themselves at their next scheduled time.')
+  );
+  return nodes;
+}
+
+/* ---- the page ---- */
+function lostDriveCard(row) {
+  const card = el('article', 'card drive-mirror'),
+    replaced = row.state === 'replaced',
+    title = replaced
+      ? filled('Bring back what was on the old drive ({drive})', { drive: text(row.name) })
+      : filled(row.state === 'array' ? '{drive} cannot be read' : '{drive} is not connected', {
+          drive: text(row.name)
+        });
+  // Two rows can have one name: the drive replaced, and the new one gone too.
+  card.id = 'broken-' + (replaced ? 'replaced-' : '') + row.id;
+  card.append(
+    cardHeading(title, badge(...(LOST_BADGES[row.state] || DRIVE_AWAY.missing))),
+    ...lostDisks(row),
+    hint(lostSince(row))
+  );
+  if (row.state === 'array') {
+    card.append(el('p', '', SPREAD));
+  }
+  if (row.state === 'nas') {
+    card.append(el('p', '', IN_THE_BOX));
+  } else if (!replaced) {
+    card.append(...lostFirst(row));
+  }
+  card.append(
+    ...lostContents(row),
+    ...(NO_NEW_DRIVE.includes(row.state) ? [] : lostNewDrive(row)),
+    ...lostRestore(row)
+  );
+  card.append(outsideLink(READ_GUIDE, LOST_GUIDE));
+  return card;
+}
+/* What else a person may come here with: a mirror's drive, a drive that still works, the USB
+ * backup drive. */
+function otherBrokenDrives(s) {
+  const cards = [],
+    said = (title, words, action) => {
+      const card = el('article', 'card drive-mirror');
+      card.append(el('h3', '', title), el('p', '', words), action);
+      cards.push(card);
+    };
+  for (const a of list(s.arrays).filter(a => a.status === 'degraded' && a.no_copies !== true)) {
+    said(
+      arrayShown(a),
+      'One drive of this mirror stopped working. Your files are still there, on the drives that work. The Drives page says which drive to replace.',
+      goTo('Open Drives', 'drives', 'drives')
+    );
+  }
+  for (const d of list(s.storage).filter(d => d.status === 'mounted' && object(d.smart).status === 'fail')) {
+    said(
+      filled('{drive} is failing', { drive: text(d.name) }),
+      'This drive still works, but it is failing. Copy your files off it now.',
+      keyed(
+        button('View guide', () => showGuide('health')),
+        'broken-guide:' + d.id
+      )
+    );
+  }
+  if (list(s.backups).some(job => job.id === 'external' && job.status !== 'disabled')) {
+    said(
+      'Did your USB backup drive break?',
+      'Your files on the server are not affected. Only the copies on that drive are gone. The guide says how to use another USB drive, under “Another USB drive”.',
+      outsideLink(READ_GUIDE, GUIDE_PAGES + 'STORAGE.md')
+    );
+  }
+  return cards;
+}
+function renderBroken() {
+  if (!state.status) {
+    put('broken-page', [empty('Waiting for your server’s status.')]);
+    return;
+  }
+  const rows = lostDrives(),
+    gone = rows.filter(row => row.state !== 'replaced');
+  const nodes = rows.map(lostDriveCard);
+  if (gone.length > 1) {
+    nodes.unshift(
+      hint('More than one drive is not connected. Check their cables first. Then begin with the first one below.')
+    );
+  }
+  if (!rows.length) {
+    nodes.push(empty('Every drive that holds your files is connected. There is nothing to do here.'));
+  }
+  put('broken-page', [...nodes, ...otherBrokenDrives(state.status)]);
 }
 
 /* ---------- add apps ---------- */
@@ -15544,6 +16066,7 @@ const PAGES = {
   updates: renderUpdates,
   media: renderMedia,
   drives: renderDrives,
+  broken: renderBroken,
   cards: renderCards,
   nest: renderNest,
   themes: renderThemes,

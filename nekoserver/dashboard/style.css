@@ -2361,6 +2361,13 @@ body.tv {
   margin: 12px 0 4px;
   font-size: 14px;
 }
+.drive-mirror h5 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+#broken-page .card {
+  margin-bottom: 14px;
+}
 .drive-mirror .row > div,
 .drive-old {
   min-width: 0;

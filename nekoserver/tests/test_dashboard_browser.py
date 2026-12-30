@@ -448,6 +448,61 @@ class LongLabelsInBrowserTests(unittest.TestCase):
                         self.assertEqual(others, [1, 1])
 
 
+def lost_drive_snapshot():
+    """The snapshot with the media drive gone, as broken_drive.rs gives it, with long names."""
+    now = time.time()
+    nest = {'on': 'nest', 'at': now - 9e5, 'from': 'Grandmother-in-the-mountains'}
+    usb = {'on': 'usb', 'at': now - 9e5, 'here': False}
+    photos = {'kind': 'photos', 'words': 'Photos', 'bytes': 6e11, 'measured_at': now - 9e5, 'copies': [usb, nest]}
+    folder = '/mnt/nekoserver-drives/d3/media/a-very-long-folder-name-for-films-and-shows'
+    films = {'kind': 'movies', 'words': 'Films and shows', 'made': True, 'folder': folder, 'copies': []}
+    disk = {'model': 'WDC-WD40EFRX-68N32N0-LONG', 'serial': 'WD-WCC7K1234567-0123456789', 'size_bytes': 4e12}
+    row = {'id': 'media_hdd', 'name': 'Media drive', 'state': 'missing', 'since': now - 3600, 'disks': [disk]}
+    row |= {'kinds': [photos, films], 'apps': ['Immich'], 'app_copies': [usb], 'reports': True}
+    row['safe'] = [{'words': 'Music', 'drive': 'Extra drive d3'}]
+    found = snapshot()
+    found['storage'][1]['status'] = 'missing'
+    return {**found, 'lost_drives': [row]}
+
+
+@unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
+class LostDriveInBrowserTests(unittest.TestCase):
+    """The page about a broken or missing drive, without the PIN and the control service."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        status = Path(cls.folder.name) / 'status.json'
+        status.write_text(json.dumps(lost_drive_snapshot()))
+        cls.server, cls.address = serve(status, Path(cls.folder.name) / 'no-control.sock')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.terminate()
+        cls.server.wait(timeout=10)
+        cls.folder.cleanup()
+
+    browse = DashboardInBrowserTests.browse
+
+    def test_the_page_is_read_at_phone_width_without_sideways_scrolling(self):
+        (words,) = self.browse(('pageText', {'route': 'broken', 'id': 'broken-page'}))
+        self.assertIn('First, check that it is really broken', words)
+        self.assertIn('Put in a new drive', words)
+        for route in ('broken', 'drives', 'attention'):
+            for width in (390, 320, 195):
+                with self.subTest(route=route, width=width):
+                    ((scroll, window, overlap),) = self.browse(('pageWidth', {'route': route, 'width': width}))
+                    self.assertLessEqual(scroll, window)
+                    self.assertFalse(overlap, 'the title of the page is under its buttons')
+
+    def test_the_alert_and_the_drives_card_lead_to_it(self):
+        # The page's own alert: this snapshot has none of the server's.
+        (alert,) = self.browse(('pageKeys', {'route': 'attention', 'id': 'attention-list'}))
+        self.assertIn('open-mount:media_hdd', alert)
+        (card,) = self.browse(('pageKeys', {'route': 'drives', 'id': 'drives-page'}))
+        self.assertIn('broken:media_hdd', card)
+
+
 @unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
 class MediaFoldersInBrowserTests(unittest.TestCase):
     """The Media folders page, signed in (a stand-in control service answers it)."""

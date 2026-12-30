@@ -196,6 +196,8 @@ const DETAILED = new Set([
   'loadAgain',
   'nestSlotSaves',
   'drivesFlow',
+  // The page about a broken or missing drive.
+  'brokenFlow',
   'appsTabWords',
   // The window about Immich's next major version.
   'immichUpgrade',
@@ -289,6 +291,8 @@ const ASK_PAGE = [
   'drivesState',
   'DRIVES',
   'renderDrives',
+  // The page about a broken or missing drive (brokenFlow below).
+  'renderBroken',
   'mediaBrowse',
   'load',
   'appsTab',
@@ -1743,6 +1747,29 @@ SPECIAL.drivesFlow = async ({
   return {
     sent: sent.filter(([path]) => !['/api/control/storage-state', '/api/control/storage-look'].includes(path)),
     ...seenAfter(byId, dialog, 'drives-page')
+  };
+};
+/* The page about a broken or missing drive, drawn from `status`, with the Restore page's look
+   `found` when it was made; then `steps`, the keys of the buttons pressed. `signedIn`: with the
+   PIN. Returns the page, the look it asked for, and where the last button led. */
+SPECIAL.brokenFlow = async ({ status, found = null, signedIn = true, controlError = null, steps = [] }) => {
+  const byId = keptPage();
+  Object.assign(app.state, { route: 'broken', status, controlError });
+  app.state.control = { access: { signed_in: signedIn, pin_set: true } };
+  const answer = { ok: true, working: false, found };
+  Object.assign(app.RESTORE, { answer: found && answer, refused: '', waiting: null });
+  globalThis.location.hash = '#broken';
+  const sent = server(path => (path === '/api/control/restore-start' ? { ok: true, id: 'job-1' } : answer));
+  app.renderBroken();
+  for (const key of steps) {
+    press(keyedIn(byId('broken-page'), key));
+    await settle();
+  }
+  return {
+    ...seenAfter(byId, byId('dialog'), 'broken-page'),
+    asked: sent.filter(([path]) => path === '/api/control/restore-start').map(([, body]) => body),
+    led: globalThis.location.hash,
+    chosen: app.RESTORE.form.what
   };
 };
 const text = v => (typeof v === 'string' ? v : '');
