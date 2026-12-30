@@ -255,6 +255,52 @@ The standby timer for a hard drive on SATA is **60 minutes** (`hdparm -S 242`), 
 
 The planned tasks run in NekoServer's background program (Rust). Python does setup and the recovery you start by hand. NekoServer never erases a drive by itself. The Drives page erases a disk only when you press **Erase and prepare** (or **Erase and use as the replacement**) and confirm. **Erase and prepare** leaves the last 128 MB of the disk unused, so that a second drive of the same size, which may be a little smaller, can mirror it one day. MONTHLY-MAINTENANCE.md, APP-BACKUPS.md and HOST-BACKUPS.md say how many snapshots are stored. Old copies are not cleared out of the add-only photo and Nextcloud copies.
 
+## Your drives test themselves
+
+Every drive counts its own faults, and most drives can test themselves. NekoServer has each drive do that once a month and follows its counts from day to day. **Server health** shows the result on each drive's card, with more under **About this drive's health**.
+
+**The test.** The drive reads its own surface. NekoServer only starts the test, looks how far it is and stops it. It writes nothing to your files or partitions.
+
+| Drive | Its monthly test |
+| --- | --- |
+| Hard drive on SATA | Its whole surface, in parts of about 45 minutes over several nights. A drive that can't be tested in parts gets its long test in a night with room for it, or else its short one. |
+| SSD (SATA or NVMe) | Its own short test, about two minutes. For an NVMe SSD this needs smartctl 7.4 or newer. Debian 12 has an older one, so the card then says to install the newest Linux updates. |
+| Drive in a USB case | The short test, when the case lets it through. A hard drive's whole surface is read only after two short tests ended properly. A case that cuts the long test off three nights in a row gets only the short one from then on. |
+| Drive in a mirror | As the same drive alone, one drive at a time, and never while the mirror lacks a drive or is being rebuilt |
+| USB backup drive, USB stick, memory card, drive in a network storage box | None |
+
+**When.** `nekoserver-drive-test.timer` tries at 10 and 40 minutes past each hour between midnight and 07:00, in your `timezone`. A new round begins on the 2nd, because the 1st belongs to the monthly check. A test starts only when all of this is true:
+
+- No backup, restore, update, check, upgrade, setup, drive change or Family Nest task is running or left unfinished. No mirror is being rebuilt, checked or scrubbed.
+- The next backup or update is more than 15 minutes after the test would end.
+- Jellyfin has no film open, and the drive did little in the last two minutes.
+- The drive is awake, and a hard drive is cooler than 50 °C. A drive that always sleeps at night is woken after ten nights without a test, at most once a night.
+- The drive is not failing. A failing drive is not worked harder.
+
+While a test runs, NekoServer looks every 15 seconds whether another task has begun. If one has, it stops the drive's test, and that part is done again another night. The same happens after a restart. A test that was stopped or cut off is never counted as a fault of the drive. A missed night is not caught up in the daytime.
+
+**Test this drive now** on the drive's card (with the PIN) tests the whole drive at once, also in the daytime. It waits while another task runs, then goes on. **Stop this test** ends it.
+
+If Linux already tests the drives on a schedule of its own (`smartd` with `-s`), NekoServer starts no tests. It only reads how those ended.
+
+**What the alerts mean.** A count from years ago says nothing about today, so the first count NekoServer sees is only the starting point. An alert needs a count that grows or stays, in at least two readings.
+
+| Alert | It comes when |
+| --- | --- |
+| **Check the cable** | Errors between the drive and the server grew by 10 or more in 7 days, on at least two days, or by 100 or more in one day, and nothing else about the drive got worse in 30 days. After you press **I checked the cable**, only new errors count. |
+| **Trouble reading a few places**, **signs of wear**, **did not pass its self-test** | One sign of damage: a place that could not be read for a day, 10 or more such places at once, data the drive could not give back, worn places replaced with spare ones, or one failed test. It ends by itself once no place was unreadable for 14 days, nothing else grew for 30 days and a whole test passed. |
+| **Replace the drive** | The drive's own verdict is "failing" twice in a row, the same part failed its test on two nights, 10 or more places stayed unreadable for a day, unreadable places or lost data grew on two days in 30, worn places were replaced on three days in 30 or 50 of them in 30 days, or two different signs came together. This alert stays until the drive is replaced. |
+| **The drive is worn** | An SSD has used 90% or more of the writing it was made for. That is age, not damage. |
+
+Many drives fail without any sign. Your backups are what protect your files.
+
+NekoServer keeps each drive's counts in `/var/lib/nekoserver-drives/health`, on the system drive, so they are still there when the drive they are about is gone. The file is named after the drive itself, so it follows the drive to another socket. Two drives that give the same identity can't be told apart, and neither gets a history. To see what the last test run did:
+
+```bash
+systemctl list-timers nekoserver-drive-test.timer
+sudo journalctl -u nekoserver-drive-test.service -n 30 --no-pager
+```
+
 ## If a drive disappears
 
 When the apps drive or the media drive disappears while the server runs (unplugged, a loose cable, a USB case that reset), Docker stops and every app with it, so that nothing is written in the drive's place on the system drive. The backups refuse to run, and the dashboard shows the drive as **Not connected**. An Extra drive that is not connected stops only the tasks that use it:

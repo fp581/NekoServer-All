@@ -19,12 +19,13 @@ This page is the technical reference for the compiled program that runs NekoServ
 | download-vpn | The Downloads through a VPN card's changes |
 | heartbeat | The check-in with the outside service of the outage warnings |
 | storage-guard, gateway-guard, check-drives, check-compose | The checks before Docker, the home gateway, a backup or an update starts |
+| drive-test | Each drive's test of itself, once a month in parts (`nekoserver-drive-test.timer`), or now from the dashboard (`nekoserver-drive-test-now.service`). It gives smartctl only the commands listed in `src/self_test.rs`. With `--abort` it stops a test that a cut-off run left behind |
 | drive-return, nas-watch | Bring a drive or a NAS that came back into use again |
 | name-lookup | Before Tailscale starts: puts back the `/etc/resolv.conf` that a power cut left with Tailscale (`nekoserver-name-lookup.service`) |
 | diagnostic-report | The report for a helper, printed as plain text (`sudo bash install.sh --report`; the dashboard's Help page gets the same through the control service). Only the fields listed in `src/shared.json` can be in it, and free text goes through `src/report_filter.rs`. It writes nothing and sends nothing. |
 | name-lookup-check | Every 10 minutes (`nekoserver-name-lookup-check.timer`): whether names on the internet can be looked up, by asking for the address of `api.github.com`, which the daily update check uses too. When that fails, it tries the last address it found, to tell a broken name lookup from an internet that is down. The dashboard's collector, which has no network, reads the result |
 | jellyfin-streaming-sync | Started when P2P Stream writes into its two folders (a systemd folder watch), and every 10 minutes by a timer, because the watch is not recursive and misses a new episode in a season folder that was there already. It looks only at the title and season folders changed since its last check, and asks Jellyfin to scan "Streaming films" or "Streaming shows" when something found in search is not listed there or has no poster, at most every 20 seconds per library |
-| collect | Scheduled dashboard metrics, disks/SMART, application state and sanitized reports; notes the drives' names in `/var/lib/nekoserver-drives` |
+| collect | Scheduled dashboard metrics, disks/SMART, application state and sanitized reports; notes the drives' names and their health from day to day in `/var/lib/nekoserver-drives` |
 | preservation | Weekly original-photo archive and Immich database dump |
 | weekly | Scheduled mounted external add-only photo copy |
 | hdd-policy | Guarded media SATA standby setup at installation/boot |

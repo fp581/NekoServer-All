@@ -423,6 +423,45 @@ that the serial number shown is the one on the label, for each brand at hand. Ev
 phone's message, the page, the note before and after, `cat /proc/mdstat` or `btrfs filesystem show`.
 Cleanup: snapshot.
 
+## Each drive's health and its monthly test
+
+By hand, when the code of `drive_history.rs`, `drive_test.rs`, `self_test.rs`, `drive_care.rs`,
+`drive_buttons.rs` or `quiet.rs` changed. The samples in `tests/fixtures/smart` are written by hand
+after smartctl's own code, not recorded from drives.
+
+**On a virtual machine.** Virtual disks (virtio, Hyper-V) have no SMART. QEMU's emulated SATA and
+NVMe disks answer some of it (`-device ide-hd`, `-device nvme`, each with a `serial=`). In this order:
+
+1. A server with virtio disks: each card says that the drive doesn't say how healthy it is. No alert,
+   no failed service, no **Test this drive now**, and after a night the log of
+   `nekoserver-drive-test.service` has no error.
+2. The same with an emulated SATA disk as the media drive: its card has **About this drive's health**.
+   `/var/lib/nekoserver-drives/health` holds one file for it, readable by root only. After the disk is
+   moved to another port, the same file goes on.
+3. `systemctl start nekoserver-drive-test.service` at night (set the clock): `round.json` there says
+   what was tried, and why a drive takes no test. Started by day, the service ends at once.
+4. A stand-in `smartctl` first in the service's `PATH` that says a test is running and notes what it is
+   asked: the nightly app backup started by hand while the test runs. Expected within 15 seconds: one
+   `--abort`, the backup not held up, and the part not counted. Again with a Drives page change, setup
+   and the monthly check.
+5. With the same stand-in, `systemctl kill -s KILL nekoserver-drive-test.service`: one `--abort` from
+   the service's own end. Then the power cut during a test: after the start nothing is stopped, no
+   alert comes, and the same part is asked for at the next night.
+6. **Test this drive now** and **Stop this test** from a phone, each asking for the PIN; a second press
+   for another drive is refused; a backup started meanwhile is waited for, and the test goes on.
+7. The stand-in with cable errors that grow over two days (set the clock): the alert, the phone's line
+   once and not again the next day, **I checked the cable**, the alert gone within two minutes.
+8. A server of an earlier release upgraded, with a stand-in whose old counts are high: no new alert.
+9. An mdadm mirror and a Btrfs mirror with one drive detached: no drive of it is tested. With the
+   mirror being rebuilt, or `btrfs scrub start` on any drive: no test starts.
+
+**Only real drives prove the rest:** that a hard drive takes the test in parts, how long a part really
+takes beside its own estimate, a whole round over a week, and that a backup during a part is not slowed;
+that a SATA SSD and an NVMe SSD (smartctl 7.4 or newer) end their short test; two different USB cases,
+awake and asleep; a sleeping drive that stays asleep until its tenth night; a loose or bad SATA cable;
+and a drive that is really failing. Evidence: the card, the alert, the phone's message, `round.json`, the
+drive's own list (`smartctl -l selftest`) and the service's log. Cleanup: snapshot.
+
 ## The eight safety rules
 
 Each rule holds across many tests. The invariant is stated for NekoServer, with the

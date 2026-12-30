@@ -46,6 +46,7 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **Setup says why it waits when it brings Nextcloud back**: a new database can take minutes to start on a slow drive, and setup said nothing meanwhile.
 - **A rebuilt server that had joined the beta stays on it.** The choice was only on the apps drive, so a server with a new one went back to stable releases. The nightly app backup now notes it, and setup reads it there. This works from the first nightly backup after this upgrade.
 - **A mirror that loses a drive says which one**: the alert, the phone alert and the Drives page name the drive by its make, size and the serial number on its label, and say which drives to leave in. When NekoServer is not certain, it says so and names none. If your drive bays have lights that the server can check, a button lets the right bay blink. No server with such lights was at hand to test this, so the first use asks whether you see it.
+- **Your drives test themselves once a month, and the alerts say what to do first**: a hard drive reads its whole surface in parts at night, an SSD does its short test, and the test stops as soon as a backup or another task begins. A drive is now judged by what its own counts do from day to day, so an old count raises no alert. "Check the cable" comes when only connection errors grow, "Replace the drive" when the drive itself is failing. Each drive's card on Server health has the details, **Test this drive now** and **I checked the cable**.
 
 ## v2.0.0-rc.17
 

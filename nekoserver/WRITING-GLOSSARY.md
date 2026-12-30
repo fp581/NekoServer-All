@@ -129,6 +129,7 @@ other their names.
 | browser alerts | A browser's own notifications while the page is open | |
 | outage warnings | An outside service that warns when the server stops checking in | heartbeat, server heartbeat, outage monitor |
 | the outside service; check-in; check-in address | That service; one message to it; its Ping URL | the monitor |
+| self-test | A drive's own test of itself, once a month | SMART test, drive scan, surface scan |
 | app health checks | The hourly check of the apps | media monitor, app connection checks, detailed app checks |
 | server check | The checklist run by acceptance.py | acceptance test |
 | Startup services | What starts with the server. "Starts automatically" and "running now" are two facts | Starts by itself |

@@ -10,6 +10,8 @@ NekoServer updates the apps once a week, at night, and checks all the backups on
 
 All three use your `timezone` setting (the server's own unless you set one: `"auto"`), daylight saving included. The update nights and the monthly check never catch up a missed night in the daytime. They check the night window (`maintenance.night_end_hour`) before they stop anything, and again before they install. They share one lock with the backups and setup, so no two of them ever run at once. If one is cut off (a power cut), `nekoserver-maintenance-resume.service` finishes or undoes it, from the same note.
 
+The monthly check reads every backup copy. The rest of each drive is read by the drive itself, in its monthly test, which gives way to all of these tasks ([STORAGE.md](STORAGE.md#your-drives-test-themselves)).
+
 These are timers on the server. They run without the dashboard or a chat session.
 
 ## Weekly app updates
