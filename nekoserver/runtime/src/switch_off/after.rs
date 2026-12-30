@@ -4,7 +4,7 @@
 //! and only for a while.
 use super::{
     at_work, close, ended_as, fact, machine,
-    note::{self, Files, Note, Phase, Saved},
+    note::{self, Files, Note, Saved},
     record, start_the_rest, starts, Machine, Which, DOCKER,
 };
 use crate::{
@@ -180,9 +180,14 @@ impl Look<'_> {
             .filter(|disk| disk["role"] == "mirror_member" && !has(&here, disk));
         let new = here.iter().filter(|disk| !has(before, disk));
         let cable = here.iter().filter(|disk| self.more_errors(before, disk));
-        self.last["lost_disks"] = json!(lost.collect::<Vec<_>>());
-        self.last["new_disks"] = json!(new.collect::<Vec<_>>());
-        self.last["cables"] = json!(cable.collect::<Vec<_>>());
+        let found = [
+            ("lost_disks", json!(lost.collect::<Vec<_>>())),
+            ("new_disks", json!(new.collect::<Vec<_>>())),
+            ("cables", json!(cable.collect::<Vec<_>>())),
+        ];
+        for (key, disks) in found {
+            self.last[key] = disks;
+        }
     }
     fn more_errors(&self, before: &[Value], disk: &Value) -> bool {
         let known = before.iter().find(|one| same(one, disk));

@@ -18,7 +18,7 @@ use crate::{
     common::{self, Error, Result},
     fan_programs::{FanPrograms, Refused},
     fans::{self, Controller, Setting},
-    mac_fan, media_folders, openrgb, restore, storage,
+    mac_fan, media_folders, openrgb, restore, storage, switch_off,
     words::{counted, filled, listed, sentences, Forms, How, Technical},
     Args,
 };

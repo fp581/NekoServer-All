@@ -3,11 +3,11 @@
 //! goes on when the page is closed. What the page shows comes from the note, so every device
 //! shows the same, and a second press finds what the first one started.
 use super::{
-    fact, machine,
+    fact,
     note::{self, Ask, Files, Note, Phase, Power, Saved},
     waits,
 };
-use crate::{assist, collect, common, control::refuse, media_folders::Runner, words::filled};
+use crate::{collect, common, control::refuse, media_folders::Runner, words::filled};
 use serde_json::{json, Value};
 use std::{
     path::Path,
