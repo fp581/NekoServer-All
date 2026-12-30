@@ -95,9 +95,47 @@ When the two differ (a copy of `my-config.json` from before the move, say), the 
 **Adding a drive later** (a second hard drive because the films no longer fit, say). On a server that is set up, setup does not ask again where the films, the photos, the music or Nextcloud's files go. They stay where they are. The dashboard's **Drives** page does this ([DASHBOARD.md](DASHBOARD.md#drives)). Connect the disk and press **Use this drive** (or **Erase and prepare**), and it becomes an Extra drive. Then you can do one of two things:
 
 - Give the films, shows or music more room on it. **Use for films, shows or music** makes a folder there, beside the library, and new downloads can go to it.
-- Move one kind of files to it whole, with **Move to…**. Photos and Nextcloud's files stay in one place, so they are moved, never spread over two drives.
+- Move one kind of files to it whole, with **Replace this drive…**. Photos and Nextcloud's files stay in one place, so they are moved, never spread over two drives.
 
 The apps' own settings and databases are not moved this way. To put a whole drive in place of another, `migrate.py` copies everything onto it and switches over, and leaves the old drive as it was ([Moving to a bigger drive](#moving-to-a-bigger-drive), below).
+
+### Each app's files, drive by drive
+
+The Drives page has a card for each app's files: photos, films and shows, music, and Nextcloud files. The card lists every drive those files are on. There are three kinds of folders, and NekoServer takes them from your settings, never from a name it finds on a drive:
+
+- **The app's own library**, on the drive your settings name (`"locations"`).
+- **A folder NekoServer made on an Extra drive** (`media/movies`, `media/tv` or `media/music` on that drive), which your settings mark as made by NekoServer.
+- **Your own folder**, connected on the Media folders page. It is only shown. NekoServer never moves or deletes it.
+
+**What Delete these files takes.** Nothing outside this list is ever touched:
+
+| Files | What is deleted |
+| --- | --- |
+| Films and shows, in the library | `library/movies`, `library/tv` and `library/downloads`, without the music's downloads |
+| Films, shows or music, in a folder NekoServer made on an Extra drive | that folder |
+| Music, in the library | `library/music` and `library/downloads/music` |
+| Photos, once Immich is removed | `photos/immich-library`, and Immich's settings and database (`appdata/immich` and `compose/immich` on the apps drive) |
+| Nextcloud files, once Nextcloud is removed | `cloud/files`, and Nextcloud's settings and database (`appdata/nextcloud` and `compose/nextcloud` on the apps drive) |
+
+**Deleted files wait 7 days.** NekoServer moves them into a folder at the top of the same drive, `nekoserver-deleted-<files>-<id>`, and leaves an empty folder for the app. This takes a moment, whatever the size. The room is free again after the 7 days, or when you press **Delete now**. A list of what waits is in `/etc/nekoserver-backups/storage/deleted.json`. `nekoserver-deleted-files.timer` looks every hour whether the time of some has come. When the server was off, or its clock was wrong when it started, the files stay up to a day longer.
+
+**If the power fails.** What the drives hold afterwards, and what the next start does:
+
+| Change | The power fails | The drives hold | The next start |
+| --- | --- | --- | --- |
+| Delete these files | while Radarr, Sonarr and Lidarr are told, or while the apps pause | everything in its place | tells those apps to look for the files again |
+| Delete these files | while the files are set aside | some folders in place, some in `nekoserver-deleted-…` | puts every folder back, before the apps start |
+| Delete these files | after that | every file in `nekoserver-deleted-…` | writes down that they wait: you can bring them back |
+| Bring them back | at any moment | some files back, some still set aside | puts the rest back, before the apps start |
+| Delete now, or the 7 days are over | at any moment | some of the deleted files | deletes the rest, once the apps have started |
+| Replace a folder on an Extra drive | before the switch | the folder in place, and a part of a copy on the new drive | deletes that part of the copy |
+| Replace a folder on an Extra drive | after the switch | the whole folder on both drives | connects the new folder before the apps start, then sets the old one aside |
+| Erase a disk and move files there | while the disk is prepared | the files in their place | adds the disk when its filesystem was finished. Otherwise it is erased again when you ask |
+| Erase a disk and move files there | between the two | an empty Extra drive, and the files in their place | nothing: the page says what to press |
+
+When a drive is not connected at that start, its part waits until it is.
+
+**Folders NekoServer does not look after.** The page also lists folders at the top of a drive that NekoServer did not make and that are not connected on the Media folders page, with their names and sizes. NekoServer never moves, deletes or explains them. **Add to the backup** adds one to your [Family Nest](FAMILY-NEST.md) backup, the only NekoServer backup that takes any folder.
 
 ### Folders of films, shows and music you already have
 
@@ -304,7 +342,7 @@ If you run containers there that you want to keep, first write down what they ar
 
 ## Moving to a bigger drive
 
-For more room for one kind of files (photos, films and shows, music, Nextcloud's files or the backups), the Drives page's **Move to…** is simpler: see *Adding a drive later*, above. To put a whole drive in place of the old one (the apps drive, with the apps' settings and databases, or the whole media drive), use `migrate.py`.
+For more room for one kind of files (photos, films and shows, music, Nextcloud's files or the backups), the Drives page's **Replace this drive…** is simpler: see *Adding a drive later*, above. To put a whole drive in place of the old one (the apps drive, with the apps' settings and databases, or the whole media drive), use `migrate.py`.
 
 `migrate.py` moves the apps drive or the media drive to a new drive while both are connected, and leaves the old drive exactly as it was. On a server set up with one disk, the apps drive's or the media drive's part is a folder of the system drive (`/var/lib/nekoserver/apps` or `/var/lib/nekoserver/media`). Then it moves that part onto the new drive the same way, and leaves the folder as it was (it still takes its room there until you delete it). When both parts are folders of one drive of their own, they can't be moved apart yet: the move says so and changes nothing. Run it from the NekoServer folder you downloaded, which is on the system drive. The drive being moved is closed during the switch, so a copy of NekoServer on that drive can't do it.
 

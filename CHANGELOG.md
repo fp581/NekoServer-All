@@ -45,6 +45,7 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **The weekly Linux update note is true on a Linux without snapshots**: on Arch and similar systems it said that the monthly night installs all updates, also where the monthly night can't. It now says to install them yourself.
 - **Setup says why it waits when it brings Nextcloud back**: a new database can take minutes to start on a slow drive, and setup said nothing meanwhile.
 - **A rebuilt server that had joined the beta stays on it.** The choice was only on the apps drive, so a server with a new one went back to stable releases. The nightly app backup now notes it, and setup reads it there. This works from the first nightly backup after this upgrade.
+- **The Drives page shows each app's files drive by drive, and can delete them**: every card lists the drives those files are on, with **Replace this drive…** (it was **Move to…**, and now takes a new disk too), **Delete these files…** and **Add a drive…**. Deleted files wait 7 days, and until then **Bring them back** undoes it. Photos and Nextcloud files can be deleted once their app is removed. The page also lists folders NekoServer does not look after, and can add one to your Family Nest backup. **Delete set-aside files** now works: the server refused it although you had ticked the box.
 
 ## v2.0.0-rc.17
 

@@ -393,6 +393,54 @@ unmounts the drive. Evidence: the review, `/etc/fstab`, `findmnt`, the app snaps
 manifest, `tar -t` of the monthly snapshot, the rollback's log, the dashboard, the
 journal with the drive away. Cleanup: snapshot.
 
+## Each app's files on the Drives page
+
+By hand, on the virtual machine, when `drive_parts.py`, `part_jobs.py` or `app_searches.py` changed.
+A server with a media drive, two Extra drives and a spare disk; Jellyfin, Radarr, Sonarr, Lidarr and
+qBittorrent with real files (a few films, a show, an album, one finished download that is still
+shared); a folder made on the first Extra drive; a folder of the tester's own on it, connected; and
+one at the top of the media drive that is not connected. Before each case, the checksum of every
+file on every drive is written down. After it, every file outside what the case names has the same
+one. Run the cases in this order:
+
+1. *What the page lists.* Each card names the drives its files are on. The tester's own folder has no
+   button. The folder that is not connected is listed at the bottom with its size, and nothing
+   NekoServer made is listed there.
+2. *Delete all films and shows, then Bring them back.* In between: Jellyfin and Navidrome play music,
+   the folders are empty, Radarr and Sonarr download nothing for an hour, and a new film can be added
+   and is imported. Written down: whether Radarr, Sonarr and Jellyfin still list the deleted films, for
+   how long, and what clears them (the page only says that they may). Afterwards the films play, the
+   ones that were monitored are monitored again, and no others are.
+3. *Delete now, and the 7 days.* Delete now frees the room. For the timer, the server's clock is set
+   8 days ahead: the files stay after the first run of `nekoserver-deleted-files.service`, and are gone
+   after one a day later. The clock set 10 years ahead for one start and then right again: the files stay.
+4. *Photos.* Immich removed, all photos deleted, Immich added again: it starts new and empty, and the
+   photo archive and the USB copy are untouched. Once more, but brought back before the add: Immich has
+   its photos, albums and people.
+5. *Nextcloud, with a computer that stays in step with it the whole time.* Nextcloud removed, all files
+   deleted, Nextcloud added again, the computer signed in again. **Every file on that computer is
+   still there.**
+6. *Replace this drive.* A folder on an Extra drive moved to the other one: Jellyfin's watched marks
+   and Radarr's films stay, and the old copy is deleted from Set-aside files. Then the spare disk
+   erased and Photos moved there with one press.
+7. *Power cut.* `virsh destroy` while the apps are told, while the files are set aside (`Setting the
+   files aside`), while the apps start and while files are deleted for good; while files are brought
+   back; in the copy, right after the switch and during setup of a moved folder; and between "Extra
+   drive d4 is ready" and the move. After each start: the table in STORAGE.md, "Each app's files, drive by drive".
+8. *A drive pulled* (its disk detached) while files are set aside, and while they are deleted for
+   good. The page names the drive. With the disk attached again and the server restarted, the files
+   are back in the first case and gone in the second.
+9. *A drive that takes no new files* (`mount -o remount,ro`), one with a folder that is a Btrfs
+   subvolume, and one with another drive mounted inside the films: "Nothing was deleted", and nothing was.
+10. *A full target* while a folder moves: the old folder stays in use.
+11. *Add to the backup*, with a Family Nest and without one.
+
+`tests/part-loop-tests.sh` (as root, and in CI) checks the renames and the delete on real ext4, XFS and Btrfs.
+Only a real server shows: how long a library of several terabytes on a slow USB disk takes to
+delete while a film plays, and whether the pause stays under two minutes.
+Evidence: the page before and after each step, `deleted.json`, the journal of the units, the lists of
+checksums. Cleanup: snapshot.
+
 ## The eight safety rules
 
 Each rule holds across many tests. The invariant is stated for NekoServer, with the
