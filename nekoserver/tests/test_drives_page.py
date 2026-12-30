@@ -961,5 +961,78 @@ class DrivesNewWordsTests(unittest.TestCase):
         self.assertEqual(outcome[2], said)
 
 
+NOT_ENOUGH = 'It is too small. It needs at least 4 TB.'
+
+
+@unittest.skipUnless(NODE, 'node is not installed')
+class ProtectPageTests(unittest.TestCase):
+    """Add protection: the offer, the choice of the drive, the confirmation, and what the page says
+    while the second copy is made (the look's `protect`, mirror_make.offer)."""
+
+    def look(self, **more):
+        row = {'by_id': 'ata-WD_S1', 'serial': 'S1', 'size_bytes': 4e12, 'model': 'WD Red Plus'}
+        shown = {**row, 'confirm_words': '4 TB S1', 'on_it': 'exFAT "Holiday" (1.2 TB used)', 'blank': False}
+        offer = {'way': 'md', 'why_not': None, 'min_bytes': 4e12, 'seconds': 7.4 * 3600}
+        offer['disks'] = [{'by_id': 'ata-WD_S1', 'ok': True, 'words': None, 'notes': ['It is on USB.']}]
+        return {'disks': [shown], 'protect': {**offer, **more}}
+
+    def test_the_drive_is_chosen_confirmed_and_sent(self):
+        steps = [('press', 'drives-protect'), ('press', 'Choose this drive')]
+        opened = drives(look=self.look(), steps=steps[:1])
+        self.assertIn('Which drive should hold the second copy?', opened['title'])
+        self.assertIn('Holiday', opened['window'])
+        self.assertIn('It is on USB.', opened['window'])
+        typed = [('type', 'drive-confirm', '4 TB S1'), ('type', 'drive-pin', '1234'), ('submit',)]
+        said = drives(look=self.look(), steps=[*steps, *typed])
+        [[route, body]] = said['sent']
+        self.assertEqual(route, '/api/control/mirror-make')
+        self.assertEqual((body['disk'], body['confirm'], body['pin']), ('ata-WD_S1', '4 TB S1', '1234'))
+
+    def test_the_confirmation_says_the_pause_the_time_and_when_the_files_are_protected(self):
+        steps = [('press', 'drives-protect'), ('press', 'Choose this drive')]
+        for way, pauses in (('md', True), ('btrfs', False), ('join', False)):
+            window = drives(look=self.look(way=way), steps=steps)['window']
+            self.assertEqual('pause for about 5 minutes' in window, pauses, way)
+            self.assertIn('about 7 hours', window)
+            self.assertIn('protected only when the copy is done', window)
+            self.assertIn('nothing on the Media drive is erased', window)
+
+    def test_without_a_drive_that_fits_the_button_is_off_and_says_what_to_connect(self):
+        refused = [{'by_id': 'ata-WD_S1', 'ok': False, 'words': NOT_ENOUGH, 'notes': []}]
+        for disks in ([], refused):
+            said = drives(look=self.look(disks=disks))
+            self.assertIn(['drives-protect', True], said['controls'])
+            self.assertIn('Connect a second drive of at least 4', said['page'])
+
+    def test_a_drive_that_cannot_be_protected_says_why_and_has_no_button(self):
+        said = drives(look={'protect': {'way': None, 'why_not': 'It is encrypted.', 'disks': []}})
+        self.assertIn('It is encrypted.', said['page'])
+        self.assertNotIn('drives-protect', [key for key, _ in said['controls']])
+
+    def test_a_mirror_already_there_is_offered_nothing(self):
+        self.assertNotIn('Protect your media drive', drives(look={'protect': None})['page'])
+
+    def test_not_now_moves_the_offer_to_the_media_drives_own_card(self):
+        media = {'by_id': 'ata-WD_OLD', 'drive': 'media_hdd', 'role': 'media', 'drive_words': 'Media drive'}
+        said = drives({'disks': [media]}, self.look(), steps=[('press', 'Not now')])
+        self.assertNotIn('Protect your media drive', said['page'])
+        self.assertIn(['drives-protect', False], said['controls'])
+
+    def test_while_it_is_made_the_page_says_not_protected_and_no_lost_drive(self):
+        reason = 'The second copy is being made. Your files here are not protected.'
+        array = {'id': 'md-md127', 'name': 'RAID1 array md127', 'status': 'building', 'progress': 41, 'reason': reason}
+        said = drives({'arrays': [array]}, self.look())
+        self.assertIn(reason, said['page'])
+        self.assertNotIn('A mirror lost a drive', said['page'])
+        self.assertNotIn('Protect your media drive', said['page'], 'not offered a second time')
+        source = (ROOT / 'dashboard/app.js').read_text()
+        self.assertIn("a.status === 'degraded' || a.status === 'rebuilding'", source)
+
+    def test_the_time_left_is_said_once_it_is_measured(self):
+        for seconds, words in ((600, '10 minutes'), (7200, '2 hours'), (3600 * 72, '3 days'), (30, '5 minutes')):
+            [said] = page(('aboutTime', seconds))
+            self.assertEqual(said, 'about ' + words)
+
+
 if __name__ == '__main__':
     unittest.main()

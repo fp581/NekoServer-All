@@ -6,6 +6,7 @@ would undo a move whose settings already name the new place. The copies, the sto
 setup are migrate.py's, faked as in test_storage_jobs."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import json
 import shutil
 import sys
 import unittest
@@ -860,6 +861,87 @@ class MirrorJournalTests(Marked):
                     (shown['state'], shown['message'], shown['advice'], shown['power_cut']),
                     (state, f'It is {answer}.', 'Look at the Drives page.', True),
                 )
+
+
+class ProtectJournalTests(Marked):
+    """The media drive's second drive (mirror_make.py): how its answers become the page's result,
+    and which of its cuts go on, wait or are undone. The steps themselves: test_mirror_make.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.answer, self.contexts, self.goes_on = {}, [], False
+        fake = mock.Mock()
+        fake.Context = lambda **named: self.contexts.append(named) or named
+        fake.resume = self.resumed_by_it
+        fake.finish = lambda saved, ctx: self.answer
+        fake.give_up = lambda saved, ctx: 'NekoServer stopped trying to finish the change.'
+        patch = mock.patch.dict(sys.modules, mirror_make=fake)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def resumed_by_it(self, saved, ctx):
+        if self.goes_on:
+            ctx['journal']('copy', True)
+            return None
+        ctx['clear']()
+        return self.answer
+
+    def cut(self, phase, committed):
+        self.job('protect').journal(phase, committed, way='md')
+
+    def test_one_cut_before_its_commit_point_is_undone_at_the_start(self):
+        self.answer = {'state': 'undone', 'message': 'NekoServer undid it.', 'advice': None}
+        self.cut('pause', False)
+        self.assertEqual(self.resume(), 1)
+        shown = last_result(self.root)
+        self.assertEqual((shown['state'], shown['power_cut']), ('undone', True))
+        self.assertIsNone(saved_journal(self.root))
+
+    def test_one_whose_beginning_is_whole_is_handed_to_the_finish_after_docker(self):
+        self.goes_on = True
+        self.cut('mark', False)
+        with mock.patch.object(storage_jobs, 'hand_to_finish') as handed:
+            self.assertEqual(self.resume(), 0)
+        handed.assert_called_once()
+        self.assertTrue(saved_journal(self.root)['committed'])
+        self.answer = {'state': 'done', 'message': 'On two drives.', 'advice': None}
+        self.assertEqual(self.finish(), 0)
+        self.assertEqual(last_result(self.root)['state'], 'resumed')
+
+    def test_at_a_start_docker_starts_the_apps_and_retry_starts_them_itself(self):
+        self.answer = {'state': 'undone', 'message': 'NekoServer undid it.', 'advice': None}
+        self.cut('pause', False)
+        with mock.patch.object(storage_jobs, 'this_boot', return_value='a later start'):
+            self.resume()
+        self.assertEqual(self.contexts[-1]['start_apps'](['docker.service']), [])
+        self.assertEqual(self.started, [])
+        self.cut('pause', False)
+        with mock.patch.object(migrate, 'stop_writers') as stop:
+            self.run_job('retry')
+        stop.assert_not_called()
+        self.contexts[-1]['start_apps'](['docker.service'])
+        self.assertIn(['docker.service'], self.started)
+
+    def test_cancel_says_what_it_leaves_and_is_refused_while_the_copy_is_followed(self):
+        self.cut('copy', True)
+        with mock.patch.object(storage_jobs, 'mirror_followed', return_value=True):
+            self.assertEqual(self.run_job('give_up'), 1)
+        self.assertEqual(last_result(self.root)['message'], str(storage_jobs.MIRROR_FOLLOWED_WORDS))
+        self.assertIsNotNone(saved_journal(self.root))
+        self.assertEqual(self.run_job('give_up'), 1)
+        self.assertIn('stopped trying', last_result(self.root)['message'])
+        self.assertIsNone(saved_journal(self.root))
+
+    def test_the_dashboards_own_reading_says_whether_the_media_drive_is_failing(self):
+        reading = self.root / 'status.json'
+        for storage, fails in (
+            ([{'id': 'media_hdd', 'smart': {'status': 'fail'}}], True),
+            ([{'id': 'media_hdd', 'smart': {'status': 'warning'}}, {'id': 'os', 'smart': {'status': 'fail'}}], False),
+            ('damaged', False),
+        ):
+            reading.write_text(json.dumps({'storage': storage}))
+            self.assertEqual(storage_jobs.media_failing(reading), fails, storage)
+        self.assertFalse(storage_jobs.media_failing(self.root / 'not-there.json'))
 
 
 if __name__ == '__main__':

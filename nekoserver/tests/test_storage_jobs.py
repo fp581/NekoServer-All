@@ -878,6 +878,39 @@ class MirrorTests(Jobs):
         self.assertEqual(self.handed, [])
 
 
+class ProtectTests(MirrorTests):
+    """The media drive's second drive is chosen and confirmed as a mirror's replacement is."""
+
+    def setUp(self):
+        super().setUp()
+        fake = mock.Mock()
+        fake.Context = lambda **named: named
+        fake.run_job = lambda row, ctx, tree, disks: (
+            self.handed.append(ctx)
+            or {'state': 'done', 'message': f'{row["serial"]} is the second drive.', 'advice': None}
+        )
+        patch = mock.patch.dict(sys.modules, mirror_make=fake)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_mirror_job_gets_the_one_erase_after_the_words_of_the_disk(self):
+        self.page_showed(self.disk)
+        self.assertEqual(self.run_job('protect', disk=self.asked(), confirm='4 tb aaaa'), 0)
+        self.assertIs(self.handed[0]['refused'], storage_jobs.Refused)
+        self.assertIs(self.handed[0]['refusal'], storage_jobs.refusal)
+        self.assertIsNone(saved_journal(self.root))
+
+    def test_other_words_erase_nothing(self):
+        self.page_showed(self.disk)
+        self.assertEqual(self.run_job('protect', disk=self.asked(), confirm='4 TB'), 1)
+        self.assertEqual((self.handed, last_result(self.root)['promise']), ([], 'nothing_erased'))
+
+    def test_a_disk_that_holds_something_else_than_the_page_showed_is_left_alone(self):
+        self.page_showed({**self.disk, 'children': [part('sdc1', fstype='ext4', uuid='new-files')]})
+        self.assertEqual(self.run_job('protect', disk=self.asked(), confirm='4 TB AAAA'), 1)
+        self.assertEqual(self.handed, [])
+
+
 class OutOfTheWayTests(unittest.TestCase):
     """Old copies, new copies at work and copies being deleted sit at a drive's top, where
     no backup, snapshot, app or size check looks;
