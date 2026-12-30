@@ -75,7 +75,9 @@ class DeleteOnRealFilesystems(unittest.TestCase):
             path = self.media / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(os.urandom(size))
-        os.link(self.media / 'library/movies/Up/up.mkv', self.media / 'library/downloads/up-again.mkv')
+        film, download = self.media / 'library/movies/Up/up.mkv', self.media / 'library/downloads/up-again.mkv'
+        if film.stat().st_dev == download.parent.stat().st_dev:  # no hard link leaves a subvolume
+            os.link(film, download)
         os.chmod(self.media / 'library/movies', 0o2775)
         os.chown(self.media / 'library/movies', 1000, 1000)
 

@@ -326,6 +326,29 @@ impl Storage {
         look
     }
 
+    /// How much the files deleted on the page take until they are gone for good, by drive
+    /// ("media_hdd": bytes; part_jobs.py deleted.json).
+    pub fn deleted_waiting(&self) -> Value {
+        let mut found = serde_json::Map::new();
+        for entry in self.read("deleted", 4_000_000)["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let place = entry["items"][0]["place"].as_str().unwrap_or("");
+            let id = match place {
+                "" => continue,
+                "ssd" => "data_ssd",
+                "media" => "media_hdd",
+                extra => extra,
+            };
+            let before = found.get(id).and_then(Value::as_u64).unwrap_or(0);
+            let bytes = entry["bytes"].as_u64().unwrap_or(0);
+            found.insert(id.to_string(), json!(before.saturating_add(bytes)));
+        }
+        Value::Object(found)
+    }
+
     /// How the last job ended (result.json): null before the first. One that is there but
     /// cannot be read (damaged, of another format, or bigger than is read back) is said as
     /// "unreadable" with its path: shown as no result, it would hide how a change ended.
@@ -854,6 +877,22 @@ mod tests {
         assert!(mirror("btrfs-1b2c3d4e-aaaa").is_ok());
         assert!(mirror("md0").is_err() && mirror("md-../x").is_err());
         assert!(checked("app_format", &json!({})).is_err());
+    }
+
+    /// Deleted files that wait, added up for each drive; none without the record.
+    #[test]
+    fn deleted_files_that_wait_are_added_up_by_drive() {
+        let (s, _, root) = storage("deleted");
+        assert_eq!(s.deleted_waiting(), json!({}));
+        let entry = |place: &str, bytes: u64| json!({"bytes": bytes, "items": [{"place": place}, {"place": "ssd"}]});
+        common::atomic_json(
+            &root.join("state/deleted.json"),
+            &json!({"format": "neko-storage-v1",
+                "entries": [entry("media", 5), entry("media", 7), entry("d3", 1), {"items": []}]}),
+        )
+        .unwrap();
+        assert_eq!(s.deleted_waiting(), json!({"media_hdd": 12, "d3": 1}));
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// The jobs on one app's files: the files named by the page's own names, never by a path,

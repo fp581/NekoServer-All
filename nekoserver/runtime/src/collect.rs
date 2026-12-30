@@ -3673,6 +3673,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     owner_alert(&mut out, s);
     startup_alerts(&mut out, s);
     nas_target_alerts(&mut out, s);
+    deleted_files_advice(&mut out, s);
     for a in s["arrays"].as_array().into_iter().flatten() {
         array_alert(&mut out, a);
     }
@@ -4623,6 +4624,22 @@ fn drive_state_alert(
             filled(title, named),
             &drive_space_advice(id, full, d["photos"] == true),
         );
+    }
+}
+/// The alert of a drive that is filling up also says that deleted files wait on it, which can go
+/// now: nobody else says why their room is not free yet (storage.rs deleted_waiting).
+fn deleted_files_advice(out: &mut Alerts, s: &Value) {
+    for (id, bytes) in s["deleted_files"].as_object().into_iter().flatten() {
+        let space = format!("space:{id}");
+        let Some(row) = out.0.iter_mut().find(|row| row["id"] == space.as_str()) else {
+            continue;
+        };
+        let size = crate::nest::size_words(bytes.as_u64().unwrap_or(0));
+        let said = filled(
+            "Files you deleted on the Drives page still take {size} on it, so you can bring them back. To free that room now, press Delete now for them on that page.",
+            &[("size", &size)],
+        );
+        row["detail"] = json!(sentences([text(&row["detail"]), said.as_str()]));
     }
 }
 /// A drive whose health (SMART) fails or warns, and one that is too hot: two alerts, because
@@ -5856,6 +5873,7 @@ pub fn run(a: &Args) -> Result<()> {
     let storage = crate::storage::Storage::default();
     result["data_kinds"] = json!(crate::storage::data_kinds(&cfg, &storage.look()));
     result["storage_job"] = storage.job_with(&cfg);
+    result["deleted_files"] = storage.deleted_waiting();
     // The Media folders page's last change (media_locations.py).
     let media = crate::media_folders::Folders::default().last_change();
     result["media_change"] =
@@ -9229,6 +9247,20 @@ mod os_tests {
             ("warning", "Media drive is filling up")
         );
         assert!(alerts(&drive(50.0)).as_array().unwrap().is_empty());
+        // Files deleted on the Drives page that still wait are said there, and only there.
+        let mut waits = drive(100.0);
+        waits["deleted_files"] = json!({"media_hdd": 1_800_000_000_000u64, "d3": 5});
+        let rows = alerts(&waits);
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+        let detail = text(&rows[0]["detail"]);
+        assert!(
+            detail.starts_with(text(&row_of(&full)["detail"])),
+            "{detail}"
+        );
+        assert!(detail.contains("still take 1.8 TB on it"), "{detail}");
+    }
+    fn row_of(rows: &Value) -> &Value {
+        &rows.as_array().unwrap()[0]
     }
     #[test]
     fn low_available_memory_is_alerted() {

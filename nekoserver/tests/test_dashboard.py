@@ -101,6 +101,8 @@ class DashboardFilesTests(unittest.TestCase):
             'drive': 'drives',
             'data': 'drives',
             'mirror': 'drives',
+            'part': 'drives',
+            'deleted': 'drives',
             # The Downloads through a VPN card on Your apps.
             'download': 'apps',
             # The Backups page's "Old backups may go".

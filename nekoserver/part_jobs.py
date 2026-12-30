@@ -29,7 +29,7 @@ from readiness import day
 from translatable import filled, listed, size_words, technical
 
 DAY = 86400
-RECORD = 'deleted.json'
+RECORD = jobs.FACTS.get('deleted', 'deleted.json')
 # What waits under the record's "state": to be deleted once its time comes; being deleted for
 # good; being put back. The last two are finished by the next start, whatever stopped them.
 WAITING, GOING, COMING = 'waiting', 'going', 'coming'
@@ -147,7 +147,7 @@ def own_top(config, top):
 GONE_SINCE = 'These files are not where the page showed them any more.'
 WRONG_DRIVE = '{drive} is not the drive the page showed.'
 READ_ONLY = '{drive} cannot be written to right now. It may have become read-only after a disk error.'
-STILL_RUNNING = '{app} still has a part running, so its files are not deleted. Remove it on the Add apps page first.'
+STILL_RUNNING = '{app} is not completely removed yet. Open the Add apps page and finish removing it first.'
 CANNOT_LOOK = 'NekoServer could not check that {app} is stopped, because Docker did not answer.'
 IN_THE_WAY = (
     'NekoServer cannot set {path} aside, because another drive is connected there or in it, or because it is a Btrfs '
@@ -341,8 +341,8 @@ def stopped_delete(job, entry, error):
 
 
 NOT_LOOKING = (
-    ' {app} did not answer, so it does not look for some of these files yet. NekoServer tells it again later. You can '
-    'also select Monitored for them in {app}.'
+    ' {app} did not answer, so it does not look for some of these files yet. NekoServer tells it again later. In '
+    '{app}, you can also set them to monitored yourself.'
 )
 
 
@@ -639,8 +639,19 @@ def expire(config, state=None, out=print):
             out(LATER)
             return 0
         jobs.waiting_work(config, state, out)
+        before = entries(state)
         tidy(config, state, out)
+        if len(entries(state)) != len(before):
+            look_after_the_timer(config, state, out)
     return 0
+
+
+def look_after_the_timer(config, state, out):
+    """The page's look written again, so it does not go on offering files that are gone."""
+    try:
+        jobs.write_state(jobs.LOOK, jobs.look(config, state=state), state)
+    except Exception as error:  # noqa: BLE001 - the files are gone all the same
+        out(f'The disks could not be scanned after the delete: {error}')
 
 
 def undone(job, saved):
@@ -826,7 +837,7 @@ def move_part(job):
             undone_after(job, error)
         raise
     connect_part(job)
-    return moved_words(job, part, set_up_again(job, stopped))
+    return moved_words(job, part, set_up_again(job, stopped)) + jobs.free_words(config, here)
 
 
 def undone_after(job, error):

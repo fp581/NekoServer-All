@@ -325,6 +325,15 @@ class DeleteTests(PartJobs):
                 self.assertEqual(self.run_job('delete_part', **asked, sure=True), 1)
                 self.assertEqual(self.tree(), before)
 
+    def test_another_disk_in_the_place_of_the_drive_is_never_touched(self):
+        self.filled()
+        before = self.tree()
+        self.unplug('media', 'other')
+        self.assertEqual(self.delete(), 1)
+        self.assertEqual(self.tree(), before)
+        self.assertIn('a different drive is connected in its place', self.message())
+        self.assertEqual((self.started, self.waiting()), ([], []))
+
     def test_another_drive_connected_inside_is_never_crossed(self):
         self.filled()
         inside = self.library / 'movies/Cars'
@@ -427,7 +436,7 @@ class RemovedAppTests(PartJobs):
         self.config['media_apps']['photos'] = False
         self.containers['immich'] = ['c1']
         self.assertEqual(self.delete('photos'), 1)
-        self.assertIn('Immich still has a part running', self.message())
+        self.assertIn('Immich is not completely removed yet', self.message())
         with mock.patch('remove_apps.containers', side_effect=OSError('no docker')):
             self.assertEqual(self.delete('photos'), 1)
         self.assertIn('Docker did not answer', self.message())
@@ -633,6 +642,21 @@ class WaitTests(PartJobs):
                 self.assertEqual((self.tree(), self.waiting()), (self.kept, []))
                 self.assertEqual(last_result(self.root)['state'], 'resumed')
 
+    def test_a_drive_pulled_in_the_delete_is_waited_for_and_holds_nothing_else_up(self):
+        self.power_cut(self.now_deleted, self.cut_at(part_jobs.shutil, 'rmtree', 2))
+        self.unplug('media')
+        with mock.patch.object(storage_jobs, 'run', mock.Mock()):
+            storage_jobs.resume(self.config, self.settings, self.root / 'state', self.root / 'run')
+        self.assertIn('once its drives are connected again', self.message())
+        self.assertEqual(self.run_job('give_up'), 1)
+        self.assertIn('deletes the rest of these files once their drive is connected again', self.message())
+        self.assertIsNone(saved_journal(self.root))
+        self.expire()
+        self.assertEqual(self.waiting()[0]['state'], part_jobs.GOING)
+        self.plug_in('media')
+        self.expire()
+        self.assertEqual((self.tree(), self.waiting()), (self.kept, []))
+
     def test_half_deleted_files_are_never_offered_back(self):
         part_jobs.save_entry(self.root / 'state', {**self.waiting()[0], 'state': part_jobs.GOING})
         row = part_jobs.rows(self.config, self.root / 'state')[0]
@@ -750,6 +774,7 @@ class MovePartTests(PartJobs):
         self.assertEqual((aside / 'Old/old.mkv').read_text(), 'old')
         self.assertEqual((len(self.setups), self.started), (1, [[UNIT]]))
         self.assertIn('Films are on Extra drive d4 now.', self.message())
+        self.assertTrue(self.message().endswith(storage_jobs.THEN_FREE), 'nothing else is on Extra drive d3')
 
     def test_a_copy_that_differs_changes_nothing(self):
         before = self.tree()

@@ -137,6 +137,7 @@
     "result": "result.json",
     "journal": "journal.json",
     "look": "look.json",
+    "deleted": "deleted.json",
     "format": "neko-storage-v1",
     "jobs": ["look", "use", "release", "move", "back", "delete_old", "mirror_add", "retry", "give_up", "move_part", "delete_part", "bring_back", "delete_now"],
     "kinds": ["backups", "photos", "movies", "music", "cloud"],

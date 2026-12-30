@@ -2836,7 +2836,17 @@ def move(job):
         to=place_words(to),
         here=place_words(here),
     )
-    return done + (f' {weak}' if weak else '')
+    return done + free_words(job.config, here) + (f' {weak}' if weak else '')
+
+
+THEN_FREE = ' Once you have deleted the old copy, you can press Stop using this drive.'
+
+
+def free_words(config, place):
+    """What a move says of the drive it left when nothing but the old copy keeps it in use, or ''."""
+    from neko_common import extra_drives
+
+    return THEN_FREE if place in extra_drives(config) and release_problem(config, place, []) is None else ''
 
 
 def held_problem(config, kind, to):
