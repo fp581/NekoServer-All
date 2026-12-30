@@ -56,7 +56,7 @@ with the functions setup brings Nextcloud back with (`nextcloud_restore.py`; not
 it into a new folder for a person). The playlist must be in the restored Navidrome database
 and the file's row in the restored Nextcloud database. Then `lab/real_restore_page.py` asks the
 dashboard for what the Restore page asks for: it uploads a photo to Immich, has the photo copy
-made by its own unit, and restores every photo, that one photo and Navidrome's settings into new
+made by its own unit, chooses a dashboard PIN (setup answered with Enter leaves none), and restores every photo, that one photo and Navidrome's settings into new
 folders, each compared with the original. Without the PIN, and while another task runs, it must
 be refused, and no photo's name may be in the services' logs. Then `lab/restored_nextcloud.py` makes
 Nextcloud what it is on a server rebuilt after everything was lost: its accounts are the

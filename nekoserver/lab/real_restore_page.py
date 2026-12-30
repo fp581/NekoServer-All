@@ -7,7 +7,9 @@ with a playlist in it:
 
   sudo python3 lab/real_restore_page.py
 
-It uploads a new photo to Immich and has the photo copy made by its own unit, then:
+It uploads a new photo to Immich and has the photo copy made by its own unit. It chooses a
+dashboard PIN, saved as setup saves it (setup answered with Enter left the server without
+one). Then:
 - without the PIN, the page's requests are refused;
 - a look finds the photo copy and the nightly app backup;
 - every photo is restored into a new folder, each the same as Immich's own file;
@@ -36,13 +38,14 @@ import urllib.request
 import zlib
 
 import real_home
-from real_setup import check, finished
+from real_setup import check, finished, wait_until
 
 DASHBOARD = 'http://127.0.0.1:8787'
 PHOTO_COPY = 'nekoserver-immich-db-backup.service'  # with the weekly schedule, the photo copy too
 LOGS_OF = ('nekoserver-restore.service', 'nekoserver-control.service', 'nekoserver-dashboard.service')
 AN_HOUR = 3600  # a photo this old is old enough to be copied (archive_min_age_seconds)
 JOB_LIMIT = 600
+CONTROL_STARTS = 60  # seconds the control service gets to answer after its restart
 ANSWER_OF = {'look': 'found', 'names': 'names', 'check': 'plan', 'restore': 'result'}
 
 
@@ -64,8 +67,9 @@ class Page:
             return json.load(refused)
 
     def unlock(self, pin):
-        self.token = self.ask('unlock', pin=pin).get('token')
-        return bool(self.token)
+        answer = self.ask('unlock', pin=pin)
+        self.token = answer.get('token')
+        return answer
 
     def job(self, job, **fields):
         """One job asked for and followed to its end, as the page does; its answer."""
@@ -247,20 +251,33 @@ def refused_while_busy(page, backup):
     check(not Path(plan.get('target', '/')).exists(), 'and it made no folder')
 
 
+def choose_pin():
+    """A new dashboard PIN, saved and made known to the control service as setup's own
+    dashboard step does it."""
+    import account_store
+    from modules import dashboard
+
+    pin = account_store.generate_other('dashboard_pin')
+    saved = dashboard.save_pin(dashboard.runtime_binary(), print, pin)
+    check(saved, 'setup saves a dashboard PIN')
+    dashboard.restart_control(print)
+    return pin
+
+
 def main():
     config = real_home.settings()
-    import account_store
     from neko_common import photo_library
 
     library, media = photo_library(config), Path(config['media_mount'])
     path = photo_backed_up(config, library)
+    pin = choose_pin()
     page = Page()
+    wait_until(lambda: page.ask('restore-start', job='look').get('error') == 'E43', CONTROL_STARTS)
     locked = page.ask('restore-start', job='look')
-    check(locked.get('error') == 'E43', 'without the PIN the page is refused', locked.get('error') or locked)
-    pin = account_store.get(config, 'dashboard_pin')
-    unlocked = bool(pin) and page.unlock(pin['password'])
-    check(unlocked, 'the dashboard PIN setup saved unlocks it')
-    if not unlocked:
+    check(locked.get('error') == 'E43', 'without the PIN the page is refused', locked)
+    answer = page.unlock(pin)
+    check(page.token, 'the dashboard PIN setup saved unlocks it', answer)
+    if not page.token:
         return finished()
     found = page.job('look')
     photos, night = recommended(found, 'photos'), recommended(found, 'apps')

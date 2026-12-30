@@ -6,11 +6,14 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / 'lab'))
 
+import real_restore_page  # noqa: E402
 import restore_page  # noqa: E402
 from test_dashboard_page import NODE, page  # noqa: E402
 
@@ -219,14 +222,25 @@ class RestorePageTests(unittest.TestCase):
         self.assertIn('this server has none yet', none['form'])
 
     def test_the_check_on_a_real_install_reads_the_same_answers(self):
-        sys.path.insert(0, str(ROOT / 'lab'))
-        self.addCleanup(sys.path.remove, str(ROOT / 'lab'))
-        import real_restore_page
-
         self.assertEqual(real_restore_page.ANSWER_OF, {job: name for job, (_, name) in restore_page.JOBS.items()})
         photo = real_restore_page.new_photo()
         self.assertTrue(photo.startswith(b'\x89PNG') and photo.endswith(b'IEND\xaeB`\x82'))
         self.assertNotEqual(photo, real_restore_page.new_photo())
+
+    def test_the_check_on_a_real_install_chooses_the_pin_it_unlocks_with(self):
+        """Setup answered with Enter leaves no PIN, so nothing saved could unlock the page."""
+        from modules import dashboard
+
+        with (
+            mock.patch.object(dashboard, 'save_pin', return_value=True) as saved,
+            mock.patch.object(dashboard, 'restart_control') as restarted,
+            mock.patch('builtins.print') as said,
+        ):
+            pin = real_restore_page.choose_pin()
+        self.assertRegex(pin, r'^\d{8}$')
+        self.assertEqual(saved.call_args.args[2], pin)
+        restarted.assert_called_once()
+        self.assertNotIn(pin, str(said.call_args_list))
 
     def test_the_page_and_the_control_service_name_the_same_jobs(self):
         """Its fields are the ones restore.rs passes on, and its answers the tool's files."""
