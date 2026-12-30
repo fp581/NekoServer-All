@@ -863,13 +863,15 @@ pub fn run(a: &Args) -> Result<()> {
         data: PathBuf::from(text(&cfg["data_mount"])),
         boot: line(Path::new("/proc/sys/kernel/random/boot_id")).unwrap_or_default(),
     };
-    let weak = weak_mirrors(Path::new("/sys/block"), Path::new("/sys/fs/btrfs"));
-    let found = drives(&crate::drives::disks(&cfg), &folder, &weak);
-    let mut program = Program::new(&server, &folder, found);
-    program.stop_left_over()?;
+    let disks = crate::drives::disks(&cfg);
+    // A test left behind is stopped on every drive, also in a mirror that lost one since.
+    let all = drives(&disks, &folder, &BTreeSet::new());
+    Program::new(&server, &folder, all).stop_left_over()?;
     if ending {
         return Ok(());
     }
+    let weak = weak_mirrors(Path::new("/sys/block"), Path::new("/sys/fs/btrfs"));
+    let mut program = Program::new(&server, &folder, drives(&disks, &folder, &weak));
     match a.0.get("request") {
         Some(file) => program.asked(text(&common::json(Path::new(file), 64_000)["drive"])),
         None => program.night(),

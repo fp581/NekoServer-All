@@ -453,6 +453,11 @@ pub fn cable_errors(h: &Value, now: f64) -> Option<u64> {
     ((often || at_once) && !damaged && h["level"] == FINE).then_some(sum)
 }
 
+/// Whether NekoServer began to follow this drive less than a day ago.
+pub fn is_new(h: &Value, now: f64) -> bool {
+    h["first_at"].as_f64().is_none_or(|first| now - first < DAY)
+}
+
 /// What the page shows under "About this drive's health".
 pub fn details(h: &Value) -> Value {
     let row =

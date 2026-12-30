@@ -123,10 +123,11 @@ fn fill(r: &mut Value, h: &Value, id: &str, now: f64) {
     r["ask_again"] = json!(drive_history::to_ask_again(h));
     r["details"] = drive_history::details(h);
     r["read_at"] = h["at"].clone();
+    r["new_history"] = json!(drive_history::is_new(h, now));
 }
 
 /// The fields of a judged row that are shown with it, kept from one collection to the next.
-pub const SHOWN: [&str; 8] = [
+pub const SHOWN: [&str; 9] = [
     "id",
     "asleep",
     "level",
@@ -135,6 +136,7 @@ pub const SHOWN: [&str; 8] = [
     "details",
     "no_history",
     "read_at",
+    "new_history",
 ];
 
 #[cfg(test)]

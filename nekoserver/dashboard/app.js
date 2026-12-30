@@ -9761,7 +9761,7 @@ function memberRow(m) {
     ? text(smart.reason, 'Its health check found a problem')
     : '';
   const cable = numeric(smart.cable)
-    ? counted(smart.cable, { one: '{count} cable error this week', other: '{count} cable errors this week' })
+    ? counted(smart.cable, { one: '{count} cable error in 7 days', other: '{count} cable errors in 7 days' })
     : '';
   const row = el('div', 'row');
   row.append(
@@ -11120,7 +11120,7 @@ const GUIDES = {
     steps: [
       'Switch your server off.',
       'Unplug the drive’s data cable at both ends and push it in firmly again. If you have another cable, use that one.',
-      'Switch your server on and press “I checked the cable” at the alert. NekoServer then counts again from zero.',
+      'Switch your server on and press “I checked the cable” at the alert. NekoServer then counts again from there.',
       'If the errors come back with a new cable, try another socket on the main board.'
     ]
   },

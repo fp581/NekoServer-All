@@ -610,6 +610,16 @@ fn retired(s: &Value) -> BTreeSet<String> {
         out.insert("backup:cards".into());
         out.insert(crate::collect::CARDS_QUIET.into());
     }
+    // An earlier release judged a drive by its counts alone. On the first day of the drive's
+    // history such an alert goes without a word: nothing in the drive was fixed.
+    out.extend(
+        s["storage"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["smart"]["new_history"] == true && r["smart"]["status"] == "pass")
+            .filter_map(|r| r["id"].as_str().map(|id| format!("smart:{id}"))),
+    );
     // The outside monitor switched off: nothing to reach any more.
     if s["heartbeat"]["timer"]["installed"] == false {
         out.insert("heartbeat:delivery".into());
@@ -2161,6 +2171,17 @@ mod split_tests {
         );
     }
 
+    /// The first day of a drive's history ends an earlier release's alert without a "Fixed";
+    /// later, an alert that ended is said to be fixed.
+    #[test]
+    fn an_alert_the_new_rules_do_not_know_goes_without_a_word() {
+        let row = |new: bool| {
+            json!({"storage": [{"id": "media_hdd", "status": "mounted",
+                "smart": {"status": "pass", "new_history": new}}]})
+        };
+        assert!(retired(&row(true)).contains("smart:media_hdd"));
+        assert!(!retired(&row(false)).contains("smart:media_hdd"));
+    }
     /// A drive's health is said once and then once a week, not twice a day, and at once when it
     /// gets worse.
     #[test]
