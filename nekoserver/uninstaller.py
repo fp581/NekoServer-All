@@ -139,6 +139,7 @@ SYSTEM_PATHS = (
     '/var/lib/nekoserver-dashboard-prefs',
     '/var/lib/private/nekoserver-dashboard-prefs',
     '/var/lib/nekoserver-control',
+    '/var/lib/nekoserver-drives',
     os.path.dirname(NEST['settings']),  # Family Nest's and the family library's settings
 )
 # systemd's record of when each NekoServer timer last ran goes too: left behind, a setup run

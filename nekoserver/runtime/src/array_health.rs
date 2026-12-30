@@ -13,7 +13,7 @@ use std::path::Path;
 /// they are alerted (md itself fails the member around this count).
 pub(crate) const ERRORS_ALERTED: u64 = 20;
 
-fn line(path: &Path) -> Option<String> {
+pub(crate) fn line(path: &Path) -> Option<String> {
     fs::read_to_string(path)
         .ok()
         .map(|s| s.trim().to_string())
@@ -67,7 +67,7 @@ fn faulty(member: &Value) -> bool {
 }
 
 /// What an array reports while everything is fine (md's array_state).
-const FINE: [&str; 5] = [
+pub(crate) const FINE: [&str; 5] = [
     "clean",
     "active",
     "active-idle",

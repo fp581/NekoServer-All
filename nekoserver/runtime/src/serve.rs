@@ -614,6 +614,9 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     if crate::storage::is_op(op) {
         copy_fields(&mut request, body, &STORAGE_FIELDS);
     }
+    if crate::bays::is_op(op) {
+        copy_fields(&mut request, body, &crate::bays::FIELDS);
+    }
     if op == crate::restore::START {
         copy_fields(&mut request, body, &crate::restore::FIELDS);
     }
@@ -1144,6 +1147,10 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("mirror-add", "app_mirror_add"),
     ("data-retry", "app_data_retry"),
     ("data-give-up", "app_data_give_up"),
+    // The light of a drive bay (bays.rs).
+    ("drive-blink", "app_drive_blink"),
+    ("drive-blink-stop", "app_drive_blink_stop"),
+    ("drive-blink-seen", "app_drive_blink_seen"),
     // The Restore page (restore.rs): what is there now, and one job.
     ("restore-state", crate::restore::STATE),
     ("restore-start", crate::restore::START),
@@ -2596,6 +2603,25 @@ pub(crate) mod tests {
             let request = seen(&reply);
             assert_eq!(request["op"], op, "{reply}");
             assert_eq!(request["to"], "d3", "{reply}");
+        }
+        // The light of a drive bay: the mirror and the answer, and nothing that names a bay.
+        for (path, op) in [
+            ("drive-blink", "app_drive_blink"),
+            ("drive-blink-stop", "app_drive_blink_stop"),
+            ("drive-blink-seen", "app_drive_blink_seen"),
+        ] {
+            let reply = post(
+                &format!("/api/control/{path}"),
+                &local,
+                &here,
+                "X-Neko-Token: t\r\n",
+                r#"{"array":"md-md0","seen":false,"slot":"/sys/x"}"#,
+            );
+            let request = seen(&reply);
+            assert_eq!(request["op"], op, "{reply}");
+            assert_eq!(request["array"], "md-md0", "{reply}");
+            assert_eq!(request["seen"], false, "{reply}");
+            assert!(request["slot"].is_null(), "{reply}");
         }
         // The Restore page's job reaches it with its fields; its look at the state has none.
         for (path, op, job) in [

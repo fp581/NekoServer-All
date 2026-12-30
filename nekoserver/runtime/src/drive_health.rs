@@ -190,11 +190,28 @@ pub fn smart_summary(v: &Value, code: i32) -> Value {
     smart_said(&mut r, finding);
     r
 }
+/// Who the drive says it is: its make, serial number and size, as its label has them. In a
+/// USB case this is the drive's own answer, where Linux may only see the case's. Null when
+/// it gave no serial number.
+pub fn identity(v: &Value) -> Value {
+    let said = |key: &str| {
+        let words = v[key].as_str().map(str::trim);
+        words.filter(|words| !words.is_empty())
+    };
+    let Some(serial) = said("serial_number") else {
+        return Value::Null;
+    };
+    let size = v["user_capacity"]["bytes"]
+        .as_u64()
+        .or_else(|| v["nvme_total_capacity"].as_u64());
+    json!({"model": said("model_name").or_else(|| said("scsi_model_name")),
+        "serial": serial, "size_bytes": size})
+}
 /// The smartctl command for disk `dev`. A SATA disk (/dev/sdX) is also asked for its
 /// device statistics, where a SATA SSD says how worn it is (sata_wear); an NVMe disk says
 /// so in its own health log, and is not asked for an ATA log.
 pub fn smart_command(dev: &str) -> Vec<&str> {
-    let mut args = vec!["smartctl", "--json", "--health", "--attributes"];
+    let mut args = vec!["smartctl", "--json", "--info", "--health", "--attributes"];
     if dev.starts_with("/dev/sd") {
         args.push("--log=devstat");
     }
@@ -269,6 +286,26 @@ mod tests {
         assert_judged("ssd-worn-with-read-errors", "warning", "read_errors", false);
         let advice = health_advice("data_ssd", Some("read_errors"), false);
         assert!(advice.starts_with(READ_ERRORS), "{advice}");
+    }
+    #[test]
+    fn a_drive_says_who_it_is() {
+        let ata = json!({"model_name": "WDC WD40EFRX-68N32N0", "serial_number": " WD-WCC7K1234567 ",
+            "user_capacity": {"blocks": 7_814_037_168u64, "bytes": 4_000_787_030_016u64}});
+        assert_eq!(
+            identity(&ata),
+            json!({"model": "WDC WD40EFRX-68N32N0", "serial": "WD-WCC7K1234567",
+                "size_bytes": 4_000_787_030_016u64})
+        );
+        // SAS and NVMe drives name the same things otherwise.
+        let sas =
+            json!({"scsi_model_name": "SEAGATE ST4000NM0023", "serial_number": "Z1Z0INVENTED"});
+        assert_eq!(identity(&sas)["model"], "SEAGATE ST4000NM0023");
+        let nvme = json!({"serial_number": "S4", "nvme_total_capacity": 1_000u64});
+        assert_eq!(identity(&nvme)["size_bytes"], 1_000);
+        // A USB case that lets no question through.
+        assert!(identity(&json!({"smartctl": {"exit_status": 2}})).is_null());
+        assert!(identity(&json!({"serial_number": " "})).is_null());
+        assert!(smart_command("/dev/sda").contains(&"--info"));
     }
     /// The drive's own verdict and smartctl's exit code still count where no attribute says
     /// more.

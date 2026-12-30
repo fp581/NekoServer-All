@@ -125,6 +125,24 @@ fn array_label(kind: &str, key: &str) -> Option<String> {
         &[("array", &filled(array, &[("name", &name)]))],
     ))
 }
+/// The phone line of a mirror's array-lost alert when its failed drive is known: the one
+/// line that needs more than the alert's id (mirror_words.rs).
+fn failed_drive_line(s: &Value, id: &str) -> Option<String> {
+    let mirror = id.strip_prefix("array-lost:")?;
+    let mut rows = s["arrays"].as_array()?.iter();
+    crate::mirror_words::phone_line(rows.find(|row| row["id"] == mirror)?)
+}
+/// The lines that name a drive, kept with the problems about to be sent: "Fixed" then says
+/// the same line, though the drive is not in the mirror any more.
+fn keep_lines(s: &Value, events: &[(String, bool, String)], entries: &mut Value) {
+    for (id, recovered, _) in events {
+        if !*recovered {
+            if let Some(line) = failed_drive_line(s, id) {
+                entries[id]["line"] = json!(line);
+            }
+        }
+    }
+}
 /// The phone line of a drive, backup, app, file check or major update alert.
 fn named_label(kind: &str, key: &str) -> Option<String> {
     let name = match kind {
@@ -891,7 +909,8 @@ fn health_message(events: &[(String, bool, String)], entries: &Value) -> String 
             (_, _, true) => "Still needs attention: {problem} {go}",
             _ => "Needs attention: {problem} {go}",
         };
-        let problem = label(id).unwrap_or_else(|| id.clone());
+        let named = entries[id.as_str()]["line"].as_str().map(str::to_string);
+        let problem = named.or_else(|| label(id)).unwrap_or_else(|| id.clone());
         message.push_str(&filled(line, &[("problem", &problem), ("go", &go_to(id))]));
         message.push('\n');
     }
@@ -981,6 +1000,7 @@ pub fn run(a: &Args) -> Result<()> {
     let mut failed = false;
     if !events.is_empty() && due {
         let urgency = priority(&events, &state["entries"]);
+        keep_lines(&snapshot, &events, &mut state["entries"]);
         let message = health_message(&events, &state["entries"]);
         state["last_attempt"] = json!(now);
         let sent = send(&cfg, &runtime, &message, urgency);
@@ -1253,6 +1273,36 @@ mod tests {
             "Extra drive d3 needs attention."
         );
         assert!(label("mount:d1").is_none() && label("setup:a b").is_none());
+    }
+    /// The phone names the drive, and says the same line when it is fixed.
+    #[test]
+    fn a_failed_drive_is_named_on_the_phone_and_when_it_is_fixed() {
+        let id = "array-lost:md-md0".to_string();
+        let row = json!({"id": "md-md0", "name": "RAID1 array md0", "holds_names": ["Media drive"],
+            "layout": "raid1", "failed": [{"model": "WDC WD40EFRX", "serial": "WD-WCC7K1234567",
+                "size_bytes": 4_000_787_030_016u64}]});
+        let sent = |snapshot: Value, entries: &mut Value, recovered: bool| {
+            let events = [(id.clone(), recovered, "critical".to_string())];
+            keep_lines(&snapshot, &events, entries);
+            health_message(&events, entries)
+        };
+        let mut entries = json!({});
+        let line =
+            "Media drive: a mirror lost a drive. WDC WD40EFRX, 4.0 TB, serial number WD-WCC7K1234567.";
+        assert_eq!(
+            sent(json!({"arrays": [row]}), &mut entries, false),
+            format!("NekoServer health update\nUrgent: {line} Open Drives.")
+        );
+        // The mirror is whole again, and names no failed drive any more.
+        let whole = json!({"arrays": [{"id": "md-md0", "status": "healthy"}]});
+        assert_eq!(
+            sent(whole, &mut entries, true),
+            format!("NekoServer health update\nFixed: {line}")
+        );
+        // No drive named: the line of the alert's id, as before.
+        let unnamed = json!({"arrays": [{"id": "md-md0", "unsure": "no_note"}]});
+        assert!(sent(unnamed, &mut json!({}), false)
+            .ends_with("Urgent: RAID array md0 has lost a drive. Open Drives."));
     }
     /// A degraded array alerts once, recovers only when its row is back and healthy, and
     /// is dropped silently when the array itself is taken away.

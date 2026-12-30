@@ -4,9 +4,9 @@ use crate::{
     backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
     drive_health::{
-        health_advice, smart_code, smart_command, smart_said, smart_summary, HOT_ADVICE,
+        health_advice, identity, smart_code, smart_command, smart_said, smart_summary, HOT_ADVICE,
     },
-    name_lookup,
+    known_drives, mirror_words, name_lookup,
     origin::RESTORED_BY_HAND,
     space_history,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
@@ -455,8 +455,28 @@ fn smart(source: &str, identity: &str, cache: &mut Value, now: f64, interval: f6
     let v: Value = serde_json::from_str(&s).unwrap_or_else(|_| empty());
     let mut r = smart_summary(&v, code);
     r["checked_at"] = json!(now);
-    cache[&key] = r.clone();
+    // Kept with the reading and not shown with it: who the drive is (known_drives.rs).
+    let mut noted = r.clone();
+    noted["drive"] = own_identity(&v, &dev, &old["drive"]);
+    cache[&key] = noted;
     r
+}
+/// Who the drive `dev` says it is, with its stable name. A drive that sleeps says nothing:
+/// what it said before counts, while that name shows that it is the same one.
+fn own_identity(answer: &Value, dev: &str, earlier: &Value) -> Value {
+    let names = crate::drives::by_id(Path::new("/dev/disk/by-id"));
+    let Some(by_id) = names.get(dev.trim_start_matches("/dev/")) else {
+        return Value::Null;
+    };
+    let mut own = identity(answer);
+    if own.is_object() {
+        own["by_id"] = json!(by_id);
+        own
+    } else if earlier["by_id"] == *by_id {
+        earlier.clone()
+    } else {
+        Value::Null
+    }
 }
 /// Drives whose space check has not answered yet (a hung drive): not asked again until
 /// that one answers, so a stuck drive never piles up waiting threads.
@@ -833,7 +853,7 @@ fn locate_arrays(rows: &mut [Value], mounted: &[Value]) {
 /// A member drive's SMART health, folded into its array row: a member whose SMART fails
 /// marks the whole array as failing, so the drive is replaced before it takes the array
 /// down with it.
-fn member_smart(row: &mut Value, cache: &mut Value, now: f64, interval: f64) {
+fn member_smart(row: &mut Value, disks: &[Value], cache: &mut Value, now: f64, interval: f64) {
     let mut failing: Option<String> = None;
     for member in row["members"].as_array_mut().into_iter().flatten() {
         let device = text(&member["device"]).to_string();
@@ -848,9 +868,10 @@ fn member_smart(row: &mut Value, cache: &mut Value, now: f64, interval: f64) {
             interval,
         );
         if health["status"] == "fail" && failing.is_none() {
-            failing = Some(format!(
-                "The drive {device} may fail soon. {}. Replace it before the whole array fails.",
-                text(&health["reason"])
+            let drive = known_drives::said_of(&device, disks, cache).unwrap_or(device);
+            failing = Some(filled(
+                "This drive in the mirror may fail soon: {drive}. {health}. Replace it before the whole array fails.",
+                &[("drive", &Technical(drive)), ("health", &text(&health["reason"]))],
             ));
         }
         member["smart"] = json!({"status": health["status"], "reason": health["reason"], "too_hot": health["too_hot"]});
@@ -863,7 +884,13 @@ fn member_smart(row: &mut Value, cache: &mut Value, now: f64, interval: f64) {
     }
 }
 /// The health of every RAID array and Btrfs pool: the snapshot's "arrays" rows.
-fn arrays_section(mounted: &[Value], cache: &mut Value, now: f64, interval: f64) -> Value {
+fn arrays_section(
+    mounted: &[Value],
+    disks: &[Value],
+    cache: &mut Value,
+    now: f64,
+    interval: f64,
+) -> Value {
     let mut rows = crate::array_health::md_arrays(Path::new("/sys/block"));
     locate_arrays(&mut rows, mounted);
     for m in mounted {
@@ -885,6 +912,7 @@ fn arrays_section(mounted: &[Value], cache: &mut Value, now: f64, interval: f64)
                 missing.push(format!("device {}", entry.file_name().to_string_lossy()));
             }
         }
+        missing.extend(known_drives::pulled_from_btrfs(&uuid));
         let (code, stats) = common::probe(&["btrfs", "device", "stats", text(&m["mount"])], 15);
         let mut row =
             crate::array_health::btrfs_pool(&uuid, (code == 0).then_some(stats.as_str()), &missing);
@@ -903,7 +931,7 @@ fn arrays_section(mounted: &[Value], cache: &mut Value, now: f64, interval: f64)
     }
     for row in rows.iter_mut() {
         if row["id"].as_str().is_some_and(|id| id.starts_with("md-")) {
-            member_smart(row, cache, now, interval);
+            member_smart(row, disks, cache, now, interval);
         }
     }
     json!(rows)
@@ -4707,7 +4735,8 @@ fn array_alert(out: &mut Alerts, a: &Value) {
         "degraded" => out.add(
             format!("array-lost:{id}"),
             "critical",
-            filled("{array} has lost a drive", &[("array", &shown)]),
+            mirror_words::title(a)
+                .unwrap_or_else(|| filled("{array} has lost a drive", &[("array", &shown)])),
             text(&a["reason"]),
         ),
         "rebuilding" => {
@@ -5666,14 +5695,24 @@ pub fn run(a: &Args) -> Result<()> {
             empty()
         }
     };
-    let arrays = arrays_section(
+    let connected = crate::drives::disks(&cfg);
+    let mut arrays = arrays_section(
         &mounted,
+        &connected,
         &mut cache,
         now,
         cfg["dashboard"]["smart_interval_seconds"]
             .as_f64()
             .unwrap_or(1800.0),
     );
+    let found = known_drives::Found {
+        cfg: &cfg,
+        mounted: &mounted,
+        disks: &connected,
+        smart: &cache,
+        now,
+    };
+    known_drives::name_and_note(&mut arrays, &found);
     let (host, cpu) = metrics(&previous["cpu"]);
     let mut history = recent_history(&previous["history"], now);
     history.push(json!({"at":now,"cpu":host["cpu_percent"],"memory":host["memory_percent"],"temperature":host["temperature"]}));
@@ -5851,7 +5890,7 @@ pub fn run(a: &Args) -> Result<()> {
     result["network_storage"] = network_storage(&cfg, Path::new("/sys/class/iscsi_session"));
     result["arrays"] = arrays;
     // The Drives page: every disk and what it is to NekoServer.
-    result["disks"] = json!(crate::drives::disks(&cfg));
+    result["disks"] = json!(connected);
     // Where each kind of data is, and the Drives page's job (storage.rs).
     let storage = crate::storage::Storage::default();
     result["data_kinds"] = json!(crate::storage::data_kinds(&cfg, &storage.look()));

@@ -13,7 +13,7 @@
 //! holds the lighting lock, and talking to systemd about those programs only theirs, so
 //! neither can ever delay a fan step or the emergency full-speed response.
 use crate::{
-    apps, assist,
+    apps, assist, bays,
     collect::{not_here_now, packages_installed},
     common::{self, Error, Result},
     fan_programs::{FanPrograms, Refused},
@@ -1259,6 +1259,8 @@ pub struct Service {
     owners: crate::owners::Owners,
     /// The Drives page (storage.rs): one job at a time.
     storage: storage::Storage,
+    /// The light of a failed drive's bay (bays.rs).
+    bays: bays::Blinker,
     /// The Restore page (restore.rs): one job at a time.
     restores: restore::Restores,
 }
@@ -1269,6 +1271,7 @@ pub struct Options {
     pub config: Option<PathBuf>,
     pub media: media_folders::Folders,
     pub storage: storage::Storage,
+    pub bays: bays::Blinker,
     pub restores: restore::Restores,
     /// The other programs that control a Mac's fans.
     pub programs: FanPrograms,
@@ -1283,6 +1286,7 @@ impl Default for Options {
             config: None,
             media: media_folders::Folders::default(),
             storage: storage::Storage::default(),
+            bays: bays::Blinker::nowhere(),
             restores: restore::Restores::default(),
             programs: FanPrograms::new(
                 Path::new("/nonexistent"),
@@ -1319,6 +1323,7 @@ impl Service {
             media: options.media,
             owners: crate::owners::Owners::default(),
             storage: options.storage,
+            bays: options.bays,
             restores: options.restores,
         })
     }
@@ -1927,6 +1932,7 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_mirror_add"
         | "app_data_retry"
         | "app_data_give_up" => storage_request(service, config, op, request),
+        _ if bays::is_op(op) => service.bays.answer(op, request),
         // The Restore page (restore.rs): its jobs run as root in a service of their own.
         restore::STATE => service.restores.state(),
         restore::START => restore_request(service, config, request),
@@ -3094,6 +3100,21 @@ pub(crate) fn watch_programs(service: &Arc<Service>, watched: bool, needed: bool
     true
 }
 
+/// How often the lights of drive bays are looked after.
+const BAYS_EVERY: Duration = Duration::from_secs(10);
+/// On a thread of its own: a new bay's light is tried for a second.
+fn look_after_bays(service: Arc<Service>) {
+    thread::spawn(move || {
+        while !STOP.load(Ordering::SeqCst) {
+            service.bays.look_after();
+            let looked = Instant::now();
+            while looked.elapsed() < BAYS_EVERY && !STOP.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    });
+}
+
 /// One step of fan control (outputs found again every minute, or when one moved).
 fn fan_step(service: &Service, hwmon: &Path, rediscovered: &mut Instant) {
     let mut f = service.fans();
@@ -3135,6 +3156,8 @@ pub fn run(a: &Args) -> Result<()> {
     let hwmon = PathBuf::from(HWMON);
     let run_dir = PathBuf::from(RUN_DIR);
     if a.flag("restore") {
+        // Whenever the service ended, a crash too: no bay's light stays on either.
+        bays::Blinker::default().end();
         let (n, left) = restore_journals(&hwmon, &run_dir);
         println!("Fans: {n} outputs handed back to the motherboard");
         if let Some(problem) = report_unreadable(&run_dir) {
@@ -3216,6 +3239,7 @@ pub fn run(a: &Args) -> Result<()> {
             .transpose()?,
         media: media_folders::Folders::default(),
         storage: storage::Storage::default(),
+        bays: bays::Blinker::default(),
         restores: restore::Restores::default(),
         programs: FanPrograms::new(&config, Arc::new(|a| common::probe(a, 30))),
     };
@@ -3233,7 +3257,10 @@ pub fn run(a: &Args) -> Result<()> {
         lighting,
         options,
     );
+    // A light that a power cut left on could point at the wrong drive by now.
+    service.bays.end();
     serve_socket(service.clone())?;
+    look_after_bays(service.clone());
     if lighting {
         retry_lights(service.clone());
     }
@@ -3261,6 +3288,7 @@ pub fn run(a: &Args) -> Result<()> {
         Duration::from_secs(2),
         || fan_step(&service, &hwmon, &mut rediscovered),
     );
+    service.bays.end();
     // Detection first (it hands its fans back itself), then the curves.
     service.stop_detection();
     service.fans().controller.release_all();

@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 /// What lsblk is asked (bytes, as JSON).
 const COLUMNS: &str =
-    "NAME,KNAME,TYPE,SIZE,MODEL,SERIAL,TRAN,ROTA,FSTYPE,LABEL,UUID,MOUNTPOINT,FSUSED,FSAVAIL";
+    "NAME,KNAME,TYPE,SIZE,MODEL,SERIAL,WWN,TRAN,ROTA,FSTYPE,LABEL,UUID,MOUNTPOINT,FSUSED,FSAVAIL";
 /// Mount points that make a disk the system's.
 const SYSTEM: [&str; 5] = ["/", "/boot", "/boot/efi", "/usr", "[SWAP]"];
 /// The small partitions a computer starts from: no app or person stores files there, so their room
@@ -220,6 +220,7 @@ pub fn from_lsblk(tree: &Value, ids: &BTreeMap<String, String>, cfg: &Value) -> 
             "dev": kname,
             "model": text(&disk["model"]),
             "serial": text(&disk["serial"]),
+            "wwn": text(&disk["wwn"]),
             "size_bytes": number(&disk["size"]),
             "transport": text(&disk["tran"]),
             "rotational": flag(&disk["rota"]),

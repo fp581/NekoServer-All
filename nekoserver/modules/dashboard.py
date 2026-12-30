@@ -743,6 +743,9 @@ def units(data, code, config, port, interval, public=None, control=False):
         + str(config)
         + ' --output /run/nekoserver-dashboard/status.json --state '
         + str(data / 'dashboard-state')
+        # Its note of the drives' names, on the system drive: it must be there when the apps
+        # drive is the one that is gone (known_drives.rs).
+        + '\nStateDirectory=nekoserver-drives\nStateDirectoryMode=0700'
         + '\nTimeoutStartSec=180\n'
         + common
         + 'ReadWritePaths=/run/nekoserver-dashboard -'
