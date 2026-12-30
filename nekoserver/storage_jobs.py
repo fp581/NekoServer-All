@@ -666,6 +666,18 @@ def member_table(like_disk):
     return '\n'.join(kept) + '\n'
 
 
+# Left unused at the end of each drive NekoServer prepares, after the filesystem: a second
+# drive of the "same" size may be a little smaller, and could not mirror this one otherwise.
+SPARE_END = 128 * 2**20
+
+
+def filesystem_size(part):
+    """The size for a new filesystem on the partition `part`, as mkfs.ext4 takes it: all of
+    it but SPARE_END."""
+    size = int(run(['blockdev', '--getsize64', part]))
+    return f'{(size - SPARE_END) // 1024}k'
+
+
 def erase(
     by_id,
     serial,
@@ -681,7 +693,8 @@ def erase(
     look=None,
 ):
     """Erase the disk named by `by_id` (its `serial` and `size_bytes` as the person saw
-    them) and lay it out; returns the device to use: the new ext4 partition (`data`), or
+    them) and lay it out; returns the device to use: the new ext4 partition (`data`; the
+    filesystem ends SPARE_END before it does), or
     for a mirror (`mirror_member`, `like` a present member's /dev path) a partition like
     that member's or, when the members are whole disks, the disk itself. `journal(fields)`
     is told each step's new ids before the step writes, so a cut-off erase is recognised
@@ -722,8 +735,9 @@ def erase(
     )
     part = partition_path(by_id, 1, folder)
     tell({'phase': 'format', 'partuuid': partuuid, 'uuid': fsuuid, 'partition': part})
+    size = filesystem_size(part)
     checked()
-    write(['mkfs.ext4', '-q', '-L', (label or LABEL)[:16], '-U', fsuuid, part])
+    write(['mkfs.ext4', '-q', '-L', (label or LABEL)[:16], '-U', fsuuid, part, size])
     settle()
     return part
 

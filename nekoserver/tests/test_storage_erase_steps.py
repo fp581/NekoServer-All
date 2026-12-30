@@ -45,6 +45,9 @@ sector-size: 512
 start=2048, size=1048576, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI: boot"
 start=1050624, size=61863903, type=A19D880F-05FC-4D3B-A006-743F0F84911E
 """
+# The new partition's size, and the filesystem's: 128 MB less, in KB.
+PART_SIZE = SIZE - 2 * 2**20
+ROOM = f'{PART_SIZE // 1024 - 128 * 1024}k'
 SETTLE = (('udevadm', 'settle', '--timeout=60'), None)
 
 
@@ -89,6 +92,8 @@ class Erase(unittest.TestCase):
             return json.dumps({'blockdevices': shown})
         if argv[:2] == ['sfdisk', '--dump']:
             return DUMP
+        if argv[0] == 'blockdev':
+            return f'{PART_SIZE}\n'
         return ''
 
     def tell(self, fields):
@@ -142,8 +147,9 @@ class DataLayoutTests(Erase):
                 ),
                 SETTLE,
                 ('tell', {'phase': 'format', 'partuuid': partuuid, 'uuid': fsuuid, 'partition': self.part1}),
+                (('blockdev', '--getsize64', self.part1), None),
                 look,
-                (('mkfs.ext4', '-q', '-L', 'neko-a-very-long', '-U', fsuuid, self.part1), None),
+                (('mkfs.ext4', '-q', '-L', 'neko-a-very-long', '-U', fsuuid, self.part1, ROOM), None),
                 SETTLE,
             ],
         )
