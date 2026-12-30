@@ -72,7 +72,7 @@ The test sends a message marked as a test, and notes whether the ntfy server too
 | A drive that is not connected, or the wrong drive in its place | Can be sent at once as urgent, within the usual spacing and waiting between messages |
 | A NekoServer upgrade that failed, when going back to the earlier release failed too | Urgent, at once, within the usual spacing between messages; fixed once the server passes its check again |
 | A shared folder of yours on the network (films or music used where they are) that does not answer or is not in the library, with its apps stopped | Urgent, after the waiting time; fixed only once its check says it answers and is in the library |
-| Little free space on a drive, a drive's health check (SMART) warning, the processor too hot for five minutes (or at the chip's own limit) | Needs attention, from the latest readings |
+| Little free space on a drive, a drive's health check (SMART) warning, an SSD that is too hot, the processor too hot for five minutes (or at the chip's own limit) | Needs attention, from the latest readings |
 | Tailscale signed out or its sign-in running out, monthly backups without a backup password, the outside service of the outage warnings not reached, phone alerts that could not be delivered for a while | Needs attention, like the others, so a problem shown on the dashboard also reaches the phone |
 | A photo or media app backup that failed, is late or has its schedule off | Names that backup; a backup that is running, or whose state is unknown, does not count as fixed |
 | A media app that does not answer or is unwell | Waits for the set waiting time first, so a short restart sends nothing |

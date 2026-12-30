@@ -315,14 +315,16 @@ class StepTests(unittest.TestCase):
     def test_the_copy_waits_for_the_real_database_not_the_one_that_only_makes_it(self):
         # The Postgres image's first server answers on its socket alone: asked over the network,
         # it does not answer, so the copy waits.
-        answers, asked = [2, 2, 0], []
+        answers, asked, said = [2, 2, 0], [], []
 
         def run(argv, **kw):
             asked.append(argv)
             return subprocess.CompletedProcess(argv, answers.pop(0), b'', b'')
 
         with mock.patch.object(ncr.time, 'sleep') as sleep:
-            ncr.database_started(['compose'], run)
+            ncr.database_started(['compose'], run, said.append)
+        self.assertEqual(len(said), 1, 'why setup waits is said once')
+        self.assertIn('waiting for its new database', said[0])
         self.assertEqual([len(asked), sleep.call_count], [3, 2])
         self.assertEqual(asked[0][:7], ['compose', 'exec', '-T', 'database', 'pg_isready', '-q', '-h'])
         self.assertEqual(asked[0][7], '127.0.0.1')
@@ -332,7 +334,7 @@ class StepTests(unittest.TestCase):
             mock.patch.object(ncr.time, 'monotonic', side_effect=[0, 1, ncr.DATABASE_WAIT + 1]),
             self.assertRaises(RuntimeError) as raised,
         ):
-            ncr.database_started(['compose'], never_ready)
+            ncr.database_started(['compose'], never_ready, said.append)
         self.assertEqual(str(raised.exception), 'its database did not start within 10 minutes')
 
     def test_the_file_scan_runs_as_nextcloud_with_six_hours(self):

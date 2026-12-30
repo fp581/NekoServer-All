@@ -867,7 +867,7 @@ function serverApps(s) {
 }
 const severity = urgent => (urgent ? 'critical' : 'warning');
 /* Alerts about a drive: its guide, and the drives panel's cat. */
-const STORAGE_ISSUE = /^(mount|space|smart|nas|array-[a-z]+):/;
+const STORAGE_ISSUE = /^(mount|space|smart|heat|nas|array-[a-z]+):/;
 /* The jobs that update (the monthly run: backup, then updates; the update night, the
  * daily check, a NekoServer upgrade, the system updates): their guide is about updates,
  * not backups. */
@@ -890,6 +890,7 @@ const ALERT_GUIDES = [
   [id => id.startsWith('tailscale:') || id === OWNER_CHOICE, 'remote'],
   [id => id.startsWith('integrity:'), 'integrity'],
   [id => id.startsWith('smart:'), 'health'],
+  [id => id.startsWith('heat:'), 'drive_heat'],
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
   [id => id === 'backups:old-kept', 'old_backups'],
   [id => id.startsWith('job:') || ['backup-key', 'backups:not-on-drive'].includes(id), 'backup'],
@@ -926,40 +927,22 @@ function issueCollector() {
   };
   return { rows, add };
 }
-/* The jobs that stop apps for a while, each with the one app it pauses ('' for all): the
- * nightly app backup, the weekly Immich database copy, the weekly USB copy, the monthly
- * run, the weekly update night (each app is stopped while its new version goes in), a
- * NekoServer upgrade (its setup restarts the apps) and the weekly and monthly system updates
- * (a new Docker package restarts every app). */
-const APP_STOPPING_JOBS = new Map([
-  ['applications', ''],
-  ['database', 'immich'],
-  ['external', 'nextcloud'],
-  ['maintenance', ''],
-  ['updates', ''],
-  ['upgrade', ''],
-  ['system_updates', ''],
-  ['system_updates_monthly', '']
-]);
 function alertIssues(s, add) {
-  /* A drive move, an add (its setup restarts apps) and a Media folders change pause every
-   * app too. While a job pauses an app, that app's alert says this may be expected, in
-   * place of the collector's advice to restart it, which waits until the job ends. */
-  const paused = new Set(s.backups.filter(j => j.status === 'running').map(j => APP_STOPPING_JOBS.get(j.id)));
-  const allPaused =
-    paused.has('') ||
-    object(s.storage_job).working === true ||
-    s.add_apps?.job?.status === 'running' ||
-    object(s.media_change).state === 'working';
+  /* While a task that stops apps is at work (collect.rs task_pauses), an app's alert says this may be expected, in
+   * place of the collector's advice to restart it, which waits until the task ends. */
+  const paused = new Set(
+    serverApps(s)
+      .filter(a => a.task_pauses === true)
+      .map(a => 'app:' + a.id)
+  );
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
-    const byJob = id.startsWith('app:') && (allPaused || paused.has(id.slice(4)));
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Your server needs attention'),
-      byJob
+      paused.has(id)
         ? 'A backup, an update, an app being added or removed, or a drive or media folder change is running. It pauses your apps for a while, so this may be expected. They start again when it ends.'
         : text(alert.detail, 'Select View guide to see what to do.'),
       guideFor(id),
@@ -979,9 +962,12 @@ function appIssues(s, add) {
     notSetUp = apps.filter(a => appState(a) === 'not_set_up');
   for (const app of apps) {
     const st = appState(app);
+    if (heldByDrive(app) || app.stopped_by_task === true) {
+      continue; // stopped on purpose: a drive's alert says it, or it starts again by itself
+    }
     // As the collector does, a reading Docker did not answer in time ("unknown") and a
     // health check still starting (an app restarted by a backup or an update) raise nothing.
-    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
+    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st)) {
       add(
         'app:' + app.id,
         filled('{app} · {state}', { app: asGiven(appSpec(app.id, app).name), state: appStateLabel(st) }),
@@ -1087,6 +1073,9 @@ function awayIssue(disk, name) {
   const [title, detail] = DRIVE_AWAY_ALERTS[disk.status] || DRIVE_AWAY_ALERTS.missing;
   return [filled(title, { name }), detail];
 }
+/* Said of a drive that is too hot (drive_health.rs HOT_ADVICE). */
+const HOT_DRIVE =
+  'The drive slows itself down to protect itself. Heat alone does not mean that it is failing. Check that your server’s fans turn and that air can reach the drive.';
 function driveIssues(s, add) {
   arrayIssues(s, add);
   for (const disk of s.storage) {
@@ -1128,6 +1117,15 @@ function driveIssues(s, add) {
         text(smart.reason, 'Its health check found a problem. Select View guide for what to do.'),
         'health',
         severity(smart.status === 'fail')
+      );
+    }
+    if (smart.too_hot === true) {
+      add(
+        'heat:' + disk.id,
+        filled('{drive} is too hot', { drive: asGiven(name) }),
+        HOT_DRIVE,
+        'drive_heat',
+        'warning'
       );
     }
   }
@@ -9443,6 +9441,7 @@ function fullness(percent) {
 }
 // A drive's own health check (SMART) in the words of its alert (driveIssues).
 const SMART_WORDS = { pass: 'Passed', fail: 'Failing', warning: 'May fail' };
+const TOO_HOT = 'too hot';
 function smartLine(smart) {
   if (smart.status === 'nas') {
     return el('p', '', 'Health: watched by your NAS. Keep its own alerts on.');
@@ -9454,6 +9453,7 @@ function smartLine(smart) {
     joined([
       filled('Health: {state}', { state: SMART_WORDS[smart.status] || LABELS.unknown }),
       numeric(smart.temperature) ? degrees(smart.temperature) : '',
+      smart.too_hot === true ? TOO_HOT : '',
       smart.checked_at ? filled('checked {time}', { time: ago(smart.checked_at) }) : ''
     ])
   );
@@ -9491,7 +9491,7 @@ function memberRow(m) {
     : '';
   const row = el('div', 'row');
   row.append(
-    el('span', 'mono', joined([text(m.device, 'drive'), errors, health])),
+    el('span', 'mono', joined([text(m.device, 'drive'), errors, health, smart.too_hot === true ? TOO_HOT : ''])),
     badge(smart.status === 'fail' || memberFaulty(m) ? 'fail' : 'pass', text(m.state, 'state unknown'))
   );
   return row;
@@ -9531,6 +9531,9 @@ function driveCard(disk, old, arrays) {
   );
   if (smart.reason && !['pass', 'nas'].includes(smart.status)) {
     card.append(hint(text(smart.reason)));
+  }
+  if (smart.too_hot === true) {
+    card.append(hint(HOT_DRIVE));
   }
   if (disk.network === true) {
     const nas = nasLine();
@@ -10827,6 +10830,17 @@ const GUIDES = {
       'For the system drive, follow RECOVERY.md, “Replace the OS and reattach the existing store”.'
     ],
     extra: 'sudo python3 migrate.py list\nsudo python3 migrate.py move --drive media_hdd --to <UUID>'
+  },
+  /* A drive that is too hot, and not failing (drive_health.rs). */
+  drive_heat: {
+    title: 'A drive is too hot',
+    intro: 'A hot drive slows itself down to protect itself. Heat alone does not mean that the drive is failing.',
+    steps: [
+      'Check that your server’s fans turn and that nothing covers its air openings. Fans & lights shows the fans.',
+      'Switch your server off and remove the dust inside.',
+      'Give the drive more air: move your server out of a closed cupboard, or fit a small heat sink on the SSD.',
+      'Wait 30 minutes. NekoServer then reads the temperature again, and the alert goes away once the drive has cooled down.'
+    ]
   },
   acceptance: {
     title: 'Check that everything really works',

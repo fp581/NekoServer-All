@@ -37,34 +37,43 @@ class RealStatesTests(unittest.TestCase):
         for words in ('migrate.py list', 'Replace the OS and reattach the existing store', 'Backups'):
             self.assertIn(words, guide)
 
-    def test_an_app_stopped_by_a_job_says_this_may_be_expected(self):
-        # While a job that stops or restarts the apps runs (the update night, the backups, the
-        # monthly check, an upgrade), an app's alert says this may be expected, not only
-        # "Jellyfin needs attention: restart it".
-        alert = {'id': 'app:jellyfin', 'level': 'warning', 'title': 'Jellyfin needs attention', 'detail': 'Restart it.'}
-        for job, said in (
-            ('updates', True),
-            ('applications', True),
-            ('maintenance', True),
-            ('upgrade', True),
-            ('music', False),
-        ):
-            with self.subTest(job=job):
-                backups = [{'id': job, 'name': job, 'status': 'running'}]
-                issues = page(('issueDetails', status(alerts=[alert], backups=backups)))[0]
-                detail = next(i['detail'] for i in issues if i['id'] == 'app:jellyfin')
-                self.assertEqual('this may be expected' in detail, said, detail)
-                # Restart app is refused while the job runs: its advice is left out then.
-                self.assertEqual('Restart' not in detail, said, detail)
+    def test_a_hot_drive_is_not_called_failing(self):
+        # Heat has its own alert and its own guide, beside a health check that passed.
+        smart = {'status': 'pass', 'reason': 'passed', 'too_hot': True, 'temperature': 84}
+        drive = {'id': 'data_ssd', 'name': 'Apps drive', 'status': 'mounted', 'smart': smart}
+        alert = {'id': 'heat:data_ssd', 'level': 'warning', 'title': 'Apps drive is too hot', 'detail': 'x'}
+        for alerts in ([alert], []):  # the collector's alert, and the page's own
+            with self.subTest(alerts=bool(alerts)):
+                issues = page(('issueDetails', status(storage=[drive], alerts=alerts)))[0]
+                self.assertEqual([(i['id'], i['guide']) for i in issues], [('heat:data_ssd', 'drive_heat')])
+                self.assertEqual(issues[0]['title'], 'Apps drive is too hot')
 
-    def test_a_job_that_pauses_one_app_plays_down_only_that_apps_alert(self):
-        # The Immich database copy pauses only Immich, the weekly USB copy only Nextcloud.
-        for job, app in (('database', 'immich'), ('external', 'nextcloud')):
-            alerts = [{'id': f'app:{a}', 'level': 'warning', 'title': a, 'detail': 'x'} for a in (app, 'jellyfin')]
-            backups = [{'id': job, 'name': job, 'status': 'running'}]
-            issues = page(('issueDetails', status(alerts=alerts, backups=backups)))[0]
-            said = {i['id']: 'this may be expected' in i['detail'] for i in issues}
-            self.assertEqual((said[f'app:{app}'], said['app:jellyfin']), (True, False), job)
+    def test_an_alert_of_an_app_a_task_pauses_says_this_may_be_expected(self):
+        # The collector says which apps a backup, an update or a drive change at work may stop
+        # (task_pauses). Their alerts leave out the advice to restart the app, which is refused
+        # meanwhile; another app's alert keeps it.
+        alerts = [
+            {'id': f'app:{a}', 'level': 'warning', 'title': a, 'detail': 'Restart it.'} for a in ('immich', 'jellyfin')
+        ]
+        apps = [
+            {'id': i, 'name': n, 'state': 'restarting', 'health': 'unknown', 'task_pauses': i == 'immich'}
+            for i, n in APPS[:2]
+        ]
+        issues = page(('issueDetails', status(alerts=alerts, applications=apps)))[0]
+        said = {i['id']: i['detail'] for i in issues}
+        self.assertIn('this may be expected', said['app:immich'])
+        self.assertNotIn('Restart', said['app:immich'])
+        self.assertEqual(said['app:jellyfin'], 'Restart it.')
+
+    def test_an_app_a_task_has_stopped_is_no_issue(self):
+        # The page adds nothing of its own for it, as the collector raises no alert.
+        app = {'id': 'jellyfin', 'name': 'Jellyfin', 'state': 'exited', 'health': 'unknown', 'task_pauses': True}
+        during, after = page(
+            ('issueDetails', status(applications=[{**app, 'stopped_by_task': True}])),
+            ('issueDetails', status(applications=[{**app, 'task_pauses': False, 'stopped_by_task': False}])),
+        )
+        self.assertEqual(during, [])
+        self.assertEqual([i['id'] for i in after], ['app:jellyfin'])
 
 
 if __name__ == '__main__':

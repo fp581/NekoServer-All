@@ -9,6 +9,7 @@ import sys
 
 import host
 import native_runtime
+import release_channel
 from translatable import counted, filled, technical
 from neko_common import (
     SYSTEMD_UNITS,
@@ -386,6 +387,7 @@ def run(ctx):
     units = definitions(config, binary, guard)
     check_units(units, 'maintenance')
     backup_key(ctx)
+    release_channel.carry_over(config, ctx.log)
     atomic_json(guard, guard_settings(config))
     write_units(units)
     restart_check(ctx.log)

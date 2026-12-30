@@ -61,6 +61,10 @@ systemd-analyze cat-config systemd/logind.conf
 
 This covers the usual ways the OS goes to sleep. Switching the server off by hand, a loss of power, a kernel failure and direct hardware control by a privileged program are outside any OS sleep setting. The BIOS/UEFI setting to start again after a power cut, and a UPS, are separate hardware choices.
 
+### Switching off
+
+When the server switches off or restarts, also with its power button, every app that saves files gets up to two minutes to close, as in the nightly backup (Docker alone gives 10 seconds). Most apps need a few seconds. Setup writes this time into each app's Compose file (`stop_grace_period`), and lets Docker's service wait for it (`TimeoutStopSec` in `docker.service.d/10-nekoserver-storage.conf`).
+
 ### HDD standby
 
 The default `server_os.hdd_policy` is `idle`, with `hdd_idle_minutes: 60`. NekoServer sets a 60-minute standby timer on the drive (`hdparm -S 242`). STORAGE.md has the other times you can choose and what wakes the drive. The `keep_spinning` policy is still supported. The installer installs hdparm from the system's package sources when it is there, and adds a small start-up task in NekoServer's own program (Rust). At every start that task checks the apps drive's and media drive's UUIDs and filesystems, finds the physical disk under the media drive's filesystem, and checks that it is a spinning SATA disk inside the server. Only then does it set that disk's standby timer (`hdparm -S 0` for `keep_spinning`). It finds and checks the device again just before the command. It never guesses `/dev/sda`, never sends a command to every drive, never reads from the drive to keep it awake, and never changes an SSD's power settings.

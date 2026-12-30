@@ -684,7 +684,7 @@ def pins_kept(data, base, run, log):
     return False
 
 
-def database_started(base, run):
+def database_started(base, run, log):
     """Waits until the database answers over the network. The Postgres image makes a new
     database with a server that answers only inside its container, on its socket, then stops
     that one and starts the real one. Its health check asks on the socket, so it can call the
@@ -703,7 +703,11 @@ def database_started(base, run):
         'postgres',
     ]
     deadline = time.monotonic() + DATABASE_WAIT
+    said = False
     while run(asked, capture_output=True, timeout=DATABASE_WAIT, check=False).returncode:
+        if not said:
+            log('Nextcloud: waiting for its new database to start. On a slow drive this can take up to 10 minutes.')
+            said = True
         if time.monotonic() > deadline:
             raise RuntimeError(f'its database did not start within {DATABASE_WAIT // 60} minutes')
         time.sleep(DATABASE_ASKED_EVERY)
@@ -850,7 +854,7 @@ def restore(ctx, backup, ids, app, run, ask_password=None):
         ctx.log('Nextcloud: its settings, program and database are back on the apps drive. Starting it.')
         checked_run(base + ['up', '-d', '--wait', 'database'], 1800, 'Nextcloud\'s database (docker compose up)')
         if dump:
-            database_started(base, run)
+            database_started(base, run, ctx.log)
             database_loaded(base, user, dump, run)
         downloaded(base, ctx.log)
         computers_keep_their_files(base, run, started=False)

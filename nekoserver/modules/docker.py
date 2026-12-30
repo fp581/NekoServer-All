@@ -8,8 +8,9 @@ import shutil
 import subprocess
 from pathlib import Path
 import host
-from status_checks import DOCKER_STARTS
+from status_checks import DOCKER_STARTS, DOCKER_STOPS
 from neko_common import (
+    APP_STOP_SECONDS,
     NEEDS_ROOT,
     OWN_FILE_MARK,
     command_failed,
@@ -297,6 +298,11 @@ def verify_classic_store():
         ) from None
 
 
+# How long systemd lets Docker's service stop: its apps close side by side, and Docker needs
+# a few seconds more. Some Linux versions allow a service only 10 seconds.
+DOCKER_STOP_SECONDS = APP_STOP_SECONDS + 30
+
+
 def guard_contents(config, runtime):
     paths = [str(mount_path(config[k])) for k in ('data_mount', 'media_mount')]
     units = [call(['systemd-escape', '--path', '--suffix=mount', p]) for p in paths]
@@ -314,6 +320,7 @@ def guard_contents(config, runtime):
         OWN_FILE_MARK + '\n[Unit]\nRequiresMountsFor=' + ' '.join(paths) + '\n'
         'BindsTo=' + ' '.join(units) + '\nAfter=' + ' '.join(units + later) + '\n'
         '[Service]\nExecStartPre=' + guard + ' --config ' + str(runtime / 'storage.json') + '\n'
+        f'TimeoutStopSec={DOCKER_STOP_SECONDS}\n'
     )
 
 
@@ -422,7 +429,7 @@ def stop_empty_store(context, target):
         f'Docker keeps its data in {actual}, and there is nothing in it (no container, image or volume). Setup stops '
         'Docker and starts it again from the apps drive.'
     )
-    subprocess.run(['systemctl', 'stop', DOCKER_SOCKET, DOCKER_SERVICE], check=True, timeout=300)
+    subprocess.run(['systemctl', 'stop', DOCKER_SOCKET, DOCKER_SERVICE], check=True, timeout=DOCKER_STOPS)
 
 
 def keep_running(context, settings, daemon_file, daemon, target, root):
@@ -492,7 +499,7 @@ def start_on_ssd(target):
     call(['systemctl', 'enable', '--now', 'docker'], timeout=DOCKER_STARTS)
     actual = call(DOCKER_ROOT_DIR)
     if actual != str(target):
-        call(['systemctl', 'stop', 'docker'])
+        call(['systemctl', 'stop', 'docker'], timeout=DOCKER_STOPS)
         raise RuntimeError(
             f'Docker started with its data in {actual} instead of {target} on the apps drive, so setup stopped Docker '
             'again. Look for a setting that names that folder in /etc/docker/daemon.json and in the files of '

@@ -144,13 +144,21 @@ fn zypper(rest: &[&str]) -> Vec<String> {
     all
 }
 
+/// Why the weekly night installs nothing on a Linux that updates only as a whole: the monthly
+/// night does it, or, where no snapshot can be started, neither night does.
+const ROLLING_WAITS_FOR_THE_MONTH: &str = "This Linux installs all its updates together, so security updates are not installed separately. The monthly night installs them all, unless you switched that off in setup";
+const ROLLING_WITHOUT_SNAPSHOT: &str = "This Linux installs all its updates together, so security updates are not installed separately. The monthly night does not install them on this server either, because there is no snapshot of the system drive to go back to if an update goes wrong. The Updates page lists the updates. Install them yourself when you are at the server";
 /// The commands for `kind` on `family`; `security_packages`: for Debian, the packages
-/// with a security update (security_packages). `snapshot`: a startable snapshot was taken.
+/// with a security update (security_packages). `snapshot`: the system drive can take a
+/// snapshot the boot menu can start (startable_snapshots).
 pub fn plan(family: &str, rolling: bool, kind: Kind, security: &[String], snapshot: bool) -> Plan {
     if rolling && kind == Kind::Security {
-        return Plan::Skip(
-            "This Linux installs all its updates together, so security updates are not installed separately. The monthly night installs them all".into(),
-        );
+        let why = if snapshot {
+            ROLLING_WAITS_FOR_THE_MONTH
+        } else {
+            ROLLING_WITHOUT_SNAPSHOT
+        };
+        return Plan::Skip(why.into());
     }
     if rolling && !snapshot {
         return Plan::Skip("The Linux updates were not installed. This Linux installs all its updates together, and there is no snapshot of the system drive to go back to if an update goes wrong. The Updates page lists the updates. Install them yourself when you are at the server. NekoServer installs them automatically when one of these makes snapshots: snapper with grub-btrfs and its grub-btrfsd service, limine-snapper-sync and its service, or openSUSE's own".into());
@@ -485,7 +493,7 @@ pub fn run(a: &Args) -> Result<()> {
         // Only Debian's plan depends on the lists: a night that installs nothing whatever
         // they say (a rolling Linux's security night, CentOS Stream's) never refreshes them,
         // so a mirror that is down for a moment does not fail it.
-        let snapshot_ok = rolling && kind == Kind::All && startable_snapshots();
+        let snapshot_ok = rolling && startable_snapshots();
         let skips = family != "debian"
             && matches!(plan(family, rolling, kind, &[], snapshot_ok), Plan::Skip(_));
         // The night that started this may have ended, or nearly, while another job held
@@ -1480,10 +1488,14 @@ mod tests {
 
     #[test]
     fn a_rolling_linux_updates_only_monthly_and_only_with_a_snapshot_to_start_from() {
-        assert!(matches!(
-            plan("arch", true, Kind::Security, &[], true),
-            Plan::Skip(_)
-        ));
+        // The weekly night never says that the monthly one installs what it does not.
+        let weekly = |snapshot| match plan("arch", true, Kind::Security, &[], snapshot) {
+            Plan::Skip(why) => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(weekly(true).contains("The monthly night installs them all"));
+        assert!(!weekly(false).contains("installs them all"));
+        assert!(weekly(false).contains("Install them yourself"));
         // openSUSE's systemd-boot and GRUB2-BLS list snapper's snapshots too (sdbootutil).
         let source = include_str!("system_update.rs");
         let check = &source[source.find("fn startable_snapshots(").unwrap()..];

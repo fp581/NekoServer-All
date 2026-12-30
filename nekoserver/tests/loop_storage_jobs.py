@@ -32,7 +32,7 @@ class EraseOnLoopTests(unittest.TestCase):
         self.by_id = self.work / 'by-id'
         self.by_id.mkdir()
 
-    def loop(self, name, mib=64):
+    def loop(self, name, mib=512):
         image = self.work / name
         sh('truncate', '-s', f'{mib}M', str(image))
         device = sh('losetup', '-f', '-P', '--show', str(image))
@@ -53,6 +53,10 @@ class EraseOnLoopTests(unittest.TestCase):
         self.assertEqual(sh('blkid', '-s', 'UUID', '-o', 'value', part), told[0]['uuid'])
         self.assertEqual(sh('blkid', '-s', 'PARTUUID', '-o', 'value', part), told[0]['partuuid'])
         self.assertEqual(sh('blkid', '-s', 'LABEL', '-o', 'value', part), 'neko-d3')
+        # The filesystem ends 128 MB before its partition does.
+        shown = dict(line.split(':', 1) for line in sh('dumpe2fs', '-h', part).splitlines() if ':' in line)
+        filled = int(shown['Block count']) * int(shown['Block size'])
+        self.assertGreaterEqual(int(sh('blockdev', '--getsize64', part)) - filled, storage_jobs.SPARE_END)
 
     def test_a_disk_with_a_filesystem_and_a_partition_table_is_erased_whole(self):
         by_id, serial, size, device = self.loop('ntfs-like.img')
@@ -94,7 +98,7 @@ class EraseOnLoopTests(unittest.TestCase):
         _, _, _, present = self.loop('member.img')
         sh('sfdisk', present, stdin='label: gpt\n,1M\n,,R\n')
         sh('udevadm', 'settle')
-        by_id, serial, size, device = self.loop('replacement.img', mib=80)
+        by_id, serial, size, device = self.loop('replacement.img', mib=640)
         part = self.erase(by_id, serial, size, layout='mirror_member', like=f'{present}p2')
         self.assertEqual(part, f'{device}p2')
         sizes = [sh('blockdev', '--getsize64', p) for p in (f'{present}p1', f'{device}p1')]

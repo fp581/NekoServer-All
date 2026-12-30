@@ -58,6 +58,7 @@ services:
     depends_on:
       - tailscale
     restart: unless-stopped
+    stop_grace_period: 120s
     security_opt:
       - no-new-privileges=true
     cap_drop:

@@ -650,7 +650,8 @@ def start_reattached(config, daemon, desired, saved):
         checkpoint(config, apply=True)
     except BaseException:
         # A failed adoption must not keep a mismatched daemon running.
-        stopped = subprocess.run(['systemctl', 'stop', *DOCKER_UNITS], capture_output=True, timeout=30, check=False)
+        stop = ['systemctl', 'stop', *DOCKER_UNITS]
+        stopped = subprocess.run(stop, capture_output=True, timeout=docker_module.DOCKER_STOPS, check=False)
         if stopped.returncode:
             raise RuntimeError(
                 'Post-start verification failed and Docker could not be stopped; inspect service/socket locally'
@@ -1508,7 +1509,7 @@ def restore_test(config, snapshot_path, workspace, port=2284, apply=False, confi
         except BaseException:
             if started:
                 try:
-                    command(base + ['stop'], 180)
+                    command(base + ['stop'], 300)
                 except Exception:
                     raise RuntimeError(
                         'Isolated restore failed and its test services could not be stopped; inspect the workspace project'

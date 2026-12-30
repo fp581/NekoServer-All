@@ -890,14 +890,6 @@ class NextcloudSettingsTests(unittest.TestCase):
                 self.assertIs(storage.asked_where(config, 'cloud'), on)
                 self.assertIs(recovery_wizard.nextcloud_on(config), on)
 
-    def test_its_database_gets_a_minute_to_stop(self):
-        from modules import nextcloud
-
-        config = {'data_mount': '/srv/nekoserver', 'media_mount': '/mnt/nekoserver-media', 'nextcloud': {}}
-        self.assertEqual(
-            nextcloud.model(config, 'nextcloud:31-apache')['services']['database']['stop_grace_period'], '60s'
-        )
-
 
 class SourceWizardLevelTests(unittest.TestCase):
     """Its folders become the library's shows, films and artists."""

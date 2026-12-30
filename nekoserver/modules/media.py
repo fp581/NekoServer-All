@@ -735,7 +735,7 @@ def deployed(context, name, manifest, migration, new_definitions):
         compose_up(base, name, context.log)
         if name == 'prowlarr' and new_definitions:
             # Already running from an earlier run: it sees a new definition only after a restart.
-            run_cmd([*base, 'restart'], timeout=120)
+            run_cmd([*base, 'restart'], timeout=300)
         context.log(f'{app_named(name)} is running.')
     except Exception as exc:
         context.log(f'{app_named(name)} did not start. Setup goes on with the other apps. {exc}')

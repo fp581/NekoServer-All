@@ -2,7 +2,7 @@
 
 import immich_copies
 from translatable import counted, filled, listed, technical
-from neko_common import SHARED, checked_run, compose_image_override, compose_up, fetch, findmnt
+from neko_common import APP_STOP_SECONDS, SHARED, checked_run, compose_image_override, compose_up, fetch, findmnt
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
 from pathlib import Path
 from neko_common import (
@@ -321,10 +321,12 @@ def make_cache_folder(data):
 
 GPU_DEVICE = Path('/dev/dri')
 # Immich's own Compose file is used as downloaded; this addition, read with it everywhere
-# (neko_common.compose_image_override, the runtime's update), gives each of its services
-# the setting every other app has: no program in it can gain rights after it starts.
+# (neko_common.compose_image_override, the runtime's update), gives its services the
+# settings every other app has: no program in them can gain rights after it starts, and
+# those that save files get time to close.
 HARDENING = 'security.yaml'
 IMMICH_SERVICES = ('immich-server', 'immich-machine-learning', 'redis', 'database')
+IMMICH_SAVING_SERVICES = ('immich-server', 'database')
 
 
 def hardening():
@@ -332,6 +334,8 @@ def hardening():
     lines = ['services:']
     for service in IMMICH_SERVICES:
         lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges=true']
+        if service in IMMICH_SAVING_SERVICES:
+            lines.append(f'    stop_grace_period: {APP_STOP_SECONDS}s')
     return '\n'.join(lines) + '\n'
 
 

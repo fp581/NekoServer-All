@@ -1054,7 +1054,7 @@ fn snapshot(
             // away since the first listing makes this snapshot inconsistent.
             unchanged_since_listing(data, names, &devices, &files, &skipped)?;
             verify_staged(payload, &files)?;
-            let manifest = json!({"format":"neko-media-snapshot-v1","version":VERSION,"created_at":common::now(),"containers":containers,"files":files,"skipped":skipped,"storage":common::json(cfgpath,64000)["storage"],"origin":held.stamp()});
+            let manifest = json!({"format":"neko-media-snapshot-v1","version":VERSION,"created_at":common::now(),"containers":containers,"files":files,"skipped":skipped,"storage":common::json(cfgpath,64000)["storage"],"origin":held.stamp(),"release_channel":crate::updates::server_channel(&settings, data)});
             // 1 to 7, or the earlier count setup marked; a count that is neither
             // removes nothing and is reported.
             let settings = common::json(cfgpath, 64000);

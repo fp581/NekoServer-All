@@ -258,7 +258,7 @@ console.log(JSON.stringify(rows));'''
 
     def test_the_system_updates_are_no_backup(self):
         """The system updates copy nothing: their failure is no backup to look at, their guide
-        is the updates one, and while they run an app that stops may be expected."""
+        is the updates one."""
         app = (ROOT / 'dashboard/app.js').read_text()
         pieces = [
             re.search(rf'^const {name} = .*?;$', app, re.MULTILINE | re.DOTALL).group(0)
@@ -266,7 +266,6 @@ console.log(JSON.stringify(rows));'''
                 'STORAGE_ISSUE',
                 'UPDATE_JOBS',
                 'ALERT_GUIDES',
-                'APP_STOPPING_JOBS',
                 'NOT_BACKUPS',
                 'COPIES_NOTHING',
             )
@@ -278,10 +277,10 @@ console.log(JSON.stringify(rows));'''
             + """
 const job = {id: 'system_updates', status: 'fail'};
 console.log(JSON.stringify([guideFor('job:system_updates'), copyJobs([job]).length,
-  NOT_BACKUPS.has(job.id), APP_STOPPING_JOBS.has(job.id)]));"""
+  NOT_BACKUPS.has(job.id)]));"""
         )
         out = subprocess.run([NODE, '-e', script], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(json.loads(out), ['updates', 0, True, True])
+        self.assertEqual(json.loads(out), ['updates', 0, True])
 
 
 def backup_badge(job):
