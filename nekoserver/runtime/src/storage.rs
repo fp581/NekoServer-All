@@ -275,6 +275,7 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             asked["array"] = json!(array);
             disk(&mut asked)?;
             confirm(&mut asked)?;
+            tick(&mut asked, "replaced_ok");
         }
     }
     Ok(asked)

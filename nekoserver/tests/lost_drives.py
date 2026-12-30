@@ -24,6 +24,10 @@ NEW_SERIAL = 'WD-NEW4T2K'
 TB8 = 8001563222016
 
 
+# As they are, before a test's stand-ins (test_storage_jobs.Jobs opens no disk).
+LOOKS_INTO_DISKS = {name: getattr(disk_contents, name) for name in ('disk_holds_backups', 'empty_linux_filesystem')}
+
+
 class PowerCut(BaseException):
     """The server stops here: nothing after it runs, no handler included."""
 
@@ -73,8 +77,7 @@ class LostDrive(Jobs):
             patch.start()
             self.addCleanup(patch.stop)
         # A default bound when disk_contents was read.
-        for name in ('disk_holds_backups', 'empty_linux_filesystem'):
-            real = getattr(disk_contents, name)
+        for name, real in LOOKS_INTO_DISKS.items():
             patch = mock.patch.object(disk_contents, name, lambda row, real=real: real(row, self.opened))
             patch.start()
             self.addCleanup(patch.stop)

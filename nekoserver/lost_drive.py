@@ -146,9 +146,7 @@ def new_disk(job, minimum):
     before = noted(job.request['place'], job.request['uuid'])
     if any(old.get('serial') and old['serial'] == disk['serial'] for old in before.get('disks') or []):
         raise refused(THE_LOST_ONE)
-    jobs.as_shown(job, disk)
-    jobs.replaced_drive_ticked(job, disk)
-    jobs.refuse_backups(job, disk)
+    jobs.may_be_erased(job, disk)
     return disk
 
 

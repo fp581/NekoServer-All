@@ -179,6 +179,8 @@ class Jobs(unittest.TestCase):
             mock.patch.object(storage_jobs, 'DRIVE_WAIT_SECONDS', 0),
             # The look written after a job reads the computer's disks: never in these tests.
             mock.patch.object(storage_jobs, 'look', lambda config, state=None: {'disks': []}),
+            # Nor is any disk opened to see whether backups are on it (test_lost_drive has the real one).
+            mock.patch('disk_contents.disk_holds_backups', return_value=False),
             # The mirrors of this server: none unless a test puts one here (never the computer's).
             mock.patch.object(storage_jobs, 'mirror_arrays', return_value=self.arrays),
         ):

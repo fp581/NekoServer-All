@@ -14782,9 +14782,19 @@ function mirrorCard(a, look, busy) {
             (confirm, pin) =>
               drivesSent(
                 'mirror-add',
-                { array: a.id, disk: row.by_id, serial: row.serial, size_bytes: row.size_bytes, confirm, pin },
+                {
+                  array: a.id,
+                  disk: row.by_id,
+                  serial: row.serial,
+                  size_bytes: row.size_bytes,
+                  confirm,
+                  pin,
+                  ...(row.replaced ? { replaced_ok: true } : {})
+                },
                 'Adding the drive to the mirror…'
-              )
+              ),
+            [],
+            row.replaced ? REPLACED_MAY_GO : null
           ),
         'button small danger'
       );

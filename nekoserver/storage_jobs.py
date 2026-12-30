@@ -1989,6 +1989,14 @@ def as_shown(job, disk):
         raise Stop('What is on that disk has changed since the page showed it.' + AND_NOTHING_ERASED, LOOK_AGAIN)
 
 
+def may_be_erased(job, disk):
+    """Stop before any erase of `disk` (as it is now): it holds what the page showed, and nothing on it
+    may be the only copy left without the person knowing."""
+    as_shown(job, disk)
+    replaced_drive_ticked(job, disk)
+    refuse_backups(job, disk)
+
+
 def replaced_drive_of(config, disk):
     """What the settings note of `disk` when it is a drive that was replaced on the page "Broken or
     missing drive" (lost_drive.py), or None."""
@@ -2495,9 +2503,7 @@ def use(job):
                 'The words you typed do not match the disk.' + AND_NOTHING_ERASED,
                 f'Type exactly: {confirm_words(row)}',
             )
-        as_shown(job, row)
-        replaced_drive_ticked(job, row)
-        refuse_backups(job, row)
+        may_be_erased(job, row)
         job.progress('erase')
         disk = job.request['disk']
 
@@ -4981,7 +4987,7 @@ def mirror_job(job):
         raise Stop(
             'The words you typed do not match the disk.' + AND_NOTHING_ERASED, f'Type exactly: {confirm_words(row)}'
         )
-    as_shown(job, row)
+    may_be_erased(job, row)
     # Read first: once the mirror is whole again, it names no failed drive.
     lost = lost_drive(job.request.get('array'))
     fields = mirror_add.run_job(job.request, mirror_context(job))
