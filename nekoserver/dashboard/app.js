@@ -997,6 +997,8 @@ function appIssues(s, add) {
 const ARRAY_BADGES = {
   healthy: ['pass', 'Healthy'],
   rebuilding: ['warning', 'Rebuilding'],
+  building: ['starting', 'Second copy not finished'],
+  single: ['neutral', 'One drive'],
   degraded: ['fail', 'Drive lost'],
   failing: ['fail', 'Drive failing'],
   warning: ['warning', LABELS.warning],
@@ -9464,7 +9466,7 @@ function arrayLine(a) {
   return el(
     'p',
     a.status === 'healthy' ? '' : 'reason',
-    a.status === 'rebuilding' && numeric(a.progress)
+    ['rebuilding', 'building'].includes(a.status) && numeric(a.progress)
       ? filled('{array}: {state} ({progress} % done)', named)
       : filled('{array}: {state}', named)
   );
@@ -9502,7 +9504,7 @@ function arrayCard(a, old) {
   card.append(
     cardHeading(text(a.name, 'Drive array'), old ? badge('unknown', STATUS_UNAVAILABLE) : badge(kind, label))
   );
-  if (a.status === 'rebuilding' && numeric(a.progress)) {
+  if (['rebuilding', 'building'].includes(a.status) && numeric(a.progress)) {
     card.append(meter(a.progress, ''));
   }
   for (const m of list(a.members)) {
@@ -13989,7 +13991,8 @@ function driveDiskCard(d, look, busy, signed) {
         d,
         list(look.disks).find(r => r.by_id === d.by_id),
         busy
-      )
+      ),
+      ...protectOnCard(d, look, busy)
     );
   }
   return card;
@@ -14560,6 +14563,156 @@ function mirrorCard(a, look, busy) {
   }
   return card;
 }
+/* ----- a second drive for the media drive (mirror_make.py; the look's `protect`) ----- */
+const PROTECT_TITLE = 'Your films and backups are on one drive';
+const PROTECT_WHY =
+  'If it fails, you lose the films and shows, and the backups on it. With a second drive of the same size or bigger, everything is saved twice.';
+const PROTECT = 'Add protection';
+/* "Not now" is remembered in this browser: the offer then moves to the media drive's own card. */
+const PROTECT_LATER = 'protect-later';
+const PROTECT_LEAVE_ON =
+  'Leave your server on until it is done. A restart in between is fine: the copy goes on by itself.';
+function protectOffer(look) {
+  const offer = object(object(look).protect);
+  return offer.way || offer.why_not ? offer : null;
+}
+/* About how long, for a time worked out from sizes and speeds: never to the minute. */
+function aboutTime(seconds) {
+  const minutes = Math.max(5, Math.round(seconds / 300) * 5);
+  if (minutes < 90) {
+    return counted(minutes, { one: 'about {count} minute', other: 'about {count} minutes' });
+  }
+  const hours = Math.round(seconds / 3600);
+  return hours < 48
+    ? counted(hours, { one: 'about {count} hour', other: 'about {count} hours' })
+    : counted(Math.round(hours / 24), { one: 'about {count} day', other: 'about {count} days' });
+}
+/* The button that opens the choice of the drive, and why it is off when it is. */
+function protectActions(offer, busy) {
+  if (!offer.way) {
+    return [hint(text(offer.why_not))];
+  }
+  const usable = list(offer.disks).some(disk => disk.ok);
+  const go = keyed(
+    button(PROTECT, () => protectDialog(offer), 'button small'),
+    'drives-protect'
+  );
+  go.disabled = busy || !usable;
+  const actions = el('div', 'update-actions');
+  actions.append(go);
+  return usable
+    ? [actions]
+    : [
+        actions,
+        hint(
+          filled('Connect a second drive of at least {size}, then press Scan for drives.', {
+            size: bytes(offer.min_bytes)
+          })
+        )
+      ];
+}
+function protectCard(offer, busy) {
+  const card = el('article', 'card drive-disk');
+  const later = button('Not now', () => {
+    saveStore(PROTECT_LATER, true);
+    withFocus(renderDrives);
+  });
+  card.append(cardHeading(PROTECT_TITLE, badge('neutral', 'One copy')), el('p', '', PROTECT_WHY));
+  card.append(...protectActions(offer, busy), later);
+  return card;
+}
+/* The offer's place: a card of its own, or the media drive's card once "Not now" was pressed. */
+function protectSection(look, busy) {
+  const offer = protectOffer(look);
+  return offer && readStore(PROTECT_LATER, false) !== true
+    ? [drivesGrid([offer], row => protectCard(row, busy), 'Protect your media drive', '')]
+    : [];
+}
+function protectOnCard(d, look, busy) {
+  const offer = protectOffer(look);
+  return offer && d.drive === 'media_hdd' && readStore(PROTECT_LATER, false) === true
+    ? protectActions(offer, busy)
+    : [];
+}
+/* Which drive holds the second copy: each disk the root tool looked at, with what is on it
+ * and what to know, or why it cannot be used. */
+function protectDialog(offer) {
+  const looked = list(driveLook().disks);
+  const rows = list(offer.disks).map(found => {
+    const row = {
+      ...list(state.status?.disks).find(d => d.by_id === found.by_id),
+      ...looked.find(d => d.by_id === found.by_id),
+      by_id: found.by_id
+    };
+    const line = el('div', 'row'),
+      info = el('div');
+    info.append(el('h3', '', diskLine(row)));
+    if (text(row.serial)) {
+      info.append(hint(filled('Serial number {serial}', { serial: technical(row.serial) })));
+    }
+    if (!found.ok) {
+      info.append(el('p', 'reason', text(found.words, 'You cannot use this disk right now.')));
+    } else {
+      info.append(hint(protectErases(row)), ...words(found.notes).map(hint));
+    }
+    line.append(info);
+    if (found.ok) {
+      const go = button('Choose this drive', () => protectConfirm(offer, row), 'button small');
+      go.setAttribute('aria-label', filled('Choose this drive: {disk}', { disk: diskLine(row) }));
+      line.append(go);
+    }
+    return line;
+  });
+  openDialog('DRIVES', 'Which drive should hold the second copy?', rows);
+}
+function protectErases(row) {
+  return lookedBlank(row)
+    ? 'It is blank.'
+    : filled('It has something on it, and everything on it would be deleted: {on_it}.', {
+        on_it: text(row.on_it, 'nothing NekoServer can read')
+      });
+}
+/* What happens, by the way the look chose: with the apps paused for some minutes (md), or with
+ * everything running (btrfs, and a mirror of one drive an earlier try left: join). */
+function protectSaid(offer) {
+  const named = { time: aboutTime(offer.seconds) };
+  return [
+    offer.way === 'md'
+      ? filled(
+          'Then all your apps pause for about 5 minutes while the Media drive is prepared. After that, everything on it is copied to the new drive while you use your apps. That takes {time}.',
+          named
+        )
+      : filled('Then everything on the Media drive is copied to it. Your apps keep running. That takes {time}.', named),
+    'Your files are protected only when the copy is done. The Drives page says so.',
+    'Your films, your apps and your settings do not change, and nothing on the Media drive is erased.',
+    'Updates and other changes on the Drives page wait until it is done. ' + PROTECT_LEAVE_ON
+  ];
+}
+function protectConfirm(offer, row) {
+  eraseDialog(
+    row,
+    text(row.model)
+      ? filled('Erase {model} and use it for the second copy of your Media drive?', { model: asGiven(row.model) })
+      : 'Erase this disk and use it for the second copy of your Media drive?',
+    'Erase this drive and start',
+    (confirm, pin) =>
+      drivesSent(
+        'mirror-make',
+        { disk: row.by_id, serial: row.serial, size_bytes: row.size_bytes, confirm, pin },
+        'Adding protection to your Media drive…'
+      ),
+    protectSaid(offer)
+  );
+}
+/* How long a copy still takes, once the job has measured it, and that a slow drive is no fault. */
+function copyPace(p) {
+  return [
+    numeric(p.seconds_left) && p.seconds_left > 0
+      ? hint(filled('Time left: {time}', { time: aboutTime(p.seconds_left) }))
+      : null,
+    p.slow === true ? hint('This drive writes slowly. This is normal for some models. Leave your server on.') : null
+  ].filter(Boolean);
+}
 /* A change that could not be finished: "Retry" and "Finish without that drive". */
 function stuckActions(job) {
   const j = object(job);
@@ -14579,7 +14732,7 @@ function drivesOutcomeBox(job) {
     box.append(longText('', message));
   }
   if (job.working) {
-    box.append(...drivesProgress(object(job.progress)));
+    box.append(...drivesProgress(object(job.progress)), ...copyPace(object(job.progress)));
     box.append(hint('You can close this page. The change carries on, and this page shows how it ended.'));
   } else if (r.advice && level !== 'pass') {
     box.append(el('h4', '', 'What to do'), longText('', text(r.advice)));
@@ -14810,7 +14963,12 @@ function renderDrives() {
   if (signed && mirrors.length) {
     nodes.push(drivesGrid(mirrors, a => mirrorCard(a, look || {}, busy), 'A mirror lost a drive', ''));
   }
+  const beingMade = list(s.arrays).filter(a => a.status === 'building');
+  if (signed && beingMade.length) {
+    nodes.push(drivesGrid(beingMade, a => arrayCard(a, false), 'The second copy of your Media drive', ''));
+  }
   nodes.push(drivesGrid(list(s.disks), d => driveDiskCard(d, look, busy, signed), 'Disks', 'No disks found yet.'));
+  nodes.push(...(beingMade.length ? [] : protectSection(look, busy)));
   const away = list(look?.away).filter(row => typeof object(row).drive === 'string');
   if (away.length) {
     nodes.push(drivesGrid(away, row => awayDriveCard(row, busy), 'Not connected', ''));
