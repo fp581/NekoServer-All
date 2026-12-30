@@ -43,6 +43,7 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **Your server notes once a day how full each drive is.** Nothing shows it yet. A later release will use it to say how long the space will last.
 - **No alert about an app that NekoServer has stopped itself**: while a backup, an update or a change to your drives has an app stopped, neither the dashboard nor your phone says that it needs attention. If it is still stopped afterwards, they do.
 - **The weekly Linux update note is true on a Linux without snapshots**: on Arch and similar systems it said that the monthly night installs all updates, also where the monthly night can't. It now says to install them yourself.
+- **Setup says why it waits when it brings Nextcloud back**: a new database can take minutes to start on a slow drive, and setup said nothing meanwhile.
 
 ## v2.0.0-rc.17
 
