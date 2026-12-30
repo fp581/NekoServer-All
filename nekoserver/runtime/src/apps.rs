@@ -250,7 +250,8 @@ pub enum Change<'a> {
 /// (4) One stopped part-way keeps the apps stopped on purpose: started at the new place,
 /// what they wrote there would be deleted by the copy its Try again makes. A mirror's
 /// replacement drive is not held: once its Btrfs copy has started, it runs with the pool
-/// open and the apps running (mirror_add.py), however long it takes.
+/// open and the apps running (mirror_add.py), however long it takes. Nor is the media drive's
+/// second drive (mirror_make.py).
 pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     let skipped: &[usize] = match change {
         Change::Apps(restarting) => {
@@ -274,11 +275,11 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     }
     unfinished_job(&asked[4..]).or_else(|| unfinished_job(&asked))
 }
-/// Whether the Drives page's journal is a mirror's replacement drive whose copy has
-/// started (committed), which never holds the apps' start (4).
+/// Whether the Drives page's journal is a mirror's replacement drive, or the media drive's
+/// second one, whose copy has started (committed), which never holds the apps' start (4).
 fn mirror_copy_started(journal: &Path) -> bool {
     let drives = common::json(journal, 64000);
-    drives["job"] == "mirror_add" && drives["committed"] == true
+    matches!(drives["job"].as_str(), Some("mirror_add" | "protect")) && drives["committed"] == true
 }
 /// `state` is systemd's answer to `systemctl is-active` (empty when it gave none in time).
 fn blocking_job_with(
@@ -1130,6 +1131,16 @@ mod tests {
                 Change::Start,
                 mirror(true).to_string(),
                 [false, false, false, false, false, true, false],
+            ),
+            (
+                Change::Start,
+                r#"{"job": "protect", "committed": true}"#.to_string(),
+                [false, false, false, false, false, true, false],
+            ),
+            (
+                Change::Start,
+                r#"{"job": "protect", "committed": false}"#.to_string(),
+                [false, false, false, false, false, true, true],
             ),
             (
                 Change::Start,

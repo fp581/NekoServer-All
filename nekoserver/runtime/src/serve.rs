@@ -1142,6 +1142,7 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("data-move-back", "app_data_move_back"),
     ("data-delete-old", "app_data_delete_old"),
     ("mirror-add", "app_mirror_add"),
+    ("mirror-make", "app_mirror_make"),
     ("data-retry", "app_data_retry"),
     ("data-give-up", "app_data_give_up"),
     // The Restore page (restore.rs): what is there now, and one job.
@@ -2582,6 +2583,7 @@ pub(crate) mod tests {
             ("data-move-back", "app_data_move_back"),
             ("data-delete-old", "app_data_delete_old"),
             ("mirror-add", "app_mirror_add"),
+            ("mirror-make", "app_mirror_make"),
             ("data-retry", "app_data_retry"),
             ("data-give-up", "app_data_give_up"),
         ] {

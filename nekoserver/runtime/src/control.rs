@@ -1925,6 +1925,7 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_data_move_back"
         | "app_data_delete_old"
         | "app_mirror_add"
+        | "app_mirror_make"
         | "app_data_retry"
         | "app_data_give_up" => storage_request(service, config, op, request),
         // The Restore page (restore.rs): its jobs run as root in a service of their own.

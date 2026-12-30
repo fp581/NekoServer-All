@@ -96,6 +96,7 @@ fn md_array(block: &Path, name: &str) -> Value {
     let missing = count(&md.join("degraded"));
     let action = line(&md.join("sync_action")).unwrap_or_else(|| "idle".into());
     let mismatches = count(&md.join("mismatch_cnt"));
+    let one_drive = level == "raid1" && count(&md.join("raid_disks")) == 1;
     let members = members(&md);
     let failed: Vec<&str> = members
         .iter()
@@ -138,6 +139,8 @@ fn md_array(block: &Path, name: &str) -> Value {
         ("warning", "{differs}")
     } else if !worn.is_empty() {
         ("warning", "A drive needed several tries to be read, which is an early sign that it may be failing: {worn}")
+    } else if one_drive {
+        (SINGLE, "There is no second copy: this mirror has one drive. To add a second one, open the Drives page and press Add protection")
     } else {
         ("healthy", "Every drive is in place")
     };
@@ -159,9 +162,28 @@ fn md_array(block: &Path, name: &str) -> Value {
         "reason": reason,
         "progress": if busy { progress(line(&md.join("sync_completed"))) } else { Value::Null },
         "mismatches": mismatches,
+        // A place without a drive, with every other drive fine: how a second drive that was just
+        // added looks until md starts to fill it (being_made).
+        "waits_for_drive": status == "degraded" && !any_failed && !NOT_RUNNING.contains(&state.as_str()),
         "members": members,
         "holds": [],
     })
+}
+
+/// A mirror of one drive: Add protection stopped before the second one was in it.
+const SINGLE: &str = "single";
+/// A mirror whose second copy is being made for the first time.
+const BUILDING: &str = "building";
+
+/// The row of the media drive's mirror while its second copy is made for the first time
+/// (mirror_make.py): it lost no drive, so it raises no alert that says so. What is wrong with
+/// it stays as it is: a drive that failed, or an array that does not run.
+pub(crate) fn being_made(row: &mut Value) {
+    let fine = ["healthy", "rebuilding", SINGLE].contains(&row["status"].as_str().unwrap_or(""));
+    if fine || row["waits_for_drive"] == true {
+        row["status"] = json!(BUILDING);
+        row["reason"] = json!("The second copy is being made. Until it is done, your files here are on one drive only and are not protected");
+    }
 }
 
 /// Every mdadm array on this PC, from /sys/block (nothing to run, works on every kernel).
@@ -391,6 +413,54 @@ pub(crate) mod tests {
                     .contains("can't reach the files"),
                 "{state}"
             );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// While the media drive's second copy is made for the first time, nothing says that the
+    /// mirror lost a drive; a drive that fails meanwhile, or a mirror that does not run, is said.
+    #[test]
+    fn a_mirror_being_made_lost_no_drive() {
+        let root = scratch("being-made");
+        for (n, (entries, before, during)) in [
+            (vec![("raid_disks", "1")], "single", "building"),
+            (
+                vec![("raid_disks", "2"), ("degraded", "1")],
+                "degraded",
+                "building",
+            ),
+            (
+                vec![
+                    ("degraded", "1"),
+                    ("sync_action", "recover"),
+                    ("sync_completed", "41 / 100"),
+                ],
+                "rebuilding",
+                "building",
+            ),
+            (
+                vec![("degraded", "1"), ("dev-sdb1/state", "faulty")],
+                "degraded",
+                "degraded",
+            ),
+            (
+                vec![("array_state", "inactive"), ("degraded", "1")],
+                "degraded",
+                "degraded",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let root = root.join(n.to_string());
+            fake_md(&root, &entries);
+            let mut row = md_arrays(&root).remove(0);
+            assert_eq!(row["status"], before, "{entries:?}");
+            being_made(&mut row);
+            assert_eq!(row["status"], during, "{entries:?}");
+            if during == "building" {
+                assert!(row["reason"].as_str().unwrap().contains("not protected"));
+            }
         }
         fs::remove_dir_all(root).unwrap();
     }

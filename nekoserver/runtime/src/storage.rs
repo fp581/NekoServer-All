@@ -48,6 +48,11 @@ const UNFINISHED: &str = "A change to your drives stopped half way, because your
 const NOTHING_WAITS: &str = "No change is waiting to finish.";
 const ASK_DISK: &str = "Press Scan for drives, then choose the drive again from the list.";
 
+/// The job that gives the media drive a second drive, as its journal and result name it.
+const PROTECT: &str = "protect";
+/// The step of a Drives job in which a second copy is made, for hours, with every app running.
+pub(crate) const SECOND_COPY: &str = "second_copy";
+
 /// The page's ops (serve.rs names them) and the job each one starts.
 fn job_of(op: &str) -> Option<&'static str> {
     Some(match op {
@@ -58,6 +63,8 @@ fn job_of(op: &str) -> Option<&'static str> {
         "app_data_move_back" => "back",
         "app_data_delete_old" => "delete_old",
         "app_mirror_add" => "mirror_add",
+        // The media drive's second drive (mirror_make.py).
+        "app_mirror_make" => PROTECT,
         // A change that could not be finished: tried again, or given up.
         "app_data_retry" => "retry",
         "app_data_give_up" => "give_up",
@@ -68,7 +75,11 @@ fn job_of(op: &str) -> Option<&'static str> {
 pub fn needs_pin(op: &str, request: &Value) -> bool {
     match op {
         "app_drive_use" => request["how"] != "take_over",
-        "app_data_delete_old" | "app_mirror_add" | "app_data_retry" | "app_data_give_up" => true,
+        "app_data_delete_old"
+        | "app_mirror_add"
+        | "app_mirror_make"
+        | "app_data_retry"
+        | "app_data_give_up" => true,
         _ => false,
     }
 }
@@ -188,6 +199,10 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             // The window's tick that what may be the only copy of a file was saved: the job
             // checks it itself (storage_jobs.py delete_old, delete_kept).
             tick(&mut asked, "saved_ok");
+        }
+        PROTECT => {
+            disk(&mut asked)?;
+            confirm(&mut asked)?;
         }
         _ => {
             let array = request["array"]
@@ -309,7 +324,9 @@ impl Storage {
         let progress = ours.then(|| {
             json!({"bytes_done": count("bytes_done"), "bytes_total": count("bytes_total"),
                 "files_done": count("files_done"), "files_total": count("files_total"),
-                "percent": found["percent"].as_f64().filter(|p| (0.0..=100.0).contains(p))})
+                "percent": found["percent"].as_f64().filter(|p| (0.0..=100.0).contains(p)),
+                // Measured by the job once the copy has run for a while (mirror_make.py Pace).
+                "seconds_left": count("seconds_left"), "slow": found["slow"] == true})
         });
         let said = |key: &str| {
             if ours {
@@ -337,6 +354,12 @@ impl Storage {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let look = self.look();
         json!({"ok": true, "looked_at": look["at"], "look": look, "storage_job": self.job_with(cfg)})
+    }
+    /// Whether the media drive's second copy is being made: the job's note is past its commit
+    /// point, and goes once both drives hold everything (mirror_make.py).
+    pub fn protecting(&self) -> bool {
+        let journal = self.read("journal", 1_000_000);
+        journal["job"] == PROTECT && journal["committed"] == true
     }
     /// The job as /api/status gives it, with `stuck`.
     pub fn job_with(&self, cfg: &Value) -> Value {
@@ -781,6 +804,33 @@ mod tests {
         assert!(mirror("btrfs-1b2c3d4e-aaaa").is_ok());
         assert!(mirror("md0").is_err() && mirror("md-../x").is_err());
         assert!(checked("app_format", &json!({})).is_err());
+        // The media drive's second drive: the disk and the words typed, nothing else.
+        let asked = checked("app_mirror_make", &erase()).unwrap();
+        assert_eq!(asked["job"], "protect");
+        assert_eq!(asked["confirm"], "4 TB 4567");
+        assert_eq!(asked.as_object().unwrap().len(), 3, "{asked}");
+        assert!(needs_pin("app_mirror_make", &json!({})));
+        let mut unsaid = erase();
+        unsaid["confirm"] = json!(null);
+        assert!(checked("app_mirror_make", &unsaid).is_err());
+    }
+
+    /// The second copy is being made from the job's commit point until its note goes; another
+    /// job's note, or one that can still be undone, is no second copy.
+    #[test]
+    fn a_second_copy_is_being_made_while_its_committed_note_is_there() {
+        let (s, _systemd, root) = storage("protecting");
+        assert!(!s.protecting());
+        for (job, committed, being_made) in [
+            ("protect", true, true),
+            ("protect", false, false),
+            ("mirror_add", true, false),
+        ] {
+            let note = json!({"format": fact("format"), "job": job, "committed": committed});
+            fs::write(root.join("state/journal.json"), note.to_string()).unwrap();
+            assert_eq!(s.protecting(), being_made, "{job} {committed}");
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// A job is written for the root tool and its unit started; one at a time, and none

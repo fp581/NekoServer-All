@@ -856,7 +856,9 @@ fn member_smart(row: &mut Value, cache: &mut Value, now: f64, interval: f64) {
         member["smart"] = json!({"status": health["status"], "reason": health["reason"], "too_hot": health["too_hot"]});
     }
     if let Some(reason) = failing {
-        if ["healthy", "warning", "rebuilding"].contains(&text(&row["status"])) {
+        if ["healthy", "warning", "rebuilding", "single", "building"]
+            .contains(&text(&row["status"]))
+        {
             row["status"] = json!("failing");
             row["reason"] = json!(reason);
         }
@@ -901,12 +903,23 @@ fn arrays_section(mounted: &[Value], cache: &mut Value, now: f64, interval: f64)
         row["name"] = json!(format!("Btrfs drives of the {}", text(&m["name"])));
         rows.push(row);
     }
+    if crate::storage::Storage::default().protecting() {
+        for row in rows.iter_mut().filter(|row| holds_media(row)) {
+            crate::array_health::being_made(row);
+        }
+    }
     for row in rows.iter_mut() {
         if row["id"].as_str().is_some_and(|id| id.starts_with("md-")) {
             member_smart(row, cache, now, interval);
         }
     }
     json!(rows)
+}
+/// Whether an array's row is the one the media drive is on.
+fn holds_media(row: &Value) -> bool {
+    row["holds"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|id| id == "media_hdd"))
 }
 /// Whether a Btrfs filesystem gets a row of its own: a pool (two drives or more, by its
 /// counters or by the kernel's list), or one with something to say.
@@ -3423,7 +3436,9 @@ fn task_pauses(s: &Value, app: &str) -> bool {
                 .any(|(id, only)| job["id"] == *id && only.is_none_or(|only| only == app))
     });
     by_task
-        || s["storage_job"]["working"] == true
+        || (s["storage_job"]["working"] == true
+            // Its hours of copying stop no app: one that is down then is the app's own trouble.
+            && s["storage_job"]["step"] != crate::storage::SECOND_COPY)
         || s["add_apps"]["job"]["status"] == "running"
         || s["media_change"]["state"] == "working"
 }
@@ -9893,6 +9908,24 @@ mod user_panel_tests {
             assert!(!raised("jellyfin", "missing", part.clone()), "{part}");
         }
         assert!(raised("jellyfin", "restarting", task("updates", "running")));
+        // The hours in which the media drive's second copy is made stop no app.
+        let copying =
+            json!({"storage_job": {"working": true, "step": crate::storage::SECOND_COPY}});
+        assert!(raised("jellyfin", "exited", copying));
+    }
+    /// A mirror whose second copy is being made for the first time lost no drive: no alert.
+    #[test]
+    fn a_mirror_being_made_raises_no_alert() {
+        for (status, alerts) in [("building", 0), ("single", 0), ("degraded", 1)] {
+            let mut out = Alerts::default();
+            array_alert(
+                &mut out,
+                &json!({"id": "md-md127", "name": "RAID1 array md127", "status": status, "reason": "r"}),
+            );
+            assert_eq!(out.0.len(), alerts, "{status}");
+        }
+        assert!(holds_media(&json!({"holds": ["media_hdd"]})));
+        assert!(!holds_media(&json!({"holds": ["data_ssd"]})) && !holds_media(&json!({})));
     }
     /// Samba stopped by the settings backup at work is that backup's plan, not an alert;
     /// stopped while it is not at work, or failed, it is.
