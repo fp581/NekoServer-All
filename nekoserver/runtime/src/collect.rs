@@ -912,7 +912,10 @@ fn arrays_section(
                 missing.push(format!("device {}", entry.file_name().to_string_lossy()));
             }
         }
-        missing.extend(known_drives::pulled_from_btrfs(&uuid));
+        // A filesystem on one drive is no mirror: that drive's own alert says it is gone.
+        if devices > 1 {
+            missing.extend(known_drives::pulled_from_btrfs(&uuid));
+        }
         let (code, stats) = common::probe(&["btrfs", "device", "stats", text(&m["mount"])], 15);
         let mut row =
             crate::array_health::btrfs_pool(&uuid, (code == 0).then_some(stats.as_str()), &missing);

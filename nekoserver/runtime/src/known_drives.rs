@@ -571,10 +571,9 @@ fn read_mirror(
     let id = text(&row["id"]).to_string();
     let array = if let Some(name) = id.strip_prefix("md-") {
         md_now(places, connected, name)
-    } else if let Some(uuid) = id.strip_prefix("btrfs-") {
-        Some(btrfs_now(places, connected, uuid))
     } else {
-        None
+        id.strip_prefix("btrfs-")
+            .map(|uuid| btrfs_now(places, connected, uuid))
     };
     // An array without an identity of its own cannot be noted, only shown as it is now.
     let Some(array) = array else {
