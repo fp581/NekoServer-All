@@ -187,6 +187,7 @@ class ProtectCase(unittest.TestCase):
             folder = self.mount / ('movies' if n % 2 else 'nekoserver/backups')
             folder.mkdir(parents=True, exist_ok=True)
             (folder / f'file-{n}.bin').write_bytes(os.urandom(6 * MIB + n))
+        self.assertTrue(self.is_open(), 'the files went into the folder and not onto the drive')
         self.written = self.checksums(self.mount)
         self.assertEqual(len(self.written), FILES)
 
@@ -506,6 +507,16 @@ class BtrfsTests(ProtectCase):
         sh('udevadm', 'settle')
         run(['mount', part, str(self.mount)])
         self.fill()
+
+    def test_what_the_installed_btrfs_says_is_read(self):
+        usage = ['btrfs', 'filesystem', 'usage', '--raw', str(self.mount)]
+        free, used, profiles = mirror_make.btrfs_usage(run, str(self.mount))
+        self.assertTrue(free and used and profiles, run(usage))
+        self.assertEqual(
+            mirror_make.btrfs_errors(run, str(self.mount)), 0, run(['btrfs', 'device', 'stats', str(self.mount)])
+        )
+        _config, world = self.world()
+        self.assertTrue(mirror_make.holding(world['lsblk'], UUID), world['lsblk'])
 
     def test_the_drive_becomes_a_mirror_with_every_file_the_same(self):
         journal = {}
