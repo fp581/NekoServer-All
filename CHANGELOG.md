@@ -40,6 +40,7 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **NekoServer warns when a drive says that it could not read some of its data**, now or in the past. Before, it did not look at that counter.
 - **Your apps get up to two minutes to close when your server switches off or restarts**, as in the nightly backup. Docker ended them after 10 seconds before, which a big app on a slow server does not always manage. Switching off can take up to two minutes longer. To set this, the upgrade restarts each app once.
 - **A drive you prepare with "Erase and prepare" can become part of a mirror later**: NekoServer now leaves the last 128 MB unused, because a second drive of the "same" size may be a little smaller. Drives you already use stay as they are.
+- **Your server notes once a day how full each drive is.** Nothing shows it yet. A later release will use it to say how long the space will last.
 
 ## v2.0.0-rc.17
 

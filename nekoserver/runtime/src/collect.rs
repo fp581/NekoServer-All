@@ -8,6 +8,7 @@ use crate::{
     },
     name_lookup,
     origin::RESTORED_BY_HAND,
+    space_history,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
 };
@@ -5825,6 +5826,9 @@ pub fn run(a: &Args) -> Result<()> {
         );
         if let Err(e) = &kept {
             unwritable(&mut result, &e.to_string());
+        } else {
+            let media = Path::new(text(&cfg["media_mount"]));
+            space_history::note(&internal, &result["storage"], &mounted, media, now);
         }
     }
     let mut b = serde_json::to_vec(&result)?;

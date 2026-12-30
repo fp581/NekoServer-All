@@ -45,6 +45,7 @@ mod report_filter;
 mod restore;
 mod serve;
 mod shared_folders;
+mod space_history;
 mod startup;
 mod storage;
 mod streaming_sync;
