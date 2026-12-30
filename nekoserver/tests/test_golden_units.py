@@ -43,6 +43,7 @@ from modules import (  # noqa: E402
     server_os,
 )
 from neko_common import (  # noqa: E402
+    host_timezone,
     SUBTITLE_APP,
     VERSION,
     atomic_json,
@@ -361,6 +362,7 @@ def rendered(cfg, facts, tmp):
     out.update(
         dashboard.units(data, code, dashboard.COLLECTOR_SETTINGS, port, interval, facts.get('public_host'), True)
     )
+    out.update(dashboard.drive_test_units(code, dashboard.COLLECTOR_SETTINGS, host_timezone(cfg)))
     # The settings file setup was run from: the Media folders page saves its changes there too.
     settings = Path('/home/amy/NekoServer All/nekoserver/my-config.json')
     out.update(

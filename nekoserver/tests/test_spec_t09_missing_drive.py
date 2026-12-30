@@ -85,6 +85,7 @@ NOT_CHECKED = {
     'job-states': 'a read for the dashboard',
     'diagnostic-report': 'the report for a helper: it only reads, prints and writes to no drive',
     'jellyfin-streaming-sync': "it reads the streaming folders on the SSD and asks Jellyfin to scan; its state is under /run",
+    'drive-test': "the drives' tests of themselves: it writes only its note under /var/lib, on the system disk",
     'notify': 'phone alerts: its state is under /var/lib and /run, on the system disk by design',
     'heartbeat': 'the outage check-in: its state is under /run, and it must work with no drive at all',
     'name-lookup': 'name lookup before Tailscale starts: it writes only in /etc, on the system disk',

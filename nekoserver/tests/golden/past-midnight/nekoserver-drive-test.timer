@@ -1,0 +1,8 @@
+[Unit]
+Description=NekoServer monthly test of each drive
+[Timer]
+OnCalendar=*-*-* 00..06:10,40:00 Asia/Jerusalem
+Persistent=false
+Unit=nekoserver-drive-test.service
+[Install]
+WantedBy=timers.target

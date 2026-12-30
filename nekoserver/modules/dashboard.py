@@ -732,10 +732,52 @@ def lighting_units(proxyd):
 PREFS = 'nekoserver-dashboard-prefs'  # where the dashboard keeps each person's theme
 
 
+# What a service that only reads the computer is kept from.
+READS_ONLY = 'NoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nPrivateTmp=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
+
+# Each drive's test of itself, when nothing else is at work (runtime drive_test.rs).
+DRIVE_TEST = SHARED['drive_test']
+DRIVE_TEST_TIMER = DRIVE_TEST['timer']
+# Tried at these times, in the household's time zone; a missed night is not caught up by day.
+DRIVE_TEST_TIMES = '*-*-* 00..06:10,40:00'
+
+
+def drive_test_units(code, config, zone):
+    """The night's test of the drives and its timer, and the test somebody asked for on the
+    dashboard. Whenever one of them ends, the drive's own test is stopped if it still runs."""
+    program = str(code / 'nekoserver-runtime') + ' drive-test' + CONFIG_FLAG + str(config)
+
+    def service(head, limit, request=''):
+        return (
+            head
+            + f'[Service]\nType=oneshot\nUMask=0077\nExecStart={program}{request}\nExecStopPost={program} --abort\n'
+            f'TimeoutStartSec={limit}\nTimeoutStopSec=3min\n'
+            # The drives' histories and the tests' note, on the system drive.
+            'StateDirectory=nekoserver-drives\nStateDirectoryMode=0700\n'
+            + READS_ONLY
+            + 'RestrictAddressFamilies=AF_UNIX\nIPAddressDeny=any\n'
+            + SERVICE_SANDBOX
+            # smartctl's commands to a drive (as the collector's), and a look at which program
+            # holds a backup's lock or has a film open, which are other programs' own files.
+            + 'CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_SYS_PTRACE\n'
+        )
+
+    return {
+        DRIVE_TEST['unit']: service('[Unit]\nDescription=NekoServer monthly test of each drive\n', '4h'),
+        DRIVE_TEST['now_unit']: service(
+            '[Unit]\nDescription=NekoServer test a drive now (from the dashboard)\n',
+            'infinity',
+            ' --request ' + DRIVE_TEST['request'],
+        ),
+        DRIVE_TEST_TIMER: '[Unit]\nDescription=NekoServer monthly test of each drive\n[Timer]\n'
+        + f'OnCalendar={DRIVE_TEST_TIMES} {zone}\nPersistent=false\nUnit={DRIVE_TEST["unit"]}\n'
+        + '[Install]\nWantedBy=timers.target\n',
+    }
+
+
 def units(data, code, config, port, interval, public=None, control=False):
     serve = str(code / "nekoserver-runtime") + " serve"
     collect = str(code / "nekoserver-runtime") + " collect"
-    common = 'NoNewPrivileges=yes\nProtectHome=yes\nProtectSystem=strict\nPrivateTmp=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n'
     return {
         'nekoserver-dashboard-collect.service': '[Unit]\nDescription=NekoServer dashboard collection\n[Service]\nType=oneshot\nRuntimeDirectory=nekoserver-dashboard\nRuntimeDirectoryMode=0755\nRuntimeDirectoryPreserve=yes\nExecStart='
         + collect
@@ -747,7 +789,7 @@ def units(data, code, config, port, interval, public=None, control=False):
         # drive is the one that is gone (known_drives.rs).
         + '\nStateDirectory=nekoserver-drives\nStateDirectoryMode=0700'
         + '\nTimeoutStartSec=180\n'
-        + common
+        + READS_ONLY
         + 'ReadWritePaths=/run/nekoserver-dashboard -'
         + str(data / 'dashboard-state')
         # AF_NETLINK: `ip` lists this PC's addresses, so a home-network address the router
@@ -782,7 +824,7 @@ def units(data, code, config, port, interval, public=None, control=False):
         + (' --public-host ' + public if public else '')
         + f'\nStateDirectory={PREFS}\nStateDirectoryMode=0700'
         + '\nRestart=always\nRestartSec=3\n'
-        + common
+        + READS_ONLY
         + 'PrivateDevices=yes\nRestrictAddressFamilies=AF_INET AF_UNIX\nInaccessiblePaths=-/run/docker.sock -/var/run/docker.sock '
         + str(data)
         + ' '
@@ -1447,6 +1489,8 @@ def start_services(definitions, code, control, log, fans=True):
         systemctl('enable', '--now', unit)
     if MEDIA_OVERFLOW_TIMER in definitions:
         systemctl('enable', '--now', MEDIA_OVERFLOW_TIMER)
+    if DRIVE_TEST_TIMER in definitions:
+        systemctl('enable', '--now', DRIVE_TEST_TIMER)
     if started:
         start_control(started, log)
     resume = SHARED.get('storage_jobs', {}).get('resume')
@@ -1520,6 +1564,7 @@ def run(ctx):
             code, lighting, control, data, settings=settings, cards=cards, nest=nest, vpn=vpn, streaming=streaming
         )
     )
+    definitions.update(drive_test_units(code, config, host_timezone(cfg)))
     folders = (code.parent, code, code / 'dashboard')
     check_existing(payloads, definitions, folders)
     install_smart(cfg)

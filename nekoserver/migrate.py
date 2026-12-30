@@ -694,6 +694,9 @@ QUIET = frozenset(
         'nekoserver-media-health.service',
         'nekoserver-update-check.service',
         'nekoserver-system-check.service',
+        # The drives' tests of themselves: they read only, and stop when the service does.
+        'nekoserver-drive-test.service',
+        'nekoserver-drive-test-now.service',
         # It only asks Jellyfin to scan its streaming libraries.
         'nekoserver-streaming-sync.service',
         # It runs nothing: it only stops Bazarr when an older release is put back.

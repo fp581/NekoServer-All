@@ -1,0 +1,28 @@
+[Unit]
+Description=NekoServer test a drive now (from the dashboard)
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.17/nekoserver-runtime drive-test --config /etc/nekoserver-dashboard/config.json --request /run/nekoserver-control/drive-test.json
+ExecStopPost=/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.17/nekoserver-runtime drive-test --config /etc/nekoserver-dashboard/config.json --abort
+TimeoutStartSec=infinity
+TimeoutStopSec=3min
+StateDirectory=nekoserver-drives
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
