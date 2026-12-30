@@ -13,7 +13,7 @@ This page is the technical reference for the compiled program that runs NekoServ
 | system-update | Installs the Linux updates the update nights start (`--kind security` or `all`) |
 | cards | The nightly copy onto the backup cards, and the Backup cards page's jobs |
 | music-backup | The nightly versioned music backup |
-| host-snapshot, host-resume | The nightly backup of the server's own settings, Steam and Samba, and starting Samba again after one that was cut off |
+| host-snapshot, host-resume | The nightly backup of the server's own settings, Steam and Samba (it also brings the encrypted list of app passwords up to date), and starting Samba again after one that was cut off |
 | immich-resume, cloud-resume | Start Immich or Nextcloud again after a copy that was cut off |
 | seal-passwords | Encrypts the list of app passwords for the backup password |
 | download-vpn | The Downloads through a VPN card's changes |

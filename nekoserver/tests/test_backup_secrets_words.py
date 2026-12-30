@@ -143,14 +143,13 @@ class WordsTests(unittest.TestCase):
 
     # ----- a new backup password
 
-    def new_password(self, answers, usb_copy=False):
+    def new_password(self, answers):
         answers = iter(answers)
         bs.new_password(
             ask=lambda prompt: next(answers),
             out=self.log.append,
             key_dir=self.keys,
             stamp='20261123-120000',
-            usb_copy=lambda: usb_copy,
         )
 
     def test_a_new_password_keeps_the_old_key_beside_it_and_says_what_comes_next(self):
@@ -166,7 +165,7 @@ class WordsTests(unittest.TestCase):
                 'Choose the new backup password (at least 8 characters; your login password is fine too).',
                 WRITE_IT_DOWN,
                 CREATED,
-                bs.NEW_LIST_MONTHLY,
+                bs.NEW_LIST_BY_SETUP,
             ],
         )
         self.assertEqual((self.keys / f'{bs.KEY_NAME}.before-20261123-120000').read_bytes(), old_key)
@@ -174,30 +173,18 @@ class WordsTests(unittest.TestCase):
         self.assertTrue(bs.unlocks('new password', self.keys / bs.KEY_NAME))
         self.assertFalse((self.keys / '.new-key-20261123-120000').exists())
         self.assertEqual(
-            bs.NEW_LIST_MONTHLY,
-            'The next monthly backup makes the first password list with the new backup password. Until then, '
-            'every password list in your backups opens only with the old one.',
+            bs.NEW_LIST_BY_SETUP,
+            'Now run  sudo bash install.sh  once: it makes a new password list with the new backup password.',
         )
 
     def test_the_old_key_is_named_with_the_day_and_time_it_was_set_aside(self):
         self.make_key()
         answers = iter(['new password', 'new password'])
-        bs.new_password(
-            ask=lambda prompt: next(answers), out=self.log.append, key_dir=self.keys, usb_copy=lambda: False
-        )
+        bs.new_password(ask=lambda prompt: next(answers), out=self.log.append, key_dir=self.keys)
         kept = sorted(p.name for p in self.keys.iterdir() if '.before-' in p.name)
         self.assertEqual(len(kept), 2, kept)
         for name in kept:
             self.assertRegex(name, r'^secrets-(key\.p8|recipient\.pem)\.before-\d{8}-\d{6}$')
-
-    def test_with_the_weekly_usb_copy_setup_makes_the_new_list(self):
-        self.make_key()
-        self.log.clear()
-        self.new_password(['new password', 'new password'], usb_copy=True)
-        self.assertEqual(
-            self.log[-1],
-            'Now run  sudo bash install.sh  once: it makes a new password list with the new backup password.',
-        )
 
     def test_no_new_password_confirmed_changes_nothing_and_says_so(self):
         self.make_key()

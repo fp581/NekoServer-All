@@ -2642,7 +2642,7 @@ fn with_full_usb_advice(key: &str, said: String) -> String {
     }
 }
 /// "3 files were not copied (2 in use, 1 with a name the USB drive cannot store; …)".
-fn partial_reason(missing: &Value) -> String {
+pub(crate) fn partial_reason(missing: &Value) -> String {
     // The monthly run says what it left for later as a list of whole sentences: each is
     // shown, the first five in full.
     if let Some(list) = missing.as_array() {
@@ -4928,7 +4928,7 @@ fn key_alerts(out: &mut Alerts, s: &Value) {
             "backup-key".into(),
             "warning",
             "Monthly backups store the app passwords unencrypted".into(),
-            "No backup password was chosen during setup, so each monthly snapshot on the media drive holds the app password files as plain text. On your server only root can read them, but anyone who takes the drive can too. To choose a password, run this in a terminal on your server, in the NekoServer folder: sudo python3 backup_secrets.py --setup. Snapshots made after that store them encrypted.",
+            "No backup password was chosen during setup, so each monthly snapshot on the media drive holds the app password files as plain text. On your server only root can read them, but anyone who takes the drive can too. To choose a password, run this in a terminal on your server, in the NekoServer folder: sudo python3 backup_secrets.py --setup. Snapshots made after that store them encrypted. Without a backup password, the USB backup drive and Family Nest get no list of your app passwords either.",
         );
     }
 }
@@ -10534,7 +10534,7 @@ mod behaviour_pins {
         "critical", "critical", "warning", "warning", "warning", "critical", "warning", "warning",
         "warning",
     ];
-    const PINNED_WORDS: &str = "16a392c38146b422133dcfe2f5aa6de211831646c6e55afe76ae1f89191cbb3a";
+    const PINNED_WORDS: &str = "8a7acef828ffabcdea68168175b3514cd5130baeb3872fff58130b24f7b39247";
 }
 /// Tests of the short functions split out of `applications` and `backups`.
 #[cfg(test)]

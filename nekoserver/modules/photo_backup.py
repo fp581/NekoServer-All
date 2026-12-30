@@ -514,7 +514,6 @@ def run(ctx):
     binary = native_runtime.deploy_on_ssd(ctx.config)
     cmd = command_line(ctx.config, binary, native_runtime.backup_guard(ctx.config), uuid, fstype, source, dest)
     install_units(ctx.config, cmd, photos, day, when)
-    seal_passwords(binary, native_runtime.backup_guard(ctx.config), ctx.log)
     ctx.log(
         filled(
             'The weekly USB copy is on. It copies {what}. When the USB backup drive is not connected, the copy '
@@ -522,37 +521,6 @@ def run(ctx):
             what=what_is_copied(photos, cloud),
         )
     )
-
-
-NO_PASSWORD_LIST = (
-    'Setup could not make the encrypted password list for the USB backup drive, so the weekly USB copy counts as incomplete until there '
-    'is one. Run setup again to try once more. The error: {why}'
-)
-
-
-def seal_passwords(binary, guard, log):
-    """Setup's own encrypted password list on the HDD (backup.rs seal_passwords), made
-    again whenever a password or the backup key changed: the weekly USB copy takes it,
-    so the USB drive holds the app passwords from the first week on, not only after the
-    first monthly snapshot. A failure is said; the USB copy then reports itself
-    incomplete until a list is there."""
-    try:
-        done = subprocess.run(
-            [str(binary), 'seal-passwords', '--config', str(guard)],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        log(filled(NO_PASSWORD_LIST, why=technical(exc)))
-        return
-    said = str(done.stdout or '').strip().splitlines()
-    if done.returncode == 0 and said:
-        log(said[-1])
-    else:
-        why = str(done.stderr or done.stdout or '').strip()[-300:]
-        log(filled(NO_PASSWORD_LIST, why=technical(why)))
 
 
 def switch_off(log):
@@ -606,8 +574,6 @@ def refresh(config, log, unit=None, timer=None):
             source,
             destination(config),
         )
-        # After every setup run, which is where passwords are made and changed.
-        seal_passwords(found.group(1), native_runtime.backup_guard(config), log)
         day, when = schedule(config)
         # Current only when both files are as setup would write them now (the copy, and the
         # day and time) and the timer is on. Otherwise a copy switched off while no app was

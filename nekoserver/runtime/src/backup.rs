@@ -3478,12 +3478,8 @@ fn copy_newest_secrets(sources: &[PathBuf], usb: &Path) -> Result<Option<String>
     ));
     Ok(skipped)
 }
-/// Setup's own password list on the HDD, sealed for the backup key like the monthly
-/// snapshot's: made after each setup run (where passwords are made and changed), so the
-/// weekly USB copy has a list to take from the first week on, not only after the first
-/// monthly snapshot. Nothing is made without a backup key yet, or when the password
-/// files are as they were for the newest list (the SSD keeps a checksum of them; it never
-/// goes to a backup drive). The newest USB_PASSWORD_LISTS lists are kept.
+/// Setup's own password list on the HDD (refresh_password_list), made after each setup run,
+/// where passwords are made and changed.
 pub fn seal_passwords(a: &Args) -> Result<()> {
     common::require_root()?;
     let cfgpath = a.path("config")?;
@@ -3493,16 +3489,27 @@ pub fn seal_passwords(a: &Args) -> Result<()> {
     // Of the Extra drives, only the one the backups are on (where the list goes) stops it.
     reads_only(&["backups"]);
     guard(&cfgpath, &data, &media)?;
-    let _drives = (common::expect_drive(&media)?, common::expect_drive(&data)?);
-    origin::working_for_apps(&data)?;
+    refresh_password_list(&data, &media)
+}
+/// The password list on the HDD, sealed for the backup key like the monthly snapshot's:
+/// brought up to date after each setup run and every night (host_snapshot.rs), so the
+/// weekly USB copy and Family Nest (nest::client::ALWAYS) have a list to take from the first
+/// day on, not only after the first monthly snapshot. The caller has checked the drives.
+/// Nothing is made without a backup key yet, or when the password
+/// files are as they were for the newest list (the SSD keeps a checksum of them; it never
+/// goes to a backup drive). The newest USB_PASSWORD_LISTS lists are kept.
+pub(crate) fn refresh_password_list(data: &Path, media: &Path) -> Result<()> {
+    let _drives = (common::expect_drive(media)?, common::expect_drive(data)?);
+    origin::working_for_apps(data)?;
     let key_dir = Path::new(crate::maintenance::SECRETS_KEY_DIR);
-    match seal_passwords_at(&data, &media.join(PASSWORD_LISTS), key_dir, common::now())? {
+    match seal_passwords_at(data, &media.join(PASSWORD_LISTS), key_dir, common::now())? {
         Sealed::Made(run) => println!("{}", filled(
-            "A new encrypted password list ({run}) was saved on the media drive. The weekly USB copy also copies it.",
+            "A new encrypted password list ({run}) was saved on the media drive. The weekly USB copy and Family Nest, if you use them, take it from there.",
             &[("run", &run)],
         )),
         Sealed::Current => println!("The password list on the media drive is up to date."),
         Sealed::NoKey => println!("No password list was made, because no backup password is set yet. Setup asks for it."),
+        Sealed::NoPasswords => println!("No password list was made, because no app has a password yet."),
     }
     Ok(())
 }
@@ -3511,12 +3518,16 @@ enum Sealed {
     Made(String),
     Current,
     NoKey,
+    NoPasswords,
 }
 /// The SSD's record of the newest list setup made: its run and a checksum of what it holds.
 const PASSWORD_LIST_STATE: &str = "backups/password-list.json";
 fn seal_passwords_at(data: &Path, lists: &Path, key_dir: &Path, now: f64) -> Result<Sealed> {
     if !crate::maintenance::secrets_key_ready(key_dir) {
         return Ok(Sealed::NoKey);
+    }
+    if crate::maintenance::sealed_members(data).is_empty() {
+        return Ok(Sealed::NoPasswords);
     }
     let contents = sealed_contents(data, key_dir)?;
     let state = data.join(PASSWORD_LIST_STATE);
@@ -3533,6 +3544,9 @@ fn seal_passwords_at(data: &Path, lists: &Path, key_dir: &Path, now: f64) -> Res
                     .is_some_and(|(p, manifest)| p == lists.join(run) && intact(&p, &manifest))
             });
     if current {
+        // Also on a day without a new list: the night's report names the lists from before a
+        // new apps drive each time, and those the owner let go are deleted.
+        keep_newest_lists(lists, *USB_PASSWORD_LISTS)?;
         return Ok(Sealed::Current);
     }
     // "-0": made by setup (a monthly snapshot's number is 1 or more).
@@ -11397,11 +11411,12 @@ mod tests {
         );
         write(&data.join("compose/immich/.env"), b"DB_PASSWORD=secret");
         fs::create_dir_all(data.join("backups")).unwrap();
-        // No backup key yet: nothing made.
+        // No backup key yet: nothing made, not even the folder.
         assert_eq!(
             seal_passwords_at(&data, &lists, &keys, 100.0).unwrap(),
             Sealed::NoKey
         );
+        assert!(!lists.exists());
         fs::create_dir_all(&keys).unwrap();
         let made = std::process::Command::new("openssl")
             .args([
@@ -11424,6 +11439,12 @@ mod tests {
             seal_passwords_at(&data, &lists, &keys, 100.0).unwrap(),
             Sealed::Made("100000000-0".into())
         );
+        // A server none of whose apps has a password yet has nothing to put in a list.
+        assert_eq!(
+            seal_passwords_at(&root.join("empty-ssd"), &root.join("none"), &keys, 100.0).unwrap(),
+            Sealed::NoPasswords
+        );
+        assert!(!root.join("none").exists());
         // Unchanged passwords: no new list. A changed one: a new list.
         assert_eq!(
             seal_passwords_at(&data, &lists, &keys, 200.0).unwrap(),

@@ -489,7 +489,7 @@ published releases' own code, from their tags, asked about the files this one wr
 `reports/` or shown on the dashboard goes through `sanitize` (`runtime/src/common.rs:883`),
 which removes anything that looks like a password or key; saved app definitions are
 scrubbed after an update; the password list is sealed before it is copied
-(`seal_passwords`, `modules/photo_backup.py:413`); passwords travel on stdin or in a
+(`seal_password_list`, `backup_secrets.py`); passwords travel on stdin or in a
 root-only file, never on a command line; the setup window's event log keeps questions,
 never their answers. Tests:
 `failure_reasons_keep_the_cause_but_not_secrets` (runtime/src/common.rs:1270),

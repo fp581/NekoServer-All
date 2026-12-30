@@ -26,8 +26,10 @@ import subprocess
 import sys
 import time
 
-from neko_common import atomic_write, safe_path, without_stop
+from neko_common import atomic_write, safe_path, verify_storage, without_stop
+import native_runtime
 import snapshot_restore
+from translatable import filled, technical
 
 KEY_DIR = Path('/etc/nekoserver-backups')
 KEY_NAME = 'secrets-key.p8'
@@ -189,24 +191,49 @@ def setup(ask=getpass.getpass, out=print, key_dir=KEY_DIR, tries=3, intro=True, 
     )
 
 
-def usb_copy_installed():
-    """Whether the weekly USB copy is set up: only its setup step seals a password list on
-    the HDD (photo_backup.seal_passwords); without it the next monthly snapshot is the
-    first list made with a new key."""
-    from modules import photo_backup
-
-    return photo_backup.SERVICE_UNIT.is_file()
-
-
-# Said after a new backup password, by whether setup makes a list with it now.
-NEW_LIST_BY_SETUP = 'Now run  sudo bash install.sh  once: it makes a new password list with the new backup password.'
-NEW_LIST_MONTHLY = (
-    'The next monthly backup makes the first password list with the new backup password. Until then, every '
-    'password list in your backups opens only with the old one.'
+NO_PASSWORD_LIST = (
+    'Setup could not bring the encrypted list of app passwords up to date, so the USB backup drive and Family Nest may '
+    'miss it or get an older one. Run setup again to try once more. The error: {why}'
 )
+SEAL_SECONDS = 300
 
 
-def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None, usb_copy=usb_copy_installed):
+def seal_password_list(config, log, guard=None):
+    """The encrypted list of app passwords on the media drive (backup.rs seal_passwords),
+    made again when a password or the backup key changed. The weekly USB copy and Family
+    Nest take it from there, so it is made on every server with a backup password, with or
+    without a USB backup drive. Nothing is made without one (the monthly backups step says
+    so). `guard`: the saved drives file to use as it is; without one it is written from
+    `config`, which must then hold the drives as they are now. A failure is said and stops
+    nothing."""
+    try:
+        if not configured():
+            return
+        # The list is read from the apps drive: never from the empty folder left on the
+        # system drive while that drive is away.
+        verify_storage(config, keys=('data_ssd',))
+        # This release's own verified program, from its folder: its place does not depend on
+        # the settings file.
+        code, said = native_runtime.ask_runtime(
+            Path(__file__).resolve().parent,
+            config,
+            ['seal-passwords', '--config', str(guard or native_runtime.backup_guard(config))],
+            timeout=SEAL_SECONDS,
+        )
+    except (KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        log(filled(NO_PASSWORD_LIST, why=technical(exc)))
+        return
+    if code == 0 and said:
+        log(said.splitlines()[-1])
+    else:
+        log(filled(NO_PASSWORD_LIST, why=technical(native_runtime.reason_of(said, said))))
+
+
+# Said after a new backup password.
+NEW_LIST_BY_SETUP = 'Now run  sudo bash install.sh  once: it makes a new password list with the new backup password.'
+
+
+def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None):
     """The backup password was forgotten: a new key, locked with a new password, for the
     backups from now on. The old key is kept beside it, renamed, never deleted: each
     backup carries its own copy of the key it was made with, so an old password that
@@ -235,9 +262,7 @@ def new_password(ask=getpass.getpass, out=print, key_dir=KEY_DIR, stamp=None, us
         ) from None
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    # Setup seals a list only for the weekly USB copy, so the message depends on whether
-    # there is one: without it, the next monthly snapshot is the first list with the new key.
-    out(NEW_LIST_BY_SETUP if usb_copy() else NEW_LIST_MONTHLY)
+    out(NEW_LIST_BY_SETUP)
 
 
 # The password a restore asks for, in the setup window's words, and as the terminal asks it.

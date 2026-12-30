@@ -97,27 +97,6 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(self.refresh())
         self.assertNotIn('cloud-resume', self.unit.read_text())
 
-    def test_every_setup_run_seals_the_password_list(self):
-        # The USB drive gets the app passwords from the first week on: setup makes an
-        # encrypted list on the HDD (seal-passwords) after every run, where passwords change.
-        self.install()
-        self.calls.side_effect = None
-        self.calls.return_value = mock.Mock(returncode=0, stdout='Password list: the one on the HDD is current\n')
-        self.refresh()
-        self.assertIn(
-            [BIN, 'seal-passwords', '--config', '/etc/g.json'], [c.args[0] for c in self.calls.call_args_list]
-        )
-        self.assertIn('Password list: the one on the HDD is current', self.logged)
-        # It failing is said, and setup goes on (the USB copy reports itself incomplete).
-        self.calls.return_value = mock.Mock(returncode=1, stdout='', stderr='Drive check failed')
-        self.refresh()
-        self.assertTrue(
-            any(
-                'could not make the encrypted password list' in line and 'Drive check failed' in line
-                for line in self.logged
-            )
-        )
-
     def test_a_switched_off_timer_is_switched_on_again(self):
         """With the copy itself unchanged, a refresh switches the timer on again (one
         switched off by an older release, with neither Immich nor Nextcloud set up)."""

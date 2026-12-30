@@ -457,8 +457,8 @@ def restart_check(log, family=None):
 
 NO_BACKUP_KEY = (
     'There is no backup password yet, so the monthly snapshots store the password files of your apps without encryption. Only '
-    'the administrator (root) can read them there. To encrypt them, run  sudo python3 backup_secrets.py --setup  in the '
-    'NekoServer folder.'
+    'the administrator (root) can read them there. The USB backup drive and Family Nest get no list of your app '
+    'passwords. To change both, run  sudo python3 backup_secrets.py --setup  in the NekoServer folder.'
 )
 
 
