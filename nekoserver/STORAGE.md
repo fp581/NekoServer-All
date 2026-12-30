@@ -343,6 +343,30 @@ The apps drive, the media drive or the system drive may sit on a Linux software 
 
 A mirror that lost a drive keeps the server going. An mdadm array runs on its remaining drive by itself. When a disk is missing at power-on, the start itself leaves the array waiting for the missing one, so NekoServer's `nekoserver-mirror-start.timer` starts the array on the disk left, one minute into the start. The drive stays open, Docker starts through the storage guard, and every backup (the nightly snapshots, the weekly photo copy, the monthly check) runs as before. The array shows as having lost a drive on the **Server health** page, and an alert says so. A Btrfs pool is different. With a drive gone, it refuses to open the ordinary way, so at a restart its fstab line fails. The drive-return service then opens it on the drives left (`degraded`), writes in the log that the data there has one copy fewer, and starts Docker and the shared folders. The backups run as before. Once the drive is replaced (RECOVERY.md), restart the server so the pool opens the ordinary way again.
 
+## Add protection to the media drive
+
+A media drive on one disk can get a second drive: the two then hold the same, and one of them can fail without losing a file. This does not replace your backups, because a file you delete is deleted on both drives.
+
+Connect a drive of the same size or bigger, open the dashboard's **Drives** page, press **Scan for drives**, then **Add protection**. Choose the drive. The page says what is on it, how long the copy takes, and whether your apps pause. **Everything on the drive you choose is erased**, so it asks for the words it shows and your PIN. The media drive itself is never erased, and your files stay where they are.
+
+What happens depends on the media drive's filesystem:
+
+- **ext4 or XFS with unused room at the end.** Every drive prepared by NekoServer 2.1 or newer has it: 128 MB. Your apps pause for a few minutes. The drive becomes a RAID1 array of one drive (mdadm, with its notes in the unused room), and your apps start again. Then the second drive is added and filled while you use your apps. This copies the whole drive, whatever is on it: about 7 hours for 4 TB.
+- **Btrfs on one drive.** The second drive is added to it, and Btrfs rewrites everything onto both drives. Your apps keep running. At least 10 GB of the media drive must not be in use by any part of the filesystem yet.
+- **Any other ext4 or XFS drive.** NekoServer refuses, and changes nothing. Making its filesystem smaller could damage your only copy if the power fails. The safe way is below.
+
+Your files are protected only when the copy is done. Until then the page says so. You can close the page, and a restart or a power cut is fine: the copy goes on where it was. The nightly backups go on too. Upgrades and other changes on the Drives page wait. Keep the media drive connected: until the copy is done, it holds the only whole copy.
+
+**When the page says that it cannot add protection to the drive as it is**, use two new drives. Your old media drive is not changed.
+
+1. Connect the first new drive. On the **Drives** page, press **Erase and prepare** on it. This gives it the unused room at its end. It becomes an Extra drive: press **Stop using this drive**, so that it is free again.
+2. Move the media drive to it with `migrate.py`, as [Moving to a bigger drive](#moving-to-a-bigger-drive) says from its step 2 on.
+3. Connect the second new drive and press **Add protection**.
+
+Keep the old drive until you are sure. NekoServer does not offer it as the second drive, because you can still go back to it.
+
+It is also refused, with the reason, for a media drive that is failing or has counted errors, is encrypted or uses LVM, is on a NAS, or shares its disk with the apps drive or Linux. The second drive cannot be a USB stick, a memory card, or a drive on a slow USB socket (USB 2).
+
 ## Private account inventory
 
 The app passwords (the secrets/accounts folder) are in the monthly snapshots on the media drive, encrypted. They open only with the backup password chosen during setup (see MONTHLY-MAINTENANCE.md, also for what happens without one). Setup also makes an encrypted list of its own on the media drive after every run that makes or changes passwords (`backups/password-lists/`, the newest 3 stored; a new one only when a password or the backup key changed). So there is one before the first monthly snapshot. The weekly USB copy takes the newest list that still matches its checksum, setup's or a monthly snapshot's, into `passwords/<date>/` on the USB drive (the newest 3 are stored there). A damaged newer list is passed over and named in the report. So the passwords can come back even when the media drive is gone too (in the recovery menu: **The list of app passwords**; RECOVERY.md, "I need one of the app passwords"). That copy is the same encrypted archive. You still need the backup password to open it, and without one no list is made at all. Until the media drive has a list, the weekly USB copy shows as **Incomplete** (the USB drive has no copy of your app passwords). The list never goes to the USB drive unencrypted. See ACCOUNT-SETUP.md.

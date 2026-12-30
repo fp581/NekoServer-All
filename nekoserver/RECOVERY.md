@@ -37,6 +37,7 @@ The technical tools behind it (photo snapshots, test restores, replacing Linux, 
 | **I am moving NekoServer to another computer** (a new PC) | Put the apps drive and the media drive (and the USB drive) into the new PC, and install Linux on the new PC's own system drive. Then it is the same as replacing Linux: follow [Replace the OS and reattach the existing store](#replace-the-os-and-reattach-the-existing-store), starting with step 1 on the old PC while it still works. Before you sign the new PC in to Tailscale, remove the old PC in the Tailscale admin console (Machines), so the new one gets the same name and your app addresses stay the same. The graphics chip for video is found again on the new PC ([HARDWARE-VIDEO.md](HARDWARE-VIDEO.md)). |
 | **A drive of a RAID array failed** (the dashboard says the array lost a drive) | The server keeps running on the remaining drive, and starts on it after a restart too (a mirror with a drive missing is started about a minute into the start). Connect a new drive at least as big as the failed one, open the dashboard’s **Drives** page, and press **Erase and use as the replacement** beside it under **Add the replacement drive** on the array’s card (under **A mirror lost a drive**). It erases that drive, so it asks you to type the words it shows, and the PIN. The dashboard checks the drive, lays it out and starts the rebuild. Without the dashboard, in a terminal: `cat /proc/mdstat` names the array (md0, say) and its drives, and `sudo mdadm /dev/md0 --add /dev/sdX` starts the rebuild (the whole new drive when the array's other drive is a whole one, as `sda`; its first partition, `sdX1`, when the other is a partition, as `sda1`). Check the drive's name with `lsblk` first: **this overwrites what is on the drive you name.** The dashboard's **Server health** page shows the progress; keep the server on until it finishes. A restart in the middle is fine: the rebuild goes on from where it was. |
 | **A drive of a Btrfs pool failed** (the dashboard says a device of the pool is missing) | The server keeps running on the drives left: at a restart the drive-return service opens the pool on them (`degraded`), and the backups run as before. Connect a new drive at least as big as the failed one, open the dashboard’s **Drives** page, and press **Erase and use as the replacement** beside it under **Add the replacement drive** on the pool’s card (under **A mirror lost a drive**). It erases that drive, so it asks you to type the words it shows, and the PIN. The dashboard checks the drive, lays it out and has Btrfs copy onto it and mirror what was written meanwhile; keep the server on until the card says it is done. The nightly backups, the weekly USB copy and the monthly check go on as usual meanwhile; upgrades, **Update now** and other changes on the Drives page wait until it is done. Without the dashboard, in a terminal: `sudo btrfs filesystem show` names the pool's folder and the number of the device that is not connected (devid), then `sudo btrfs replace start -B <devid> /dev/sdX /mnt/nekoserver-media` copies onto the new drive (check its name with `lsblk` first: **this overwrites what is on it**; keep the server on until it finishes), and `sudo btrfs balance start -dconvert=raid1,soft -mconvert=raid1,soft /mnt/nekoserver-media` mirrors anything written while the drive was not connected (put your pool's own layout in place of raid1, as `sudo btrfs filesystem df /mnt/nekoserver-media` names it, for example raid1c3). Either way, restart the server afterwards, so the pool opens the ordinary way again. |
+| **The media drive's second copy stopped half way** (you pressed **Add protection**, and the page says that it did not finish) | Your files are safe on the media drive. See [The second copy stopped half way](#the-second-copy-stopped-half-way). |
 | **I want a bigger apps drive or media drive** (the old one works) | **For more room for your files** (photos, films and shows, music, Nextcloud's files, the backups): connect the new drive and open the dashboard's **Drives** page. Press **Use this drive**, or **Erase and prepare** for a new, empty disk (it erases only after you type the words it shows and your PIN). Then press **Move to…** on the card of each kind you want on it. The old drive stays in use for the rest. See [DASHBOARD.md](DASHBOARD.md#drives). **To put a whole drive in place of the old one** (the apps drive, which holds the apps' settings and databases, or the whole media drive): connect the new drive next to the old one and make its filesystem yourself (`migrate.py` never erases a drive), for example `sudo mkfs.ext4 -L neko-media /dev/sdX1`. **This erases the drive you name**, so check the name with `lsblk -f` first. Then, in the NekoServer folder you downloaded (not the copy on the apps drive): `sudo python3 migrate.py list` shows where each drive can move, and `sudo python3 migrate.py move --drive media_hdd --to <UUID>` (or `--drive data_ssd`) moves it. See [STORAGE.md](STORAGE.md#moving-to-a-bigger-drive). The old drive is never changed: `sudo python3 migrate.py back` goes back to it. |
 | **The apps drive or the media drive broke** | Put in a new drive and follow [The apps drive or the media drive broke](#the-apps-drive-or-the-media-drive-broke), step by step. With Immich, read it **before** you run setup. Your backups on the other drives stay. |
 | **The server is gone** (a fire, a flood, a theft) and its backups went to a Family Nest | Follow [Rebuilding from a Family Nest](#rebuilding-from-a-family-nest), step by step. You need a new PC, your Tailscale login, and the Recovery Kit (the USB key and its passphrase, or the `NEST1-` line). |
@@ -188,6 +189,31 @@ What the menu never does:
 If a check or repair stops half way, the apps may still be stopped. Run `sudo bash install.sh` to connect the drives and start them again.
 
 ---
+
+## The second copy stopped half way
+
+You pressed **Add protection** on the **Drives** page, and the second copy was not finished. The media drive holds all your files and your apps use it, but they are on one drive only. Do not erase or unplug the media drive.
+
+1. Check the new drive's cable and power, and that both drives are connected.
+2. If the page shows **Retry**, press it. The copy goes on where it stopped.
+3. If the page shows **A mirror lost a drive**, add the new drive again there, or another one, under **Add the replacement drive**.
+
+**The page says that the new drive holds part of a RAID array.** It is the half-filled drive itself. In a terminal, `cat /proc/mdstat` names the array (md127, say), and `lsblk` shows the new drive's partition (sdX1, say). Check that it is the new drive and not the media drive: **this deletes what is on the partition you name.** Then:
+
+```bash
+sudo mdadm --zero-superblock /dev/sdX1
+sudo mdadm /dev/md127 --add /dev/sdX1
+```
+
+**The new drive is broken, and the media drive is Btrfs.** Take the broken drive out and restart the server. Press **Cancel this change** on the **Drives** page. The page then shows **A mirror lost a drive**: add another drive there.
+
+**You pressed Cancel this change, the media drive is Btrfs, and both drives work.** The new drive is part of the filesystem already, so do not take it out. This command finishes the second copy, with your apps running. It takes hours:
+
+```bash
+sudo btrfs balance start -dconvert=raid1,soft -mconvert=raid1,soft /mnt/nekoserver-media
+```
+
+When it is done, `sudo btrfs filesystem df /mnt/nekoserver-media` shows RAID1 for Data, System and Metadata.
 
 ## An upgrade failed, and going back failed too
 

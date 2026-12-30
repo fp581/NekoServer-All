@@ -629,6 +629,43 @@ no drive straight from the shop. For every disk that must not be touched, take
   drive, plugged in as sold. Look only, write nothing. Expected: note for each whether it reads
   as empty, how long the look took, and that the USB drive's row says that it is formatted.
 
+## A second drive for the media drive (Add protection)
+
+The change that turns the family's media drive into a mirror where it stands (`mirror_make.py`).
+CI does it with the real mdadm, Btrfs and mkfs on loop devices (`tests/mirror-loop-tests.sh`):
+every file is compared by checksum before and after, the power fails before each step and at 10%,
+50% and 90% of the copy, and each time the media drive ALONE must open with every file. It cannot
+prove the cases below: a runner has no start of a computer, no cable to pull, and no disk that
+loses what its own cache held. Before each case, write a checksum list of the media drive
+(`find . -type f -exec sha256sum {} +`) to another drive, and compare it after.
+
+- **REC-013 The whole way, in a VM** on Debian 12 and 13, Ubuntu, Fedora, Alma, openSUSE and Arch:
+  a media drive prepared by NekoServer, and a second bare disk. Expected: the apps pause for a few
+  minutes; `findmnt /mnt/nekoserver-media` then shows `/dev/md...` and the same UUID as before;
+  a film plays during the copy; no alert says that a mirror lost a drive; at the end the page says
+  that the files are on two drives. Restart: the same.
+- **REC-014 Start with one drive missing**, after REC-013: once without the second drive, once
+  without the **first** one. Expected: the server starts on the drive that is left, about a minute
+  later than usual; the apps run; the alert says that a mirror lost a drive.
+- **REC-015 Power off during the change.** Hard power-off of the VM while the apps are paused (several
+  moments), and at 10%, 50% and 90% of the copy. Expected: the media drive opens at the start, the
+  apps start, and the page says that the change was undone, or the copy goes on by itself.
+- **REC-016 The media drive missing in the middle of the copy.** Power off at 50%, start with only the
+  new drive. Expected: the media drive is not connected, no app starts, and nothing opens the new
+  drive in its place. Start with both: the copy goes on.
+- **REC-017 The new drive pulled out during the copy** (real hardware, the SATA cable, then a USB
+  case). Expected: the apps go on, the page says that the new drive stopped answering and that the
+  files are safe. Connect it again: note whether the mirror takes it back by itself, after a
+  restart, or only as RECOVERY.md says.
+- **REC-018 Btrfs**: REC-013 to REC-017 with a Btrfs media drive. Expected for REC-016: Btrfs refuses to
+  open the new drive alone.
+- **REC-019 A media drive without room at its end** (made with `mkfs.ext4` by hand). Expected: the page
+  refuses with the reason; the steps in STORAGE.md, "Add protection to the media drive", work as
+  written with two more disks.
+- **REC-020 Real hard drives** (two of the same size, inside the server; then one in a USB 3 case).
+  Expected: note the time for each terabyte beside what the page said, and the time left it showed
+  after ten minutes.
+
 ## Compatibility fixtures
 
 Every release must show that it still reads its supported historical formats. What

@@ -4,6 +4,7 @@
 
 Changes for 2.1, the release after 2.0.0, go here, one plain line each, until its first tag.
 
+- **Add protection: your media drive can get a second drive**, so that one of the two can fail without losing a file. Connect a drive of the same size or bigger and press Add protection on the Drives page. The new drive is erased; your media drive and the files on it stay as they are, and nothing is installed again. It works for drives that NekoServer 2.1 or newer prepared and for Btrfs drives; for any other drive the page says why not, and names the safe way.
 - **Setup prepares a new, empty drive for you**, so you need not format it yourself first. It offers only a drive on which it finds nothing at all, shows you its make, size and serial number, and asks for your yes. A drive with anything on it is never offered, and neither is one that was sold already formatted, as most USB drives are.
 - **The reason an app was not ready for an update is true in two more cases**: an app that already had the whole hour for its database update is no longer told to raise `health_wait_seconds`, which could not help. An app that was already down before the update is no longer said to have a version that does not start.
 - **The dashboard says when your server cannot look up names on the internet**, as can happen after a power cut: your apps still work at home, but updates, downloads and setup hang. The alert says what to do, and another one says when the server cannot reach the internet at all. Your server checks this every 10 minutes.
