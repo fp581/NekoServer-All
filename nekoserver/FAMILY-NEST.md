@@ -4,7 +4,7 @@
 
 ## The short guide
 
-Family Nest keeps a second copy of the folders you choose at another home. If you lose your
+Family Nest keeps a second copy of your photos and files at another home. If you lose your
 server, you can restore your files from that copy with your Recovery Kit.
 
 **Who goes first?** If you are backing up your files to your parents' server, your parents start
@@ -69,7 +69,8 @@ Then accept the share.
 
 **3. Set up daily backups**
 
-1. Enter the folders you want to back up, one per line, and choose a time.
+1. **Photos (Immich)** and **Nextcloud files** are ticked already. Untick what you don't want at the
+   other home. Add other folders, one per line, and choose a time.
 2. Select **Save settings**.
 3. Select **Show the Recovery Kit** and save it somewhere you can reach even if you lose your server,
    such as a password manager. Then select **I keep it in a password manager**, so the dashboard stops
@@ -93,8 +94,8 @@ The first backup starts by itself. After that, backups run every day at the time
 
 ## How it works
 
-Family Nest backs up the folders you choose to a family member's NekoServer in another
-house. In return, you give them room on your server for their backups. If a fire, a flood
+Family Nest backs up your photos in Immich, your Nextcloud files and the folders you add to a
+family member's NekoServer in another house. In return, you give them room on your server for their backups. If a fire, a flood
 or a burglary takes your server, there is still a copy in the other house.
 
 - **No router settings.** Both servers talk over Tailscale, which works behind any home
@@ -113,7 +114,7 @@ or a burglary takes your server, there is still a copy in the other house.
   clean-up of old backups deletes nothing from it until someone has looked (see
   [Old backups](#old-backups-on-the-nest)). So such backups cannot push the real ones out
   either.
-- **What the apps need comes along.** Besides the folders you choose, every backup takes
+- **What the apps need comes along.** Besides your photos, files and folders, every backup takes
   what the apps need to come back on a new server (see [What a backup does](#what-a-backup-does)).
 - **A fixed amount of room.** Each family gets a *space* with a size in GB that it can't
   grow past on its own, so one family can't fill the other's drive. The nest's owner can
@@ -142,8 +143,8 @@ on it.
   starts the backup service (rest-server), on its Tailscale address only.
 
 The family's computers (Windows, Mac, phones) are not set up directly. Your NekoServer
-backs up the folders on it: the shared folders your computers save to, Immich's photos,
-Nextcloud's files, or any folder you name.
+backs up what is on it: Immich's photos and Nextcloud's files by itself, and any folder you
+add, such as the shared folders your computers save to.
 
 ## Setting it up on two servers, in detail
 
@@ -237,17 +238,19 @@ Machines** link to check.
      Family Nest page says **Its drive is not connected** for your space. If it does, the
      drive needs connecting (or the server a restart), and your backups are still there.
      The space must **not** be deleted and made again: that deletes the backups in it.
-3. Under **What is backed up, and when**, put one folder per line and choose **Every day at**
+3. Under **What is backed up, and when**, **Photos (Immich)** and **Nextcloud files** are ticked
+   (only the apps your server has are shown). Untick what should not go to this nest. Under
+   **Other folders on this server, one per line**, add any other folder. Choose **Every day at**
    a time (or **Only when I press Back up now**). If you like, set an **Upload speed limit
    (Mbps)**, so the backup leaves room on your internet. Press **Save settings**.
 4. **Save the Recovery Kit** (next section).
 
 The first backup starts by itself, within about ten minutes of your server reaching the nest,
-or at the time you chose if that is still to come today. It does not wait for you to choose
-folders or save the Recovery Kit. Without folders, it holds only what the apps need (see
-[What a backup does](#what-a-backup-does)). To back up your folders before the next daily
-backup, press **Back up now** once you have saved them. If you chose **Only when I press
-Back up now**, no backup starts by itself.
+or at the time you chose if that is still to come today. It does not wait for you to untick
+anything, add folders or save the Recovery Kit. It holds your photos in Immich, your Nextcloud
+files and what the apps need (see [What a backup does](#what-a-backup-does)). To back up other
+folders before the next daily backup, press **Back up now** once you have saved them. If you
+chose **Only when I press Back up now**, no backup starts by itself.
 
 ## More than one nest
 
@@ -410,17 +413,29 @@ Every 10 minutes, your server looks whether a backup is due. A backup:
   **not** count as a backup. The page says it failed and names what was skipped, and the
   time of the last completed backup stays as it was.
 
-**Always included.** Besides your folders, every backup takes what the apps need to come
+**Your photos and files.** Every backup takes Immich's photos and videos and Nextcloud's files, from
+wherever they are now, also after you moved them on the Drives page. To leave one out, untick it
+under **What is backed up, and when** and press **Save settings**. The page then says **Your photos
+are not in this backup.** or **Your Nextcloud files are not in this backup.** Each nest has its own
+ticks. If the drive they are on is not connected, they are left out of that backup, and the page and
+the **Alerts** page name the folder.
+
+After you change what is backed up, the next backup reads every file again, so it takes longer. It
+does not send again what the nest already has. This also happens once after an upgrade that adds
+your photos and files to the backup.
+
+**Always included.** Besides your photos, files and folders, every backup takes what the apps need to come
 back on a new server, from the media drive, as far as this server has them: the list of app
 passwords (`backups/password-lists`, sealed with your backup password), the nightly backup
 of the apps' settings (`backups/media-applications`), Immich's weekly database copies
 (`backups/immich-database`: albums, people, faces) and Nextcloud's nightly backup
 (`backups/nextcloud-nightly`: its settings, program and database). They go along even when
-no folder is chosen, and count toward your space. The page lists them with their size. When
+you choose nothing else, and count toward your space. The page lists them with their size. When
 your space is too small for everything, they go first. After a backup that did not fit,
 they are saved on their own, so the nest has a backup that a new server can bring the apps
-back from. They do not hold your photos or Nextcloud's files. To get those back too, choose
-those folders (Immich's library, Nextcloud's files folder).
+back from. The next backups send them before the rest, until everything fits again. If even
+they don't fit, the page says so. They do not hold your photos or Nextcloud's files. To get those back too, leave
+**Photos (Immich)** and **Nextcloud files** ticked, in a space that is big enough for them.
 
 **When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40, 60, 60 and
 60 minutes, 9 tries in all, also across a restart of the server. That is about four hours,
@@ -435,7 +450,7 @@ Some failures are not tried again, because waiting changes nothing. They are sho
 
 | The page says | What to do |
 | --- | --- |
-| **The nest is full: this backup didn't fit in the … GB of space *name* gives you. Your earlier backups are not affected …** | Ask the nest's owner for a bigger space (see [Making a space bigger, or deleting it](#making-a-space-bigger-or-deleting-it)), or back up fewer folders. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
+| **Your space at the nest is full. This backup didn't fit in the … GB that *name* gives you. Your earlier backups are not affected …** | Ask the nest's owner for a bigger space (see [Making a space bigger, or deleting it](#making-a-space-bigger-or-deleting-it)), or back up less: untick **Photos (Immich)** or **Nextcloud files**, or take folders off the list. The message says when your photos or files were not saved. Nothing already on the nest is touched. When it says what the apps need was saved on its own, a new server can still bring the apps back. |
 | **The nest refused your server's login or key** | The space was deleted or the invite changed. Ask the nest's owner for a new invite. |
 | **The nest can't find your space right now** | The space was deleted, or its drive is not connected at the nest. Before anything else, ask the nest's owner whether their page says **Its drive is not connected** for your space: a space made again is empty. |
 
@@ -612,7 +627,8 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    A file you put into such a folder after the cut-off try is not written over. That
    folder is then restored like one that held files, and setup says a file there may be
    half written, so you can restore it into a new folder too and compare.
-6. Backups go on to the same space, with the same folders, once the restore has completed.
+6. Backups go on to the same space, with the same folders, once the restore has completed. Your
+   photos and Nextcloud's files are ticked again, also if you had unticked them on the old server.
    Until then they wait, and **Back up now** waits too. The Family Nest page and the alerts say
    so. Run `sudo bash install.sh` to finish the restore, or choose **Continue without restoring** there. A
    folder left out (no room, or its drive not here) keeps the backups waiting too, so they
@@ -635,7 +651,7 @@ A folder left out that a cut-off try was writing into may still hold a half-writ
 file. Once its drive is connected again, restore it into a new folder and keep that copy.
 
 A new disk for Linux, with the apps drive kept: the server is still connected to its nest.
-Setup asks the same question when a folder chosen for the backups is missing on the new
+Setup asks the same question when a folder that goes to the nest is missing on the new
 Linux. It asks on that new Linux only, until you answer it. A folder renamed or a USB disk
 unplugged later, on a server that kept its Linux, does not bring the question back.
 
@@ -667,7 +683,7 @@ Copy the files back yourself afterwards, then choose **Start new backups**.
 - The nest's own login to each space (to delete old backups) is a separate restic key that
   never leaves the nest (root only). Like the family's own key, it opens the space's
   repository, because restic has one master key per repository. So it can also add a
-  backup, and read what the family sent: their chosen folders and what is always included
+  backup, and read what the family sent: their photos, files and folders, and what is always included
   (the apps' settings and Immich's and Nextcloud's database copies; the list of app
   passwords stays sealed with their backup password). A restore onto a new server puts each folder of the chosen backup back in
   its own place, as root, except the system's own folders. Setup names every folder of

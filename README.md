@@ -20,7 +20,7 @@
 | ☁️ **Files** | [Nextcloud](https://nextcloud.com): your files on all your devices |
 | 🛡️ **Backups** | App settings every night and photos every week, onto your media drive; with a USB backup drive, your photos, files and app settings every week onto that too. A monthly check compares every copy and tests a restore. Films and shows are not backed up, and music only when you switch that on |
 | 🔄 **Updates** | App updates that wait a week, take a snapshot first, and are undone if they fail; your Linux's own updates too (security fixes weekly, the rest monthly) |
-| 🪺 **Family Nest** | Your folders backed up every night to the NekoServer of someone you trust, in another house, encrypted before they leave, with what the apps need to come back; a Recovery Kit brings them back onto a new server |
+| 🪺 **Family Nest** | Your photos, Nextcloud files and folders backed up every night to the NekoServer of someone you trust, in another house, encrypted before they leave, with what the apps need to come back; a Recovery Kit brings them back onto a new server |
 | 👪 **Sharing with family** | Films, shows and music shared with family members, each seeing only what you choose, with their own logins and requests you approve |
 | 📊 **Dashboard** | Apps, drives, backups, updates and hardware in one place, on the server and your phone |
 | 📱 **Remote access** | A private address for each everyday app through [Tailscale](https://tailscale.com), on your own devices only |

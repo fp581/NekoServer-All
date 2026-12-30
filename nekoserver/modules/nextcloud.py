@@ -220,6 +220,12 @@ FILES_FOLDER = LOCATIONS['cloud'][1][0]
 # closed, a restart) finishes the job at its next run instead of skipping it.
 RECOVERY_NOTE = 'files-folder-given-back.json'
 RECOVERY_FORMAT = 'neko-nextcloud-files-given-back-v1'
+# Setup's note, beside it, that this Nextcloud is new and the computers that sync with it
+# were not told yet to keep their files (new_nextcloud). Written before the install starts
+# and removed only once they are told, so an install cut off (a slow drive) is finished with
+# it by a later run, and a Nextcloud set up long ago never tells them again.
+NEW_NOTE = 'computers-not-told-yet.json'
+NEW_FORMAT = 'neko-nextcloud-computers-not-told-v1'
 
 
 def files_folder_given_back(config, log, note=None):
@@ -485,23 +491,28 @@ def folders_made(base, files, names, run=subprocess.run):
         raise RuntimeError(counted(len(left), FOLDERS_NOT_READY, accounts=listing(left)))
 
 
-def new_nextcloud(base, log):
+def new_nextcloud(base, note, log):
     """A new, empty Nextcloud may take the place of an earlier server's, whose synced computers
-    sign in to it again: they are told to keep their files. Setup goes on when that fails."""
+    sign in to it again: they are told to keep their files. Setup goes on when that fails, and
+    `note` (NEW_NOTE) stays, so the next run tells them."""
     try:
         nextcloud_restore.computers_keep_their_files(base)
     except RuntimeError:
         log(NEW_NOT_TOLD)
+        return
+    note.unlink(missing_ok=True)
 
 
-def account_folders(base, config, folder, fresh, given_back, log):
+def account_folders(base, config, folder, given_back, log):
     """The accounts' folders after Nextcloud is up: all of them made again when the files
-    folder was given back; else, on a Nextcloud set up before, those its database lists
-    and the drive lacks."""
+    folder was given back (which tells synced computers too); none on a new Nextcloud; else,
+    on one set up before, those its database lists and the drive lacks."""
+    note = safe_path(folder / NEW_NOTE)
     if given_back:
         finish_files_folder(base, config, folder, log)
-    elif fresh:
-        new_nextcloud(base, log)
+        note.unlink(missing_ok=True)
+    elif note.exists():
+        new_nextcloud(base, note, log)
     else:
         account_folders_missing(base, safe_path(cloud_files(config)), log)
 
@@ -848,8 +859,8 @@ def start_cut_off_setup_again(ctx, data, partial):
                 'stops here and leaves it as it is. If you need nothing in that folder, move it away, then run setup '
                 'again: setup then installs Nextcloud anew.'
             )
-    for leftover in partial:
-        safe_path(leftover).unlink()
+    for leftover in (*partial, data / DEFINITION / NEW_NOTE):
+        safe_path(leftover).unlink(missing_ok=True)
     ctx.log('Nextcloud: an earlier setup stopped half way. Setup finishes it now.')
 
 
@@ -903,6 +914,7 @@ def first_install(ctx, opts, chosen, image, paths, found=None):
         + '\n',
         0o600,
     )
+    atomic_json(folder / NEW_NOTE, {'format': NEW_FORMAT, 'at': time.time()})
     atomic_json(
         managed,
         {
@@ -1042,7 +1054,7 @@ def run(ctx):
         command(base + ['config', '-q'])
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         finish_install(base, ctx.log)
-        account_folders(base, config, folder, fresh, given_back, ctx.log)
+        account_folders(base, config, folder, given_back, ctx.log)
         if opts.get('image', 'auto') == 'auto':
             config['nextcloud']['image'] = image
             ctx.persist_config()
@@ -1050,3 +1062,4 @@ def run(ctx):
             'Nextcloud is running. On this server it opens at http://localhost:8088 . Later steps set up its address for '
             'your phones and other computers.'
         )
+        nextcloud_restore.earlier_left(config, base, ctx.log)

@@ -2451,6 +2451,7 @@ function issuePlace(id) {
   const cards = {
     kit: 'nest-kit-' + which,
     backup: 'nest-backups-' + which,
+    full: 'nest-backups-' + which,
     dated: 'nest-restore-' + which,
     check: 'nest-slot-' + which,
     future: 'nest-slot-' + which,
@@ -4407,14 +4408,14 @@ function nestStatusLines(status) {
 /* What a full or nearly full space says: this home's space at its nest (`mine`), else a
  * family member's space here, which only this server's owner can make bigger. */
 const SPACE_FULL = {
-  mine: 'Your space is full. The last backup did not fit. Ask the nest’s owner for a bigger space, or back up fewer folders.',
+  mine: 'Your space is full. The last backup did not fit. Ask the nest’s owner for a bigger space, or choose less under What is backed up, and when.',
   named:
     '{name}’s space is full. Their last backup did not fit. Make the space bigger under Change size or delete, and tell them the new size.',
   unnamed:
     'This space is full. The last backup did not fit. Make the space bigger under Change size or delete, and tell the family member the new size.'
 };
 const SPACE_NEARLY_FULL = {
-  mine: 'Your space is nearly full ({percent}% or more). Ask the nest’s owner for a bigger space, or back up fewer folders.',
+  mine: 'Your space is nearly full ({percent}% or more). Ask the nest’s owner for a bigger space, or choose less under What is backed up, and when.',
   named:
     '{name}’s space is nearly full ({percent}% or more). Make it bigger under Change size or delete, and tell them the new size.',
   unnamed:
@@ -4547,6 +4548,7 @@ function nestBackupCard(c) {
     )
   );
   card.append(...nestHeldBox(c));
+  card.append(...nestLeftOutLine(c));
   if (text(status.message)) {
     card.append(el('p', '', status.message));
   }
@@ -4570,7 +4572,7 @@ function nestBackupCard(c) {
         'p',
         'reason',
         filled(
-          'Your space was too full for everything. The backup of {when} saved only what your apps need to come back. See Always included below.',
+          'Your space was too full for everything. The backup of {when} saved only what your apps need to come back, not your photos or other files. See Always included below.',
           { when: when(saved.at) }
         )
       )
@@ -4712,14 +4714,68 @@ function nestShareHelp(nest, check) {
   );
   return box;
 }
+/* The apps' own folders that go to every nest unless they are unticked (nest/client.rs
+ * APP_FOLDERS), as their tick names them. */
+const NEST_APP_FOLDERS = { photos: 'Photos (Immich)', cloud: 'Nextcloud files' };
+/* Those of them this server has: [{id, path, chosen}]. */
+function nestAppFolders(c) {
+  return list(c.app_folders).filter(app => Object.hasOwn(NEST_APP_FOLDERS, app.id));
+}
+/* What is said while an app's files are unticked; '' when nothing is left out. */
+function nestUntickedWords(c) {
+  const unticked = new Set(
+    nestAppFolders(c)
+      .filter(app => app.chosen === false)
+      .map(app => app.id)
+  );
+  const photos = unticked.has('photos'),
+    cloud = unticked.has('cloud');
+  return firstOf(
+    [
+      [photos && cloud, 'Your photos and Nextcloud files are not in this backup.'],
+      [photos, 'Your photos are not in this backup.'],
+      [cloud, 'Your Nextcloud files are not in this backup.']
+    ],
+    ''
+  );
+}
+/* The backup card's line while an app's files are unticked, with the way to add them again. */
+function nestLeftOutLine(c) {
+  const leftOut = nestUntickedWords(c);
+  return leftOut
+    ? [el('p', 'reason', sentences(leftOut, 'To back them up, tick them under What is backed up, and when.'))]
+    : [];
+}
+/* The tick of each app's files, by its id, with what is left out now under them. */
+function nestAppTicks(c) {
+  const ticks = new Map();
+  const nodes = nestAppFolders(c).map(app => {
+    const tick = inputOf('checkbox', app.id);
+    tick.checked = app.chosen !== false;
+    ticks.set(app.id, tick);
+    const label = el('label', 'check', NEST_APP_FOLDERS[app.id]);
+    label.prepend(tick);
+    return label;
+  });
+  const leftOut = nestUntickedWords(c);
+  if (leftOut) {
+    nodes.push(el('p', 'reason', leftOut));
+  }
+  return { ticks, nodes };
+}
 function nestSettingsCard(c) {
   const settings = object(c.settings);
+  const apps = nestAppTicks(c);
   const card = el('article', 'card');
   card.append(cardHeading('What is backed up, and when', badge('neutral', 'Settings')));
   const folders = el('textarea');
   folders.rows = 4;
-  folders.value = words(settings.folders).join('\n');
-  folders.placeholder = '/srv/nekoserver/shares/Photos';
+  // An app's own folder, typed here before it had a tick, is shown by its tick alone.
+  const ticked = new Set(nestAppFolders(c).map(app => app.path));
+  folders.value = words(settings.folders)
+    .filter(folder => !ticked.has(folder))
+    .join('\n');
+  folders.placeholder = '/srv/nekoserver/shares/Documents';
   const off = settings.time === 'off';
   const time = inputOf('time', off ? '02:00' : text(settings.time, '02:00'));
   const manual = inputOf('checkbox', '');
@@ -4729,7 +4785,15 @@ function nestSettingsCard(c) {
   const manualLabel = el('label', 'check', 'Only when I press Back up now');
   manualLabel.prepend(manual);
   card.append(
-    field('Folders on this server, one per line', folders, 'Your shared folders are where your computers save files.'),
+    ...apps.nodes,
+    field(
+      apps.ticks.size ? 'Other folders on this server, one per line' : 'Folders on this server, one per line',
+      folders,
+      'Your shared folders are where your computers save files.'
+    ),
+    hint(
+      'After you change what is backed up, the next backup reads every file again, so it takes longer. It does not send again what the nest already has.'
+    ),
     field('Every day at', time, 'By your server’s clock.'),
     manualLabel,
     field(
@@ -4751,6 +4815,8 @@ function nestSettingsCard(c) {
             .split('\n')
             .map(f => f.trim())
             .filter(Boolean),
+          // Left unsaid with no tick shown: what was unticked before then stays so.
+          opted_out: apps.ticks.size ? [...apps.ticks].filter(([, t]) => !t.checked).map(([id]) => id) : undefined,
           time: manual.checked ? 'off' : time.value,
           limit_mbps: Number(limit.value) || 0,
           quota_gb: Number(size.value) || undefined
@@ -4775,7 +4841,7 @@ function nestAlwaysIncluded(always) {
     el('p', '', 'Always included'),
     items,
     hint(
-      'What your apps need to come back is in every backup, even with no folder chosen, so a new server can bring them back. It counts toward your space.'
+      'What your apps need to come back is in every backup, even when you choose nothing else, so a new server can bring them back. It counts toward your space.'
     )
   ];
 }

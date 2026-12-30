@@ -3806,9 +3806,9 @@ fn nest_backup(one: &crate::nest::Place, id: String) -> Option<Value> {
     let tested = crate::nest::read(&one.client_file("restore-tested.json"));
     Some(
         json!({"id": id, "from": invite.from, "state": status["state"],
-        "message": status["message"], "hold": status["hold"], "last_success": status["last_success"]["at"],
+        "message": status["message"], "error_kind": status["error_kind"], "hold": status["hold"], "last_success": status["last_success"]["at"],
         "paired_at": modified_at(&one.pairing_file()),
-        "no_folders": crate::nest::client::folders(&settings).is_empty(),
+        "no_folders": crate::nest::client::chosen_folders(one, &settings).is_empty(),
         "missing_folders": status["missing_folders"],
         "future": future_points(&points),
         "old_points": crate::nest::client::pairing(one),
@@ -3983,6 +3983,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             hold_of(nest),
             Some(Hold::RestoreAtWork | Hold::SetupRestore)
         );
+        let full = failed && nest["error_kind"] == crate::nest::restic::Kind::StorageFull.name();
         let (title, detail) = match (failed, stale, last) {
             (true, _, _) if held => (
                 filled(
@@ -3991,8 +3992,12 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 ),
                 message,
             ),
+            (true, _, _) if full => (
+                filled("Your backup space at {who} is full", &[("who", &who)]),
+                message,
+            ),
             (true, _, _) => (filled("Backups to {who} failed", &[("who", &who)]), message),
-            // Backups run, but with no folder chosen they carry only what the apps need to
+            // Backups run, but with nothing ticked and no folder added they carry only what the apps need to
             // come back (nest::client::ALWAYS), never the photos and files.
             (false, _, Some(_)) if nothing => {
                 (filled("No folders are backed up to {who}", &[("who", &who)]), message)
@@ -4022,16 +4027,19 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             ),
             _ => continue,
         };
+        // A full space has an id of its own, so the phone names it (notify.rs nest_label).
+        let what = if full { "full" } else { "backup" };
         out.add(
-            format!("nest:backup:{}", nest_alert_id(nest)),
+            format!("nest:{what}:{}", nest_alert_id(nest)),
             "warning",
             title,
             &match detail.as_str() {
                 _ if nothing && no_folders => {
-                    "No folders are chosen for these backups. Only what your apps need to come back goes there, when your server has it, not your photos and files. Choose the folders on the Family Nest page.".to_string()
+                    "No folders are chosen for these backups. Only what your apps need to come back goes there, when your server has it, not your photos and files. Choose what to back up on the Family Nest page.".to_string()
                 }
                 "" => "Open the Family Nest page for details. You can also press Test the connection there.".to_string(),
-                said if held => said.to_string(),
+                // The connection works: a test of it would lead nowhere.
+                said if held || full => said.to_string(),
                 said => filled(
                     "{said} You can press Test the connection on the Family Nest page.",
                     &[("said", &said)],
@@ -11213,6 +11221,24 @@ mod split_tests {
         assert_eq!(
             crate::notify::label_of("nest:backup:first").unwrap(),
             "Your backups to a Family Nest need attention."
+        );
+    }
+
+    #[test]
+    fn a_full_space_at_the_nest_is_named_and_sends_no_one_to_test_the_connection() {
+        let day = 86_400;
+        let said = "Your space at the nest is full. Ask Gran for more space.";
+        let s = json!({"generated_at": (10 * day) as f64, "nest": {"backups": [
+            {"id": "", "from": "Gran", "state": "failed", "error_kind": "storage_full",
+                "message": said, "last_success": 9 * day}]}});
+        let mut out = Alerts::default();
+        nest_backup_alerts(&mut out, &s);
+        assert_eq!(out.0[0]["title"], "Your backup space at Gran is full");
+        assert_eq!(out.0[0]["detail"], said);
+        assert_eq!(out.0[0]["id"], "nest:full:first");
+        assert_eq!(
+            crate::notify::label_of("nest:full:first").unwrap(),
+            "Your space at a Family Nest is full."
         );
     }
 

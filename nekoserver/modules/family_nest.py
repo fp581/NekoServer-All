@@ -30,12 +30,16 @@ from neko_common import (
     atomic_json,
     atomic_write,
     check_units,
+    cloud_files,
     compose_up,
     ensure_directory,
     extra_drives,
+    immich_wanted,
     json_object,
     mount_path,
     nest_enabled,
+    nextcloud_enabled,
+    photo_library,
     safe_path,
     verify_storage,
     write_units,
@@ -201,6 +205,18 @@ def address_kept(path=SETTINGS):
     return None
 
 
+def app_folders(config):
+    """Where the apps this server has keep the person's own files, by the id the runtime and
+    the page know them by (runtime nest client.rs APP_FOLDERS): every backup to a nest carries
+    them unless they are unticked on the Family Nest page."""
+    found = {}
+    if immich_wanted(config):
+        found['photos'] = str(photo_library(config))
+    if nextcloud_enabled(config):
+        found['cloud'] = str(cloud_files(config))
+    return found
+
+
 def settings(config, address, name, manifest, auth, restic=SYSTEM_RESTIC):
     """What the runtime's nest job and the control service read (SETTINGS)."""
     host, client = wanted_sides(config)
@@ -211,6 +227,7 @@ def settings(config, address, name, manifest, auth, restic=SYSTEM_RESTIC):
         'restic': restic,
         'tailscale': 'tailscale',
         'client': {'enabled': client},
+        'app_folders': app_folders(config),
         'host': {'enabled': bool(host and address)},
     }
     if host and address:
@@ -561,15 +578,18 @@ def paired(config):
 
 
 def folders_missing(config):
-    """A folder chosen for the backups to the nest is not on this server. A folder on a
+    """A folder that goes to the nest (added by hand, or an app's own) is not on this server. A folder on a
     drive of NekoServer's that is away does not count: restored now, it would be written
     under that drive's empty mount folder, onto the system disk."""
-    chosen = json_object(nest_folder(config) / 'client' / 'settings.json').get('folders') or []
+    saved = json_object(nest_folder(config) / 'client' / 'settings.json')
+    opted_out = saved.get('opted_out') or []
+    chosen = [*(saved.get('folders') or [])]
+    chosen += [folder for app, folder in app_folders(config).items() if app not in opted_out]
     drives = [Path(config['media_mount'])] if config.get('media_mount') else []
     drives += [EXTRA_MOUNTS / name for name in extra_drives(config)]
     away = [drive for drive in drives if not os.path.ismount(drive)]
-    # The folders are this server's own saved choice (the Family Nest page checks each one
-    # before it saves it), and only whether one exists is asked.
+    # The folders are this server's own (the Family Nest page checks each one before it saves
+    # it, and setup places the apps' folders), and only whether one exists is asked.
     return any(
         isinstance(folder, str) and not Path(folder).exists()  # NOSONAR
         for folder in chosen

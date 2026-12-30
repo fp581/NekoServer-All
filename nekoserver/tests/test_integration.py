@@ -3,6 +3,7 @@ command the installer writes into a systemd unit, checked against the Rust progr
 own option table and, when it matches its sources, the bundled binary itself."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
 import hashlib
 import json
 import os
@@ -1458,7 +1459,9 @@ class InterruptedSetupTests(unittest.TestCase):
                 self.immich(data)
             self.assertTrue((folder / 'compose.yaml').exists())
 
-    def nextcloud(self, data, interrupt_at=None):
+    def nextcloud(self, data, interrupt_at=None, finish_error=None, tell_error=None):
+        """One run of the Nextcloud step; the times it told synced computers to keep their
+        files are counted in self.told."""
         from contextlib import ExitStack, nullcontext
         from unittest import mock
         from modules import nextcloud
@@ -1494,11 +1497,17 @@ class InterruptedSetupTests(unittest.TestCase):
                     nextcloud, 'compose_up', side_effect=lambda base, *r, **k: calls.append(base + ['up', '-d'])
                 )
             )
-            stack.enter_context(mock.patch.object(nextcloud, 'finish_install'))
-            stack.enter_context(mock.patch.object(nextcloud.nextcloud_restore, 'computers_keep_their_files'))
+            stack.enter_context(mock.patch.object(nextcloud, 'finish_install', side_effect=finish_error))
+            stack.enter_context(mock.patch.object(nextcloud, 'account_folders_missing'))
+            told = stack.enter_context(
+                mock.patch.object(nextcloud.nextcloud_restore, 'computers_keep_their_files', side_effect=tell_error)
+            )
+            self.told = told
             stack.enter_context(mock.patch.object(nextcloud, 'atomic_write', side_effect=track(real_write)))
             stack.enter_context(mock.patch.object(nextcloud, 'atomic_json', side_effect=track(real_json)))
-            nextcloud.run(self.Ctx(cfg))
+            ctx = self.Ctx(cfg)
+            nextcloud.run(ctx)
+        self.said = ctx.logs
         return calls, writes
 
     def test_nextcloud_over_another_installs_data_says_which_folder_and_what_to_do(self):
@@ -1530,6 +1539,51 @@ class InterruptedSetupTests(unittest.TestCase):
                     sorted(p.name for p in (data / 'ssd/compose/nextcloud').iterdir()),
                     ['.env', 'compose.yaml', 'managed.json'],
                 )
+
+    def test_a_new_nextcloud_tells_synced_computers_once_in_the_run_that_finishes_it(self):
+        # A slow drive: the first run stops at its time limit, after the settings were written.
+        # The next run finishes the install and must tell the computers; later runs must not.
+        slow = RuntimeError('did not finish installing')
+        for name, first, stops in (
+            ('the install was cut off', {'finish_error': slow}, True),
+            ('they could not be told', {'tell_error': slow}, False),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                data = Path(d)
+                with self.assertRaises(RuntimeError) if stops else contextlib.nullcontext():
+                    self.nextcloud(data, **first)
+                self.assertEqual(self.told.call_count, 0 if stops else 1)
+                (data / 'hdd/cloud/files/.ncdata').touch()  # what the image's install leaves there
+                self.nextcloud(data)
+                self.assertEqual(self.told.call_count, 1)
+                self.nextcloud(data)
+                self.assertEqual(self.told.call_count, 0)
+
+    def test_the_step_ends_with_the_earlier_nextcloud_that_was_not_brought_back(self):
+        import nextcloud_restore
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d)
+            night = data / 'hdd' / nextcloud_restore.NIGHTLY_DIR / 'snapshot-1790000000000000-1'
+            night.mkdir(parents=True)
+            (night / 'nextcloud.sql').write_text('core\tinstalledat\t1780000000.5\t2\n')
+            (night / 'manifest.json').write_text(
+                json.dumps(
+                    {
+                        'format': 'neko-maintenance-v1',
+                        'kind': nextcloud_restore.NIGHTLY,
+                        'apps': ['nextcloud'],
+                        'created_at': 1790000000,
+                        'paths': {'data': ['appdata/nextcloud/html', 'compose/nextcloud']},
+                        'sha256': {'data': 'a', 'database': 'b'},
+                    }
+                )
+            )
+            with mock.patch.object(nextcloud_restore, 'installed_at', return_value=1795000000.0):
+                self.nextcloud(data)
+            self.assertIn('Nextcloud is running', self.said[-2])
+            self.assertIn(str(night / 'nextcloud.sql'), self.said[-1])
 
     def test_nextcloud_left_by_an_older_release_without_managed_json(self):
         with tempfile.TemporaryDirectory() as d:

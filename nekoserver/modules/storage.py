@@ -2701,7 +2701,7 @@ PAGE_ROLES = {
     'usb': 'USB backup drive (optional)',
 }
 # Each role as a sentence names it, where the window says a drive is taken ("already the apps
-# drive"; setup.js takenDrives). The words the window made from the title before 2.0.0-rc.17.
+# drive"; setup.js takenDrives). The words the window made from the title before 2.0.0-rc.18.
 PAGE_ROLES_IN_SENTENCE = {
     'data_ssd': THE_APPS_DRIVE,
     'media_hdd': THE_MEDIA_DRIVE,

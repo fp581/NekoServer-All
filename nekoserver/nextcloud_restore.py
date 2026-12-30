@@ -43,7 +43,7 @@ from neko_common import (
     safe_path,
     services_to_pull,
 )
-from translatable import listed
+from translatable import filled, listed, technical
 
 MONTHLY_DIR = 'backups/monthly'  # on the HDD (recovery_wizard.MONTHLY_DIR)
 # The nightly backup of Nextcloud (made by the nightly app backup, app_snapshot.rs):
@@ -72,6 +72,10 @@ INSTANCE_ID = re.compile(rb"'instanceid'\s*=>\s*'([a-z0-9]{2,40})'")
 DB_USER = re.compile(rb"'dbuser'\s*=>\s*'(\w{1,63})'")  # bytes: \w is [A-Za-z0-9_] only
 DB_PASSWORD = re.compile(rb"'dbpassword'\s*=>\s*'((?:[^'\\]|\\.)*)'")  # PHP: \' and \\ inside
 VERSION = re.compile(rb"\$OC_VersionString\s*=\s*'(\d+)\.\d+\.\d+'")
+# When a Nextcloud was installed: it writes the time into its database once, so the time tells one
+# Nextcloud's database from another's, also after a database copy was loaded by hand.
+INSTALLED_AT = ('core', 'installedat')
+INSTALLED_AT_ROW = re.compile('\t'.join(INSTALLED_AT).encode() + rb'\t([^\t\n]+)')  # its row in a database copy
 DUMP = re.compile(r'nextcloud-\d{8}T\d{6}Z\.sql', re.ASCII)  # ASCII: \d is [0-9] only
 CHUNK = 1 << 20
 LOOKED_AT = 3  # the newest monthly snapshots looked at; older ones are older than these anyway
@@ -102,6 +106,13 @@ RESTORE_FAILED = (
     'Setup could not bring Nextcloud back from the backup of {date}. The apps drive was put back as it was, and your files '
     'and the backup are still there. Try again first: choose "Retry this step", or run  sudo bash install.sh  again. What '
     'went wrong: {why}.'
+)
+EARLIER_LEFT = (
+    'Nextcloud: the media drive also holds a backup of your earlier Nextcloud, from {date}. Setup did not bring it back, '
+    'because a new Nextcloud is already set up on this server. The accounts, calendars, contacts and shares from before are '
+    'missing in the new one. Files that a restore brought back are in {files}. To bring the rest back, follow "Nextcloud\'s '
+    'database" in RECOVERY.md, with this copy: {copy} . If you do not need it, press "Delete old backups" on the '
+    "dashboard's Backups page."
 )
 DAMAGED = (
     'The Nextcloud backup on the media drive (of {dates}) is damaged: a file of it does not match its checksum, so it '
@@ -793,6 +804,64 @@ def computers_keep_their_files(base, run=subprocess.run, started=True):
         raise RuntimeError(COMPUTERS_NOT_TOLD.format(why='it did not answer within 10 minutes')) from None
     if done.returncode:
         raise RuntimeError(COMPUTERS_NOT_TOLD.format(why=f'error {done.returncode}'))
+
+
+def as_time(text):
+    """The seconds in `text`, or None when it is not a number."""
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def installed_at(base, run):
+    """When the running Nextcloud was installed (seconds), or None when it does not say."""
+    asked = [*base, 'exec', '-T', '-u', 'www-data', 'nextcloud', 'php', 'occ', 'config:app:get', *INSTALLED_AT]
+    try:
+        done = run(asked, capture_output=True, text=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired:
+        return None
+    lines = (done.stdout or '').strip().splitlines()
+    return as_time(lines[-1]) if done.returncode == 0 and lines else None
+
+
+def copy_installed_at(sql):
+    """When the Nextcloud of the database copy `sql` was installed, or None when it does not say."""
+    try:
+        with open(sql, 'rb') as rows:
+            found = next(filter(None, map(INSTALLED_AT_ROW.match, rows)), None)
+    except OSError:
+        return None
+    return as_time(found[1].decode(errors='replace')) if found else None
+
+
+def earlier_left(config, base, log, run=subprocess.run):
+    """Says that the media drive holds the backup of an earlier Nextcloud than the running
+    one, as when a Family Nest answered only after setup had installed a new one: `offered`
+    brings a backup back only where no Nextcloud is. Not for backups the owner let go, nor
+    once that database was loaded by hand (the running Nextcloud then has its install time)."""
+    _, let_go = backup_origin.released(config, 'nextcloud')
+    nights = [
+        (path, manifest)
+        for path, manifest in monthly_snapshots(Path(config['media_mount']) / NIGHTLY_DIR, nightly=True)
+        if manifest.get('origin', backup_origin.EARLIER) not in let_go
+    ]
+    running = installed_at(base, run) if nights else None
+    if running is None:
+        return
+    for path, manifest in nights:
+        copy = path / SQL
+        installed = copy_installed_at(copy)
+        if installed is not None and installed < running:
+            log(
+                filled(
+                    EARLIER_LEFT,
+                    date=shown(manifest['created_at']),
+                    files=technical(str(cloud_files(config))),
+                    copy=technical(str(copy)),
+                )
+            )
+            return
 
 
 def downloaded(base, log):
