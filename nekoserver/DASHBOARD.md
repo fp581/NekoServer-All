@@ -310,16 +310,30 @@ The drive becomes an **Extra drive** and is connected at every start. **Stop usi
 
 ### A broken or missing drive
 
-When the apps drive, the media drive or an Extra drive with files on it is not connected, its alert and its card on the Drives page have the button **This drive is broken or lost…**. The page it opens only explains and leads on. It never changes a drive or a file, and you can read it without the PIN.
+When the apps drive, the media drive or an Extra drive with files on it is not connected, its alert and its card on the Drives page have the button **This drive is broken or lost…**. You can read the page it opens without the PIN.
 
 1. **Check that it is really broken.** The page names the drive by its make, size and serial number, and starts with the cable and a restart. When the drive is connected again, nothing has to be restored.
 2. **What was on it, and what can come back.** For each kind of files, the page lists the copies NekoServer knows of, with their dates: on another drive of the server, on the USB backup drive, in a Family Nest, on backup cards, and an older copy left by a move. A backup on the USB backup drive is said as *last finished on* a date until your server has looked on that drive. **Check these backups** does that. It needs the PIN and is the same look the **Restore** page makes. When there is no known copy, the page says so.
-3. **Put in a new drive.** Setup asks for it, in a terminal: `sudo bash install.sh`. The page itself erases nothing. An Extra drive that held only folders from the Media folders page is given up on the dashboard instead.
-4. **Get your files back.** The page leads to the **Restore** page, the recovery menu or the **Family Nest** page, by where the copies are. It keeps these steps for 30 days after a new drive has taken the old one's place. **Get your files back** on the Drives page then opens it.
+3. **Put in a new drive.** The page says how big it must be. Connect it, press **Scan for drives**, and choose the backup each kind of files comes back from (the newest is chosen already). Then press **Erase it and restore my files** beside the new disk. The window shows the disk's model, size and serial number. Tick that the old drive is broken or lost for good, type the words shown and your PIN, and press **Erase and restore**. Everything on that disk is deleted.
+4. **Your files come back.** One kind after another: photos, Nextcloud files, music, and films and shows when a Family Nest has them. The page shows how far each one is, also after a restart. Every file is checked against its checksum; a damaged one is taken from another backup when that has a good copy. At the end the page says how many files are back, and **Show the files that are missing** lists the others. NekoServer never replaces a file that is on the new drive already: the restore then stops and names the folder.
+
+**While files are missing**
+
+- **Nextcloud stays closed**, also after a restart or an update. An empty Nextcloud could make the computers that sync with it delete their own copies. **Start Nextcloud without these files** opens it anyway, with your PIN; pause the sync on each computer first.
+- **Immich cannot start** before its photos are back. That is expected, and there is no alert about it.
+- **New backups to a Family Nest wait**, so a backup without these files never pushes out one that has them.
+
+**If something stops it**, the page says why and what to do, and **Retry** goes on. Keep the USB backup drive connected until the page says that your files are back. If it was pulled, connect it and press **Retry**. A restart needs nothing from you. If the backup drive is not at hand now, press **Erase it and use it without restoring yet**: the page stays, and you can restore later.
+
+**What NekoServer refuses.** It does not start while your server can still see the old drive, and it never erases your USB backup drive, a backup card, a disk that is in use, or any other disk with NekoServer's backups on it. It never writes on the old drive. If you connect that one again, its card on the Drives page says that you replaced it, and **Use this drive** adds it as an Extra drive with its files.
+
+**Not from this page.** Setup replaces the apps drive, because NekoServer's own programs are on it, and an Extra drive with apps' settings on it: `sudo bash install.sh`. A drive in a network storage box is replaced in the box. The recovery menu restores from backup cards. An Extra drive that held only folders from the Media folders page can simply be given up on the dashboard.
+
+When a new drive was put in with setup instead, the page keeps the steps to your files for 30 days. **Get your files back** on the Drives page opens it.
 
 A mirror that lost one drive still has your files, so it is not on this page: its card on the Drives page has the steps. When a drive's files were spread over several disks without a second copy (RAID 0), the page names the disk that failed.
 
-Without the apps drive, NekoServer cannot read its records of the USB copy and of a Family Nest, and the page says so. A server with one drive has no page when that drive breaks, because Linux is on it too: follow [RECOVERY.md](RECOVERY.md).
+Without the apps drive, your apps cannot run. The page gives the date of the newest nightly backup of each app on the media drive, by its name only: NekoServer cannot look into it, or read its records of the USB copy and of a Family Nest. A server with one drive has no page when that drive breaks, because Linux is on it too: follow [RECOVERY.md](RECOVERY.md).
 
 ## Error codes
 

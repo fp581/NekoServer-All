@@ -437,12 +437,11 @@ and a serial number, with Immich, Nextcloud and planted files, after a weekly US
    `/var/lib/nekoserver-drives/lost.json` names no drive.
 3. The media drive destroyed. **Check these backups** with the USB backup drive attached, then
    detached: the page says *Checked* only with it, and its date is the one the Restore page shows.
-4. A new disk put in with setup, by the page's steps alone. The page and the Drives page still offer
-   the way to the files. Photos and Nextcloud's files brought back by the page's steps, and every
-   planted file compared.
-5. The same for the Extra drive: with photos on it, with the backups on it (setup asks which drive
-   takes its place, and the next nightly backup is on the media drive), and with only a folder from the
-   Media folders page.
+4. A new disk put in with setup in a terminal instead of from the page. The page and the Drives page
+   still offer the way to the files.
+5. The Extra drive destroyed: with the backups on it (the page offers the new disk, and the next nightly
+   backup is on it), with an app's settings on it (the page leads to setup), and with only a folder from
+   the Media folders page (it is given up on the dashboard).
 6. The apps drive destroyed: the page opens, says that its records are away, and gives the date of the
    newest nightly backup on the media drive.
 7. The same as 1 with a Family Nest: the date is the one of the newest backup that has the folder in it,
@@ -451,6 +450,50 @@ and a serial number, with Immich, Nextcloud and planted files, after a weekly US
 
 Real hardware is needed for a USB disk that hangs instead of vanishing. Evidence: the alert, the page at each step, `lost.json`, setup's log, the
 comparison of the planted files. Cleanup: snapshot.
+
+### A new drive in the lost one's place, and the files back
+
+By hand, when `lost_drive.py`, `lost_files.py`, `disk_contents.py`, `restoring_list.py` or the Nextcloud
+step changed. `sudo bash tests/storage-loop-tests.sh` (CI job *Drives (loop devices)*) runs the real erase,
+mounts and copy with the server stopped at each step, with setup and Docker faked. What only a whole
+server shows is below. The machine is the one above, with shared Nextcloud links, an Immich album, a spare
+disk bigger than what comes back, one that is too small, and an earlier USB backup drive the settings no
+longer name. Take a snapshot first, and compare every planted file by its checksum.
+
+1. The media drive destroyed, the USB backup drive connected: the whole page, from the alert to *Your new
+   drive is ready*. Immich opens with its albums. Nextcloud is closed from the press until its files are
+   back (its address does not answer, `docker ps` shows none of its containers), also after a restart and
+   after `sudo bash install.sh` in between. Then it opens, and the shared links are tried: whether they
+   still work is written down, not promised.
+2. The Extra drive with the photos destroyed, the copies on the media drive. The new drive is d3 again.
+   Then the same with the music.
+3. The same as 1 from a Family Nest. While files are missing, the nest's card says that its backups wait.
+4. The power cut in the erase, in setup, in the copy, in the rename, and between two kinds of files. After
+   each start the page goes on without a press, or offers the disk again when the erase had not finished.
+   The disk is never erased a second time by itself.
+5. The USB backup drive pulled during the restore: the page says so. Connected again, **Retry** goes on.
+6. The old drive connected again, once during the work and once after it: nothing is written on it (compare
+   an image of it from before), its card says that it was replaced, **Use this drive** adds it as an Extra
+   drive, and erasing it needs the tick.
+7. The disk that is too small and the earlier USB backup drive chosen: both refused, both unchanged.
+8. The apps drive destroyed: the page is reachable, true, and has no button that changes a drive.
+9. A move cut off half way, then its drive lost for good: one press ends the move and replaces the drive.
+10. An encrypted drive, a drive over two disks, and a disk with an empty XFS filesystem as the new one.
+
+**With a real desktop client.** Nobody has done this yet, and the tests cannot stand in for it. Two
+computers with Nextcloud's desktop client, synced. One of them is offline when the media drive is
+destroyed, and has files that are newer than the last weekly USB copy, a new file, and a renamed folder.
+First with setup alone (`sudo bash install.sh` with the new disk, nothing restored yet), then from the
+snapshot with the page. Both computers stay on through the whole restore. Expected with the page: the
+clients say that the server is not available, no file goes from either computer, and once Nextcloud is
+open, the newer files are offered or uploaded again. Then once more with **Start Nextcloud without these
+files** and the sync not paused. `lab/synced_computer.py` does the first part with Nextcloud's
+command-line client, which is not the same program. Evidence: a list of each computer's files with
+their checksums before and after, the clients' activity lists, and setup's log.
+
+Real hardware is needed for a USB disk pulled for good, and for a disk that is failing or hangs. Evidence:
+the page at each step, `restoring.json`, `places.json`, `/etc/fstab` before and after, the job's setup logs
+(`/etc/nekoserver-backups/storage/setup-*.log`) and the comparison of the files. Cleanup: snapshot.
 
 ## The eight safety rules
 
