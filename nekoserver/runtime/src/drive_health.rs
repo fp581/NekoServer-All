@@ -429,7 +429,7 @@ pub fn smart_command(dev: &str) -> Vec<&str> {
 fn card_wear(life_time: &str) -> Option<u64> {
     let step = |word: &str| u64::from_str_radix(word.trim_start_matches("0x"), 16).ok();
     let worst = life_time.split_whitespace().filter_map(step).max()?;
-    (1..=11).contains(&worst).then_some((worst - 1) * 10)
+    (1..=11).contains(&worst).then(|| (worst - 1) * 10)
 }
 /// The same row as `smart_summary` for such a card, which has no SMART: only its wear.
 pub fn card_summary(life_time: &str) -> Value {

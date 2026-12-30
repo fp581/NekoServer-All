@@ -770,7 +770,7 @@ impl World for Server {
         const SETTINGS: [&str; 2] = ["/etc/smartd.conf", "/etc/smartmontools/smartd.conf"];
         const SERVICES: [&str; 2] = ["smartd.service", "smartmontools.service"];
         let scheduled = |file: &&str| fs::read_to_string(file).is_ok_and(|text| schedules(&text));
-        SETTINGS.iter().any(|file| scheduled(file))
+        SETTINGS.iter().any(scheduled)
             && SERVICES.iter().any(|unit| crate::assist::unit_active(unit))
     }
 }
