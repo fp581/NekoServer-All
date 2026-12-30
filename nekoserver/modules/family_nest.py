@@ -964,20 +964,30 @@ def mark_restore_offered(ctx, offered=True):
     guided_setup.save_settings(ctx)
 
 
-def start_restore(folder, point):
+def client_folder(folder, nest=''):
+    """What this home keeps of its backups to one nest: the first ('') or a further one ("n2"), as
+    the runtime names it (nest/mod.rs client)."""
+    return folder / (f'client-{nest}' if nest else 'client')
+
+
+def restore_job(nest=''):
+    return f'restore.{nest}' if nest else 'restore'
+
+
+def start_restore(folder, point, nest=''):
     """Ask the nest job to restore `point` into its folders' places. It is marked running
     first, as the dashboard's restore is, so the wait never takes an earlier restore's end
     for this one's."""
-    client = folder / 'client'
+    client = client_folder(folder, nest)
     paths = [p for p in point.get('paths') or [] if isinstance(p, str)]
     atomic_json(client / 'restore-request.json', {'snapshot': point['id'], 'paths': paths, 'original': True})
     atomic_json(client / RESTORE_RESULT, {'state': 'running', 'original': True, 'started_at': int(time.time())})
-    job('restore', wait=False)
+    job(restore_job(nest), wait=False)
 
 
-def restore_running():
+def restore_running(nest=''):
     """The restore job's service is starting or at work."""
-    unit = f'{NEST["unit"]}restore.service'
+    unit = f'{NEST["unit"]}{restore_job(nest)}.service'
     done = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True, timeout=30, check=False)
     return done.stdout.strip() in ('active', 'activating', 'deactivating', 'reloading')
 
@@ -1004,14 +1014,16 @@ def restored_so_far(progress):
     return ' ' + filled('{percent}% restored.', percent=percent)
 
 
-def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=60, running=restore_running):
+def wait_for_restore(
+    folder, log, sleep=time.sleep, clock=time.monotonic, every=60, running=restore_running, nest='', shown=None
+):
     """The restore job's result once it has ended (restore.json "completed" or "failed"),
     with a line now and then while it works. Setup waits for it: apps started while the
     restore runs in their folders would begin with empty data beside half-restored files,
     and restic would then overwrite what they had written. A job that is no longer at
     work without saying how it ended (it never started, or it was killed) ends the wait
-    as failed."""
-    result = folder / 'client' / RESTORE_RESULT
+    as failed. `shown`: told how far it is, each time it is looked at."""
+    result = client_folder(folder, nest) / RESTORE_RESULT
     started = clock()
     said = started
     sleep(5)  # the job's unit takes a moment to start
@@ -1024,6 +1036,8 @@ def wait_for_restore(folder, log, sleep=time.sleep, clock=time.monotonic, every=
             if found.get('state') in ('completed', 'failed'):
                 return found
             return {'state': 'failed', 'message': 'It stopped before it was done.'}
+        if shown:
+            shown(found.get('progress') or {})
         if clock() - said >= every:
             said = clock()
             log(

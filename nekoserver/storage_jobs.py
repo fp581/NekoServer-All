@@ -32,6 +32,8 @@ SYS_BLOCK = Path('/sys/class/block')
 PART_SUFFIX = '-part'
 # Filesystems a drive may be taken over with as it is.
 FILESYSTEMS = ('ext4', 'xfs', 'btrfs')
+# The filesystem `erase` makes.
+NEW_FILESYSTEM = 'ext4'
 # Signatures of a disk that is part of a set (RAID, LVM, encryption, ZFS): erasing one of
 # them would break that set, assembled or not.
 SET_SIGNATURES = ('linux_raid_member', 'LVM2_member', 'crypto_LUKS', 'zfs_member', 'ddf_raid_member', 'isw_raid_member')
@@ -1987,6 +1989,49 @@ def as_shown(job, disk):
         raise Stop('What is on that disk has changed since the page showed it.' + AND_NOTHING_ERASED, LOOK_AGAIN)
 
 
+def replaced_drive_of(config, disk):
+    """What the settings note of `disk` when it is a drive that was replaced on the page "Broken or
+    missing drive" (lost_drive.py), or None."""
+    from neko_common import replaced_drives
+
+    known = replaced_drives(config)
+    return next((known[f['uuid']] for f in disk['filesystems'] if f.get('uuid') in known), None)
+
+
+def replaced_drive_ticked(job, disk):
+    """Stop before an erase of a drive that was replaced, unless the person ticked that its files may
+    go: it may hold what no backup has."""
+    if replaced_drive_of(job.config, disk) and job.request.get('replaced_ok') is not True:
+        raise Stop(
+            'This is a drive you replaced, and it may still hold files that are nowhere else. To erase it, tick that '
+            'you do not need them any more.' + AND_NOTHING_ERASED
+        )
+
+
+HOLDS_BACKUPS = 'This disk holds backups from a NekoServer server.'
+KEEP_BACKUPS = (
+    'Keep it if it may have the only copy of something. If you do not need those backups any more, format the disk on '
+    'another computer, then press Scan for drives.'
+)
+
+
+def refuse_backups(job, disk):
+    """Stop before an erase of a disk with NekoServer's backups on it although the settings do not
+    name it: an earlier USB backup drive may hold the only copy left. (A drive that was replaced is
+    known as such, and has a tick of its own.)"""
+    import disk_contents
+
+    if not replaced_drive_of(job.config, disk) and disk_contents.disk_holds_backups(disk):
+        raise Stop(HOLDS_BACKUPS + AND_NOTHING_ERASED, KEEP_BACKUPS)
+
+
+def lost_drive_tools():
+    """lost_drive.py, which uses this module (read when used: neither is loaded twice)."""
+    import lost_drive
+
+    return lost_drive
+
+
 def taken_over(disk):
     """The one filesystem a disk may be taken over with as it is (ext4, XFS or Btrfs, small
     partitions such as an EFI or reserved one aside), or None: then it can only be erased."""
@@ -2026,6 +2071,7 @@ def disk_entry(config, disk, minimum, copies):
         'fs': fs
         and {'type': fs['fstype'], 'label': fs.get('label'), 'uuid': fs.get('uuid'), 'used_bytes': fs.get('fsused')},
         'drive': drive,
+        'replaced': None if drive else replaced_drive_of(config, disk),
         'can_release': bool(drive) and problem is None,
         'why_not': problem,
     }
@@ -2179,7 +2225,20 @@ def left_alone():
     return (*OWN_UNITS, *PAGE_UNITS)
 
 
-JOBS = ('look', 'use', 'release', 'move', 'back', 'delete_old', 'mirror_add', 'retry', 'give_up')
+JOBS = (
+    'look',
+    'use',
+    'release',
+    'move',
+    'back',
+    'delete_old',
+    'mirror_add',
+    'replace_lost',
+    'restore_lost',
+    'open_without',
+    'retry',
+    'give_up',
+)
 
 
 class Stop(RuntimeError):
@@ -2437,6 +2496,8 @@ def use(job):
                 f'Type exactly: {confirm_words(row)}',
             )
         as_shown(job, row)
+        replaced_drive_ticked(job, row)
+        refuse_backups(job, row)
         job.progress('erase')
         disk = job.request['disk']
 
@@ -2445,7 +2506,7 @@ def use(job):
             job.progress(fields['phase'])
 
         erase(disk['by_id'], disk['serial'], disk['size_bytes'], label=f'neko-{name}', config=job.config, journal=tell)
-        uuid, fstype = job.undo()['erased']['uuid'], 'ext4'
+        uuid, fstype = job.undo()['erased']['uuid'], NEW_FILESYSTEM
     add_drive(job, name, uuid, fstype)
     if not os.path.ismount(extra_mount_root() / name):
         # Unplugged while setup ran: never say "ready to use" for a disk that is no longer
@@ -4780,7 +4841,28 @@ def moved_into(gone, moving):
             os.rename(entry, gone / Path(entry).name)
 
 
-WORK = {'use': use, 'release': release, 'move': move, 'back': back, 'delete_old': delete_old}
+def replace_lost(job):
+    return lost_drive_tools().replace_lost(job)
+
+
+def restore_lost(job):
+    return lost_drive_tools().lost_files.restore_lost(job)
+
+
+def open_without(job):
+    return lost_drive_tools().lost_files.open_without(job)
+
+
+WORK = {
+    'use': use,
+    'release': release,
+    'move': move,
+    'back': back,
+    'delete_old': delete_old,
+    'replace_lost': replace_lost,
+    'restore_lost': restore_lost,
+    'open_without': open_without,
+}
 
 
 # ---- D: a mirror's replacement drive (mirror_add.py, with this file's erase) ---------------
@@ -4987,6 +5069,35 @@ def run_request(request, config, settings_files, state=None, folder=None, out=pr
     )
 
 
+def restore_next(config, settings_files, state=None, folder=None, out=print):
+    """The files of a lost drive that are still to come back and can (restoring_list.next_kinds): one
+    kind after another, each a job of its own. A change that stopped half way is finished first."""
+    import restoring_list
+
+    for kind in restoring_list.next_kinds(state):
+        if read_state(JOURNAL, state):
+            return
+        run_request(restore_request(kind), config, settings_files, state, folder, out)
+
+
+def restore_request(kind):
+    return {'format': FORMAT, 'id': os.urandom(8).hex(), 'job': 'restore_lost', 'kind': kind}
+
+
+def restore_goes_on(state=None):
+    """After a start of the server: a restore that was cut off goes on in the Drives page's own unit,
+    so the page shows how far it is. It is asked for as the page asks (request.json)."""
+    import restoring_list
+    from neko_common import atomic_json, ensure_directory
+
+    kinds = restoring_list.next_kinds(state)
+    if not kinds or read_state(JOURNAL, state):
+        return
+    ensure_directory(REQUEST.parent, 0o700)
+    atomic_json(REQUEST, restore_request(kinds[0]))
+    run(['systemctl', 'start', '--no-block', OWN_UNITS[0]])
+
+
 def guarded(job, work, *given):
     """`work(*given)` with nothing let through: whatever stops it, the page gets a result, the journal
     stays for Try again and the next start, and the words never claim that nothing was changed."""
@@ -5043,10 +5154,27 @@ def requested(request, config, settings_files, state=None, folder=None, out=prin
     if stuck and mirror_followed(job):
         job.result('failed', MIRROR_BUSY, TRY_LATER)
         return 1
+    if stuck and job.action == 'replace_lost' and job.request['place'] in cut_places(config, stuck):
+        stuck = move_ended(job, stuck)
+        if stuck is None:
+            return 1
     if stuck:
         job.result('failed', STUCK_WORDS, stuck_advice(job.config, stuck))
         return 1
     return under_the_lock(job)
+
+
+def move_ended(job, stuck):
+    """A stopped move that needs the lost drive ended first, as Finish without that drive does, so one
+    button is enough: what is still unfinished then ({} for nothing), or None when this job stops
+    here, its result said."""
+    try:
+        lost_drive_tools().first_checks(job)
+    except Stop as stop:
+        job.result('failed', stop.said, stop.advice)
+        return None
+    give_up(job, stuck)
+    return read_state(JOURNAL, job.state) or {}
 
 
 def looked(job):
@@ -5325,6 +5453,8 @@ def give_up(job, stuck):
         else:
             cut.reapply(stuck)
             words = 'NekoServer stopped trying to finish the change. Run setup again so every app matches your settings: sudo bash install.sh'
+        if cut.action == 'restore_lost':
+            lost_drive_tools().lost_files.cancelled(cut)
         cut.result('failed', words)
         cut.done()
 
@@ -5480,7 +5610,7 @@ def stopped_state(saved):
         return 'failed'
     if saved.get('committed'):
         return 'problem'
-    if saved.get('phase') in (None, 'copy', 'rename'):
+    if saved.get('phase') in (None, 'copy', 'rename', 'restore', 'nest'):
         return 'failed'
     return 'undone'
 
@@ -5631,8 +5761,13 @@ def resume(config, settings_files, state=None, folder=None, out=print, hand_off=
     (before its commit point) or finished (after it). A finish that needs Docker (setup run
     again) is handed to a unit that runs after it. However it ends, the page has a result: one
     that stopped keeps the journal for Try again and the next start."""
+    import restoring_list
+
     try:
-        return resumed(config, settings_files, state, folder, out, hand_off)
+        code = resumed(config, settings_files, state, folder, out, hand_off)
+        if hand_off and not read_state(JOURNAL, state) and restoring_list.next_kinds(state):
+            hand_to_finish(settings_files)  # a restore needs Docker: it goes on after it
+        return code
     except Exception as error:  # noqa: BLE001
         saved = read_state(JOURNAL, state)
         if not saved:
@@ -5685,7 +5820,7 @@ FINISHING = (
 def committed_finished(job, saved, settings_files, hand_off):
     """A committed job finished once what must come before Docker is done: one that copies or
     mounts handed to the finish after Docker (`hand_off`), the others finished here."""
-    if job.action in ('move', 'back', 'use', 'release', 'mirror_add'):
+    if job.action != 'delete_old':
         if hand_off:
             job.result('working', FINISHING)
             hand_to_finish(settings_files)
@@ -5754,6 +5889,11 @@ UNDONE_WORDS = {
         CUT_OFF + ' The disk was being erased, so it was not added. What was on it is gone. To use it, erase it '
         'again on the Drives page.'
     ),
+    'replace_lost': (
+        CUT_OFF + ' The new disk was being erased, so it is not in use yet, and your settings were not changed. To use '
+        'it, choose it again on the page Broken or missing drive.'
+    ),
+    'restore_lost': CUT_OFF + ' The files copied so far were deleted, and the restore starts again by itself.',
 }
 
 
@@ -5763,7 +5903,7 @@ def added_after_all(job, saved):
     erased = saved.get('undo', {}).get('erased') or {}
     if erased.get('phase') != 'format' or not uuid_there(erased.get('uuid')):
         return False
-    add_settings(job, saved['undo']['drive'], erased['uuid'], 'ext4')
+    add_settings(job, saved['undo']['drive'], erased['uuid'], NEW_FILESYSTEM)
     return True
 
 
@@ -5908,6 +6048,10 @@ def undo_cut_off(job, saved):
         undo_move(job)
     elif job.action == 'use':
         return added_after_all(job, saved)
+    elif job.action == 'replace_lost':
+        return lost_drive_tools().after_a_cut(job, saved)
+    elif job.action == 'restore_lost':
+        lost_drive_tools().lost_files.cut_off(job, saved)
     elif job.action == 'delete_old':
         undo = saved.get('undo') or {}
         set_aside_put_back(job.config, undo) if undo.get('moving') else old_copy_named_again(job.config, undo)
@@ -6258,6 +6402,12 @@ def finish_by_action(job, saved, name):
         told_every_service(job, f'{place_words(name)} is no longer used.')
     elif job.action == 'use':
         drive_setup(job, name)
+    elif job.action == 'replace_lost':
+        lost_drive_tools().ready(job)
+    elif job.action == 'restore_lost':
+        lost_drive_tools().lost_files.finish(job, saved)
+    elif job.action == 'open_without':
+        lost_drive_tools().lost_files.opened_without(job)
     else:
         finish_cut_move(job, saved)
 
@@ -6368,14 +6518,25 @@ def main(argv=None):
         try:
             if request['job'] != 'look':
                 docker_settled()
-            return run_request(request, config, given.config)
+            code = run_request(request, config, given.config)
+            if request['job'] not in ('look', 'give_up'):
+                restore_next(config, given.config)
+            return code
         finally:
             request_done(path, request)
             from neko_common import fresh_readings
 
             fresh_readings()
-    return (resume if given.action == 'resume' else finish)(config, given.config)
+    if given.action == 'resume':
+        return resume(config, given.config)
+    code = finish(config, given.config)
+    restore_goes_on()
+    return code
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    # As the module the tools beside it load (lost_drive.py): a Stop they raise is then the one
+    # this file waits for.
+    import storage_jobs
+
+    raise SystemExit(storage_jobs.main())
