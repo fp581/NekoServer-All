@@ -4548,10 +4548,7 @@ function nestBackupCard(c) {
     )
   );
   card.append(...nestHeldBox(c));
-  const leftOut = nestUntickedWords(c);
-  if (leftOut) {
-    card.append(el('p', 'reason', sentences(leftOut, 'To back them up, tick them under What is backed up, and when.')));
-  }
+  card.append(...nestLeftOutLine(c));
   if (text(status.message)) {
     card.append(el('p', '', status.message));
   }
@@ -4726,11 +4723,13 @@ function nestAppFolders(c) {
 }
 /* What is said while an app's files are unticked; '' when nothing is left out. */
 function nestUntickedWords(c) {
-  const unticked = nestAppFolders(c)
-    .filter(app => app.chosen === false)
-    .map(app => app.id);
-  const photos = unticked.includes('photos'),
-    cloud = unticked.includes('cloud');
+  const unticked = new Set(
+    nestAppFolders(c)
+      .filter(app => app.chosen === false)
+      .map(app => app.id)
+  );
+  const photos = unticked.has('photos'),
+    cloud = unticked.has('cloud');
   return firstOf(
     [
       [photos && cloud, 'Your photos and Nextcloud files are not in this backup.'],
@@ -4739,6 +4738,13 @@ function nestUntickedWords(c) {
     ],
     ''
   );
+}
+/* The backup card's line while an app's files are unticked, with the way to add them again. */
+function nestLeftOutLine(c) {
+  const leftOut = nestUntickedWords(c);
+  return leftOut
+    ? [el('p', 'reason', sentences(leftOut, 'To back them up, tick them under What is backed up, and when.'))]
+    : [];
 }
 /* The tick of each app's files, by its id, with what is left out now under them. */
 function nestAppTicks(c) {
@@ -4765,9 +4771,9 @@ function nestSettingsCard(c) {
   const folders = el('textarea');
   folders.rows = 4;
   // An app's own folder, typed here before it had a tick, is shown by its tick alone.
-  const ticked = nestAppFolders(c).map(app => app.path);
+  const ticked = new Set(nestAppFolders(c).map(app => app.path));
   folders.value = words(settings.folders)
-    .filter(folder => !ticked.includes(folder))
+    .filter(folder => !ticked.has(folder))
     .join('\n');
   folders.placeholder = '/srv/nekoserver/shares/Documents';
   const off = settings.time === 'off';
