@@ -12967,13 +12967,13 @@ const MEDIA_WAYS = {
 };
 /* "Replace the old drive": the Drives page's own move of that kind onto the drive, asked
  * for from here. A drive it cannot go to (no room, the backups beside it) is said in the
- * server's words, as "Move to…" says it. */
+ * server's words, as "Replace this drive…" says it. */
 function mediaReplace(kind, drive) {
   const moved = kind.kind === 'music' ? 'music' : 'movies';
   const k = list(state.status?.data_kinds).find(x => x.kind === moved);
   const t = list(k?.targets).find(x => x.to === drive);
   if (!k || !t) {
-    toast('That drive cannot take them right now. The Drives page says why, under Move to….');
+    toast('That drive cannot take them right now. The Drives page says why, under Replace this drive….');
     location.hash = '#drives';
     return;
   }
@@ -13411,6 +13411,8 @@ const DRIVES = {
   lookedFor: '', // the reason the page last asked for a look by itself (drivesLookStale)
   refused: null, // the server's refusal of the last look, or null
   timer: 0,
+  afterLook: null, // what waits for the look at work to end (the delete's window)
+  addTo: '', // the disk being added from a card's "Add a drive…" (its by_id): the media question follows
   states: 0 // storage-state asked for so far: only the newest answer is taken (drivesState)
 };
 const DRIVES_POLL = 2000; // how often the page looks while a change is at work
@@ -13420,9 +13422,9 @@ const DRIVES_PIN =
 // Photos and Nextcloud files have one place each (the plan's part C): moved, never split.
 const ONE_PLACE = {
   photos:
-    'Your photos are always stored together on one drive. To give them more room, use Move to… to put them all on a bigger drive.',
+    'Your photos are always stored together on one drive. For more room, press Replace this drive… and choose a bigger one.',
   cloud:
-    'Your Nextcloud files are always stored together on one drive. To give them more room, use Move to… to put them all on a bigger drive.'
+    'Your Nextcloud files are always stored together on one drive. For more room, press Replace this drive… and choose a bigger one.'
 };
 /* The words a person types to confirm, compared exactly as the server compares them
  * (storage_jobs.py same_words): a run of these spaces counts as one and none at the ends, and
@@ -13523,6 +13525,7 @@ function drivesAnswered(answer) {
   if (DRIVES.looking && !working && lookEnded) {
     DRIVES.looking = 0;
   }
+  drivesGoOn(answer, working);
   if (answer.looked_at === null && !DRIVES.looking && !DRIVES.lookTried && !working) {
     void drivesLookNow(); // never looked at: the page asks for the first look itself
   }
@@ -13530,6 +13533,27 @@ function drivesAnswered(answer) {
   if (stale && stale !== DRIVES.lookedFor) {
     DRIVES.lookedFor = stale; // once for each reason, so a look that changes nothing is not asked for again
     void drivesLookNow();
+  }
+}
+/* What waited for a look or for a new drive goes on: the delete's window opens with the facts the
+ * look just read, and a disk added from a card's "Add a drive…" is asked what it is for. */
+function drivesGoOn(answer, working) {
+  if (working) {
+    return;
+  }
+  if (DRIVES.afterLook && !DRIVES.looking) {
+    const goOn = DRIVES.afterLook;
+    DRIVES.afterLook = null;
+    goOn();
+  }
+  const added = DRIVES.addTo,
+    result = object(object(answer.storage_job).result);
+  if (added && result.job === 'use' && result.state !== 'working') {
+    DRIVES.addTo = '';
+    const row = object(list(object(answer.look).disks).find(r => object(r).by_id === added));
+    if (row.drive) {
+      useDriveForMedia(row.drive);
+    }
   }
 }
 async function drivesState() {
@@ -13605,6 +13629,11 @@ async function drivesLookNow() {
   DRIVES.refused = answer.ok || answer.error === 'E47' ? null : answer; // busy: the page follows the job at work
   if (!answer.ok) {
     DRIVES.looking = 0;
+    if (DRIVES.afterLook) {
+      DRIVES.afterLook = null;
+      $('dialog').close();
+      toast(controlMessage(answer));
+    }
   }
   await drivesState();
 }
@@ -13685,7 +13714,7 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
 /* A dialog that needs words typed and the PIN again before its button works. */
 /* With `wanted` null only the PIN is asked (Retry, Finish without that drive); with `tick` (its words)
  * the button also waits for that tick. `look` is the button's class, `unlock` the unlock dialog's
- * eyebrow and PIN kind. */
+ * eyebrow and PIN kind, `keep` the words of the button that changes nothing. */
 function typedDialog(
   eyebrow,
   title,
@@ -13693,7 +13722,7 @@ function typedDialog(
   wanted,
   action,
   send,
-  { look = 'button danger', tick = null, unlock = ['DRIVES', DRIVES_PIN] } = {}
+  { look = 'button danger', tick = null, unlock = ['DRIVES', DRIVES_PIN], keep = 'Cancel' } = {}
 ) {
   const form = el('form', 'unlock drive-confirm');
   const typed = el('input'),
@@ -13737,14 +13766,17 @@ function typedDialog(
     // This device's unlock ran out (12 hours, or the control service restarted): the PIN
     // typed here is only the second check, so the unlock comes first, then this dialog again.
     if (answer.error === 'E43' && state.control?.access?.pin_set) {
-      unlockDialog(() => typedDialog(eyebrow, title, intro, wanted, action, send, { look, tick, unlock }), ...unlock);
+      unlockDialog(
+        () => typedDialog(eyebrow, title, intro, wanted, action, send, { look, tick, unlock, keep }),
+        ...unlock
+      );
       return;
     }
     said.textContent = ['E44', 'E45'].includes(answer.error) ? pinRefusal(answer) : controlMessage(answer);
     said.hidden = false;
     fit();
   });
-  const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
+  const cancel = button(keep, () => $('dialog').close(), 'button secondary');
   const actions = el('div', 'dialog-actions');
   actions.append(go, cancel);
   form.append(...(tick === null ? [] : [ackField]), ...(asked ? [typedField] : []), pinField, actions);
@@ -13774,6 +13806,18 @@ function useDisk(row) {
     );
     return;
   }
+  eraseDisk(
+    row,
+    text(row.model)
+      ? filled('Permanently erase {model}?', { model: asGiven(row.model) })
+      : 'Permanently erase this disk?',
+    'Erase and prepare'
+  );
+}
+/* A disk erased for an Extra drive, after its words and the PIN. `more`: the move that follows once
+ * it is ready ({kind, part}), or nothing; `said`: what the window says of that. */
+function eraseDisk(row, title, action, more = {}, said = []) {
+  const body = { disk: row.by_id, serial: row.serial, size_bytes: row.size_bytes, ...more };
   // A mirror that lost a drive could take this disk as its replacement (the look's
   // mirror_offers): erased for an Extra drive, it would leave the mirror on one drive, so
   // the server goes on only with the tick (storage_jobs.py use, extra_ok).
@@ -13782,10 +13826,8 @@ function useDisk(row) {
   );
   eraseDialog(
     row,
-    text(row.model)
-      ? filled('Permanently erase {model}?', { model: asGiven(row.model) })
-      : 'Permanently erase this disk?',
-    'Erase and prepare',
+    title,
+    action,
     (confirm, pin) =>
       drivesSent(
         'drive-use',
@@ -13794,9 +13836,10 @@ function useDisk(row) {
       ),
     forMirror
       ? [
+          ...said,
           'One of your mirrors has lost a drive, and this disk could replace it. To rebuild the mirror instead, press Erase and use as the replacement beside this disk, under Add the replacement drive on the mirror’s card.'
         ]
-      : [],
+      : said,
     forMirror ? 'I want this disk as an Extra drive, not for the mirror.' : null
   );
 }
@@ -14056,8 +14099,57 @@ function moveWords(words, result) {
 // What a move says of a failure, before it starts (storage_jobs.py: undone before the switch, finished after).
 const MOVE_FAILS =
   'If the move stops before the switch, your apps keep using the files where they are now. If it stops after the switch, NekoServer finishes it the next time your server starts.';
+/* What else is on the drive a move leaves, said by name: only what the window names moves. */
+function stayingBehind(k) {
+  const others = list(state.status?.data_kinds)
+    .filter(o => o.place === k.place && o.kind !== k.kind)
+    .map(kindName);
+  return others.length
+    ? filled('Only {kind} moves. These stay on this drive: {others}.', { kind: kindName(k), others: listed(others) })
+    : '';
+}
+/* The disks not in use that a move can go to, each erased first (storage_jobs.py: the drive is added to
+ * its end, and only then the move starts). */
+function moveToNewDisks(k, busy) {
+  const rows = list(driveLook().disks).filter(r => object(r).offer === 'erase');
+  const kind = kindName(k);
+  return rows.map(r => {
+    const row = el('div', 'row'),
+      info = el('div');
+    info.append(
+      el('h3', '', joined([text(r.model) ? asGiven(r.model) : 'Disk', bytes(r.size_bytes)])),
+      hint(
+        filled('Not in use. It is erased first. Serial number ending {serial}.', {
+          serial: technical(text(r.serial).slice(-4))
+        })
+      )
+    );
+    const go = button(
+      filled('Erase it and move {kind} there', { kind }),
+      () =>
+        eraseDisk(
+          r,
+          filled('Permanently erase this disk and move {kind} there?', { kind }),
+          'Erase and move',
+          { kind: k.kind, part: k.part || 'library' },
+          [
+            filled(
+              'NekoServer first makes this disk an Extra drive. Then it moves {kind} there. If the move cannot start, the new drive stays ready and {kind} stays where it is.',
+              { kind }
+            )
+          ]
+        ),
+      'button small danger'
+    );
+    go.disabled = busy;
+    row.append(info, keyed(go, 'move-new:' + r.by_id));
+    return row;
+  });
+}
+/* "Replace this drive…" of one card or, with `k.part`, of one folder on an Extra drive (partOf). */
 function moveDialog(k, busy) {
   const targets = list(k.targets),
+    newDisks = moveToNewDisks(k, busy),
     kind = kindName(k),
     from = driveSeen(k.place, text(k.place_words, 'its drive'));
   const nodes = [
@@ -14069,6 +14161,7 @@ function moveDialog(k, busy) {
         { kind, from }
       )
     ),
+    ...(k.part ? [] : [stayingBehind(k)]).filter(Boolean).map(line => el('p', '', line)),
     el('p', '', pauseWords(storageJob().result)),
     el(
       'p',
@@ -14102,7 +14195,11 @@ function moveDialog(k, busy) {
             return;
           }
           $('dialog').close();
-          void drivesChange('data-move', { kind: k.kind, to: t.to }, filled('Moving {kind}…', { kind }));
+          void drivesChange(
+            k.part ? 'part-move' : 'data-move',
+            { kind: k.kind, ...(k.part ? { part: k.part } : {}), to: t.to },
+            filled('Moving {kind}…', { kind })
+          );
         },
         'button small'
       );
@@ -14112,10 +14209,11 @@ function moveDialog(k, busy) {
     }
     choices.append(row);
   }
-  if (!targets.length) {
-    nodes.push(hint('No other drive is connected. Add one above first.'));
+  choices.append(...newDisks);
+  if (!targets.length && !newDisks.length) {
+    nodes.push(hint('No other drive is connected. Plug one in, then press Scan for drives.'));
   }
-  openDialog('DRIVES', filled('Move {kind} to another drive', { kind }), [...nodes, choices]);
+  openDialog('DRIVES', filled('Move {kind} to another drive?', { kind }), [...nodes, choices]);
 }
 /* What a switch back does, said before it is pressed. With the drive the kind is on now away,
  * it can not copy over what changed since: the older copy is used as it is, and what was added
@@ -14452,6 +14550,10 @@ function kindCard(k, busy, signed, outcome) {
   const card = el('article', 'card drive-kind');
   const [placeState, placeLabel, placeWords] = kindPlace(k);
   card.append(cardHeading(kindName(k), badge(placeState, placeLabel)));
+  const removed = signed ? text(object(object(driveLook().parts)[k.kind]).app_removed) : '';
+  if (removed) {
+    card.append(el('p', '', removed));
+  }
   if (placeWords) {
     card.append(hint(placeWords));
   }
@@ -14477,23 +14579,341 @@ function kindCard(k, busy, signed, outcome) {
     card.append(oldCopyRow(k, object(copy), busy, signed));
   }
   if (signed) {
-    const move = button('Move to…', () => moveDialog(k, busy), 'button small');
-    move.setAttribute('aria-label', filled('Move {kind} to another drive', { kind: kindName(k) }));
-    move.disabled = busy || !list(k.targets).some(t => t.ok);
-    const actions = el('div', 'update-actions');
-    actions.append(move);
-    card.append(actions);
-    if (move.disabled && !busy) {
-      card.append(
-        hint(
-          list(k.targets).length
-            ? filled('No other drive has room for {kind} now.', { kind: kindName(k) })
-            : 'There is no other drive to move these files to.'
-        )
+    card.append(...kindParts(k, busy));
+  }
+  return card;
+}
+/* ---------- each app's files, drive by drive (storage_jobs.py look: parts, deleted, others) ---------- */
+/* What a signed-in card lists below the kind's size: each drive its files are on with its buttons,
+ * what was deleted and can still be brought back, and "Add a drive…". The backups, and a look made
+ * before this release, have only the kind's own "Replace this drive…". */
+function kindParts(k, busy) {
+  const found = object(object(driveLook().parts)[k.kind]),
+    rows = list(found.rows).map(object),
+    nodes = rows.map(row => partRow(k, row, busy));
+  if (!rows.length) {
+    nodes.push(...replaceActions(k, busy));
+  }
+  for (const row of list(driveLook().deleted).map(object)) {
+    if (row.kind === k.kind) {
+      nodes.push(deletedRow(row, busy));
+    }
+  }
+  if (Array.isArray(found.add)) {
+    const add = keyed(
+      button('Add a drive…', () => addDriveDialog(k, found.add, busy), 'button small secondary'),
+      'add-drive:' + k.kind
+    );
+    add.setAttribute('aria-label', filled('Add a drive for {kind}', { kind: kindName(k) }));
+    add.disabled = busy;
+    nodes.push(add);
+  }
+  return nodes;
+}
+/* One part as the moves take a kind: its own name, drive and targets. The library is the kind itself. */
+function partOf(k, row) {
+  return row.type === 'library'
+    ? k
+    : {
+        ...k,
+        part: row.id,
+        words: row.words,
+        place: row.place,
+        place_words: row.place_words,
+        targets: row.targets
+      };
+}
+/* "Replace this drive…", and why it can not be pressed. `more`: buttons beside it. */
+function replaceActions(k, busy, more = []) {
+  const move = keyed(
+    button('Replace this drive…', () => moveDialog(k, busy), 'button small'),
+    'replace:' + k.kind + ':' + (k.part || 'library')
+  );
+  move.setAttribute('aria-label', filled('Move {kind} to another drive', { kind: kindName(k) }));
+  const newDisk = list(driveLook().disks).some(r => object(r).offer === 'erase');
+  move.disabled = busy || !(newDisk || list(k.targets).some(t => t.ok));
+  const actions = el('div', 'update-actions');
+  actions.append(move, ...more);
+  if (!move.disabled || busy) {
+    return [actions];
+  }
+  return [
+    actions,
+    hint(
+      list(k.targets).length
+        ? filled('No other drive has room for {kind} now.', { kind: kindName(k) })
+        : 'There is no other drive to move these files to.'
+    )
+  ];
+}
+function partRow(k, row, busy) {
+  const box = el('div', 'drive-old'),
+    named = { files: text(row.words), size: bytes(row.bytes) };
+  if (row.type === 'own') {
+    box.append(
+      el('h4', '', 'Your own folder'),
+      el('p', '', technical(row.path)),
+      ...(row.new_words ? [hint(text(row.new_words))] : []),
+      hint(text(row.delete_why_not))
+    );
+    return box;
+  }
+  box.append(
+    el('h4', '', driveSeen(row.place, text(row.place_words))),
+    el('p', '', row.type === 'made' ? filled('{files}: {size}', named) : named.size)
+  );
+  if (row.new_words) {
+    box.append(hint(text(row.new_words)));
+  }
+  const wanted = object(row.delete),
+    more = [];
+  if (row.delete) {
+    const gone = keyed(
+      button('Delete these files…', () => deletePart(k.kind, row.id), 'button small danger'),
+      'delete-part:' + k.kind + ':' + row.id
+    );
+    gone.setAttribute('aria-label', filled('{action} on {drive}', { action: wanted.action, drive: row.place_words }));
+    gone.disabled = busy;
+    more.push(gone);
+  }
+  box.append(...replaceActions(partOf(k, row), busy, more));
+  // The first explanation is always there; the window says the rest.
+  const said = row.delete ? words(wanted.explained) : [text(row.delete_why_not)].filter(Boolean);
+  box.append(...said.map(hint));
+  return box;
+}
+/* "Delete these files…": the server looks at the files again first, so the window says what is there
+ * now and which copies can be read now, never what an old look found. */
+function deletePart(kind, id) {
+  openDialog('DELETE FILES', 'Looking at these files…', [
+    hint('NekoServer looks at these files and at your backups first, so this window tells you how things are now.')
+  ]);
+  DRIVES.afterLook = () => {
+    if (!$('dialog').open) {
+      return; // closed meanwhile: nothing opens by itself
+    }
+    const row = object(
+      list(object(object(driveLook().parts)[kind]).rows)
+        .map(object)
+        .find(r => r.id === id)
+    );
+    if (row.delete) {
+      deletePartDialog(kind, row);
+    } else {
+      $('dialog').close();
+      toast(text(row.delete_why_not, 'These files are not there any more.'));
+    }
+  };
+  void drivesLookNow();
+}
+/* The second explanation, with the tick, the words and the PIN (drive_parts.py delete_window). */
+function deletePartDialog(kind, row) {
+  const w = object(row.delete);
+  const said = [
+    ['What is deleted', w.deleted],
+    ['Can it be brought back?', w.back],
+    ['What stays', w.stays],
+    ['What else happens', w.else]
+  ].flatMap(([title, lines]) => [
+    el('h4', '', title),
+    ...words(lines).map(line => el('p', w.no_copy === true && lines === w.back ? 'reason' : '', line))
+  ]);
+  typedDialog(
+    'DELETE FILES',
+    text(w.title),
+    said,
+    text(w.confirm_words),
+    text(w.action),
+    (confirm, pin) =>
+      drivesSent(
+        'part-delete',
+        { kind, part: row.id, uuid: text(w.uuid), confirm, pin, sure: true },
+        'Pausing your apps…'
+      ),
+    { tick: text(w.tick), keep: 'Keep them' }
+  );
+}
+/* Files deleted from here that still wait: until when, and the two ways on. */
+function deletedRow(row, busy) {
+  const box = el('div', 'drive-old'),
+    named = { files: text(row.files), drive: text(row.place_words), size: bytes(row.bytes) };
+  box.append(
+    el('h4', '', 'Deleted files'),
+    el('p', '', filled('{files} on {drive}: {size}', named)),
+    hint(text(row.words))
+  );
+  const back = keyed(
+    button('Bring them back', () => bringBack(row), 'button small'),
+    'deleted-back:' + row.id
+  );
+  back.disabled = busy || row.can_back !== true;
+  const now = keyed(
+    button('Delete now', () => deleteNow(row), 'button small danger'),
+    'deleted-now:' + row.id
+  );
+  now.disabled = busy || row.can_delete !== true;
+  const actions = el('div', 'update-actions');
+  actions.append(back, now);
+  box.append(actions, ...(row.why_not ? [hint(text(row.why_not))] : []));
+  return box;
+}
+function bringBack(row) {
+  const named = { files: text(row.files), drive: text(row.place_words) };
+  confirmDialog(
+    'DRIVES',
+    filled('Bring back {files} on {drive}?', named),
+    [
+      'NekoServer puts every file back where it was. Nothing is deleted.',
+      'If a file or folder with the same name is there now, that one stays, and the earlier one goes to Set-aside files.'
+    ],
+    'Bring them back',
+    () => void drivesChange('deleted-back', { kind: row.kind, copy: row.id }, 'Putting the files back…')
+  );
+}
+function deleteNow(row) {
+  const named = { files: text(row.files), drive: text(row.place_words), size: bytes(row.bytes) };
+  typedDialog(
+    'DELETE FILES',
+    filled('Permanently delete these files on {drive} now?', named),
+    [
+      el('p', '', filled('This permanently deletes {size} from {drive}: {files}. You cannot undo it.', named)),
+      el('p', '', 'Your apps keep running. Everything else on the drive stays.')
+    ],
+    text(row.confirm_words),
+    'Delete now',
+    (confirm, pin) =>
+      drivesSent('deleted-now', { kind: row.kind, copy: row.id, confirm, pin }, 'Deleting the files for good…'),
+    { keep: 'Keep them' }
+  );
+}
+/* "Add a drive…": an Extra drive in use goes on to the Media folders page's question; a disk not in
+ * use is erased first, and the same question follows once it is ready (drivesGoOn). */
+function addDriveDialog(k, drives, busy) {
+  const choices = el('div', 'row-list');
+  const add = (title, said, label, go, look) => {
+    const row = el('div', 'row'),
+      info = el('div');
+    info.append(el('h3', '', title), hint(said));
+    const press = button(label, go, look);
+    press.disabled = busy;
+    row.append(info, press);
+    choices.append(row);
+  };
+  for (const d of list(drives).map(object)) {
+    add(
+      driveSeen(d.drive, text(d.words)),
+      'Already in use as an Extra drive. Nothing on it is erased.',
+      filled('Use {drive}', { drive: text(d.words) }),
+      () => {
+        $('dialog').close();
+        useDriveForMedia(d.drive);
+      },
+      'button small'
+    );
+  }
+  for (const r of list(driveLook().disks).map(object)) {
+    if (r.offer === 'erase' || r.offer === 'take_over') {
+      add(
+        joined([text(r.model) ? asGiven(r.model) : 'Disk', bytes(r.size_bytes)]),
+        filled(
+          r.offer === 'erase'
+            ? 'Not in use. It is erased first. Serial number ending {serial}.'
+            : 'Not in use. Nothing on it is erased. Serial number ending {serial}.',
+          { serial: technical(text(r.serial).slice(-4)) }
+        ),
+        r.offer === 'erase' ? 'Erase and prepare' : 'Use this drive',
+        () => {
+          DRIVES.addTo = text(r.by_id);
+          useDisk(r);
+        },
+        r.offer === 'erase' ? 'button small danger' : 'button small'
       );
     }
   }
+  if (!choices.children.length) {
+    choices.append(hint('No drive is ready for this. Plug one in, then press Scan for drives.'));
+  }
+  openDialog('DRIVES', filled('Add a drive for {kind}', { kind: kindName(k) }), [
+    el('p', '', 'Your files stay where they are. On the next page you choose what the drive is used for.'),
+    choices
+  ]);
+}
+/* The folders at the top of a drive that NekoServer does not look after (drive_parts.py
+ * not_looked_after): their names and sizes, and a way into the one backup that takes any folder. */
+function othersCard(row, busy) {
+  const card = el('article', 'card drive-kept');
+  card.append(
+    cardHeading(driveSeen(row.place, text(row.place_words)), badge('neutral', 'Not looked after')),
+    el('p', '', text(row.words)),
+    hint('NekoServer never moves or deletes them, and it does not back them up by itself.')
+  );
+  for (const folder of list(row.folders).map(object)) {
+    const line = el('div', 'row'),
+      info = el('div');
+    info.append(el('h4', '', asGiven(folder.name)), el('p', '', bytes(folder.bytes)));
+    const add = keyed(
+      button('Add to the backup', () => void addToBackup(folder), 'button small secondary'),
+      'add-to-backup:' + folder.path
+    );
+    add.setAttribute('aria-label', filled('Add {folder} to the backup', { folder: asGiven(folder.name) }));
+    add.disabled = busy;
+    line.append(info, add);
+    card.append(line);
+  }
   return card;
+}
+/* A folder of the person's added to what this server backs up to its Family Nest: the one backup of
+ * NekoServer that takes any folder. Without a nest, the page says so and leads there. */
+async function addToBackup(folder) {
+  const answer = await postControl('nest-state');
+  if (answer.error === 'E43' && state.control?.access?.pin_set) {
+    unlockDialog(() => void addToBackup(folder), 'DRIVES', DRIVES_PIN);
+    return;
+  }
+  const client = object(answer.client),
+    settings = object(client.settings),
+    named = { folder: asGiven(folder.name), name: nameOr(object(client.nest).from, 'the nest’s owner') };
+  if (!answer.ok || client.paired !== true) {
+    confirmDialog(
+      'BACKUP',
+      filled('Back up {folder}?', named),
+      [
+        'Only Family Nest can back up a folder of your own. It stores an encrypted copy on the NekoServer of a family member or friend, in their home.',
+        'Your server is not connected to a Family Nest yet. Connect it first, then choose this folder there.'
+      ],
+      'Open Family Nest',
+      () => {
+        location.hash = '#nest';
+      }
+    );
+    return;
+  }
+  const folders = words(settings.folders);
+  if (folders.some(chosen => folder.path === chosen || folder.path.startsWith(chosen + '/'))) {
+    toast('This folder is in your Family Nest backup already.');
+    return;
+  }
+  confirmDialog(
+    'BACKUP',
+    filled('Add {folder} to the backup?', named),
+    [
+      filled('NekoServer adds it to your Family Nest backup, which is stored with {name}, encrypted.', named),
+      filled('The next backup copies {size} there. It counts toward your space.', { size: bytes(folder.bytes) }),
+      'The other folders in that backup and its time stay as they are. Nothing on this drive is moved or deleted.'
+    ],
+    'Add to the backup',
+    () =>
+      void saveToNest({
+        nest: '',
+        folders: [...folders, folder.path],
+        time: text(settings.time, '02:00'),
+        limit_mbps: Number(settings.limit_mbps) || 0
+      })
+  );
+}
+async function saveToNest(settings) {
+  const answer = await postControl('nest-settings', settings);
+  toast(answer.ok ? 'Added. The next backup copies this folder too.' : controlMessage(answer));
 }
 /* A mirror that lost a drive: the disks the root tool would take as its replacement. */
 function mirrorCard(a, look, busy) {
@@ -14839,6 +15259,10 @@ function renderDrives() {
   const found = list(look?.found).filter(row => typeof object(row).words === 'string');
   if (found.length) {
     nodes.push(drivesGrid(found, foundCard, 'Files NekoServer does not use', ''));
+  }
+  const others = signed ? list(look?.others).filter(row => list(object(row).folders).length) : [];
+  if (others.length) {
+    nodes.push(drivesGrid(others, row => othersCard(row, busy), 'Folders NekoServer does not look after', ''));
   }
   if (signed) {
     const again = keyed(

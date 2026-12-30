@@ -661,7 +661,7 @@ class DrivesNewWordsTests(unittest.TestCase):
             'mirror_words': slower,
             'beside': [],
         }
-        said = drives({'data_kinds': [kind_row(targets=[target])]}, steps=[('press', 'Move to…')])
+        said = drives({'data_kinds': [kind_row(targets=[target])]}, steps=[('press', 'Replace this drive…')])
         self.assertIn(slower, said['window'])
 
     def disk(self):
