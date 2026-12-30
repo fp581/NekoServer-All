@@ -3207,11 +3207,11 @@ body.switching-off .skip {
   background: var(--surface);
   overflow-wrap: anywhere;
 }
-.switch-off-card h1 {
+.switch-off-card h2 {
   margin: 0 0 14px;
   font-size: clamp(1.4rem, 5vw, 2rem);
 }
-.switch-off-card h1:focus {
+.switch-off-card h2:focus {
   outline: none;
 }
 .switch-off-strong {

@@ -320,7 +320,7 @@ const CHECKS = {
     const sent = [];
     const phase = { now: null, last: null };
     const page = await open(browser, 'health', width, [], look);
-    await page.route('**/api/control**', route => {
+    await page.route(/\/api\/control(\/|$)/, route => {
       const op = new URL(route.request().url()).pathname.split('/').at(-1);
       if (op === 'control') {
         return route.fulfill({
