@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+## v2.0.0-rc.19
+
+Two fixes on top of rc.18. The first was found by rebuilding a server from its Family Nest backup alone.
+
 - **Family Nest now has your list of app passwords on every server with a backup password**: before, a server without a USB backup drive never made that list, so a rebuild from the nest alone brought your files back but not the logins of your apps. Setup made it only for the weekly USB copy. Now every setup run makes it, this upgrade too, and your server brings it up to date every night. It stays encrypted with your backup password.
 - **The Drives page deletes old copies and set-aside files once you tick that you saved what you need**: before, it refused even with the tick set, because the dashboard did not pass the tick on.
 
