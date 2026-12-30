@@ -124,7 +124,7 @@
     "arguments": ["-i", "-t", "exfat"]
   },
   "storage_jobs": {
-    "_about": "The dashboard's Drives page: the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
+    "_about": "The dashboard's Drives page: the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py; protect through mirror_make.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
     "unit": "nekoserver-storage.service",
     "resume": "nekoserver-storage-resume.service",
     "folder": "/run/nekoserver-control/storage",
@@ -135,7 +135,7 @@
     "journal": "journal.json",
     "look": "look.json",
     "format": "neko-storage-v1",
-    "jobs": ["look", "use", "release", "move", "back", "delete_old", "mirror_add", "retry", "give_up"],
+    "jobs": ["look", "use", "release", "move", "back", "delete_old", "mirror_add", "protect", "retry", "give_up"],
     "kinds": ["backups", "photos", "movies", "music", "cloud"],
     "_min_bytes": "The smallest disk the Drives page offers (the plan's \"below the minimum size\"): 8 GB, so the small test mirrors of the VM drills still qualify.",
     "min_bytes": 8000000000,
@@ -156,6 +156,9 @@
       "mount": "Connecting the drive",
       "add": "Adding the drive to the mirror",
       "rebuild": "Copying your data onto the new drive",
+      "pause": "Pausing all apps for a few minutes (they start again by themselves)",
+      "mark": "Preparing the Media drive for a second copy",
+      "second_copy": "Making the second copy. Your files are not protected until it is done",
       "delete": "Deleting the old copy of {kind}"
     },
     "kind_words": {
@@ -640,7 +643,7 @@
     ],
     "words": [
       "NeedsLogin", "NeedsMachineAuth", "NoState", "Running", "Starting", "Stopped", "add", "ambiguous",
-      "archive", "backups", "beta", "blocked", "btrfs", "cancelled", "change", "changed", "charger",
+      "archive", "backups", "beta", "blocked", "btrfs", "building", "cancelled", "change", "changed", "charger",
       "checking", "cloud", "completed", "connected", "created", "critical", "current", "data_ssd", "dead",
       "degraded", "delivery", "disabled", "docker_down", "done", "down", "empty", "exited", "expiry", "fail",
       "failed", "failed_start", "failing", "finishing", "first", "fuse-overlayfs", "healthy", "held", "hold",
@@ -649,7 +652,7 @@
       "not-applied", "not-on-drive", "not_configured", "not_connected", "not_required", "not_set_up", "off",
       "ok", "old-kept", "os", "outdated", "overlay2", "overlayfs", "partial", "pass", "paused", "photos",
       "planned", "quiet", "read_only", "ready", "rebuilding", "reconnecting", "refused", "required",
-      "restarting", "retrying", "running", "same-drive", "scanning", "silent", "skipped", "ssd", "stable",
+      "restarting", "retrying", "running", "same-drive", "scanning", "silent", "single", "skipped", "ssd", "stable",
       "stale", "starting", "streaming-key", "success", "unavailable", "undone", "unfinished", "unhealthy",
       "unknown", "unreachable", "unreached", "uploading", "usb", "usb_nextcloud", "usb_photos", "vfs",
       "waiting", "waiting_retry", "warning", "working", "wrong_drive", "zfs"

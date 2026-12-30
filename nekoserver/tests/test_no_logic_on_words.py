@@ -61,6 +61,7 @@ ALLOWED = {
     'account_setup.py: qbittorrent': "qBittorrent's log (its temporary password), English only",
     'custom_indexers.py: MARK': OWN_FILE,
     'drive_table.py: ext_fullness': NOT_TRANSLATED,
+    'mirror_make.py: filesystem_end': NOT_TRANSLATED,
     'existing_media.py: BEGIN': OWN_FILE + ' (/etc/fstab)',
     'existing_media.py: END': OWN_FILE + ' (/etc/fstab)',
     'existing_media.py: YOUR_FOLDER': 'part of the library names NekoServer gives in Jellyfin, which find them again',
