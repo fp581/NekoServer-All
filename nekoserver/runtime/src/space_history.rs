@@ -44,7 +44,7 @@ pub struct Filesystem {
 fn morning() -> NaiveTime {
     NaiveTime::from_hms_opt(6, 30, 0).unwrap_or_default()
 }
-fn day_number(day: NaiveDate) -> i64 {
+pub(crate) fn day_number(day: NaiveDate) -> i64 {
     i64::from(day.num_days_from_ce() - NaiveDate::default().num_days_from_ce())
 }
 

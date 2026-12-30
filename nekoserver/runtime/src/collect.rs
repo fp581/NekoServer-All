@@ -3,10 +3,12 @@ pub(crate) use crate::common::APPS;
 use crate::{
     backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
+    drive_care::{self, Answer, Care},
     drive_health::{
-        health_advice, identity, smart_code, smart_command, smart_said, smart_summary, HOT_ADVICE,
+        card_summary, drive_id, identity, smart_code, smart_command, smart_said, smart_summary,
+        HOT_ADVICE,
     },
-    known_drives, mirror_words, name_lookup,
+    drive_history, drive_words, known_drives, mirror_words, name_lookup,
     origin::RESTORED_BY_HAND,
     space_history,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
@@ -15,6 +17,7 @@ use crate::{
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -377,7 +380,7 @@ fn mount_fields(found: &str) -> Option<(&str, &str, &str)> {
 }
 fn device(source: &str) -> Option<String> {
     let partition =
-        Regex::new(r"^/dev/(sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(?:p[0-9]+)?|vd[a-z]+[0-9]*)$").ok()?;
+        Regex::new(r"^/dev/(sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(?:p[0-9]+)?|mmcblk[0-9]+(?:p[0-9]+)?|vd[a-z]+[0-9]*)$").ok()?;
     if mapped(source) {
         return disk_under(&probe(&["lsblk", "-s", "-n", "-r", "-o", "NAME,TYPE", source], 8).1);
     }
@@ -391,10 +394,12 @@ fn device(source: &str) -> Option<String> {
     } else {
         source.into()
     };
-    Regex::new(r"^/dev/(sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+)$")
-        .ok()?
-        .is_match(&value)
-        .then_some(value)
+    whole_disk(&value).then_some(value)
+}
+/// A disk by its kernel name, and not a partition of one.
+fn whole_disk(dev: &str) -> bool {
+    Regex::new(r"^/dev/(sd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+|vd[a-z]+)$")
+        .is_ok_and(|whole| whole.is_match(dev))
 }
 /// A device-mapper device: an encrypted (LUKS) or LVM volume.
 fn mapped(source: &str) -> bool {
@@ -410,10 +415,7 @@ fn disk_under(lsblk: &str) -> Option<String> {
         return None;
     };
     let disk = format!("/dev/{disk}");
-    Regex::new(r"^/dev/(sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+)$")
-        .ok()?
-        .is_match(&disk)
-        .then_some(disk)
+    whole_disk(&disk).then_some(disk)
 }
 /// Why a drive's health can't be read, when no one disk is found under it.
 const NO_ONE_DISK: &str = "Its health (SMART) can't be read, because it is not on one single disk. It may span several disks, or sit on a device your server does not see as a disk";
@@ -437,40 +439,100 @@ fn smart(source: &str, identity: &str, cache: &mut Value, now: f64, interval: f6
         return json!({"status":"unknown","reason":NO_ONE_DISK,"checked_at":null});
     };
     let key = format!("{identity}|{dev}");
+    let care = Care::here();
     let old = &cache[&key];
-    let stamp = num(&old["checked_at"], 0.0, now).as_f64();
-    // A reading with a finding this release does not know is asked again; a known one is
-    // said in this release's words.
-    let known = smart_code(old);
-    if let (Some(code), true, true) = (
-        known,
-        ["pass", "warning", "fail", "unknown"].contains(&text(&old["status"])),
-        stamp.is_some_and(|s| now - s < interval),
-    ) {
-        let mut kept = json!({"status":old["status"],"temperature":num(&old["temperature"],1.0,150.0),"wear_percent":num(&old["wear_percent"],0.0,1000.0),"too_hot":old["too_hot"] == true,"checked_at":old["checked_at"]});
-        smart_said(&mut kept, code);
-        return kept;
+    if let Some(kept) = still_holds(old, now, care.holds_for(old, interval)) {
+        return care.with_test(kept, now);
     }
-    let (code, s) = probe(&smart_command(&dev), 15);
-    let v: Value = serde_json::from_str(&s).unwrap_or_else(|_| empty());
-    let mut r = smart_summary(&v, code);
+    let mut r = if dev.starts_with("/dev/mmcblk") {
+        let about = Path::new("/sys/block").join(dev.trim_start_matches("/dev/"));
+        card_summary(&fs::read_to_string(about.join("device/life_time")).unwrap_or_default())
+    } else {
+        ask_drive(&dev, &key, cache, &care, now)
+    };
     r["checked_at"] = json!(now);
-    // Kept with the reading and not shown with it: who the drive is (known_drives.rs).
-    let mut noted = r.clone();
-    noted["drive"] = own_identity(&v, &dev, &old["drive"]);
-    cache[&key] = noted;
+    let shown = still_holds(&r, now, f64::INFINITY).unwrap_or_else(|| r.clone());
+    cache[&key] = r;
+    care.with_test(shown, now)
+}
+/// What the drive `dev` says of its health, judged by its history; with it, and not shown,
+/// who the drive is (known_drives.rs).
+fn ask_drive(dev: &str, key: &str, cache: &Value, care: &Care, now: f64) -> Value {
+    let (code, s) = probe(&smart_command(dev), 15);
+    let v: Value = serde_json::from_str(&s).unwrap_or_else(|_| empty());
+    let mut r = smart_summary(&v, code, on_usb(dev));
+    let names = crate::drives::by_id(Path::new("/dev/disk/by-id"));
+    let drive = own_identity(&v, dev, &cache[key]["drive"], &names);
+    let answer = Answer {
+        said: &v,
+        code,
+        drive: &drive,
+        twin: twin(cache, key, &drive, &names),
+    };
+    care.judge(&mut r, &answer, now);
+    r["drive"] = drive;
     r
+}
+/// The reading `old` as it is shown, while it is not older than `holds` seconds. One with a
+/// finding this release does not know is asked again; a known one is said in this release's
+/// words.
+fn still_holds(old: &Value, now: f64, holds: f64) -> Option<Value> {
+    let asked_at = num(&old["checked_at"], 0.0, now).as_f64()?;
+    let code = smart_code(old)?;
+    let known = ["pass", "warning", "fail", "unknown"].contains(&text(&old["status"]));
+    if !known || now - asked_at >= holds {
+        return None;
+    }
+    let mut kept = json!({"status":old["status"],"temperature":num(&old["temperature"],1.0,150.0),"wear_percent":num(&old["wear_percent"],0.0,1000.0),"too_hot":old["too_hot"] == true,"checked_at":old["checked_at"]});
+    smart_said(&mut kept, code);
+    for field in drive_care::SHOWN {
+        if !old[field].is_null() {
+            kept[field] = old[field].clone();
+        }
+    }
+    // A sleeping drive is shown with the time of its last answer.
+    if kept["read_at"].is_number() {
+        kept["checked_at"] = kept["read_at"].clone();
+    }
+    Some(kept)
+}
+/// Whether a disk is connected over USB, by where Linux shows it.
+fn on_usb(dev: &str) -> bool {
+    let shown = Path::new("/sys/block").join(dev.trim_start_matches("/dev/"));
+    let place = fs::canonicalize(shown).unwrap_or_default();
+    place
+        .iter()
+        .any(|part| part.to_string_lossy().starts_with("usb"))
+}
+/// Whether another drive that is connected now gives the same identity as `drive`, as
+/// `cache` has them; `names` are the stable names of the connected disks.
+fn twin(cache: &Value, key: &str, drive: &Value, names: &BTreeMap<String, String>) -> bool {
+    let connected = |by_id: &Value| names.values().any(|name| *by_id == name.as_str());
+    let mut others = cache.as_object().into_iter().flatten();
+    drive["id"].is_string()
+        && others.any(|(other, reading)| {
+            let theirs = &reading["drive"];
+            other != key
+                && theirs["id"] == drive["id"]
+                && theirs["by_id"] != drive["by_id"]
+                && connected(&theirs["by_id"])
+        })
 }
 /// Who the drive `dev` says it is, with its stable name. A drive that sleeps says nothing:
 /// what it said before counts, while that name shows that it is the same one.
-fn own_identity(answer: &Value, dev: &str, earlier: &Value) -> Value {
-    let names = crate::drives::by_id(Path::new("/dev/disk/by-id"));
+fn own_identity(
+    answer: &Value,
+    dev: &str,
+    earlier: &Value,
+    names: &BTreeMap<String, String>,
+) -> Value {
     let Some(by_id) = names.get(dev.trim_start_matches("/dev/")) else {
         return Value::Null;
     };
     let mut own = identity(answer);
     if own.is_object() {
         own["by_id"] = json!(by_id);
+        own["id"] = json!(drive_id(answer));
         own
     } else if earlier["by_id"] == *by_id {
         earlier.clone()
@@ -852,9 +914,10 @@ fn locate_arrays(rows: &mut [Value], mounted: &[Value]) {
 }
 /// A member drive's SMART health, folded into its array row: a member whose SMART fails
 /// marks the whole array as failing, so the drive is replaced before it takes the array
-/// down with it.
+/// down with it. A sign of damage to watch, and errors on a drive's cable, are said too.
 fn member_smart(row: &mut Value, disks: &[Value], cache: &mut Value, now: f64, interval: f64) {
     let mut failing: Option<String> = None;
+    let mut watched: Option<String> = None;
     for member in row["members"].as_array_mut().into_iter().flatten() {
         let device = text(&member["device"]).to_string();
         if device.is_empty() {
@@ -867,20 +930,26 @@ fn member_smart(row: &mut Value, disks: &[Value], cache: &mut Value, now: f64, i
             now,
             interval,
         );
+        let drive = known_drives::said_of(&device, disks, cache).unwrap_or(device);
         if health["status"] == "fail" && failing.is_none() {
-            let drive = known_drives::said_of(&device, disks, cache).unwrap_or(device);
             failing = Some(filled(
                 "This drive in the mirror may fail soon: {drive}. {health}. Replace it before the whole array fails.",
-                &[("drive", &Technical(drive)), ("health", &text(&health["reason"]))],
+                &[("drive", &Technical(&drive)), ("health", &text(&health["reason"]))],
             ));
+        } else if health["level"] == drive_history::WATCH && watched.is_none() {
+            watched = Some(drive_words::member_watched(&drive, &health));
         }
-        member["smart"] = json!({"status": health["status"], "reason": health["reason"], "too_hot": health["too_hot"]});
+        member["smart"] = json!({"status": health["status"], "reason": health["reason"], "too_hot": health["too_hot"],
+            "id": health["id"], "cable": health["cable"], "self_test": health["self_test"], "drive": drive});
     }
-    if let Some(reason) = failing {
-        if ["healthy", "warning", "rebuilding"].contains(&text(&row["status"])) {
-            row["status"] = json!("failing");
-            row["reason"] = json!(reason);
-        }
+    let runs = ["healthy", "warning", "rebuilding"].contains(&text(&row["status"]));
+    if let Some(reason) = failing.filter(|_| runs) {
+        row["status"] = json!("failing");
+        row["reason"] = json!(reason);
+    } else if let Some(reason) = watched.filter(|_| row["status"] == "healthy") {
+        row["status"] = json!("warning");
+        row["reason"] = json!(reason);
+        row["watched"] = json!(true);
     }
 }
 /// The health of every RAID array and Btrfs pool: the snapshot's "arrays" rows.
@@ -933,9 +1002,7 @@ fn arrays_section(
         rows.push(row);
     }
     for row in rows.iter_mut() {
-        if row["id"].as_str().is_some_and(|id| id.starts_with("md-")) {
-            member_smart(row, disks, cache, now, interval);
-        }
+        member_smart(row, disks, cache, now, interval);
     }
     json!(rows)
 }
@@ -4656,12 +4723,13 @@ fn drive_state_alert(
         );
     }
 }
-/// A drive whose health (SMART) fails or warns, and one that is too hot: two alerts, because
-/// heat does not mean that the drive is failing.
+/// A drive whose health (SMART) fails or warns, one with errors on its cable, and one that is
+/// too hot: an alert each, because each asks for something else.
 fn drive_health_alert(out: &mut Alerts, d: &Value) {
     let id = text(&d["id"]);
     let name = text(&d["name"]);
-    if d["smart"]["too_hot"] == true {
+    let said_elsewhere = d["smart"]["said_by"].is_string();
+    if d["smart"]["too_hot"] == true && !said_elsewhere {
         out.add(
             format!("heat:{id}"),
             "warning",
@@ -4669,21 +4737,12 @@ fn drive_health_alert(out: &mut Alerts, d: &Value) {
             HOT_ADVICE,
         );
     }
-    let state = text(&d["smart"]["status"]);
-    if state == "fail" || state == "warning" {
-        let failing = state == "fail";
+    for said in drive_words::alerts(d) {
         out.add(
-            format!("smart:{id}"),
-            if failing { "critical" } else { "warning" },
-            filled(
-                if failing {
-                    "{name} is failing"
-                } else {
-                    "{name} may fail"
-                },
-                &[("name", &name)],
-            ),
-            &health_advice(id, smart_code(&d["smart"]), failing),
+            format!("{}:{id}", said.kind),
+            if said.urgent { "critical" } else { "warning" },
+            said.title,
+            &said.detail,
         );
     }
 }
@@ -4710,6 +4769,14 @@ fn nas_target_alerts(out: &mut Alerts, s: &Value) {
 /// A drive array that lost a drive, rebuilds or has errors.
 fn array_alert(out: &mut Alerts, a: &Value) {
     let id = text(&a["id"]);
+    for (drive, said) in drive_words::member_cables(a) {
+        out.add(
+            format!("cable:{drive}"),
+            "warning",
+            drive_words::MEMBER_CABLE_TITLE.to_string(),
+            &said,
+        );
+    }
     let names: Vec<&str> = a["holds_names"]
         .as_array()
         .into_iter()
@@ -4771,6 +4838,7 @@ fn array_alert(out: &mut Alerts, a: &Value) {
         ),
         "warning"
             if a["mismatches"].as_u64().unwrap_or(0) > 0
+                || a["watched"] == true
                 || worst_errors >= crate::array_health::ERRORS_ALERTED =>
         {
             out.add(
@@ -5689,7 +5757,7 @@ pub fn run(a: &Args) -> Result<()> {
         empty()
     };
     let mut cache = smart_kept(&previous["smart"], SMART_KEPT);
-    let (disks, mounted, ok, media_ok) = storage(&cfg, &mut cache, now)?;
+    let (mut disks, mounted, ok, media_ok) = storage(&cfg, &mut cache, now)?;
     // A report on the app SSD, read only when the SSD is there (empty when not).
     let ssd_report = |rel: &str, limit| {
         if ok {
@@ -5716,6 +5784,7 @@ pub fn run(a: &Args) -> Result<()> {
         now,
     };
     known_drives::name_and_note(&mut arrays, &found);
+    drive_words::say_once(&mut disks, &arrays);
     let (host, cpu) = metrics(&previous["cpu"]);
     let mut history = recent_history(&previous["history"], now);
     history.push(json!({"at":now,"cpu":host["cpu_percent"],"memory":host["memory_percent"],"temperature":host["temperature"]}));
@@ -9357,6 +9426,28 @@ mod integrity_tests {
 #[cfg(test)]
 mod smart_cache_tests {
     use serde_json::json;
+    /// Two drives that give one identity have no history of their own; one drive that is there
+    /// under two names, or was in another socket before, has.
+    #[test]
+    fn two_drives_with_one_identity_are_told_from_one_that_moved() {
+        let names: std::collections::BTreeMap<String, String> =
+            [("sda", "ata-A"), ("sdb", "ata-B")]
+                .map(|(dev, name)| (dev.to_string(), name.to_string()))
+                .into();
+        let cache = |by_id: &str| json!({"u-1|/dev/sda": {"drive": {"id": "x", "by_id": by_id}}});
+        let drive = json!({"id": "x", "by_id": "ata-B"});
+        let twin = |by_id: &str| super::twin(&cache(by_id), "u-2|/dev/sdb", &drive, &names);
+        assert!(twin("ata-A"));
+        assert!(!twin("ata-B"));
+        assert!(!twin("usb-gone"));
+        let unknown = json!({"by_id": "ata-B"});
+        assert!(!super::twin(
+            &cache("ata-A"),
+            "u-2|/dev/sdb",
+            &unknown,
+            &names
+        ));
+    }
     #[test]
     fn the_newest_readings_are_kept_not_the_last_by_name() {
         // A drive checked long ago ("z-old") goes, a recent one ("a-new") stays.
@@ -9853,7 +9944,7 @@ mod user_panel_tests {
             json!({"status": "fail", "reason": BAD_SECTORS}),
         ));
         assert_eq!(failing[0]["level"], "critical");
-        assert_eq!(failing[0]["title"], "Media drive is failing");
+        assert_eq!(failing[0]["title"], "Replace the Media drive");
         let said = text(&failing[0]["detail"]);
         for words in [
             "can no longer be read",
@@ -10233,9 +10324,12 @@ mod round_two_tests {
         );
         assert_eq!(hot["too_hot"], true);
         assert_eq!(old["reason_code"], "bad_sectors");
-        let advice = health_advice("media_hdd", smart_code(&reworded), false);
-        assert!(advice.starts_with(SPARE_SECTORS), "{advice}");
-        assert!(health_advice("os", None, true)
+        let said = |smart: &Value| {
+            let row = json!({"id": "media_hdd", "name": "Media drive", "smart": smart});
+            drive_words::alerts(&row).remove(0).detail
+        };
+        assert!(said(&reworded).starts_with(SPARE_SECTORS));
+        assert!(said(&json!({"status": "warning"}))
             .starts_with("Its own health check (SMART) reports errors"));
     }
     /// The upgrade runs as nekoserver-upgrade@<release>; asking the plain unit

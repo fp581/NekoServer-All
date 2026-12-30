@@ -1,0 +1,123 @@
+{
+  "_about": "Written by hand after smartctl 7.5's own code, not recorded from a drive. The serial number is invented.",
+  "json_format_version": [
+    1,
+    0
+  ],
+  "smartctl": {
+    "version": [
+      7,
+      5
+    ],
+    "exit_status": 128
+  },
+  "device": {
+    "name": "/dev/sda",
+    "type": "sat",
+    "protocol": "ATA"
+  },
+  "model_name": "WDC WD40EFRX-68N32N0",
+  "serial_number": "INVENTED-0102",
+  "wwn": {
+    "naa": 5,
+    "oui": 5358,
+    "id": 8675309002
+  },
+  "user_capacity": {
+    "blocks": 7814037168,
+    "bytes": 4000787030016
+  },
+  "rotation_rate": 5400,
+  "smart_status": {
+    "passed": true
+  },
+  "temperature": {
+    "current": 31
+  },
+  "power_on_time": {
+    "hours": 20411
+  },
+  "ata_smart_data": {
+    "self_test": {
+      "status": {
+        "value": 89,
+        "string": "completed with error (electrical test element)",
+        "passed": false
+      },
+      "polling_minutes": {
+        "short": 2,
+        "extended": 480,
+        "conveyance": 5
+      }
+    },
+    "capabilities": {
+      "self_tests_supported": true,
+      "conveyance_self_test_supported": true,
+      "selective_self_test_supported": true
+    }
+  },
+  "ata_smart_attributes": {
+    "revision": 16,
+    "table": [
+      {
+        "id": 5,
+        "name": "Reallocated_Sector_Ct",
+        "raw": {
+          "value": 0,
+          "string": "0"
+        }
+      },
+      {
+        "id": 197,
+        "name": "Current_Pending_Sector",
+        "raw": {
+          "value": 0,
+          "string": "0"
+        }
+      },
+      {
+        "id": 199,
+        "name": "UDMA_CRC_Error_Count",
+        "raw": {
+          "value": 0,
+          "string": "0"
+        }
+      }
+    ]
+  },
+  "ata_smart_self_test_log": {
+    "standard": {
+      "revision": 1,
+      "table": [
+        {
+          "type": {
+            "value": 1,
+            "string": "Short offline"
+          },
+          "status": {
+            "value": 89,
+            "string": "Completed: electrical failure",
+            "remaining_percent": 90,
+            "passed": false
+          },
+          "lifetime_hours": 20410
+        },
+        {
+          "type": {
+            "value": 4,
+            "string": "Selective offline"
+          },
+          "status": {
+            "value": 0,
+            "string": "Completed without error",
+            "passed": true
+          },
+          "lifetime_hours": 20400
+        }
+      ],
+      "count": 2,
+      "error_count_total": 1,
+      "error_count_outdated": 0
+    }
+  }
+}

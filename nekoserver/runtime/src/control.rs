@@ -16,6 +16,7 @@ use crate::{
     apps, assist, bays,
     collect::{not_here_now, packages_installed},
     common::{self, Error, Result},
+    drive_buttons,
     fan_programs::{FanPrograms, Refused},
     fans::{self, Controller, Setting},
     mac_fan, media_folders, openrgb, restore, storage,
@@ -1933,6 +1934,7 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_data_retry"
         | "app_data_give_up" => storage_request(service, config, op, request),
         _ if bays::is_op(op) => service.bays.answer(op, request),
+        _ if drive_buttons::is_op(op) => drive_buttons::answer(config, op, request),
         // The Restore page (restore.rs): its jobs run as root in a service of their own.
         restore::STATE => service.restores.state(),
         restore::START => restore_request(service, config, request),

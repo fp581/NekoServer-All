@@ -200,6 +200,13 @@
     "file": "tmdb-key",
     "old": "secrets/streaming-tmdb-key"
   },
+  "drive_test": {
+    "_about": "Each drive's test of itself (STORAGE.md, \"Your drives test themselves\"). `timer` starts `unit` at quiet hours of the night. \"Test this drive now\" on the dashboard (drive_buttons.rs) writes the drive's id to `request` and starts `now_unit`. Both run the runtime's drive-test (drive_test.rs).",
+    "unit": "nekoserver-drive-test.service",
+    "timer": "nekoserver-drive-test.timer",
+    "now_unit": "nekoserver-drive-test-now.service",
+    "request": "/run/nekoserver-control/drive-test.json"
+  },
   "media_folders": {
     "_about": "The dashboard's Media folders page (DASHBOARD.md, \"Media folders\"). The control service (control.rs) checks a change, writes it to `request` in `folder` and starts `unit`, which runs media_locations.py as root: the same code setup uses (existing_media.py). It writes `result`, which the control service hands to the page. `browse_roots`: where the page may look for a folder to pick (drives and shares mounted there), at most `browse_limit` names at a time.",
     "unit": "nekoserver-media-folders.service",

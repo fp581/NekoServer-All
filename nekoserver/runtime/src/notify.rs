@@ -1,6 +1,7 @@
 //! ntfy delivery from sanitized local monitoring, with durable deduplication.
 use crate::{
     common::{self, Error, Result},
+    drive_health::is_drive_id,
     words::filled,
     Args,
 };
@@ -30,7 +31,7 @@ fn label(id: &str) -> Option<String> {
         "share" => share_label(key),
         "startup" => startup_label(key),
         "array-lost" | "array-rebuild" | "array-errors" => array_label(kind, key),
-        "mount" | "space" | "smart" | "heat" if crate::drives::extra(key) => {
+        "mount" | "space" | "smart" | "heat" | "cable" if crate::drives::extra(key) => {
             // An extra drive (d3 to d99): one gone, full or failing reaches the phone too.
             Some(filled(
                 drive_words(kind),
@@ -38,6 +39,7 @@ fn label(id: &str) -> Option<String> {
             ))
         }
         "setup" => setup_label(key),
+        "cable" if is_drive_id(key) => Some("Check the cable of a drive in your mirror.".into()),
         _ => named_label(kind, key),
     }
 }
@@ -137,7 +139,8 @@ fn failed_drive_line(s: &Value, id: &str) -> Option<String> {
 fn keep_lines(s: &Value, events: &[(String, bool, String)], entries: &mut Value) {
     for (id, recovered, _) in events {
         if !*recovered {
-            if let Some(line) = failed_drive_line(s, id) {
+            let line = failed_drive_line(s, id).or_else(|| crate::drive_words::phone_line(s, id));
+            if let Some(line) = line {
                 entries[id]["line"] = json!(line);
             }
         }
@@ -146,7 +149,7 @@ fn keep_lines(s: &Value, events: &[(String, bool, String)], entries: &mut Value)
 /// The phone line of a drive, backup, app, file check or major update alert.
 fn named_label(kind: &str, key: &str) -> Option<String> {
     let name = match kind {
-        "mount" | "space" | "smart" | "heat" => match key {
+        "mount" | "space" | "smart" | "heat" | "cable" => match key {
             "data_ssd" => "Apps drive",
             "media_hdd" => "Media drive",
             "os" => "System drive",
@@ -179,7 +182,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
         _ => return None,
     };
     let said = match kind {
-        "mount" | "space" | "smart" | "heat" => drive_words(kind),
+        "mount" | "space" | "smart" | "heat" | "cable" => drive_words(kind),
         "backup" => "{name}: the latest run didn't fully complete, a run is overdue, or its schedule is off.",
         "major-update" => "A new major version of {name} is available.",
         "integrity" => "{name}: some files failed the file check or are missing.",
@@ -253,6 +256,7 @@ fn drive_words(kind: &str) -> &'static str {
         "mount" => "{drive} needs attention.",
         "space" => "{drive} is filling up.",
         "heat" => "{drive} is too hot.",
+        "cable" => "Check the cable of your {drive}.",
         _ => "{drive} may fail.",
     }
 }
@@ -299,8 +303,9 @@ fn fresh_snapshot(s: &Value, now: f64) -> bool {
         && s["storage"].is_array()
         && s["backups"].is_array()
 }
-/// The kinds of alert each drive has: it is away, it is full, its health and its heat.
-const DRIVE_ALERTS: [&str; 4] = ["mount", "space", "smart", "heat"];
+/// The kinds of alert each drive has: it is away, it is full, its health, its heat and its
+/// cable.
+const DRIVE_ALERTS: [&str; 5] = ["mount", "space", "smart", "heat", "cable"];
 /// Everything that can alert, as unknown until evidence clears it. The ids come from the
 /// same lists the dashboard uses, so a newly monitored app or job is covered automatically.
 fn watched_ids() -> BTreeSet<String> {
@@ -447,6 +452,9 @@ fn recovered_drives(s: &Value, unknown: &mut BTreeSet<String>) {
             .any(|s| row["smart"]["status"] == *s);
         if row["status"] == "mounted" && health_read && row["smart"]["too_hot"] == false {
             unknown.remove(&format!("heat:{id}"));
+        }
+        if row["status"] == "mounted" && health_read && row["smart"]["cable"].is_null() {
+            unknown.remove(&format!("cable:{id}"));
         }
     }
 }
@@ -617,6 +625,8 @@ const QUIET: [&str; 1] = [crate::collect::CARDS_QUIET];
 /// What the status lists now, for alerts about things that may go away on purpose.
 struct Listed {
     arrays: BTreeSet<String>,
+    /// The drives in them, by their ids.
+    members: BTreeSet<String>,
     nas: BTreeSet<String>,
     /// The shared folders checked, or None when their check could not be read (the
     /// app SSD away, say): then none of them is known to be back, nor gone.
@@ -633,6 +643,13 @@ impl Listed {
         };
         Listed {
             arrays: ids(&s["arrays"], "id"),
+            members: s["arrays"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|array| array["members"].as_array().into_iter().flatten())
+                .filter_map(|member| member["smart"]["id"].as_str().map(String::from))
+                .collect(),
             nas: ids(&s["network_storage"]["targets"], "target"),
             shares: s["shared_folders"]["shares"]
                 .is_array()
@@ -649,6 +666,7 @@ impl Listed {
     fn vanished(&self, id: &str) -> bool {
         id.split_once(':').is_some_and(|(kind, key)| {
             (kind.starts_with("array-") && !self.arrays.contains(key))
+                || (kind == "cable" && is_drive_id(key) && !self.members.contains(key))
                 || (kind == "nas" && !self.nas.contains(key))
                 || (kind == "share" && self.shares.as_ref().is_some_and(|s| !s.contains(key)))
         })
@@ -682,6 +700,18 @@ fn priority(events: &[(String, bool, String)], entries: &Value) -> u8 {
         2
     }
 }
+/// The least time between two messages about the same unchanged problem, in seconds. A drive's
+/// health or cable stays as it is until somebody has a new drive or time to look: said again
+/// once a week, and at once when it becomes urgent.
+fn least_repeat(id: &str) -> u64 {
+    const WEEK: u64 = 7 * 86_400;
+    let slow = ["smart:", "cable:"].iter().any(|kind| id.starts_with(kind));
+    if slow {
+        WEEK
+    } else {
+        0
+    }
+}
 /// Pure transition logic; only successfully delivered events advance deduplication.
 fn plan(
     s: &Value,
@@ -694,7 +724,8 @@ fn plan(
     let mut state = kept_state(previous);
     let mut events = vec![];
     for (id, level) in &active {
-        if problem_due(&mut state["entries"], id, level, now, (debounce, repeat)) {
+        let every = repeat.max(least_repeat(id));
+        if problem_due(&mut state["entries"], id, level, now, (debounce, every)) {
             events.push((id.clone(), false, level.clone()));
         }
     }
@@ -1262,6 +1293,8 @@ mod tests {
             "space:d3",
             "smart:d42",
             "heat:d42",
+            "cable:d42",
+            "cable:0123456789abcdef",
             "timezone:changed",
             "backup:same-drive",
             "setup:apps",
@@ -2126,6 +2159,33 @@ mod split_tests {
             unknown,
             ["heat:asleep", "heat:hot"].map(String::from).into()
         );
+    }
+
+    /// A drive's health is said once and then once a week, not twice a day, and at once when it
+    /// gets worse.
+    #[test]
+    fn a_drives_unchanged_health_is_not_said_every_day() {
+        const HOUR: f64 = 3600.0;
+        let mut entries = json!({});
+        let mut due = |id: &str, level: &str, at: f64| {
+            let every = 43_200u64.max(least_repeat(id));
+            let due = problem_due(&mut entries, id, level, at, (180, every));
+            if due {
+                entries[id]["last_sent"] = json!(at);
+                entries[id]["sent_level"] = json!(level);
+            }
+            due
+        };
+        for id in ["smart:media_hdd", "cable:media_hdd"] {
+            assert!(!due(id, "warning", HOUR));
+            assert!(due(id, "warning", 2.0 * HOUR));
+            assert!(!due(id, "warning", 60.0 * HOUR), "{id}");
+            assert!(due(id, "critical", 61.0 * HOUR), "{id}");
+            assert!(due(id, "critical", (61.0 + 7.0 * 24.0) * HOUR), "{id}");
+        }
+        assert!(!due("space:media_hdd", "warning", HOUR));
+        assert!(due("space:media_hdd", "warning", 2.0 * HOUR));
+        assert!(due("space:media_hdd", "warning", 15.0 * HOUR));
     }
 
     /// Each line of the message: "still" only for a reminder of a problem, never for a

@@ -617,6 +617,9 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     if crate::bays::is_op(op) {
         copy_fields(&mut request, body, &crate::bays::FIELDS);
     }
+    if crate::drive_buttons::is_op(op) {
+        copy_fields(&mut request, body, &crate::drive_buttons::FIELDS);
+    }
     if op == crate::restore::START {
         copy_fields(&mut request, body, &crate::restore::FIELDS);
     }
@@ -1151,6 +1154,10 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("drive-blink", "app_drive_blink"),
     ("drive-blink-stop", "app_drive_blink_stop"),
     ("drive-blink-seen", "app_drive_blink_seen"),
+    // A drive's test of itself, and its cable (drive_buttons.rs).
+    ("drive-test", "app_drive_test"),
+    ("drive-test-stop", "app_drive_test_stop"),
+    ("drive-cable-checked", "app_drive_cable_checked"),
     // The Restore page (restore.rs): what is there now, and one job.
     ("restore-state", crate::restore::STATE),
     ("restore-start", crate::restore::START),
@@ -2622,6 +2629,24 @@ pub(crate) mod tests {
             assert_eq!(request["array"], "md-md0", "{reply}");
             assert_eq!(request["seen"], false, "{reply}");
             assert!(request["slot"].is_null(), "{reply}");
+        }
+        // The buttons about a drive's health: the drive's id, and nothing that names a device.
+        for (path, op) in [
+            ("drive-test", "app_drive_test"),
+            ("drive-test-stop", "app_drive_test_stop"),
+            ("drive-cable-checked", "app_drive_cable_checked"),
+        ] {
+            let reply = post(
+                &format!("/api/control/{path}"),
+                &local,
+                &here,
+                "X-Neko-Token: t\r\n",
+                r#"{"drive":"0123456789abcdef","dev":"/dev/sda"}"#,
+            );
+            let request = seen(&reply);
+            assert_eq!(request["op"], op, "{reply}");
+            assert_eq!(request["drive"], "0123456789abcdef", "{reply}");
+            assert!(request["dev"].is_null(), "{reply}");
         }
         // The Restore page's job reaches it with its fields; its look at the state has none.
         for (path, op, job) in [

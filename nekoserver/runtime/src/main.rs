@@ -12,8 +12,13 @@ mod collect;
 mod common;
 mod control;
 mod download_vpn;
+mod drive_buttons;
+mod drive_care;
 mod drive_health;
+mod drive_history;
 mod drive_return;
+mod drive_test;
+mod drive_words;
 mod drives;
 mod fan_programs;
 mod fans;
@@ -43,9 +48,11 @@ mod os_policy;
 mod owner;
 mod owners;
 mod preferences;
+mod quiet;
 mod report;
 mod report_filter;
 mod restore;
+mod self_test;
 mod serve;
 mod shared_folders;
 mod space_history;
@@ -163,7 +170,7 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, diagnostic-report, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, diagnostic-report, nest, nest-kit, jellyfin-streaming-sync, drive-test\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
@@ -180,6 +187,7 @@ fn entry() -> Result<()> {
         | "cards"
         | "jellyfin-streaming-sync" => vec!["config"],
         "update-apps" => vec!["config", "app"],
+        "drive-test" => vec!["config", "request", "abort"],
         "system-update" => vec!["config", "kind"],
         "check-compose" => vec!["config", "app", "model", "upload", "database"],
         "check-drives" => vec!["config", "drives", "writable"],
@@ -262,6 +270,7 @@ fn entry() -> Result<()> {
             || key == "no-fans"
             || key == "checking"
             || key == "writable"
+            || key == "abort"
         {
             "true".into()
         } else {
@@ -298,6 +307,7 @@ fn entry() -> Result<()> {
         "storage-guard" => startup::run(&a, false),
         "gateway-guard" => startup::run(&a, true),
         "drive-return" => drive_return::run(&a),
+        "drive-test" => drive_test::run(&a),
         "nas-watch" => nas_watch::run(&a),
         "name-lookup" => name_lookup::run(),
         "name-lookup-check" => name_lookup::check(),
