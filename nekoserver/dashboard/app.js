@@ -13413,6 +13413,7 @@ const DRIVES = {
   lookedFor: '', // the reason the page last asked for a look by itself (drivesLookStale)
   refused: null, // the server's refusal of the last look, or null
   timer: 0,
+  protectLater: false, // "Not now" was pressed on the offer of a second drive
   states: 0 // storage-state asked for so far: only the newest answer is taken (drivesState)
 };
 const DRIVES_POLL = 2000; // how often the page looks while a change is at work
@@ -14568,8 +14569,12 @@ const PROTECT_TITLE = 'Your films and backups are on one drive';
 const PROTECT_WHY =
   'If it fails, you lose the films and shows, and the backups on it. With a second drive of the same size or bigger, everything is saved twice.';
 const PROTECT = 'Add protection';
-/* "Not now" is remembered in this browser: the offer then moves to the media drive's own card. */
+/* "Not now" is remembered in this browser (or until the page is closed, in one that keeps
+ * nothing): the offer then moves to the media drive's own card. */
 const PROTECT_LATER = 'protect-later';
+function protectLater() {
+  return DRIVES.protectLater || readStore(PROTECT_LATER, false) === true;
+}
 const PROTECT_LEAVE_ON =
   'Leave your server on until it is done. A restart in between is fine: the copy goes on by itself.';
 function protectOffer(look) {
@@ -14614,6 +14619,7 @@ function protectActions(offer, busy) {
 function protectCard(offer, busy) {
   const card = el('article', 'card drive-disk');
   const later = button('Not now', () => {
+    DRIVES.protectLater = true;
     saveStore(PROTECT_LATER, true);
     withFocus(renderDrives);
   });
@@ -14624,15 +14630,13 @@ function protectCard(offer, busy) {
 /* The offer's place: a card of its own, or the media drive's card once "Not now" was pressed. */
 function protectSection(look, busy) {
   const offer = protectOffer(look);
-  return offer && readStore(PROTECT_LATER, false) !== true
+  return offer && !protectLater()
     ? [drivesGrid([offer], row => protectCard(row, busy), 'Protect your media drive', '')]
     : [];
 }
 function protectOnCard(d, look, busy) {
   const offer = protectOffer(look);
-  return offer && d.drive === 'media_hdd' && readStore(PROTECT_LATER, false) === true
-    ? protectActions(offer, busy)
-    : [];
+  return offer && d.drive === 'media_hdd' && protectLater() ? protectActions(offer, busy) : [];
 }
 /* Which drive holds the second copy: each disk the root tool looked at, with what is on it
  * and what to know, or why it cannot be used. */
