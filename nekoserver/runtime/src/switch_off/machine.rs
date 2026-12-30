@@ -191,10 +191,11 @@ impl Machine for Server {
             let folder = self.folder_of(key)?;
             let own = disks.iter().filter(|disk| disk["drive"] == key.as_str());
             let own: Vec<Value> = own.map(as_noted).collect();
+            // Docker waits for these two; an extra drive holds only the apps on it.
+            let needed = !drives::extra(key);
             Some(
                 json!({"key": key, "words": drives::drive_words(key), "folder": folder,
-                "disks": own,
-                "needed": ["data_ssd", "media_hdd"].contains(&key.as_str())}),
+                "disks": own, "needed": needed}),
             )
         });
         rows.collect()
