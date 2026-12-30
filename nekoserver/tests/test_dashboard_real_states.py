@@ -75,6 +75,67 @@ class RealStatesTests(unittest.TestCase):
         self.assertEqual(during, [])
         self.assertEqual([i['id'] for i in after], ['app:jellyfin'])
 
+    def test_how_long_the_space_lasts_is_under_the_drives_bar(self):
+        lasts = {'state': 'lasts', 'said': 'Media drive is 78% full. Five months.', 'left': 'Five months.'}
+        early = {'state': 'early', 'said': 'Not enough history yet.', 'left': None}
+        none = {'state': 'no_room', 'said': '', 'left': None}
+        drives = [
+            {'id': id, 'name': id, 'status': 'mounted', 'smart': {'status': 'pass'}, 'forecast': forecast}
+            for id, forecast in (('media_hdd', lasts), ('data_ssd', early), ('os', none), ('d3', None))
+        ]
+        media, apps, system, extra = page(('spaceShown', status(storage=drives)))[0]['cards']
+        meaning = 'NekoServer counts until the room that backups and updates need would be used up'
+        self.assertIn(lasts['said'], media)
+        self.assertIn(meaning, media)
+        self.assertIn(early['said'], apps)
+        for card in (apps, system, extra):  # what "full" means is said only beside a time
+            self.assertNotIn(meaning, card)
+
+    def test_what_takes_the_space_and_the_room_for_the_next_tasks(self):
+        sizes = {
+            'said': 'Measured on Sunday, 3 January.',
+            'drives': [
+                {
+                    'name': 'Media drive',
+                    'rows': [
+                        {'name': 'Films and shows', 'size': 2.1e12, 'said': 'grew 38 GB'},
+                        {'name': 'Backups', 'size': None, 'said': 'not measured this week'},
+                    ],
+                    'fastest': 'Films and shows',
+                    'estimated': True,
+                }
+            ],
+        }
+        tasks = [{'said': 'The check has room.', 'enough': True}, {'said': 'The night has none.', 'enough': False}]
+        shown, planned, new = page(
+            ('spaceShown', status(space={'sizes': sizes, 'next': tasks})),
+            ('spaceShown', status(space={'sizes': sizes, 'next': []})),
+            ('spaceShown', status()),
+        )
+        self.assertEqual(shown['measured'], sizes['said'])
+        for words in (
+            '2.1\u00a0TB · grew 38 GB',
+            'not measured this week',
+            'Growing fastest: Films and shows.',
+            'estimates',
+        ):
+            self.assertIn(words, shown['sizes'])
+        self.assertEqual(
+            shown['next'].split('\n'), ['The check has room.', 'Enough', 'The night has none.', 'Not enough']
+        )
+        self.assertIn('No monthly check', planned['next'])
+        # Before the first measurement each panel says when there will be one.
+        self.assertIn('Not measured yet', new['measured'])
+        self.assertIn('Not known yet', new['next'])
+
+    def test_the_alerts_about_space_open_the_storage_guide(self):
+        alerts = [
+            {'id': f'{kind}:media_hdd', 'level': 'warning', 'title': kind, 'detail': 'x'}
+            for kind in ('space-soon', 'room-next')
+        ]
+        issues = page(('issueDetails', status(alerts=alerts)))[0]
+        self.assertEqual([i['guide'] for i in issues], ['storage', 'storage'])
+
 
 if __name__ == '__main__':
     unittest.main()

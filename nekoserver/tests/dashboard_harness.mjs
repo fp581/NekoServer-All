@@ -146,6 +146,7 @@ const CALLS = new Set([
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
 const DETAILED = new Set([
   'issueDetails',
+  'spaceShown',
   'themesKept',
   'askFlow',
   'ownersFlow',
@@ -306,6 +307,8 @@ const ASK_PAGE = [
   // Home drawn (homeSays below).
   'renderHome',
   'renderAttention',
+  'driveCard',
+  'renderSpace',
   'processRow',
   'mediaBackupField',
   'presetRow',
@@ -2103,6 +2106,20 @@ SPECIAL.ownersFlow = async ({ state, press = null, typed = null, answer = null }
   delete app.loading.status;
   delete app.loadingNext.status;
   return { first, question, after: shown(content), sent, said: byId('toast').textContent };
+};
+
+/* Server health's words about space: each drive's card, then "What takes the space" and "Room
+   for the next backups and updates". */
+SPECIAL.spaceShown = argument => {
+  const byId = keptPage();
+  const s = app.validStatus(argument);
+  app.renderSpace(s.space ?? {});
+  return {
+    cards: s.storage.map(disk => wordsUnder(app.driveCard(disk, false, []))),
+    measured: byId('space-measured').textContent,
+    sizes: wordsUnder(byId('space-sizes')),
+    next: wordsUnder(byId('space-next'))
+  };
 };
 
 /* A reading the server refuses with this code: whether the page then loads itself again.

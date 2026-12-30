@@ -98,13 +98,12 @@ pub struct Space {
 fn read(row: &Value) -> Option<Reading> {
     let number = |at: usize| row[at].as_u64().map(|n| n as f64);
     let (total, used) = (number(1)?, number(2)?);
-    Some(Reading {
+    (total > 0.0).then_some(Reading {
         day: row[0].as_i64()?,
         total,
         used,
         household: (used - number(3)?).max(0.0),
     })
-    .filter(|_| total > 0.0)
 }
 fn same_size(a: f64, b: f64) -> bool {
     (a - b).abs() <= SAME_SIZE * a.max(b)
