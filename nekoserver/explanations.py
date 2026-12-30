@@ -4,7 +4,7 @@ the optional parts a person can switch on or off before setup starts.
 The step titles themselves live in wizard.STEPS (the terminal shows them too); this
 module adds the one-line explanation under each."""
 
-from translatable import filled, technical
+from translatable import counted, filled, listed, technical
 
 # What each step does, in one line a person who never ran a server can follow.
 STEP_EXPLANATIONS = {
@@ -662,8 +662,26 @@ def kept_or_made(again, changed=()):
         happens.append(UPDATE_KEEPS)
     return [
         ('Always set up', always),
-        ('What happens next', [*happens, 'Setup never formats a drive and never deletes your files.']),
+        ('What happens next', [*happens, drives_promise()]),
     ]
+
+
+NOTHING_FORMATTED = 'Setup never formats a drive that has anything on it, and never deletes your files.'
+DRIVES_PREPARED = {
+    'one': 'Setup prepares {count} new, empty drive: {drives}. It formats no other drive and never deletes your files.',
+    'other': (
+        'Setup prepares {count} new, empty drives: {drives}. It formats no other drive and never deletes your files.'
+    ),
+}
+
+
+def drives_promise():
+    """What setup does to the drives: which new ones it prepares, chosen on the storage page
+    (new_drives.confirmed), and that it formats no other."""
+    import drive_table
+
+    drives = [new['drive'] for new in drive_table.PREPARE_ASKED]
+    return counted(len(drives), DRIVES_PREPARED, drives=listed(drives)) if drives else NOTHING_FORMATTED
 
 
 def _section(config, name):

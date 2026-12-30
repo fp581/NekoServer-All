@@ -93,6 +93,7 @@ def eligible(config, inventory):
         {**row, 'physical_disk': physical}
         for row, physical in rows
         if row.get('type') in ('disk', 'part')
+        and not row.get('new')  # an empty drive setup would prepare for another role (new_drives)
         and row.get('uuid')
         and row['uuid'] not in forbidden
         and row.get('fstype') in BACKUP_FILESYSTEMS

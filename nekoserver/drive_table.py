@@ -2,13 +2,14 @@
 
 One table serves every drive question. The terminal prints it and the setup window
 draws it; each role (the app SSD, the media HDD, the USB backup drive) is chosen by a
-row's number (nothing is typed back: choosing formats nothing). A row says what the drive is in
+row's number (nothing is typed back: choosing changes nothing on a drive). A row says what the drive is in
 plain words, and every later message names the drive the same way, with the number it
 had: never by its Linux name alone, since sdb can be sdc at the next start. NekoServer
 itself remembers a drive by its UUID, which the table shows and nobody has to type.
 
 Nothing here changes a drive. It reads the list lsblk gave (modules/storage.inventory_now)
-and looks at how full a drive is.
+and looks at how full a drive is. A drive proven empty is a row like any other, with the
+filesystem setup would make on it (new_drives.looked_at).
 """
 
 import contextlib
@@ -33,7 +34,11 @@ NAMES_CHANGE = (
     'The short names in the details (sdb1, nvme0n1p2) are Linux\'s own and can change at the next start. '
     'You never have to type them: NekoServer remembers each drive by its ID.'
 )
-NEVER_FORMATS = 'Setup never formats a drive and changes nothing by showing this list.'
+# What setup does to a drive, and never does: the one sentence every page and guide says.
+ONLY_NEW_DRIVES = (
+    'Setup never formats a drive that has anything on it. It prepares a new, empty drive only when you choose it.'
+)
+LIST_CHANGES_NOTHING = 'Showing this list changes nothing. ' + ONLY_NEW_DRIVES
 
 
 # Where each app keeps your files, as chosen on the storage page before the approval
@@ -49,6 +54,12 @@ TIMES_AHEAD = {}
 ROLES_AHEAD = {}
 # ... and the same as soon as they are chosen, before the approval, for the review.
 ROLES_ASKED = {}
+# The new, empty drives chosen there, for setup to prepare (new_drives.confirmed): as the review
+# shows them before the approval...
+PREPARE_ASKED = []
+# ... and, once approved, for the storage step of the same run (new_drives.approved). Never in the
+# settings file: a run with nobody there prepares nothing.
+PREPARE_AHEAD = []
 # The UUIDs of drives the storage page chose for files or installs while it asks the
 # offline drive (not in the settings until the approval).
 TAKEN_AHEAD = []
@@ -166,8 +177,10 @@ def look_inside(name, uuid, fstype, mountpoint):
 
 # What lsblk lists that is no drive of yours: files attached as disks, CD drives, memory.
 NOT_A_DRIVE = re.compile(r'(loop|sr|zram|ram|nbd|fd)\d|mmcblk\d+(boot|rpmb)')
-# What a partition holds when it is part of something else (listed under it), or swap.
-PART_OF_ANOTHER = ('LVM2_member', 'crypto_LUKS', 'linux_raid_member', 'swap')
+# What a partition holds when it is part of something else (listed under it).
+SET_MEMBERS = ('LVM2_member', 'crypto_LUKS', 'linux_raid_member', 'zfs_member')
+# ... or swap.
+PART_OF_ANOTHER = (*SET_MEMBERS, 'swap')
 
 
 class Verdict(str):
@@ -186,9 +199,10 @@ class Verdict(str):
         return (text.why, text.how) if isinstance(text, Verdict) else (str(text or ''), '')
 
 
+# How to format a drive that setup does not prepare.
 HOW_TO_FORMAT = (
     'format it as ext4 yourself with the Disks app (GNOME) or KDE Partition Manager, or in a terminal with  '
-    'sudo mkfs.ext4 /dev/{name}  (this erases what is on it; setup never formats a drive)'
+    'sudo mkfs.ext4 /dev/{name}  (this erases what is on it)'
 )
 
 
@@ -218,6 +232,8 @@ def entry(dev, disk, **more):
         'export': '',  # the address, for a folder a NAS shares (NFS)
         'device': None,  # as the app SSD or the media HDD (modules/storage.candidate)
         'backup': None,  # as the USB backup drive (modules/photo_backup.eligible)
+        'bare': False,  # Linux shows nothing on it, and setup has not looked closer
+        'new': dev.get('new'),  # proven empty, for setup to prepare: which drive it is (new_drives)
         **more,
     }
 
@@ -325,6 +341,8 @@ def rows_of(top, seen, usable, backups, look):
     nothing on it can be used."""
     from modules import storage
 
+    if top.get('not_offered'):
+        return [entry(top, top, problem=top['not_offered'])]
     found = []
     for dev, _ in with_children(top, top):
         fstype = dev.get('fstype')
@@ -335,10 +353,25 @@ def rows_of(top, seen, usable, backups, look):
                 found.append(filesystem_row(dev, top, usable, backups, look))
         elif storage.empty_disk(dev):
             how = HOW_TO_FORMAT.format(name=dev.get('name', ''))
-            found.append(entry(dev, top, problem=Verdict('it has no filesystem yet', 'To use it, ' + how)))
+            bare = dev.get('tran') != 'iscsi'
+            found.append(entry(dev, top, problem=Verdict('it has no filesystem yet', 'To use it, ' + how), bare=bare))
     if not found and top.get('type') == 'disk':
-        found.append(entry(top, top, problem='nothing on it is a filesystem Linux apps can keep files on'))
+        found.append(entry(top, top, problem=nothing_to_use(top)))
     return found
+
+
+PART_OF_A_SET = Verdict('it belongs to a set of drives or is encrypted', 'NekoServer leaves it alone')
+ONLY_PARTS = "it is divided into parts, and setup can't tell what they hold"
+
+
+def nothing_to_use(top):
+    """Why a disk without a filesystem setup could list has no role."""
+    held = {dev.get('fstype') for dev, _ in with_children(top, top)}
+    if held & set(SET_MEMBERS):
+        return PART_OF_A_SET
+    if top.get('children') and held == {None}:
+        return ONLY_PARTS
+    return 'nothing on it is a filesystem Linux apps can keep files on'
 
 
 def not_a_drive(top):
@@ -421,6 +454,9 @@ def told_apart(found):
         endings = id_endings([row['uuid'] or row['name'] for row in same])
         for row, ending in zip(same, endings):
             row['twin'] = f'ID ending {ending}' if len(same) > 1 else ''
+    for row in found:
+        if row.get('new'):  # it has no ID yet, and its label shows its serial number
+            row['twin'] = f"serial number ending {row['new']['serial'][-4:]}"
 
 
 def id_endings(ids):
@@ -471,7 +507,9 @@ class Standing(str):
         return stands
 
 
-STANDINGS = ('chosen', 'unusable', 'system', 'files', 'ready')
+STANDINGS = ('chosen', 'unusable', 'system', 'files', 'ready', 'new')
+NEW_AND_EMPTY = 'new and empty: NekoServer prepares it'
+BEGUN = 'setup had begun to prepare it when it stopped: NekoServer can finish that'
 
 
 def state(row, config):
@@ -485,6 +523,8 @@ def state(row, config):
         return Standing("can't be used: " + first_sentence(verdict(row, 'media_hdd', config)), 'unusable')
     if row['system']:
         return Standing(SYSTEM_STATE, 'system')
+    if row['new']:
+        return Standing(BEGUN if row['new']['begun'] else NEW_AND_EMPTY, 'new')
     return Standing('has files: kept as they are', 'files') if row['files'] else Standing('ready to use', 'ready')
 
 
@@ -498,10 +538,21 @@ def how_to(row, config):
     if role_of(row, config):
         return ''
     roles = [role(key) for key in ROLES if not verdict(row, key, config)]
-    if roles:
-        return translatable.filled('Can be {roles}.', roles=translatable.listed(roles, 'or'))
     rest = Verdict.parts(verdict(row, 'media_hdd', config))[1]
-    return rest.rstrip('.') + '.' if rest else ''
+    rest = rest.rstrip('.') + '.' if rest else ''
+    if not roles:
+        return rest
+    can = translatable.filled('Can be {roles}.', roles=translatable.listed(roles, 'or'))
+    # A USB drive as its maker formatted it: it can be the backup drive, and this is how it
+    # could hold the apps or the media.
+    return f'{can} {rest}' if rest and made_for_other_computers(row) else can
+
+
+def made_for_other_computers(row):
+    """Formatted the way most new USB drives are sold (exFAT, NTFS, FAT)."""
+    from modules.storage import NOT_LINUX
+
+    return row['fstype'] in NOT_LINUX
 
 
 def brief(row, first=False):
@@ -539,7 +590,7 @@ def fullness_facts(row):
 def inside(row):
     """The filesystem's facts, each a value of its own: its type and UUID, the NAS disk,
     where it is open, how full it is."""
-    if row['export'] or not row['fstype']:
+    if row['export'] or not row['fstype'] or row['new']:
         return []
     from modules.storage import NOT_LINUX
 
@@ -677,7 +728,23 @@ def verdict(row, key, config):
         return "it already holds an app's files (chosen as a drive of their own)"
     if row['export']:
         return 'it is a folder the NAS shares; the network storage step chooses those'
+    if row['new'] and new_verdict(row, key):
+        return new_verdict(row, key)
     return backup_verdict(row, config) if key == 'usb' else drive_verdict(row, key, config)
+
+
+NEW_FOR_BACKUP = Verdict(
+    'it has no filesystem yet, and setup prepares only the apps drive and the media drive',
+    'Format it as exFAT with the Disks app, so that any computer can read your backup, then scan for drives again',
+)
+STICK_FOR_APPS = 'it is a USB stick, and the databases of the apps wear one out quickly'
+
+
+def new_verdict(row, key):
+    """Why a drive proven empty is not offered for the role `key` all the same, or ''."""
+    if key == 'usb':
+        return NEW_FOR_BACKUP
+    return STICK_FOR_APPS if key == 'data_ssd' and row['new']['stick'] else ''
 
 
 def shared_verdict(row):
@@ -700,10 +767,12 @@ def not_a_device(row):
 
     if row['fstype'] in ('ext4', 'xfs', 'btrfs'):
         return 'it is not a drive, a partition, an LVM volume, a RAID array or an encrypted drive'
+    sold_so = 'Many new USB drives are sold like this. ' if made_for_other_computers(row) else ''
     return Verdict(
         f"it is formatted {storage.NOT_LINUX.get(row['fstype'], row['fstype'])}, which Linux apps can't keep "
         'their files on',
-        'To use it, copy its files elsewhere first, then ' + HOW_TO_FORMAT.format(name=row['name']),
+        f'{sold_so}To use it for your apps or your media, copy its files elsewhere first, then '
+        + HOW_TO_FORMAT.format(name=row['name']),
     )
 
 
@@ -811,7 +880,7 @@ def shown_as(table, config):
         if how_to(row, config):
             lines.append((said, '       ' + how_to(row, config)))
         lines.append((setup_progress.DETAILS, '       ' + details(row)))
-    return [*lines, (said, NAMES_CHANGE), (said, NEVER_FORMATS)]
+    return [*lines, (said, NAMES_CHANGE), (said, LIST_CHANGES_NOTHING)]
 
 
 def say_look_again(out_fn):
@@ -883,7 +952,7 @@ def another_drive(key):
     smallest, recommended = storage.sizes(key)
     return (
         f'  Or connect a drive for it: one of {storage.drive_needed(smallest)} GB or more ({recommended} GB or more '
-        'is recommended), already formatted (ext4 is the safe choice).'
+        'is recommended). It can be new and empty, or already formatted (ext4 is the safe choice).'
     )
 
 
@@ -894,8 +963,8 @@ def none_usable(table, key, config):
         '\n'.join(lines) if lines else '  No drive was found: check that it is connected and shows up in the Disks app.'
     )
     return (
-        f'No drive here can be {role(key)} ({holds(config, key)}). NekoServer never formats a drive by itself, '
-        f'and never takes a drive that is in use elsewhere.\n{found}\n{another_drive(key)}\n'
+        f'No drive here can be {role(key)} ({holds(config, key)}). Setup never formats a drive that has '
+        f'anything on it, and never takes a drive that is in use elsewhere.\n{found}\n{another_drive(key)}\n'
         'Then run  sudo bash install.sh  again. Nothing was changed.'
     )
 
@@ -965,6 +1034,21 @@ def of_its_own(row):
 
 
 def recommended(table, config):
+    """The drive setup would choose for each role (best_layout), never a new, empty one: setup
+    prepares a drive only when a person picks it themselves. Where the new one would be the
+    better choice than the disk Linux runs from, nothing is chosen for the role, so that nobody
+    passes over the drive they bought for it by pressing Enter."""
+    formatted = [row for row in table if not row['new']]
+    best = best_layout(formatted, config)
+    if len(formatted) < len(table):
+        with_new = best_layout(table, config)
+        for key in ('data_ssd', 'media_hdd'):
+            if not of_its_own(best[key]) and of_its_own(with_new[key]) and with_new[key]['new']:
+                best[key] = None
+    return best
+
+
+def best_layout(table, config):
     """The drive setup would choose for each role, so that a person who changes nothing
     gets a sensible layout: {'data_ssd': row or None, 'media_hdd': ..., 'usb': ...}.
 
@@ -1101,12 +1185,13 @@ def own_page(table, key, config, skippable):
 
 # A drive chosen for a role, said back; one that cannot have it, with why.
 TAKEN = 'Drive {number} ({drive}) is {role}. Choosing it changes nothing on it.'
+TAKEN_NEW = 'Drive {number} ({drive}) is {role}. Setup asks you once more before it prepares this drive.'
 REFUSED = 'Drive {number} ({drive}) cannot be {role}: {why}. Choose another one from the list.'
 
 
 def say_taken(row, key, config, out_fn):
     """Say the choice back in words, with what the disk Linux runs from means."""
-    out_fn(filled(TAKEN, number=row['number'], drive=words(row), role=role(key)))
+    out_fn(filled(TAKEN_NEW if row['new'] else TAKEN, number=row['number'], drive=words(row), role=role(key)))
     if row['system']:
         out_fn(system_caution())
         if key == 'media_hdd' and 'data_ssd' in system_roles(config):
@@ -1153,7 +1238,7 @@ def left_out(answer, windows, before):
 
 def ask(table, key, config, input_fn=None, out_fn=print, attempts=3, skippable=False):
     """The drive for the role `key`, chosen by its number in the list. Nothing is typed
-    back: choosing a drive formats nothing and changes nothing on it, and the choice is
+    back: choosing a drive changes nothing on it, and the choice is
     said in words before anything is mounted. A drive that cannot have the role is
     refused at once with the reason, and another asked for. Enter alone (or Ctrl+D)
     stops: None when the choice may be left for later (`skippable`), otherwise an error
@@ -1209,7 +1294,7 @@ def wait_to_look_again(why, input_fn=None, out_fn=print):
     input_fn = input_fn or input
     out_fn(why.rsplit('\n', 1)[0])
     out_fn(
-        'Format or connect a drive now (the Disks app formats one; ext4 is the safe choice). Setup waits here, '
+        'Connect a new, empty drive now, or format one (the Disks app formats one; ext4 is the safe choice). Setup waits here, '
         'and nothing was changed.'
     )
     try:

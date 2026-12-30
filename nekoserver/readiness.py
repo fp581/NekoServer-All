@@ -326,6 +326,7 @@ DRIVE_READY = 'Setup can use it.'
 DRIVE_FILES = 'Setup can use it, and keeps the files that are on it.'
 DRIVE_CHOSEN = 'NekoServer uses it already.'
 DRIVE_IN_USE = "Something else on this computer uses it, so setup can't use it until it is unmounted."
+DRIVE_BARE = 'It looks empty. Setup looks at it more closely when you choose your drives, and prepares it if you want.'
 DRIVE_UNUSABLE = "Setup can't use it: {why}."
 DRIVE_IN_ARRAY = (
     'It is part of a disk array (RAID), so NekoServer will not use it on its own, to be sure nothing on it is changed.'
@@ -363,6 +364,8 @@ def standing(row, config, arrays):
         return WARNING, DRIVE_IN_ARRAY
     if drive_table.in_use(row, None):
         return INFO, DRIVE_IN_USE  # (never where: the folder's name can be a person's)
+    if row['bare']:
+        return INFO, DRIVE_BARE
     stands = drive_table.state(row, config)
     if stands.kind == 'unusable':
         why = drive_table.first_sentence(drive_table.verdict(row, 'media_hdd', config))

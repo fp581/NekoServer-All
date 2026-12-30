@@ -309,7 +309,7 @@ class DrivePickingTests(unittest.TestCase):
         for name in ('zram0', 'mmcblk0boot0', 'nbd0'):
             self.assertNotIn(name, message)
         # A disk with a partition that has no filesystem is listed, but never one to format.
-        self.assertIn('drive 3 (1.1 TB drive): nothing on it is a filesystem', message)
+        self.assertIn("drive 3 (1.1 TB drive): it is divided into parts, and setup can't tell what they hold", message)
         self.assertNotIn('/dev/sdc', message)
 
 

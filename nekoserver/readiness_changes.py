@@ -7,6 +7,7 @@ small tools that are missing. A package added there appears here by itself."""
 
 import urllib.parse
 
+import drive_table
 import gpu
 import host
 import readiness
@@ -53,7 +54,7 @@ OPTIONAL = (
 )
 VIDEO_DRIVERS = '{packages}: so that films are converted on the graphics chip.'
 NEVER_DONE = (
-    'Setup never formats or wipes a drive.',
+    drive_table.ONLY_NEW_DRIVES,
     'Setup never changes firewall rules, and never opens a port on your router.',
     'Setup never touches the containers of another program.',
 )

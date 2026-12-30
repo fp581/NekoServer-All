@@ -1,4 +1,7 @@
-"""Safe existing-filesystem mounting by explicitly configured UUID; never formats."""
+"""The drives: chosen by the person, found by their UUID, opened at every start.
+
+Nothing here writes a filesystem. A new, empty drive the person chose is prepared first, by
+new_drives.py; every other drive is opened as it is."""
 
 import contextlib
 import copy
@@ -14,6 +17,7 @@ import types
 from pathlib import Path
 from typing import NamedTuple
 
+import drive_table
 import known_fixes
 from translatable import counted, filled, listed, size_words, technical
 from neko_common import (
@@ -1063,10 +1067,12 @@ def gone_said(key, uuid, reason, asking):
         unplugged = 'connect it'
         choose = 'run  sudo bash install.sh  in a terminal on the server and choose the new one'
     if reason:
-        return f'{drive} is connected, but {reason}. To use another one, {choose}. Nothing is formatted.'
+        return (
+            f'{drive} is connected, but {reason}. To use another one, {choose}. No drive is formatted without your yes.'
+        )
     return (
         f'{drive} is not connected. If it is only unplugged, {unplugged} and run setup again. '
-        f'If you replaced it, {choose}. Nothing is formatted.'
+        f'If you replaced it, {choose}. No drive is formatted without your yes.'
     )
 
 
@@ -1644,6 +1650,8 @@ def disk_words(disk):
 
 
 def run(context):
+    import new_drives
+
     inventory = inventory_now()
     context.log(disk_line(inventory))
     if not context.apply:
@@ -1663,10 +1671,31 @@ def run(context):
             )
     # Before the drives: what goes on them depends on it (guided_setup.choose_media_apps).
     choose_media_apps(context)
+    if prepare_new_drives(context):
+        inventory = inventory_now()
     # Every drive question of this step is one page in the setup window (storage_page).
     with storage_page(context, inventory):
         place_drives(context, inventory)
+    new_drives.forget_used(context.config)
     choose_backup_times(context)
+
+
+def prepare_new_drives(context):
+    """The new, empty drives confirmed and approved in this run, prepared (new_drives.prepare), and
+    each named in the settings as soon as it is ready. Whether there were any."""
+    import new_drives
+
+    waiting = drive_table.PREPARE_AHEAD
+    prepared = bool(waiting)
+    while waiting:
+        new = waiting[0]
+        new_drives.prepare(new, context.config, context.log)
+        context.drives_changed = True
+        context.config.setdefault('storage', {}).update(copy.deepcopy(new['records']))
+        save_storage(context)
+        new_drives.forget()
+        waiting.pop(0)  # last: a step tried again finds what is left to do
+    return prepared
 
 
 def chosen_drives(context, inventory):
@@ -2127,6 +2156,7 @@ def choose_ahead(config, log):
     go, 'lines': the choices in words, for the review}; all empty when nothing is left to
     ask or nobody is at the keyboard. Nothing is mounted, written or saved here."""
     chosen = {'settings': {}, 'places': {}, 'lines': []}
+    drive_table.PREPARE_ASKED.clear()
     if not sys.stdin.isatty():
         return chosen
     draft = copy.deepcopy(config)
@@ -2209,12 +2239,12 @@ def drives_ahead(draft, chosen, log):
     import drive_table
     import existing_page
 
+    import new_drives
     import setup_progress
     from modules import capacity
 
     context = types.SimpleNamespace(config=draft, log=log, apply=True, config_path=None)
-    inventory = inventory_now()
-    log(disk_line(inventory))
+    inventory = drives_to_choose(draft, log)
     lost_ahead(draft, chosen, log)
     # The page can be made again from the drives as they are now (r in the terminal, Look
     # again in the window), so a drive formatted or plugged in while the page is open is
@@ -2233,11 +2263,15 @@ def drives_ahead(draft, chosen, log):
                 # A drive just chosen for files or installs is not the offline copy too.
                 drive_table.TAKEN_AHEAD[:] = taken_rows(chosen['places'], installs)
                 try:
-                    choose_usb(context)
+                    choose_usb(context, inventory)
                 finally:
                     drive_table.TAKEN_AHEAD.clear()
                 existing_page.ask(context, output=log)
                 setup_progress.page_looked_at_again()  # the window's button, pressed at a question of no field
+            # A new drive is prepared only once it is confirmed by name; "Choose another drive"
+            # shows the drives again, as "Stop, I will change the drive" below does.
+            if not new_drives.confirmed(draft, inventory, log):
+                raise setup_progress.LookAgain
             # Less room than recommended on a drive just chosen: asked now, not after the
             # approval; "Stop, I will change the drive" shows the drives again.
             if not capacity.ask_ahead(draft, output=log):
@@ -2255,9 +2289,22 @@ def drives_ahead(draft, chosen, log):
             drive_table.forget_shown()
             log('\nLooking at the drives again...')
             settled()
-            inventory = inventory_now()
-            log(disk_line(inventory))
+            inventory = drives_to_choose(draft, log)
     chosen['lines'] = ahead_lines(draft, inventory, chosen['places'], chosen.get('installs') or {})
+
+
+def drives_to_choose(draft, log):
+    """The drives connected now, for the storage page before the approval. While a role still needs
+    a drive, each bare one is looked at closely, and one proven empty can be chosen too."""
+    import install_state
+    import new_drives
+
+    inventory = inventory_now()
+    log(disk_line(inventory))
+    needed = {key for key, _short in DRIVES} & set(page_fields(draft))
+    if needed or install_state.missing_drives(draft, BY_UUID):
+        return new_drives.looked_at(inventory, draft, log)
+    return inventory
 
 
 def settled(run=subprocess.run):
@@ -2344,6 +2391,7 @@ def keep_ahead(config, chosen):
     """The storage page's choices put into the settings as they are now (the first page's
     switches were saved meanwhile), and the places kept for the storage step of this run."""
     import drive_table
+    import new_drives
 
     for section, change in chosen['settings'].items():
         if not isinstance(change, tuple):
@@ -2369,6 +2417,7 @@ def keep_ahead(config, chosen):
         drive_table.ROLES_AHEAD.update(
             {key: (config.get('storage', {}).get(key) or {}).get('uuid') for key in ('data_ssd', 'media_hdd')}
         )
+    new_drives.approved(config)
 
 
 def wished_places(context, inventory):
@@ -2522,6 +2571,10 @@ def free_on(row):
     """The room on a drive of the list that is not open, from its size and how full it is."""
     if row is None:
         return 0
+    if row['new']:
+        from modules import capacity
+
+        return int((size_bytes(row['size']) or 0) * capacity.NEW_DRIVE_FREE) // 10**9
     return int((size_bytes(row['size']) or 0) * (100 - (row['full'] or 0)) / 100) // 10**9
 
 
@@ -2614,7 +2667,10 @@ def ahead_lines(config, inventory, places, installs=None):
     by_uuid = {row['uuid']: row for row in table if row['uuid']}
 
     def named(uuid):
-        return drive_table.brief(by_uuid[uuid]) if uuid in by_uuid else 'the drive chosen before'
+        row = by_uuid.get(uuid)
+        if row is None:
+            return 'the drive chosen before'
+        return filled('{drive}. New: NekoServer prepares it' if row['new'] else '{drive}', drive=drive_table.brief(row))
 
     lines = []
     for key in ('data_ssd', 'media_hdd'):
@@ -2691,8 +2747,8 @@ def clear_leftovers(folder):
 OFFLINE_WANTED = 'external_backup_wanted'
 PAGE_TITLE = 'Where should NekoServer store your apps and files?'
 PAGE_HINT = (
-    'Choose a drive for each line. Setup never formats a drive: the files on it stay, and NekoServer adds folders of '
-    'its own once you approve the installation. A drive that cannot be used for a line says why.'
+    'Choose a drive for each line. The files on it stay, and NekoServer adds folders of its own once you approve the '
+    'installation. ' + drive_table.ONLY_NEW_DRIVES + ' A drive that cannot be used for a line says why.'
 )
 # How the page names the drive roles and the places (the terminal's own words are drive_table's).
 PAGE_ROLES = {
@@ -3320,6 +3376,7 @@ def data_drives(config, inventory):
         for row in table
         if not row['system']
         and row['device'] is not None
+        and not row['new']  # setup prepares only the drives of the two roles
         and not drive_table.role_of(row, config)
         and not drive_table.drive_verdict(row, 'media_hdd', config)
     ]
@@ -3562,14 +3619,15 @@ def place_answered(answer, options, others, taken=None):
     return None
 
 
-def choose_usb(context):
-    """Pick the USB backup drive with the other drives, so the space check covers it."""
+def choose_usb(context, inventory=None):
+    """Pick the USB backup drive with the other drives, so the space check covers it. `inventory`:
+    the drives as the page shows them (looked at now when not given)."""
     photos = context.config.setdefault('photos', {})
     if photos.get('external_backup_uuid') or not sys.stdin.isatty() or photos.get(OFFLINE_WANTED) is False:
         return
     from modules.photo_backup import select_external
 
-    inventory = inventory_now()
+    inventory = inventory or inventory_now()
     try:
         chosen = select_external(context.config, inventory, out_fn=context.log)
     except RuntimeError as exc:

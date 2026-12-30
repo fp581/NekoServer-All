@@ -113,6 +113,21 @@ Q = {
         'no': 'Stop setup to change the drive',
         'example': {'which': 'this drive'},
     },
+    'prepare_drive': {
+        'screen': 'Your drives',
+        'kind': 'yesno',
+        'above': True,
+        # Enter alone never takes a drive to prepare, in the window either.
+        'main': setup_progress.ANSWER_NO,
+        'no': 'Choose another drive',
+        'how': 'Type yes to prepare it, then press Enter. Enter alone lets you choose another drive.',
+        'variants': {
+            'new': {'title': 'Prepare this new drive?', 'yes': 'Prepare this drive'},
+            'twin': {'title': 'Prepare this new drive?', 'yes': 'I compared the serial number: prepare this drive'},
+            'begun': {'title': 'Finish preparing this drive?', 'yes': 'Finish preparing this drive'},
+        },
+        'example': {'variant': 'new'},
+    },
     'install_drive_lost': {
         'screen': 'Your drives',
         'title': 'Is this drive permanently unavailable?',

@@ -195,7 +195,10 @@ class PageTests(Base):
             review['Left out'],
             ['Photos and phone backup - Immich (if this server has it, it stops and its data stays saved)'],
         )
-        self.assertIn('Setup never formats a drive and never deletes your files.', review['What happens next'])
+        self.assertIn(
+            'Setup never formats a drive that has anything on it, and never deletes your files.',
+            review['What happens next'],
+        )
         # What it still stops for is said, and only for the parts chosen.
         asks = review['Setup stops to ask you']
         self.assertIn('Which AI model to use', asks)

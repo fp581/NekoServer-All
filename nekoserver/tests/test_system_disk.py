@@ -325,7 +325,7 @@ class SnapshotTests(unittest.TestCase):
     def test_the_window_and_the_terminal_say_it_for_the_disk_linux_runs_from_only(self):
         system = {'system': True, 'number': 1, 'name': 'sda', 'uuid': '', 'device': None, 'backup': None}
         system.update(size='119.2G', size_note='', type='SSD', model='HFS128G', label='', fstype='', mountpoint=None)
-        system.update(disks=['sda'], full=None, files=None, problem='', export='', twin='', on_disks={})
+        system.update(disks=['sda'], full=None, files=None, problem='', export='', twin='', on_disks={}, new=None)
         other = {**system, 'system': False, 'number': 2, 'name': 'sdb1', 'uuid': 'hdd-0001', 'fstype': 'ext4'}
         other.update(disks=['sdb'], device={'name': 'sdb1', 'uuid': 'hdd-0001', 'fstype': 'ext4'})
         lines = []
@@ -364,7 +364,7 @@ class SnapshotTests(unittest.TestCase):
     def test_a_drive_that_cannot_have_the_role_says_the_short_reason_for_a_list(self):
         row = {'system': False, 'number': 2, 'name': 'sdb1', 'uuid': 'x', 'device': None, 'backup': None}
         row.update(size='1T', size_note='', type='HDD', model='M', label='', fstype='ext4', mountpoint=None)
-        row.update(disks=['sdb'], full=None, files=None, problem='', export='', twin='', on_disks={})
+        row.update(disks=['sdb'], full=None, files=None, problem='', export='', twin='', on_disks={}, new=None)
         why = drive_table.Verdict('it has no filesystem', 'Format it first.')
         with mock.patch.object(drive_table, 'verdict', return_value=why):
             [card] = drive_table.for_window([row], 'data_ssd', dict(MOUNTS))

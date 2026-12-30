@@ -228,7 +228,7 @@ class DriveTests(ReadinessCase):
         self.assertEqual([kind for kind, _ in found], [INFO, INFO])
         self.assertIn('Samsung SSD 870, 500 GB SSD, 41.9 GB free. Linux runs from this drive', found[0][1])
         self.assertIn('WD Red, 4.0 TB HDD', found[1][1])
-        self.assertIn("Setup can't use it: it has no filesystem yet", found[1][1])
+        self.assertTrue(found[1][1].endswith(readiness.DRIVE_BARE), found[1][1])
 
     def test_a_drive_that_is_not_open_is_said_not_to_be_looked_at(self):
         data = disk('sdb', children=[part('sdb1', fstype='xfs', uuid='1234', label='Familie Beispiel')])

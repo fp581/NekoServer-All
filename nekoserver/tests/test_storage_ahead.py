@@ -160,7 +160,7 @@ class AskedAheadTests(unittest.TestCase):
             draft['storage']['data_ssd'] = {'uuid': 'u1', 'fstype': 'ext4'}
             draft['storage']['media_hdd'] = {'uuid': 'u2', 'fstype': 'ext4'}
 
-        def offline(context):
+        def offline(context, inventory):
             context.config['photos']['external_backup_wanted'] = False
 
         said = []
@@ -347,7 +347,10 @@ class AskedAheadTests(unittest.TestCase):
 
     def test_the_room_of_a_drive_that_is_not_open_comes_from_the_list(self):
         config = settings(storage={'data_ssd': {'uuid': 'u1', 'fstype': 'ext4'}, 'media_hdd': {'uuid': 'u2'}})
-        table = [{'uuid': 'u1', 'size': '100G', 'full': 25}, {'uuid': 'u2', 'size': '1T', 'full': None}]
+        table = [
+            {'uuid': 'u1', 'size': '100G', 'full': 25, 'new': None},
+            {'uuid': 'u2', 'size': '1T', 'full': None, 'new': None},
+        ]
         with mock.patch.object(storage, 'findmnt', return_value=None):
             room = storage.room_ahead(config, table)
         self.assertEqual(room, {'ssd': 80, 'media': 1099})

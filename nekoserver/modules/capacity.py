@@ -30,6 +30,8 @@ INSTALLED_MIN = 10  # A group's apps on a drive of their own: their settings and
 # What an empty drive sold as 1 GB has free once formatted, at the least: 10^9 bytes,
 # less what ext4 keeps for itself (about 5 %) and a little more for its tables.
 SOLD_AS_FREE = 0.9 * 10**9
+# The share of an empty drive that is free once setup has prepared it: ext4 keeps the rest for itself.
+NEW_DRIVE_FREE = 0.93
 
 
 def free_bytes(path):
@@ -559,6 +561,9 @@ def free_before_mount(uuid, run=subprocess.run):
     cannot be told without opening the drive, which is not done before the approval."""
     if not uuid:
         return None
+    new = next((new for new in drive_table.PREPARE_ASKED if new['uuid'] == uuid), None)
+    if new:
+        return int(new['size_bytes'] * NEW_DRIVE_FREE)
     try:
         found = run(
             ['findmnt', '-n', '-o', 'TARGET', '--source', BY_UUID + uuid],

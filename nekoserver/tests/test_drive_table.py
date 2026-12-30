@@ -182,7 +182,7 @@ class TableTests(DriveListCase):
             'it is too small, because the apps drive needs a drive of at least 23 GB (20 GB free once formatted)',
         )
         self.assertTrue(why[6].startswith('it has no filesystem yet. To use it, format it as ext4 yourself'), why[6])
-        self.assertIn('sudo mkfs.ext4 /dev/sde  (this erases what is on it; setup never formats a drive)', why[6])
+        self.assertIn('sudo mkfs.ext4 /dev/sde  (this erases what is on it)', why[6])
         self.assertTrue(why[7].startswith('it is on the NAS, and the apps drive must be connected'))
         self.assertIn('copy its files elsewhere first', why[9])
         # The drive just chosen for the apps may hold the media and backups too (one drive
@@ -252,8 +252,10 @@ class TableTests(DriveListCase):
         }
         table = self.table(inventory=inventory)
         self.assertEqual([row['name'] for row in table], ['sdh', 'sdi'])
-        for row in table:
-            self.assertEqual(row['problem'], 'nothing on it is a filesystem Linux apps can keep files on')
+        self.assertEqual(
+            [row['problem'] for row in table],
+            [drive_table.ONLY_PARTS, 'nothing on it is a filesystem Linux apps can keep files on'],
+        )
 
     def test_a_drive_not_open_is_looked_into_only_through_its_own_header(self):
         """How full an ext4 drive is comes from dumpe2fs -h (read-only), and only when the
@@ -381,7 +383,7 @@ class QuestionTests(DriveListCase):
         self.assertEqual(talk.lines.count('Everything connected to this server:'), 1)
         self.assertEqual(talk.lines[0], 'Everything connected to this server:')
         self.assertIn(drive_table.NAMES_CHANGE, talk.lines)
-        self.assertIn(drive_table.NEVER_FORMATS, talk.lines)
+        self.assertIn(drive_table.LIST_CHANGES_NOTHING, talk.lines)
         # A drive plugged in since the list was shown: the list is shown again.
         more = copy.deepcopy(INVENTORY)
         more['blockdevices'].append(disk('sdz', '1T', 'New', 'usb', True, part('sdz1', 'ext4', 'new-0001', '1T')))
@@ -569,7 +571,7 @@ class QuestionTests(DriveListCase):
                 drive_table.wait_to_look_again(why, gone, said.append)
         self.assertIn('  - drive 1: it is blank', said[0])
         self.assertNotIn('Then run', said[0])  # setup waits: nothing to run again
-        self.assertIn('Format or connect a drive now', said[1])
+        self.assertIn('Connect a new, empty drive now, or format one', said[1])
         # Where the page cannot be made again, setup stops with the reason.
         table = self.table(inventory={'blockdevices': []})
         with self.assertRaisesRegex(RuntimeError, 'No drive here can be'):

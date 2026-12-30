@@ -829,7 +829,7 @@ def unformatted(empty):
     return {
         'status': 'needs_setup',
         'reason': (
-            'A disk on the NAS is not formatted yet, and setup never formats a drive. Check that each disk below is the '
+            'A disk on the NAS is not formatted yet, and setup never formats a disk on a NAS. Check that each disk below is the '
             'one you mean (its size and LUN are listed above), then format it with its command, which erases everything '
             f'on that LUN:\n{commands}\nThen run  sudo bash install.sh  again.'
         ),

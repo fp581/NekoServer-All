@@ -18,6 +18,7 @@ import sys
 import termios
 
 import download_vpn
+import drive_table
 import explanations
 import guided_setup
 import linux_support
@@ -137,12 +138,13 @@ WELCOME = [
     '  6. Schedule backups, weekly app updates and a monthly backup check, then run a first checkup and backup.',
     '',
     'Have ready:',
-    '  - the drives you want to use, plugged in and already formatted. One drive is enough, or about',
-    '    70 GB free on the system drive (the drive Linux runs from);',
+    '  - the drives you want to use, plugged in: new and empty, or already formatted. One drive is enough,',
+    '    or about 70 GB free on the system drive (the drive Linux runs from);',
     '  - a USB drive of 16 GB or more for the weekly USB copy, which you can unplug and keep elsewhere (optional);',
     '  - your phone, and about an hour.',
-    'Setup pauses whenever it needs you and explains what to do. It never formats a drive or deletes',
-    'your files. You can stop with Ctrl+C and run it again later: it continues where it stopped.',
+    'Setup pauses whenever it needs you and explains what to do. It never deletes your files.',
+    drive_table.ONLY_NEW_DRIVES,
+    'You can stop with Ctrl+C and run it again later: it continues where it stopped.',
 ]
 
 
@@ -1457,8 +1459,6 @@ STARTED_EMPTY_SAID = (
 
 def started_empty_lines():
     """The groups this run set up again with empty settings, in words."""
-    import drive_table
-
     return [STARTED_EMPTY_SAID.format(what=said['what']) for said in drive_table.STARTED_EMPTY.values()]
 
 
