@@ -178,8 +178,7 @@ class ProtectCase(unittest.TestCase):
 
     def prepare(self):
         """The media drive as NekoServer prepared it: by the one erase, with its unused end."""
-        disk = self.disk('old.img')
-        part = self.erase(disk, uuid=UUID)
+        part = self.erase(*self.old_disk(), uuid=UUID)
         run(['mount', part, str(self.mount)])
         self.fill()
 
@@ -210,12 +209,12 @@ class ProtectCase(unittest.TestCase):
             raise PowerCut(name)
         self.steps.append(name)
 
-    def disk(self, name):
-        return {'by_id': f'test-{name}', 'serial': name, 'size_bytes': (self.work / name).stat().st_size}
+    def old_disk(self):
+        return 'test-old.img', 'old.img', (self.work / 'old.img').stat().st_size
 
-    def erase(self, disk, **more):
+    def erase(self, by_id, serial, size_bytes, **more):
         given = {'folder': self.by_id, 'minimum_bytes': 64 * MIB, 'config': {}, **more}
-        return storage_jobs.erase(disk['by_id'], disk['serial'], disk['size_bytes'], **given)
+        return storage_jobs.erase(by_id, serial, size_bytes, **given)
 
     def world(self):
         config = {'storage': {'media_hdd': {'uuid': UUID, 'fstype': self.fstype}}}
@@ -474,7 +473,7 @@ class XfsEndTests(ProtectCase):
     size = 900
 
     def prepare(self):
-        part = self.erase(self.disk('old.img'))
+        part = self.erase(*self.old_disk())
         sh('mkfs.xfs', '-q', '-f', '-m', f'uuid={UUID}', '-d', f'size={self.size - 200}m', part)
         sh('udevadm', 'settle')
         run(['mount', part, str(self.mount)])
@@ -502,7 +501,7 @@ class BtrfsTests(ProtectCase):
         super().setUp()
 
     def prepare(self):
-        part = self.erase(self.disk('old.img'), layout='mirror_second')
+        part = self.erase(*self.old_disk(), layout='mirror_second')
         sh('mkfs.btrfs', '-q', '-f', '-U', UUID, part)
         sh('udevadm', 'settle')
         run(['mount', part, str(self.mount)])
