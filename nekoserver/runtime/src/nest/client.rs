@@ -2483,12 +2483,12 @@ mod tests {
         );
         assert_eq!(
             chosen_folders(&place, &json!({"opted_out": ["photos"]})),
-            [cloud.clone()]
+            std::slice::from_ref(&cloud)
         );
         // One a folder added by hand is, or holds, is not sent twice.
         for held in [&photos, &root] {
             let typed = json!({"folders": [held], "opted_out": ["cloud"]});
-            assert_eq!(chosen_folders(&place, &typed), [held.clone()]);
+            assert_eq!(chosen_folders(&place, &typed), std::slice::from_ref(held));
         }
         let _ = std::fs::remove_dir_all(&root);
     }
