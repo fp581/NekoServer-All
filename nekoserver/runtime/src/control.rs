@@ -1930,6 +1930,9 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_data_move_back"
         | "app_data_delete_old"
         | "app_mirror_add"
+        | "app_drive_replace_lost"
+        | "app_lost_files_restore"
+        | "app_cloud_without_files"
         | "app_data_retry"
         | "app_data_give_up" => storage_request(service, config, op, request),
         _ if bays::is_op(op) => service.bays.answer(op, request),

@@ -46,6 +46,7 @@ const NOT_STARTED: &str = "The change couldn't start, so nothing was changed. Tr
 const STOPPED: &str = "The change stopped half way, perhaps because your server restarted. Nothing more will change. Press Scan for drives to see your drives as they are now.";
 const UNFINISHED: &str = "A change to your drives stopped half way, because your server stopped during it or a drive it needs is not connected. Connect the drive, then press Retry on this page or restart your server. If you have lost that drive for good, press Finish without that drive. Your server finishes the change, or puts it back as it was, before it starts another one.";
 const NOTHING_WAITS: &str = "No change is waiting to finish.";
+const ASK_BACKUP: &str = "Choose which backup these files come back from, then try again.";
 const ASK_DISK: &str = "Press Scan for drives, then choose the drive again from the list.";
 
 /// The page's ops (serve.rs names them) and the job each one starts.
@@ -58,6 +59,11 @@ fn job_of(op: &str) -> Option<&'static str> {
         "app_data_move_back" => "back",
         "app_data_delete_old" => "delete_old",
         "app_mirror_add" => "mirror_add",
+        // The page "Broken or missing drive": a new drive in the lost one's place, its files
+        // back, and Nextcloud opened without them.
+        "app_drive_replace_lost" => "replace_lost",
+        "app_lost_files_restore" => "restore_lost",
+        "app_cloud_without_files" => "open_without",
         // A change that could not be finished: tried again, or given up.
         "app_data_retry" => "retry",
         "app_data_give_up" => "give_up",
@@ -68,7 +74,12 @@ fn job_of(op: &str) -> Option<&'static str> {
 pub fn needs_pin(op: &str, request: &Value) -> bool {
     match op {
         "app_drive_use" => request["how"] != "take_over",
-        "app_data_delete_old" | "app_mirror_add" | "app_data_retry" | "app_data_give_up" => true,
+        "app_data_delete_old"
+        | "app_mirror_add"
+        | "app_data_retry"
+        | "app_data_give_up"
+        | "app_drive_replace_lost"
+        | "app_cloud_without_files" => true,
         _ => false,
     }
 }
@@ -95,6 +106,36 @@ fn place(value: &Value) -> Option<&str> {
     value
         .as_str()
         .filter(|v| ["ssd", "media"].contains(v) || crate::drives::extra(v))
+}
+/// A filesystem's ID, as the page got it with the drive.
+fn filesystem_id(value: &Value) -> Option<&str> {
+    value.as_str().filter(|v| {
+        (1..=80).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+/// Which backup files are to come back from (lost_files.py): one on this server's drives or on the
+/// USB backup drive, by the id the Restore page's look gave it, or one in a Family Nest.
+fn backup_copy(value: &Value) -> Option<Value> {
+    let plain = |v: &&str| {
+        (1..=100).contains(&v.len())
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    match value["on"].as_str()? {
+        "backup" => {
+            let id = value["id"].as_str()?;
+            let (place, name) = id.split_once(':')?;
+            (["usb", "hdd"].contains(&place) && plain(&name))
+                .then(|| json!({"on": "backup", "id": id}))
+        }
+        "nest" => {
+            let nest = value["nest"].as_str()?;
+            let snapshot = value["snapshot"].as_str().filter(plain)?;
+            (nest.is_empty() || plain(&nest))
+                .then(|| json!({"on": "nest", "nest": nest, "snapshot": snapshot}))
+        }
+        _ => None,
+    }
 }
 fn hex16(value: &Value) -> Option<&str> {
     value.as_str().filter(|v| {
@@ -161,6 +202,7 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             if how == "erase" {
                 confirm(&mut asked)?;
                 tick(&mut asked, "extra_ok");
+                tick(&mut asked, "replaced_ok");
             }
         }
         "release" => {
@@ -189,6 +231,35 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             // checks it itself (storage_jobs.py delete_old, delete_kept).
             tick(&mut asked, "saved_ok");
         }
+        "replace_lost" => {
+            const ASK_DRIVE: &str = "Choose which lost drive this is for, then try again.";
+            asked["place"] = json!(place(&request["place"])
+                .filter(|p| *p != "ssd")
+                .ok_or(ASK_DRIVE)?);
+            asked["uuid"] = json!(filesystem_id(&request["uuid"]).ok_or(ASK_DRIVE)?);
+            disk(&mut asked)?;
+            confirm(&mut asked)?;
+            // The old drive is broken or lost for good; the new one will not be encrypted; the
+            // disk is a drive replaced earlier, and its files may go.
+            for name in ["gone_ok", "plain_ok", "replaced_ok"] {
+                tick(&mut asked, name);
+            }
+            let mut copies = json!({});
+            for (kind, copy) in request["copies"].as_object().into_iter().flatten() {
+                if !listed("kinds").contains(&kind.as_str()) {
+                    return Err(ASK_BACKUP);
+                }
+                copies[kind] = backup_copy(copy).ok_or(ASK_BACKUP)?;
+            }
+            asked["copies"] = copies;
+        }
+        "restore_lost" => {
+            kind(&mut asked)?;
+            if !request["copy"].is_null() {
+                asked["copy"] = backup_copy(&request["copy"]).ok_or(ASK_BACKUP)?;
+            }
+        }
+        "open_without" => {}
         _ => {
             let array = request["array"]
                 .as_str()
@@ -336,7 +407,8 @@ impl Storage {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let look = self.look();
-        json!({"ok": true, "looked_at": look["at"], "look": look, "storage_job": self.job_with(cfg)})
+        json!({"ok": true, "looked_at": look["at"], "look": look, "storage_job": self.job_with(cfg),
+            "not_restored": crate::restoring::names_left_out()})
     }
     /// The job as /api/status gives it, with `stuck`.
     pub fn job_with(&self, cfg: &Value) -> Value {
@@ -371,8 +443,10 @@ impl Storage {
         }
         // "Try again" and "Finish without that drive" are for the unfinished change only; every other job
         // waits for it, so the unfinished change never locks the page for good.
+        // A lost drive's replacement ends a move that needs that drive itself, or refuses.
         let way_on = matches!(asked["job"].as_str(), Some("retry" | "give_up"));
-        if self.unfinished() != way_on {
+        let ends_it = asked["job"] == "replace_lost";
+        if self.unfinished() != way_on && !ends_it {
             return refuse("E47", if way_on { NOTHING_WAITS } else { UNFINISHED });
         }
         let Ok(id) = crate::control::random_hex(8) else {
@@ -648,6 +722,9 @@ mod tests {
             assert_eq!(asked.as_object().unwrap().len(), 1, "{asked}");
         }
         assert!(!needs_pin("app_data_move", &json!({})));
+        assert!(needs_pin("app_drive_replace_lost", &json!({})));
+        assert!(needs_pin("app_cloud_without_files", &json!({})));
+        assert!(!needs_pin("app_lost_files_restore", &json!({})));
         for (key, bad) in [
             ("disk", json!("sdc")),
             ("disk", json!("/dev/sdc")),
@@ -781,6 +858,94 @@ mod tests {
         assert!(mirror("btrfs-1b2c3d4e-aaaa").is_ok());
         assert!(mirror("md0").is_err() && mirror("md-../x").is_err());
         assert!(checked("app_format", &json!({})).is_err());
+    }
+
+    /// The page "Broken or missing drive": the ticks and the chosen backups go on, each checked.
+    #[test]
+    fn a_lost_drives_replacement_is_checked_field_by_field() {
+        let usb = json!({"on": "backup", "id": "usb:20261227T030000Z.json.gz"});
+        let nest = json!({"on": "nest", "nest": "n2", "snapshot": "ab12"});
+        let mut whole = erase();
+        whole["place"] = json!("media");
+        whole["uuid"] = json!("1b2c-3d4e");
+        whole["gone_ok"] = json!(true);
+        whole["plain_ok"] = json!("yes");
+        whole["copies"] = json!({"photos": usb, "cloud": nest});
+        let asked = checked("app_drive_replace_lost", &whole).unwrap();
+        assert_eq!(asked["copies"], json!({"photos": usb, "cloud": nest}));
+        assert_eq!(asked["gone_ok"], true);
+        assert!(asked.get("plain_ok").is_none() && asked.get("pin").is_none());
+        assert_eq!(asked["disk"]["serial"], "WD-WCC4E1234567");
+        for (key, bad) in [
+            ("place", json!("ssd")),
+            ("place", json!("/mnt/x")),
+            ("uuid", json!("../x")),
+            ("uuid", json!(null)),
+            ("disk", json!("/dev/sdc")),
+            ("confirm", json!("")),
+            (
+                "copies",
+                json!({"photos": {"on": "backup", "id": "usb:../../etc"}}),
+            ),
+            (
+                "copies",
+                json!({"photos": {"on": "backup", "id": "ssd:newest"}}),
+            ),
+            (
+                "copies",
+                json!({"photos": {"on": "nest", "nest": "../n", "snapshot": "ab"}}),
+            ),
+            ("copies", json!({"photos": {"on": "nest", "nest": ""}})),
+            (
+                "copies",
+                json!({"tv": {"on": "backup", "id": "usb:newest"}}),
+            ),
+        ] {
+            let mut wrong = whole.clone();
+            wrong[key] = bad.clone();
+            assert!(
+                checked("app_drive_replace_lost", &wrong).is_err(),
+                "{key}: {bad}"
+            );
+        }
+        assert_eq!(
+            checked(
+                "app_lost_files_restore",
+                &json!({"kind": "photos", "copy": usb})
+            )
+            .unwrap(),
+            json!({"job": "restore_lost", "kind": "photos", "copy": usb})
+        );
+        assert_eq!(
+            checked("app_lost_files_restore", &json!({"kind": "photos"})).unwrap(),
+            json!({"job": "restore_lost", "kind": "photos"})
+        );
+        assert!(checked(
+            "app_lost_files_restore",
+            &json!({"kind": "photos", "copy": {}})
+        )
+        .is_err());
+        assert_eq!(
+            checked("app_cloud_without_files", &json!({"kind": "x"})).unwrap(),
+            json!({"job": "open_without"})
+        );
+    }
+
+    /// A move that stopped because its drive is lost is ended by the replacement's own job, so
+    /// the control service lets that one past it.
+    #[test]
+    fn a_lost_drives_replacement_may_start_past_an_unfinished_change() {
+        let (s, _, root) = storage("lost");
+        fs::write(root.join("state/journal.json"), "{}").unwrap();
+        let mut asked = erase();
+        asked["place"] = json!("media");
+        asked["uuid"] = json!("aaaa");
+        assert_eq!(
+            s.start("app_lost_files_restore", &json!({"kind": "photos"}))["error"],
+            "E47"
+        );
+        assert_eq!(s.start("app_drive_replace_lost", &asked)["ok"], true);
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// A job is written for the root tool and its unit started; one at a time, and none

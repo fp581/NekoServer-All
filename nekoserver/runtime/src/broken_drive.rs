@@ -57,6 +57,8 @@ fn uuid_of<'a>(cfg: &'a Value, id: &str) -> &'a str {
     text(&cfg["storage"][id]["uuid"])
 }
 
+type PairedNest = (String, String, Value);
+
 /// One reading of the collector, as this module needs it.
 struct World<'a> {
     cfg: &'a Value,
@@ -68,8 +70,8 @@ struct World<'a> {
     /// When the newest copy of a backup job was made, looked for on the backups' drive. None
     /// when it has none, or is not connected.
     newest: &'a dyn Fn(&str) -> Option<f64>,
-    /// Each paired nest: whose it is, and its backups, newest first.
-    nests: &'a [(String, Value)],
+    /// Each paired nest: its id here, whose it is, and its backups, newest first.
+    nests: &'a [PairedNest],
     now: f64,
 }
 
@@ -121,7 +123,7 @@ fn remember(path: &Path, drives: &[Value]) -> Result<()> {
     common::atomic_json(path, &json!({"format": FORMAT, "drives": drives}))
 }
 /// The nests this server is paired with, each with the list of its backups as last read.
-fn nests_now(cfg: &Value) -> Vec<(String, Value)> {
+fn nests_now(cfg: &Value) -> Vec<PairedNest> {
     if cfg["nest"]["enabled"] != true {
         return Vec::new();
     }
@@ -133,7 +135,7 @@ fn nests_now(cfg: &Value) -> Vec<(String, Value)> {
         let nest = place.for_nest(&id);
         let invite = nest::client::paired(&nest)?;
         let listed = nest::read(&nest.client_file("snapshots.json"));
-        Some((invite.from, listed["snapshots"].clone()))
+        Some((id, invite.from, listed["snapshots"].clone()))
     };
     place.nests().into_iter().filter_map(one).collect()
 }
@@ -171,6 +173,7 @@ fn gone_now(world: &World, drive: &Value) -> Option<Value> {
     Some(json!({
         "id": id, "name": drive["name"], "uuid": uuid_of(world.cfg, id), "state": state,
         "since": world.now, "disks": disks_of(world, id, array),
+        "encrypted": noted_here(world, id).is_some_and(|noted| noted["encrypted"] == true),
         "array": array.map(|a| a["id"].clone()),
         "kinds": kinds_on(world, id), "apps": apps_on(world.cfg, id),
     }))
@@ -184,16 +187,19 @@ fn array_without_copies<'a>(world: &World<'a>, id: &str) -> Option<&'a Value> {
         a["no_copies"] == true && a["status"] == "degraded" && (holds(&a["holds"]) || holds(noted))
     })
 }
+/// The note of the drive `id`. None when it is of the drive that had this place before.
+fn noted_here<'a>(world: &World<'a>, id: &str) -> Option<&'a Value> {
+    Some(&world.note["drives"][id]).filter(|noted| noted["uuid"] == uuid_of(world.cfg, id))
+}
 /// The disks to name. None when the note is of the drive that had this place before.
 fn disks_of(world: &World, id: &str, array: Option<&Value>) -> Value {
     let failed = array.map(|a| &a["failed"]);
     if let Some(failed) = failed.filter(|f| f.is_array()) {
         return failed.clone();
     }
-    let noted = &world.note["drives"][id];
-    if noted["uuid"] != uuid_of(world.cfg, id) {
+    let Some(noted) = noted_here(world, id) else {
         return json!([]);
-    }
+    };
     let connected: Vec<Value> = rows(&world.s["disks"]).cloned().collect();
     json!(known_drives::disks_under(noted, &connected, world.smart))
 }
@@ -360,16 +366,20 @@ fn usb_copy(s: &Value) -> Option<Value> {
 }
 /// For each nest, its newest backup that has `folder` in it. The newest of all may be from
 /// after the drive went, without it.
-fn nest_copies(nests: &[(String, Value)], folder: &str) -> Vec<Value> {
+fn nest_copies(nests: &[PairedNest], folder: &str) -> Vec<Value> {
     let holds = |point: &&Value| {
         point["future"] != true
             && !folder.is_empty()
             && rows(&point["paths"]).any(|path| Path::new(folder).starts_with(text(path)))
     };
-    let newest = |(from, points): &(String, Value)| {
+    let newest = |(id, from, points): &PairedNest| {
         let point = rows(points).find(holds)?;
         let at = chrono::DateTime::parse_from_rfc3339(text(&point["time"])).ok()?;
-        Some(json!({"on": "nest", "from": from, "at": at.timestamp()}))
+        // The backup by its id, so the restore asked for here is the one the page named.
+        Some(
+            json!({"on": "nest", "nest": id, "from": from, "at": at.timestamp(),
+            "snapshot": point["id"]}),
+        )
     };
     nests.iter().filter_map(newest).collect()
 }
@@ -430,7 +440,7 @@ mod tests {
         s: &Value,
         before: &[Value],
         newest: &dyn Fn(&str) -> Option<f64>,
-        nests: &[(String, Value)],
+        nests: &[PairedNest],
         now: f64,
     ) -> (Vec<Value>, Vec<Value>) {
         let world = World {
@@ -486,6 +496,7 @@ mod tests {
         );
         assert_eq!(row["apps"], json!([]));
         assert_eq!(row["reports"], true);
+        assert_eq!(row["encrypted"], false);
     }
     #[test]
     fn the_drive_noted_before_in_that_place_is_never_named() {
@@ -526,7 +537,7 @@ mod tests {
     }
     #[test]
     fn a_nests_backup_counts_only_when_the_folder_is_in_it() {
-        let point = |time: &str, paths: Value, future: bool| json!({"time": time, "paths": paths, "future": future});
+        let point = |time: &str, paths: Value, future: bool| json!({"id": &time[..10], "time": time, "paths": paths, "future": future});
         let points = json!([
             // The first backup after the drive went holds nothing of it.
             point("2026-12-29T02:00:00Z", json!(["/srv/nekoserver/x"]), false),
@@ -542,7 +553,7 @@ mod tests {
                 true
             ),
         ]);
-        let nests = [("Mum".to_string(), points)];
+        let nests = [("n2".to_string(), "Mum".to_string(), points)];
         let mut s = status(&["media_hdd"]);
         s["backups"] = json!([]);
         let (_, shown) = said(&cfg(), &s, &[], NO_COPIES, &nests, NOW);
@@ -554,7 +565,8 @@ mod tests {
         };
         assert_eq!(
             of(row, "photos")["copies"],
-            json!([{"on": "nest", "from": "Mum", "at": day("2026-12-28T02:00:00Z")}])
+            json!([{"on": "nest", "nest": "n2", "from": "Mum", "at": day("2026-12-28T02:00:00Z"),
+                "snapshot": "2026-12-28"}])
         );
         assert_eq!(
             of(row, "cloud")["copies"][0]["at"],

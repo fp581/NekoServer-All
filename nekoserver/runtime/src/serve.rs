@@ -425,7 +425,7 @@ pub(crate) fn ask_control(
 }
 
 /// The Drives page's fields (storage.rs checks each one).
-const STORAGE_FIELDS: [&str; 13] = [
+const STORAGE_FIELDS: [&str; 19] = [
     "disk",
     "serial",
     "size_bytes",
@@ -443,6 +443,15 @@ const STORAGE_FIELDS: [&str; 13] = [
     "old_copy_ok",
     // "Erase and prepare" for a disk a mirror could take: the tick for an Extra drive.
     "extra_ok",
+    // The page "Broken or missing drive": which drive is lost, the backups its files come back
+    // from, and the ticks that it is lost for good, that the new one will not be encrypted, and
+    // that a drive replaced earlier may be erased.
+    "place",
+    "uuid",
+    "copies",
+    "gone_ok",
+    "plain_ok",
+    "replaced_ok",
 ];
 // The Media folders page's fields. "slot": the folder a remove names. "backup": the music
 // backup's answer. "drive": the Extra drive a folder is made on. "when_full": a folder made
@@ -1145,6 +1154,9 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("data-move-back", "app_data_move_back"),
     ("data-delete-old", "app_data_delete_old"),
     ("mirror-add", "app_mirror_add"),
+    ("drive-replace-lost", "app_drive_replace_lost"),
+    ("lost-files-restore", "app_lost_files_restore"),
+    ("cloud-without-files", "app_cloud_without_files"),
     ("data-retry", "app_data_retry"),
     ("data-give-up", "app_data_give_up"),
     // The light of a drive bay (bays.rs).
@@ -1747,6 +1759,13 @@ pub(crate) mod tests {
         let tick = json!({"disk": "ata-X_1", "how": "erase", "extra_ok": true});
         let request = control_request("app_drive_use", &tick, &Who::default(), None);
         assert_eq!(request["extra_ok"], true, "{request}");
+        // And what the replacement of a lost drive needs.
+        let lost = json!({"place": "media", "uuid": "u", "copies": {"photos": {"on": "backup"}},
+            "gone_ok": true, "plain_ok": true, "replaced_ok": true});
+        let request = control_request("app_drive_replace_lost", &lost, &Who::default(), None);
+        for (key, value) in lost.as_object().unwrap() {
+            assert_eq!(&request[key.as_str()], value, "{request}");
+        }
         let request = control_request("app_media_change", &drive, &Who::default(), None);
         assert!(request.get("disk").is_none() && request.get("confirm").is_none());
         let request = control_request("app_restart", &body, &Who::default(), None);
@@ -2589,6 +2608,9 @@ pub(crate) mod tests {
             ("data-move-back", "app_data_move_back"),
             ("data-delete-old", "app_data_delete_old"),
             ("mirror-add", "app_mirror_add"),
+            ("drive-replace-lost", "app_drive_replace_lost"),
+            ("lost-files-restore", "app_lost_files_restore"),
+            ("cloud-without-files", "app_cloud_without_files"),
             ("data-retry", "app_data_retry"),
             ("data-give-up", "app_data_give_up"),
         ] {
