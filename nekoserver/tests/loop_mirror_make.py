@@ -117,6 +117,10 @@ class ProtectCase(unittest.TestCase):
 
     def all_away(self):
         """Everything closed and both drives gone, whatever state a cut left them in."""
+        if self.fstype == 'btrfs':
+            # A balance at work holds the folder open. Paused, it is on the drive as a power cut
+            # leaves it, and Btrfs goes on with it when the filesystem is opened again.
+            run(['btrfs', 'balance', 'pause', str(self.mount)])
         for folder in (self.mount, self.work / 'check'):
             while run(['mountpoint', '-q', str(folder)])[0] == 0:
                 self.assertEqual(run(['umount', str(folder)])[0], 0, f'{folder} stays open')
