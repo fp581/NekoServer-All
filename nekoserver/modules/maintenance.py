@@ -39,6 +39,11 @@ UPDATES_TIMER = 'nekoserver-updates.timer'
 CHECK_TIMER = 'nekoserver-update-check.timer'
 UPDATE_CHECK = 'nekoserver-update-check.service'
 SYSTEM_TIMER = 'nekoserver-system-check.timer'
+# What takes the space on each drive, measured once a week (runtime space_measure.rs).
+MEASURE_SERVICE = 'nekoserver-space-measure.service'
+MEASURE_TIMER = 'nekoserver-space-measure.timer'
+# Tried at these times, when the night's tasks have usually ended and the day's have not begun.
+MEASURE_TIMES = ('05:30', '06:00', '06:30')
 UPGRADE_RESUME = 'nekoserver-upgrade-resume.service'
 # Streaming in Jellyfin: what the plugin writes into its two libraries' folders is brought
 # into Jellyfin (streaming_sync.rs), started by the folders changing.
@@ -293,6 +298,15 @@ def definitions(config, binary, guard):
         # its queries may take (system_check.rs QUERY_TIMEOUT).
         + 'Environment=ZYPP_LOCK_TIMEOUT=300\n'
         + f'ExecStart={binary} system-check --config {guard}\n',
+        # It reads only, gives way to every other task within seconds, and runs when the drives
+        # have nothing else to do. It measures once a week: at its other starts it ends at once.
+        MEASURE_SERVICE: '[Unit]\nDescription=NekoServer weekly look at what takes the space\n'
+        + shared
+        + '[Service]\nType=oneshot\nUMask=0077\nNice=19\nIOSchedulingClass=idle\nTimeoutStartSec=4h\n'
+        + f'ExecStart={binary} space-measure --config {guard}\n',
+        MEASURE_TIMER: '[Unit]\nDescription=NekoServer weekly look at what takes the space\n[Timer]\n'
+        + ''.join(f'OnCalendar=*-*-* {time}:00 {zone}\n' for time in MEASURE_TIMES)
+        + 'Persistent=false\n[Install]\nWantedBy=timers.target\n',
         # Also once after each start, so a restart that finished the night's system updates
         # is not followed by a day of listing them as waiting.
         SYSTEM_TIMER: '[Unit]\nDescription=NekoServer daily look at the system updates waiting\n[Timer]\n'
@@ -399,6 +413,7 @@ def run(ctx):
         ['systemctl', 'enable', '--now', UPDATES_TIMER],
         ['systemctl', 'enable', '--now', CHECK_TIMER],
         ['systemctl', 'enable', '--now', SYSTEM_TIMER],
+        ['systemctl', 'enable', '--now', MEASURE_TIMER],
         ['systemctl', 'enable', UPGRADE_RESUME],
     ):
         subprocess.run(args, check=True, capture_output=True, timeout=1200)

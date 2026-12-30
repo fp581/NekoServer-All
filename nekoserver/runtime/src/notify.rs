@@ -1,6 +1,7 @@
 //! ntfy delivery from sanitized local monitoring, with durable deduplication.
 use crate::{
     common::{self, Error, Result},
+    space_report::{ROOM_NEXT, SPACE_SOON},
     words::filled,
     Args,
 };
@@ -30,7 +31,9 @@ fn label(id: &str) -> Option<String> {
         "share" => share_label(key),
         "startup" => startup_label(key),
         "array-lost" | "array-rebuild" | "array-errors" => array_label(kind, key),
-        "mount" | "space" | "smart" | "heat" if crate::drives::extra(key) => {
+        "mount" | "space" | "smart" | "heat" | ROOM_NEXT | SPACE_SOON
+            if crate::drives::extra(key) =>
+        {
             // An extra drive (d3 to d99): one gone, full or failing reaches the phone too.
             Some(filled(
                 drive_words(kind),
@@ -128,7 +131,7 @@ fn array_label(kind: &str, key: &str) -> Option<String> {
 /// The phone line of a drive, backup, app, file check or major update alert.
 fn named_label(kind: &str, key: &str) -> Option<String> {
     let name = match kind {
-        "mount" | "space" | "smart" | "heat" => match key {
+        "mount" | "space" | "smart" | "heat" | ROOM_NEXT | SPACE_SOON => match key {
             "data_ssd" => "Apps drive",
             "media_hdd" => "Media drive",
             "os" => "System drive",
@@ -161,7 +164,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
         _ => return None,
     };
     let said = match kind {
-        "mount" | "space" | "smart" | "heat" => drive_words(kind),
+        "mount" | "space" | "smart" | "heat" | ROOM_NEXT | SPACE_SOON => drive_words(kind),
         "backup" => "{name}: the latest run didn't fully complete, a run is overdue, or its schedule is off.",
         "major-update" => "A new major version of {name} is available.",
         "integrity" => "{name}: some files failed the file check or are missing.",
@@ -235,6 +238,10 @@ fn drive_words(kind: &str) -> &'static str {
         "mount" => "{drive} needs attention.",
         "space" => "{drive} is filling up.",
         "heat" => "{drive} is too hot.",
+        ROOM_NEXT => {
+            "{drive} doesn't have enough free space for the next monthly check or app updates."
+        }
+        SPACE_SOON => "{drive} may be full within six weeks.",
         _ => "{drive} may fail.",
     }
 }
@@ -281,8 +288,9 @@ fn fresh_snapshot(s: &Value, now: f64) -> bool {
         && s["storage"].is_array()
         && s["backups"].is_array()
 }
-/// The kinds of alert each drive has: it is away, it is full, its health and its heat.
-const DRIVE_ALERTS: [&str; 4] = ["mount", "space", "smart", "heat"];
+/// The kinds of alert each drive has: it is away, it is full, its health, its heat, and no
+/// room for the next monthly check or app updates.
+const DRIVE_ALERTS: [&str; 5] = ["mount", "space", "smart", "heat", ROOM_NEXT];
 /// Everything that can alert, as unknown until evidence clears it. The ids come from the
 /// same lists the dashboard uses, so a newly monitored app or job is covered automatically.
 fn watched_ids() -> BTreeSet<String> {
@@ -419,6 +427,10 @@ fn recovered_drives(s: &Value, unknown: &mut BTreeSet<String>) {
             unknown.remove(&format!("mount:{id}"));
             if row["used_percent"].is_number() {
                 unknown.remove(&format!("space:{id}"));
+                // Room for every task planned; that the night has passed is not enough.
+                if crate::space_report::has_room(s, id) {
+                    unknown.remove(&format!("{ROOM_NEXT}:{id}"));
+                }
             }
         }
         if row["status"] == "mounted" && row["smart"]["status"] == "pass" {
@@ -596,6 +608,12 @@ fn fresh_without_cards(s: &Value) -> bool {
 /// Alerts the phone gets without a sound, even when new: a reminder of something to do
 /// some day, not a problem.
 const QUIET: [&str; 1] = [crate::collect::CARDS_QUIET];
+/// A guess about the weeks ahead (space_forecast.rs): sent once, without a sound, and never
+/// followed by a "Fixed", which would say more than is known.
+fn guess(id: &str) -> bool {
+    id.split_once(':')
+        .is_some_and(|(kind, _)| kind == SPACE_SOON)
+}
 /// What the status lists now, for alerts about things that may go away on purpose.
 struct Listed {
     arrays: BTreeSet<String>,
@@ -603,6 +621,8 @@ struct Listed {
     /// The shared folders checked, or None when their check could not be read (the
     /// app SSD away, say): then none of them is known to be back, nor gone.
     shares: Option<BTreeSet<String>>,
+    /// The drives whose space was read.
+    drives: BTreeSet<String>,
 }
 impl Listed {
     fn of(s: &Value) -> Self {
@@ -619,6 +639,13 @@ impl Listed {
             shares: s["shared_folders"]["shares"]
                 .is_array()
                 .then(|| ids(&s["shared_folders"]["shares"], "holds")),
+            drives: s["storage"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|row| row["used_percent"].is_number())
+                .filter_map(|row| row["id"].as_str().map(String::from))
+                .collect(),
         }
     }
     /// A shared folder whose check could not be read: not known to be back.
@@ -627,12 +654,14 @@ impl Listed {
     }
     /// An array gone from the list was stopped or taken out on purpose, and a NAS
     /// connection no longer kept (its drive moved off the NAS, the setting switched off)
-    /// has nothing to recover: their alerts are dropped without a "Fixed".
+    /// has nothing to recover: their alerts are dropped without a "Fixed". So is a guess
+    /// that no longer holds, once its drive was read.
     fn vanished(&self, id: &str) -> bool {
         id.split_once(':').is_some_and(|(kind, key)| {
             (kind.starts_with("array-") && !self.arrays.contains(key))
                 || (kind == "nas" && !self.nas.contains(key))
                 || (kind == "share" && self.shares.as_ref().is_some_and(|s| !s.contains(key)))
+                || (kind == SPACE_SOON && self.drives.contains(key))
         })
     }
 }
@@ -650,7 +679,8 @@ fn priority(events: &[(String, bool, String)], entries: &Value) -> u8 {
     let news: Vec<_> = events
         .iter()
         .filter(|(id, recovered, level)| {
-            *recovered || !(reminder(&entries[id.as_str()], level) || QUIET.contains(&id.as_str()))
+            let silent = QUIET.contains(&id.as_str()) || guess(id);
+            *recovered || !(reminder(&entries[id.as_str()], level) || silent)
         })
         .collect();
     if news
@@ -745,6 +775,7 @@ impl Seen<'_> {
             && self.fresh
             && !self.unknown.contains(id)
             && !self.listed.unread(id)
+            && !guess(id)
     }
 }
 /// A problem that is active now: its entry kept (made on its first sight), and whether a
@@ -773,7 +804,7 @@ fn problem_due(
     let sent = row["last_sent"]
         .as_f64()
         .filter(|t| t.is_finite() && *t <= now);
-    let due = sent.is_none_or(|t| now - t >= repeat as f64)
+    let due = sent.is_none_or(|t| now - t >= repeat as f64 && !guess(id))
         || (level == "critical" && row["sent_level"] == "warning");
     let at_once = id.starts_with("mount:") || id == crate::collect::WAY_BACK_STOPPED;
     due && (now - first >= debounce as f64 || at_once)
@@ -921,7 +952,7 @@ fn go_to(id: &str) -> &'static str {
             "Open Drives."
         }
         "nest" => "Open Family Nest.",
-        "startup" => "Open Server health.",
+        "startup" | ROOM_NEXT | SPACE_SOON => "Open Server health.",
         "app" | "subtitles" | "download-vpn" | "jellyfin" => "Open Apps.",
         "integrity" => "Open Backups.",
         "major-update" => "Open Updates.",
@@ -1242,6 +1273,8 @@ mod tests {
             "space:d3",
             "smart:d42",
             "heat:d42",
+            "room-next:media_hdd",
+            "space-soon:d3",
             "timezone:changed",
             "backup:same-drive",
             "setup:apps",
@@ -1696,6 +1729,61 @@ mod tests {
         assert!(label("integrity:usb_photos")
             .unwrap()
             .contains("failed the file check or are missing"));
+    }
+    /// A guess about the weeks ahead is sent once, without a sound, and is dropped quietly.
+    #[test]
+    fn a_drive_that_may_be_full_soon_is_said_once() {
+        let id = "space-soon:media_hdd";
+        let guessed = json!([{"id": id, "level": "warning"}]);
+        let with = |now: f64, alerts: &Value, row: Value| {
+            let mut s = snapshot(now, alerts.clone());
+            s["storage"] = json!([row]);
+            s
+        };
+        let read = json!({"id": "media_hdd", "status": "mounted", "used_percent": 75.0});
+        let day = 86_400.0;
+        let (mut state, events) = plan(
+            &with(day, &guessed, read.clone()),
+            &json!({}),
+            day,
+            0,
+            43200,
+        );
+        assert_eq!(events, vec![(id.into(), false, "warning".into())]);
+        assert_eq!(priority(&events, &state["entries"]), 2, "no sound");
+        state["entries"][id]["last_sent"] = json!(day);
+        let later = plan(
+            &with(5. * day, &guessed, read.clone()),
+            &state,
+            5. * day,
+            0,
+            43200,
+        );
+        assert!(later.1.is_empty(), "never repeated");
+        // The drive is away for a while: nothing is known, so it is not sent again after.
+        let away = json!({"id": "media_hdd", "status": "missing"});
+        let none = json!([]);
+        let (state, events) = plan(&with(6. * day, &none, away), &state, 6. * day, 0, 43200);
+        assert!(events.is_empty() && state["entries"][id].is_object());
+        // It no longer holds: no "Fixed" either.
+        let (state, events) = plan(&with(7. * day, &none, read), &state, 7. * day, 0, 43200);
+        assert!(events.is_empty() && state["entries"][id].is_null());
+    }
+    /// The night that had no room has passed: only room for the next one ends the alert.
+    #[test]
+    fn no_room_for_the_next_check_ends_only_with_room() {
+        let id = "room-next:media_hdd";
+        let entries = json!({id: {"first_seen": 1.0, "last_sent": 2.0, "sent_level": "warning"}});
+        let state = json!({"format": "neko-notifications-v1", "entries": entries});
+        let ended = |enough: Value| {
+            let mut s = snapshot(1000., json!([]));
+            s["storage"] = json!([{"id": "media_hdd", "status": "mounted", "used_percent": 75.0}]);
+            s["space"] = json!({"next": enough});
+            !plan(&s, &state, 1000., 0, 43200).1.is_empty()
+        };
+        assert!(ended(json!([{"drive": "media_hdd", "enough": true}])));
+        assert!(!ended(json!([{"drive": "media_hdd", "enough": false}])));
+        assert!(!ended(Value::Null));
     }
     #[test]
     fn untrusted_titles_and_ids_are_not_sent() {

@@ -1,11 +1,11 @@
-//! How full each drive was, one reading a day, for the forecast of a later release. Nothing
-//! shows it yet.
+//! How full each drive was, one reading a day, for the forecast (space_forecast.rs).
 //!
 //! `space.json`, beside the collector's own state:
 //! `{"drives": {"<filesystem UUID>": {"name": "media_hdd", "days": [[day, total, used, own], …]}},
-//! "events": []}`. `day` counts the calendar days of this server since 1970-01-01, and the
+//! "events": [[day, job], …]}`. `day` counts the calendar days of this server since 1970-01-01, and the
 //! sizes are bytes. `own` is what NekoServer's monthly and update snapshots take of `used`:
-//! they grow for a few months and then stop, which is not the household's own growth.
+//! they grow for a few months and then stop, which is not the household's own growth. An event
+//! is a change on the Drives page (its job's name) that moved or deleted files.
 use crate::{
     common::{self, Result},
     maintenance,
@@ -35,6 +35,8 @@ pub struct Filesystem {
     pub uuid: String,
     /// The first role it has: "os", "data_ssd", "media_hdd" or an Extra drive's ("d3").
     pub name: String,
+    /// Every role it has, the first one too.
+    pub roles: Vec<String>,
     pub total: u64,
     pub used: u64,
 }
@@ -44,7 +46,7 @@ pub struct Filesystem {
 fn morning() -> NaiveTime {
     NaiveTime::from_hms_opt(6, 30, 0).unwrap_or_default()
 }
-fn day_number(day: NaiveDate) -> i64 {
+pub fn day_number(day: NaiveDate) -> i64 {
     i64::from(day.num_days_from_ce() - NaiveDate::default().num_days_from_ce())
 }
 
@@ -73,12 +75,18 @@ pub fn filesystems(
             Some(uuid) => Some(uuid.to_string()),
             None => uuid_at(Path::new(place["mount"].as_str().unwrap_or(""))),
         };
-        let Some(uuid) = uuid.filter(|uuid| found.iter().all(|f| f.uuid != *uuid)) else {
+        let Some(uuid) = uuid else {
             continue;
         };
+        let role = place["id"].as_str().unwrap_or("").to_string();
+        if let Some(known) = found.iter_mut().find(|f| f.uuid == uuid) {
+            known.roles.push(role);
+            continue;
+        }
         found.push(Filesystem {
             uuid,
-            name: place["id"].as_str().unwrap_or("").to_string(),
+            name: role.clone(),
+            roles: vec![role],
             total,
             used,
         });
@@ -106,7 +114,8 @@ pub fn own_snapshots(media: &Path) -> u64 {
         .flat_map(|(folder, runs)| runs.iter().map(move |run| media.join(folder).join(run)));
     runs.map(|run| files_in(&run)).sum()
 }
-fn files_in(folder: &Path) -> u64 {
+/// The size of the files in `folder` itself.
+pub fn files_in(folder: &Path) -> u64 {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     entries
         .filter_map(|entry| entry.metadata().ok())
@@ -115,12 +124,33 @@ fn files_in(folder: &Path) -> u64 {
         .sum()
 }
 
-/// Takes the day's reading of each filesystem that has none yet. `own` gives what
-/// NekoServer's snapshots take on a filesystem; it is asked only for a reading that is due.
-pub fn read_today(
+/// The Drives page's jobs that put files on a drive or take them away: what they change in a
+/// week says nothing of how fast the household fills it.
+const MOVES_FILES: [&str; 6] = [
+    "move",
+    "back",
+    "delete_old",
+    "mirror_add",
+    "retry",
+    "give_up",
+];
+/// The day and the name of the Drives page's last job (its result), when it moved files.
+/// It counts also when it failed: part of the files may have moved.
+fn moved_files(result: &Value) -> Option<(i64, &str)> {
+    let job = result["job"].as_str()?;
+    let ended = DateTime::from_timestamp(result["finished_at"].as_f64()? as i64, 0)?;
+    let day = day_number(ended.with_timezone(&Local).date_naive());
+    MOVES_FILES.contains(&job).then_some((day, job))
+}
+
+/// Takes the day's reading of each filesystem that has none yet, and notes with it the
+/// Drives page's last job (`moved`). `own` gives what NekoServer's snapshots take on a
+/// filesystem; it is asked only for a reading that is due.
+fn read_today(
     folder: &Path,
     seen: &[Filesystem],
     own: &dyn Fn(&Filesystem) -> u64,
+    moved: Option<(i64, &str)>,
     now: DateTime<Local>,
 ) -> Result<()> {
     if now.time() < morning() {
@@ -155,18 +185,36 @@ pub fn read_today(
         return Ok(());
     }
     drop_old_drives(&mut history, today);
+    note_event(&mut history, moved, today);
     common::atomic_json(&folder.join(FILE), &history)
+}
+/// Adds the Drives page's job once, and drops the events older than the readings.
+fn note_event(history: &mut Value, moved: Option<(i64, &str)>, today: i64) {
+    let Some(events) = history["events"].as_array_mut() else {
+        return;
+    };
+    events.retain(|event| day_of(event) > today - KEPT_DAYS);
+    if let Some((day, job)) = moved {
+        let event = json!([day, job]);
+        if !events.contains(&event) {
+            events.push(event);
+        }
+    }
 }
 fn day_of(row: &Value) -> i64 {
     row[0].as_i64().unwrap_or(0)
 }
+/// The history as the forecast reads it: None when there is none, or it can't be read.
+pub fn kept(folder: &Path) -> Option<Value> {
+    let history = common::json(&folder.join(FILE), READ_LIMIT);
+    (history["drives"].is_object() && history["events"].is_array()).then_some(history)
+}
 /// The history kept so far, or an empty one. A file that can't be read is set aside.
 fn saved(folder: &Path) -> Result<Value> {
-    let file = folder.join(FILE);
-    let history = common::json(&file, READ_LIMIT);
-    if history["drives"].is_object() && history["events"].is_array() {
+    if let Some(history) = kept(folder) {
         return Ok(history);
     }
+    let file = folder.join(FILE);
     if file.exists() {
         fs::rename(&file, folder.join(DAMAGED))?;
     }
@@ -192,25 +240,29 @@ fn drop_old_drives(history: &mut Value, today: i64) {
         drives.remove(uuid);
     }
 }
-/// The collector's part: the reading of the day, from its own rows. A failure is only
-/// logged: the dashboard's readings matter more.
-pub fn note(folder: &Path, disks: &Value, mounted: &[Value], media: &Path, now: f64) {
+/// The collector's part: the reading of the day, from its own rows (`status`). `backups`:
+/// the drive the backups are on. A failure is only logged: the dashboard's readings matter
+/// more.
+pub fn note(
+    folder: &Path,
+    status: &Value,
+    mounted: &[Value],
+    (media, backups): (&Path, &str),
+    now: f64,
+) {
     let Some(now) = DateTime::from_timestamp(now as i64, 0) else {
         return;
     };
-    let seen = filesystems(disks, mounted, &uuid_at);
-    let with_snapshots = mounted
-        .iter()
-        .find(|place| place["id"] == "media_hdd")
-        .and_then(|place| place["uuid"].as_str());
+    let seen = filesystems(&status["storage"], mounted, &uuid_at);
+    let moved = moved_files(&status["storage_job"]["result"]);
     let own = |filesystem: &Filesystem| {
-        if with_snapshots == Some(filesystem.uuid.as_str()) {
+        if filesystem.roles.iter().any(|role| role == backups) {
             own_snapshots(media)
         } else {
             0
         }
     };
-    if let Err(e) = read_today(folder, &seen, &own, now.with_timezone(&Local)) {
+    if let Err(e) = read_today(folder, &seen, &own, moved, now.with_timezone(&Local)) {
         println!(
             "{}",
             filled(
@@ -240,6 +292,7 @@ mod tests {
         Filesystem {
             uuid: "uuid-media".into(),
             name: "media_hdd".into(),
+            roles: vec!["media_hdd".into()],
             total: 4 * TB,
             used,
         }
@@ -255,7 +308,7 @@ mod tests {
         kept.cloned().unwrap_or_default()
     }
     fn take(folder: &Path, used: u64, now: DateTime<Local>) {
-        read_today(folder, &[media(used)], &|_| 7, now).unwrap();
+        read_today(folder, &[media(used)], &|_| 7, None, now).unwrap();
     }
 
     #[test]
@@ -289,7 +342,7 @@ mod tests {
             name: "d3".into(),
             ..media(5)
         };
-        read_today(&folder, &[media(TB), extra], &|_| 0, at(4, 12, 0)).unwrap();
+        read_today(&folder, &[media(TB), extra], &|_| 0, None, at(4, 12, 0)).unwrap();
         assert_eq!(days(&folder, "uuid-media").len(), 1);
         assert_eq!(days(&folder, "uuid-d3").len(), 1);
         fs::remove_dir_all(&folder).unwrap();
@@ -312,7 +365,7 @@ mod tests {
                 ..media(1)
             })
             .collect();
-        read_today(&folder, &many, &|_| 0, later).unwrap();
+        read_today(&folder, &many, &|_| 0, None, later).unwrap();
         let history = common::json(&folder.join(FILE), READ_LIMIT);
         assert_eq!(history["drives"].as_object().unwrap().len(), KEPT_DRIVES);
         assert!(history["drives"]["uuid-media"].is_null());
@@ -364,6 +417,29 @@ mod tests {
             .map(|f| (f.uuid.as_str(), f.name.as_str(), f.used))
             .collect();
         assert_eq!(said, [("root", "os", 40), ("one", "data_ssd", 50)]);
+        assert_eq!(found[1].roles, ["data_ssd", "media_hdd"]);
+    }
+    #[test]
+    fn a_change_on_the_drives_page_is_noted_once_with_the_days_reading() {
+        let folder = scratch("events");
+        let ended = at(3, 20, 0).timestamp();
+        let result = |job: &str| json!({"job": job, "finished_at": ended, "state": "done"});
+        assert_eq!(moved_files(&result("look")), None);
+        assert_eq!(
+            moved_files(&json!({"job": "move", "finished_at": null})),
+            None
+        );
+        let moving = result("move");
+        let moved = moved_files(&moving);
+        assert_eq!(moved, Some((20_821, "move")));
+        for day in [4, 5] {
+            read_today(&folder, &[media(TB)], &|_| 0, moved, at(day, 12, 0)).unwrap();
+        }
+        assert_eq!(kept(&folder).unwrap()["events"], json!([[20_821, "move"]]));
+        let later = at(5, 12, 0) + Days::new(KEPT_DAYS as u64);
+        read_today(&folder, &[media(TB)], &|_| 0, None, later).unwrap();
+        assert_eq!(kept(&folder).unwrap()["events"], json!([]));
+        fs::remove_dir_all(&folder).unwrap();
     }
     #[test]
     fn the_snapshots_sizes_are_their_archives() {

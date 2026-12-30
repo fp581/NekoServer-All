@@ -40,12 +40,16 @@ mod os_policy;
 mod owner;
 mod owners;
 mod preferences;
+mod quiet;
 mod report;
 mod report_filter;
 mod restore;
 mod serve;
 mod shared_folders;
+mod space_forecast;
 mod space_history;
+mod space_measure;
+mod space_report;
 mod startup;
 mod storage;
 mod streaming_sync;
@@ -160,14 +164,14 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, diagnostic-report, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, diagnostic-report, nest, nest-kit, jellyfin-streaming-sync, space-measure\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
         "storage-guard" | "gateway-guard" | "drive-return" | "nas-watch" | "heartbeat"
         | "home-address" | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume"
         | "cloud-resume" | "seal-passwords" | "system-check" | "job-states"
-        | "diagnostic-report" => vec!["config"],
+        | "diagnostic-report" | "space-measure" => vec!["config"],
         "music-backup"
         | "app-snapshot"
         | "app-resume"
@@ -306,6 +310,7 @@ fn entry() -> Result<()> {
         "app-resume" => app_snapshot::resume_command(&a),
         "media-health" => media::run(&a),
         "jellyfin-streaming-sync" => streaming_sync::run(&a),
+        "space-measure" => space_measure::run(&a),
         "serve" => serve::run(&a),
         "control" => control::run(&a),
         "collect" => collect::run(&a),

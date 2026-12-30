@@ -8,7 +8,7 @@ use crate::{
     },
     name_lookup,
     origin::RESTORED_BY_HAND,
-    space_history,
+    space_history, space_report,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
 };
@@ -488,7 +488,7 @@ fn answered_within<T: Send + 'static>(
 /// A drive's space. Asking a hung drive blocks until it answers, so the question is
 /// asked aside: no answer within 5 seconds shows the drive as unavailable, and the
 /// rest of the dashboard carries on.
-fn usage(path: &Path) -> Option<(u64, u64, bool)> {
+pub(crate) fn usage(path: &Path) -> Option<(u64, u64, bool)> {
     let owned = path.to_path_buf();
     answered_within(path, std::time::Duration::from_secs(5), move || {
         statvfs_usage(&owned)
@@ -3665,6 +3665,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     let held_rows = held_apps(s);
     let held = names_of(&held_rows);
     let named = drive_alerts(&mut out, s, &held);
+    space_alerts(&mut out, s);
     replaced_drive_alert(&mut out, s);
     setup_alerts(&mut out, s);
     internet_alerts(&mut out, s);
@@ -4610,19 +4611,28 @@ fn drive_state_alert(
             filled("{name} stopped taking new files", named),
             &filled(detail, named),
         );
-    } else if d["used_percent"].as_f64().unwrap_or(0.0) >= 90.0 {
+    } else if d["used_percent"].as_f64().unwrap_or(0.0) >= space_report::FULL_PERCENT {
         let full = d["used_percent"].as_f64().unwrap_or(0.0) >= 97.0;
         let title = if full {
             "{name} is almost full"
         } else {
             "{name} is filling up"
         };
+        let advice = drive_space_advice(id, full, d["photos"] == true);
+        // How long it lasts at this rate, when that is known.
+        let left = d["forecast"]["left"].as_str();
         out.add(
             format!("space:{id}"),
             if full { "critical" } else { "warning" },
             filled(title, named),
-            &drive_space_advice(id, full, d["photos"] == true),
+            &sentences(left.into_iter().chain([advice.as_str()])),
         );
+    }
+}
+/// A drive that may be full soon, and a planned task that has no room (space_report.rs).
+fn space_alerts(out: &mut Alerts, s: &Value) {
+    for (id, title, detail) in space_report::alerts(s) {
+        out.add(id, "warning", title, &detail);
     }
 }
 /// A drive whose health (SMART) fails or warns, and one that is too hot: two alerts, because
@@ -5860,6 +5870,13 @@ pub fn run(a: &Args) -> Result<()> {
     let media = crate::media_folders::Folders::default().last_change();
     result["media_change"] =
         json!({"state": media["state"], "message": media["message"], "at": media["at"]});
+    space_report::add(
+        &mut result,
+        &cfg,
+        &mounted,
+        ok.then_some(internal.as_path()),
+        now,
+    );
     mark_held(&mut result);
     mark_paused_by_tasks(&mut result);
     result["alerts"] = alerts(&result);
@@ -5876,7 +5893,8 @@ pub fn run(a: &Args) -> Result<()> {
             unwritable(&mut result, &e.to_string());
         } else {
             let media = Path::new(text(&cfg["media_mount"]));
-            space_history::note(&internal, &result["storage"], &mounted, media, now);
+            let copies = (media, backup_here::backups_key(&cfg));
+            space_history::note(&internal, &result, &mounted, copies, now);
         }
     }
     let mut b = serde_json::to_vec(&result)?;

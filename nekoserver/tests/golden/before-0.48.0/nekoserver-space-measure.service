@@ -1,0 +1,12 @@
+[Unit]
+Description=NekoServer weekly look at what takes the space
+RequiresMountsFor=/srv/nekoserver /mnt/nekoserver-media
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=4h
+ExecStart=/srv/nekoserver/installer/runtime/v2.0.0-rc.17/nekoserver-runtime space-measure --config /etc/nekoserver-backups/maintenance.json

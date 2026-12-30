@@ -21,6 +21,7 @@ pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
     std::sync::LazyLock::new(|| crate::common::journal("maintenance"));
 use crate::common::MEDIA_APPS as MEDIA;
 pub(crate) mod immich_upgrade;
+pub(crate) mod next_room;
 mod nextcloud_probe;
 pub(crate) mod parts;
 mod release_files;
@@ -5003,50 +5004,22 @@ fn room(
     let data = Path::new(string(cfg, "data_mount")?);
     let media = Path::new(string(cfg, "media_mount")?);
     let setting = reserve_setting(cfg);
-    let app_bytes = size(data, &paths.0)?;
-    let media_bytes = size(media, &paths.1)?;
+    let images = image_bytes(names)?;
+    let needed = needs(cfg, names, paths, (audit, database_upgrade), images)?;
     let mut retention = if audit {
         prune_monthly(data, media, keep_snapshots(cfg), None, &names_or_none(cfg)?)?
     } else {
         prune_updates(data, media, &names[0], None)?
     };
-    let (ssd, hdd) = space_needed(app_bytes, media_bytes, image_bytes(names)?, audit);
-    let (more_ssd, more_hdd) = if database_upgrade {
-        immich_upgrade::extra_room(app_bytes)
-    } else {
-        (0, 0)
-    };
-    // The USB drive is not used by monthly maintenance.
-    let one = common::same_filesystem(data, media);
-    let mut checks = space_checks(
-        one,
-        (data, ssd.saturating_add(more_ssd)),
-        (media, hdd.saturating_add(more_hdd)),
-    );
-    // An update of an app kept on another drive copies its rollback copy there too
-    // (stage_on_drive), beside the folder there now. That drive often holds media that
-    // fills it, so it needs only room for that copy, not the reserve.
-    let own = if audit {
-        None
-    } else {
-        common::installed_base(cfg, &names[0])?
-    };
-    checks.extend(own.as_deref().map(|base| {
-        (
-            base,
-            app_bytes.saturating_add(1 << 30).saturating_add(more_ssd),
-            "drive the app is stored on",
-        )
-    }));
-    for (root, needed, what) in checks {
+    for need in needed {
+        let (root, own_drive) = (need.root.as_path(), need.own_drive);
         let (mut have, drive) = drive_space(root)?;
-        let own_drive = Some(root) == own.as_deref();
         let reserve = if own_drive {
             0
         } else {
             reserve_for(setting, drive)
         };
-        let wanted = needed.saturating_add(reserve);
+        let wanted = need.bytes.saturating_add(reserve);
         if have < wanted && own_drive {
             return Err(Error::new(&filled(
                 "There is not enough free space on the drive {app} is stored on ({folder}). The copy that lets NekoServer undo the update needs about {needed} GB, and {free} GB is free. Free up space on that drive",
@@ -5079,7 +5052,7 @@ fn room(
                 String::new()
             };
             return Err(no_room(
-                what,
+                need.what,
                 root,
                 have,
                 wanted,
@@ -5090,6 +5063,65 @@ fn room(
         }
     }
     Ok(retention)
+}
+/// The room a run needs on one drive, without the reserve kept free there.
+struct Need {
+    root: PathBuf,
+    bytes: u64,
+    /// The drive, as `no_room` says it.
+    what: &'static str,
+    /// The drive an update's app is kept on, which needs no reserve.
+    own_drive: bool,
+}
+/// What a run needs on each drive (see `room` for the arguments; `images`: the size of the
+/// apps' images). It only measures, so the dashboard can know it ahead (next_room.rs).
+fn needs(
+    cfg: &Value,
+    names: &[String],
+    paths: &(Vec<String>, Vec<String>),
+    (audit, database_upgrade): (bool, bool),
+    images: u64,
+) -> Result<Vec<Need>> {
+    let data = Path::new(string(cfg, "data_mount")?);
+    let media = Path::new(string(cfg, "media_mount")?);
+    let app_bytes = size(data, &paths.0)?;
+    let media_bytes = size(media, &paths.1)?;
+    let (ssd, hdd) = space_needed(app_bytes, media_bytes, images, audit);
+    let (more_ssd, more_hdd) = if database_upgrade {
+        immich_upgrade::extra_room(app_bytes)
+    } else {
+        (0, 0)
+    };
+    // The USB drive is not used by monthly maintenance.
+    let one = common::same_filesystem(data, media);
+    let mut found: Vec<Need> = space_checks(
+        one,
+        (data, ssd.saturating_add(more_ssd)),
+        (media, hdd.saturating_add(more_hdd)),
+    )
+    .into_iter()
+    .map(|(root, bytes, what)| Need {
+        root: root.to_path_buf(),
+        bytes,
+        what,
+        own_drive: false,
+    })
+    .collect();
+    // An update of an app kept on another drive copies its rollback copy there too
+    // (stage_on_drive), beside the folder there now. That drive often holds media that
+    // fills it, so it needs only room for that copy, not the reserve.
+    let own = if audit {
+        None
+    } else {
+        common::installed_base(cfg, &names[0])?
+    };
+    found.extend(own.map(|root| Need {
+        root,
+        bytes: app_bytes.saturating_add(1 << 30).saturating_add(more_ssd),
+        what: "drive the app is stored on",
+        own_drive: true,
+    }));
+    Ok(found)
 }
 /// The room checks of a run: the SSD for what it needs there, the HDD for what it needs
 /// there; or, with both on one filesystem (one drive for everything, or the disk Linux
@@ -11172,8 +11204,10 @@ pub(crate) mod tests {
         // upgraded database of Immich's next major) only, without the reserve and without
         // removing snapshots that are not on it.
         let room = &room[..room.find("\n}\n").unwrap()];
-        assert!(room.contains("common::installed_base(cfg, &names[0])?"));
-        assert!(room.contains("app_bytes.saturating_add(1 << 30).saturating_add(more_ssd),"));
+        let needs = &source[source.find("fn needs(").unwrap()..];
+        let needs = &needs[..needs.find("\n}\n").unwrap()];
+        assert!(needs.contains("common::installed_base(cfg, &names[0])?"));
+        assert!(needs.contains("app_bytes.saturating_add(1 << 30).saturating_add(more_ssd),"));
         assert!(room.contains("let reserve = if own_drive {\n            0\n"));
         assert!(
             room.find("if have < wanted && own_drive {").unwrap()

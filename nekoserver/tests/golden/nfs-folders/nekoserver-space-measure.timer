@@ -1,0 +1,9 @@
+[Unit]
+Description=NekoServer weekly look at what takes the space
+[Timer]
+OnCalendar=*-*-* 05:30:00 UTC
+OnCalendar=*-*-* 06:00:00 UTC
+OnCalendar=*-*-* 06:30:00 UTC
+Persistent=false
+[Install]
+WantedBy=timers.target

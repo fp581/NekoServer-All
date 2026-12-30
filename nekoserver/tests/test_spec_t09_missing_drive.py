@@ -51,6 +51,8 @@ CHECKED = {
     'system-update': [('system_update', 'run'), GUARD],
     # The System tab's daily answer, written on the app SSD.
     'system-check': [('system_check', 'run'), SSD_ONLY],
+    # What takes the space, measured on every drive and kept on the app SSD.
+    'space-measure': [('space_measure', 'run'), GUARD],
     'hdd-policy': [('os_policy', 'run'), GUARD],
     'music-backup': [('music_backup', 'run'), *COORDINATE],
     'storage-guard': [('startup', 'run'), ('backup', 'open_job'), GUARD],
