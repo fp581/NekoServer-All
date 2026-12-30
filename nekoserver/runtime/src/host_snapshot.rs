@@ -479,9 +479,36 @@ pub fn run(a: &Args) -> Result<()> {
     // back, so they are saved as they are. A Samba that a cut-off run left stopped and
     // that does not start is the night's reason in the report.
     backup::execute_with(Some(&job.data), "host", &job.cfgpath, || {
+        // The list of app passwords too, on every server, with or without a USB backup drive:
+        // a password changed since the last setup run is in the next Family Nest backup.
+        let list = backup::refresh_password_list(&job.data, &job.media);
+        let problem = list.err().map(|e| password_list_problem(&e));
         resume()?;
-        snapshot(&job.cfgpath, &job.cfg, &job.data, &job.media, &selected)
+        let night = snapshot(&job.cfgpath, &job.cfg, &job.data, &job.media, &selected)?;
+        Ok(with_password_list(night, problem))
     })
+}
+/// What a list of app passwords that could not be brought up to date is said as, in the
+/// journal at once (the snapshot after it may fail) and in the night's report.
+fn password_list_problem(error: &Error) -> String {
+    let said = filled(
+        "The encrypted list of app passwords on the media drive could not be brought up to date: {error}",
+        &[("error", error)],
+    );
+    println!("{said}");
+    said
+}
+/// The night's result, "done in part" also for a password list with a `problem`: under the
+/// report's key for it (backup::INCOMPLETE_PARTS), beside Steam's files left out.
+fn with_password_list(night: backup::Outcome, problem: Option<String>) -> backup::Outcome {
+    let Some(problem) = problem else {
+        return night;
+    };
+    let mut missing = night.partial.unwrap_or_else(|| json!({}));
+    missing["passwords"] = json!(problem);
+    backup::Outcome {
+        partial: Some(missing),
+    }
 }
 /// The Samba server setup manages, checked before its files are copied: (whether it is
 /// running, its unit). A standalone Samba server only (not AD/DC or winbind), with
@@ -728,6 +755,29 @@ fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The night brings the password list up to date on every server; one that could not be
+    /// is said on the dashboard, beside what else was left out, and never costs the snapshot.
+    #[test]
+    fn a_password_list_that_could_not_be_made_leaves_the_night_done_in_part() {
+        let night = |partial| backup::Outcome { partial };
+        assert!(with_password_list(night(None), None).partial.is_none());
+        let problem = password_list_problem(&Error::new("The drive is full"));
+        let steam = json!({"source": STEAM_LEFT_OUT, "left_out": ["steam"]});
+        for partial in [None, Some(steam)] {
+            let missing = with_password_list(night(partial.clone()), Some(problem.clone()))
+                .partial
+                .unwrap();
+            let shown = crate::collect::partial_reason(&missing);
+            assert!(shown.contains("list of app passwords"), "{shown}");
+            assert!(shown.contains("The drive is full"), "{shown}");
+            assert_eq!(shown.contains("Steam was open"), partial.is_some());
+        }
+        let source = include_str!("host_snapshot.rs");
+        let run = &source[source.find("pub fn run(").unwrap()..];
+        let refreshed = run.find("backup::refresh_password_list(").unwrap();
+        assert!(run.find("backup::coordinate(").unwrap() < refreshed);
+        assert!(refreshed < run.find("snapshot(&job.cfgpath").unwrap());
+    }
     #[test]
     fn a_written_snapshot_says_so_in_the_journal() {
         let files = vec![

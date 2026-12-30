@@ -10,6 +10,8 @@ import sys
 
 import account_store
 import account_setup
+import backup_secrets
+import native_runtime
 import setup_progress
 from guided_setup import terminal_qr
 from translatable import filled, listed, technical
@@ -311,6 +313,9 @@ def main():
         pending = account_setup.provision(config, apps, failures=failures)
     pending = finish_pending(SimpleNamespace(config=config, apply=True, log=print), pending, failures)
     passed_on = pass_on_qbittorrent(args.config, config, apps, before)
+    # A login changed here is in the backups' list at once, not only after the next night. With
+    # the drives file as setup and the Drives page left it: the settings file may be older.
+    backup_secrets.seal_password_list(config, print, native_runtime.BACKUP_GUARD)
     for line in where_saved(config):
         print(line)
     return 1 if pending or not passed_on else 0

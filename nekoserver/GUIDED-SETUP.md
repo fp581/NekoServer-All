@@ -290,7 +290,7 @@ sudo python3 backup_secrets.py --new-password
 sudo bash install.sh
 ```
 
-The first line asks for the new password twice. With a USB backup drive, the second line makes a new password list with it at once. Without one, the next monthly backup is the first to make a list with it (the first line says which). Backups made before still use the old password. If you remember it later, they still open with it.
+The first line asks for the new password twice. The second line makes a new password list with it at once, which the weekly USB copy and Family Nest then take. Backups made before still use the old password. If you remember it later, they still open with it.
 
 ### 15. The first checkup, and the finishing page
 

@@ -70,7 +70,7 @@ So an app that was taken over (by a poisoned update, say) could not be reached f
 
 | Copy | Encrypted? |
 | --- | --- |
-| Family Nest (another household's server) | **Yes.** Encrypted on your server before it leaves. It holds your photos, your Nextcloud files (unless you untick them) and the folders you add. It always holds what the apps need to come back: the list of app passwords (still sealed with your backup password inside), the nightly app settings backup, and Immich's and Nextcloud's database copies. The key the nest keeps opens all of it but the password list |
+| Family Nest (another household's server) | **Yes.** Encrypted on your server before it leaves. It holds your photos, your Nextcloud files (unless you untick them) and the folders you add. It always holds what the apps need to come back: the list of app passwords (once you have chosen a backup password, and still sealed with it inside), the nightly app settings backup, and Immich's and Nextcloud's database copies. The key the nest keeps opens all of it but the password list |
 | The list of app passwords and the apps' password files, in the monthly snapshots, Nextcloud's nightly backup and the copies on the USB backup drive | **Yes**, with a key only your backup password opens. A server set up without a backup password keeps them unencrypted, and says so |
 | The app settings on the USB backup drive | **Yes**, with the same key |
 | Everything else on the media drive: the nightly app backups, the server settings backups and the database copies | **No.** Anyone holding the drive can read them. They hold the apps' keys, sign-in tokens and password hashes |

@@ -430,7 +430,10 @@ passwords (`backups/password-lists`, sealed with your backup password), the nigh
 of the apps' settings (`backups/media-applications`), Immich's weekly database copies
 (`backups/immich-database`: albums, people, faces) and Nextcloud's nightly backup
 (`backups/nextcloud-nightly`: its settings, program and database). They go along even when
-you choose nothing else, and count toward your space. The page lists them with their size. When
+you choose nothing else, and count toward your space. The page lists them with their size.
+Setup brings the list of app passwords up to date each time it runs, and your server does so every night.
+Without a backup password there is no such list, and the nest gets none: see
+[The backup password](GUIDED-SETUP.md#14-the-backup-password). When
 your space is too small for everything, they go first. After a backup that did not fit,
 they are saved on their own, so the nest has a backup that a new server can bring the apps
 back from. The next backups send them before the rest, until everything fits again. If even
