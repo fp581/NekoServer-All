@@ -171,6 +171,23 @@ class DataLayoutTests(Erase):
         self.erase(size=8 * GB, minimum_bytes=0)
         self.assertTrue(self.writes())
 
+    def test_a_disk_prepared_because_it_is_empty_is_proven_so_before_the_first_write(self):
+        """`proof` sees the disk as it is, the disk is found again after it, and nothing is wiped."""
+        made = self.erase(proof=lambda row: self.events.append(('proof', row['path'])), uuid='u-1', partuuid='p-1')
+        self.assertEqual(made, self.part1)
+        kinds = [event[0] if isinstance(event[0], str) else event[0][0] for event in self.events]
+        self.assertEqual(kinds[:4], ['look', 'proof', 'look', 'sfdisk'])
+        self.assertNotIn('wipefs', kinds)
+        self.assertIn('uuid=p-1', self.writes()[0][1])
+        [mkfs] = [argv for argv, _ in self.writes() if argv[0] == 'mkfs.ext4']
+        self.assertEqual(mkfs[5], 'u-1')
+
+    def test_a_disk_that_is_not_proven_empty_is_not_written(self):
+        def proof(row):
+            raise storage_jobs.Refused('not_empty', 'It is not empty.')
+
+        self.assertEqual(self.refused(proof=proof), ('not_empty', 'It is not empty.'))
+
     def test_an_unknown_layout_writes_nothing(self):
         with self.assertRaises(ValueError):
             self.erase(layout='raid0')

@@ -37,7 +37,7 @@ FILESYSTEMS = ('ext4', 'xfs', 'btrfs')
 SET_SIGNATURES = ('linux_raid_member', 'LVM2_member', 'crypto_LUKS', 'zfs_member', 'ddf_raid_member', 'isw_raid_member')
 # What Linux itself runs from (as migrate.SYSTEM_MOUNTS, swap apart).
 SYSTEM_MOUNTS = {'/', '/boot', '/boot/efi', '/efi', '/usr', '/var', '/home'}
-LSBLK = 'NAME,KNAME,PATH,TYPE,SIZE,SERIAL,MODEL,TRAN,UUID,PARTUUID,FSTYPE,LABEL,MOUNTPOINTS,PKNAME,MAJ:MIN,FSUSED'
+LSBLK = 'NAME,KNAME,PATH,TYPE,SIZE,SERIAL,MODEL,TRAN,UUID,PARTUUID,FSTYPE,LABEL,MOUNTPOINTS,PKNAME,MAJ:MIN,FSUSED,RO'
 # Under the test flag only loop devices are disks, and only they may ever be erased.
 TEST_FLAG = 'NEKOSERVER_STORAGE_TEST'
 
@@ -439,6 +439,9 @@ def disk_row(disk, world, counts):
             if r.get('fstype')
         ],
         'partitions': len(parts),
+        'partuuids': [r.get('partuuid') for r in parts],
+        # Unless Linux says that it can be written to: older lsblk says it as text.
+        'read_only': disk.get('ro') not in (False, 0, '0'),
     }
 
 
@@ -691,6 +694,9 @@ def erase(
     journal=None,
     folder=BY_ID,
     look=None,
+    proof=None,
+    uuid=None,
+    partuuid=None,
 ):
     """Erase the disk named by `by_id` (its `serial` and `size_bytes` as the person saw
     them) and lay it out; returns the device to use: the new ext4 partition (`data`; the
@@ -698,7 +704,12 @@ def erase(
     for a mirror (`mirror_member`, `like` a present member's /dev path) a partition like
     that member's or, when the members are whole disks, the disk itself. `journal(fields)`
     is told each step's new ids before the step writes, so a cut-off erase is recognised
-    and never run again. Raises Refused before anything is written to a disk that may not be."""
+    and never run again. Raises Refused before anything is written to a disk that may not be.
+
+    `proof(row)`: for a disk that is prepared because nothing is on it (`data` only): asked
+    right before the first write, with the disk as it is then, and raises Refused unless
+    nothing is. The disk is not wiped first: there is nothing to wipe. `uuid` and `partuuid`:
+    the new filesystem's and partition's IDs, when they were made up before."""
     import uuid as uuids
 
     config = config or {}
@@ -719,14 +730,12 @@ def erase(
         return mirror_layout(by_id, disk, like, checked, tell, folder, write)
     if layout != 'data':
         raise ValueError(f'unknown layout {layout}')
-    partuuid, fsuuid = str(uuids.uuid4()), str(uuids.uuid4())
+    partuuid, fsuuid = partuuid or str(uuids.uuid4()), uuid or str(uuids.uuid4())
     tell({'phase': 'erase', 'partuuid': partuuid, 'uuid': fsuuid})
-    for found in reversed(row['filesystems']):
-        if found.get('path') and found['path'] != disk:
-            checked()
-            write(['wipefs', '--all', found['path']])
-    checked()
-    write(['wipefs', '--all', disk])
+    if proof:
+        proof(row)  # may take a minute: the disk is found again (checked) after it, before the write
+    else:
+        wipe_all(row, checked, write)
     tell({'phase': 'partition', 'partuuid': partuuid, 'uuid': fsuuid})
     checked()
     write(
@@ -740,6 +749,17 @@ def erase(
     write(['mkfs.ext4', '-q', '-L', (label or LABEL)[:16], '-U', fsuuid, part, size])
     settle()
     return part
+
+
+def wipe_all(row, checked, write):
+    """Every signature on the disk `row` (a `describe` row) taken away: its partitions' first."""
+    disk = row['path']
+    for found in reversed(row['filesystems']):
+        if found.get('path') and found['path'] != disk:
+            checked()
+            write(['wipefs', '--all', found['path']])
+    checked()
+    write(['wipefs', '--all', disk])
 
 
 def mirror_layout(by_id, disk, like, checked, tell, folder, write):
