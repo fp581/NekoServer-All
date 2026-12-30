@@ -906,7 +906,9 @@ class SetupQuestionTests(unittest.TestCase):
         source = (ROOT / 'modules/storage.py').read_text()
         # Asked by the drives step, after the drives (which are one page of their own).
         self.assertLess(
-            source.index('        place_drives(context, inventory)\n    choose_backup_times(context)'),
+            source.index(
+                '        place_drives(context, inventory)\n    new_drives.forget_used(context.config)\n    choose_backup_times'
+            ),
             source.index('def save_storage'),
         )
 

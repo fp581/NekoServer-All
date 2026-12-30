@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -112,14 +113,13 @@ class NeverARealDiskTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / 'ata-REAL_DISK_1234').symlink_to('/dev/null')
             looked = []
-            os.environ[storage_jobs.TEST_FLAG] = '1'
-            try:
-                with self.assertRaises(storage_jobs.Refused):
-                    storage_jobs.erase(
-                        'ata-REAL_DISK_1234', '1234', 1, folder=Path(folder), minimum_bytes=0, look=looked.append
-                    )
-            finally:
-                os.environ.pop(storage_jobs.TEST_FLAG)
+            with (
+                mock.patch.dict(os.environ, {storage_jobs.TEST_FLAG: '1'}),
+                self.assertRaises(storage_jobs.Refused),
+            ):
+                storage_jobs.erase(
+                    'ata-REAL_DISK_1234', '1234', 1, folder=Path(folder), minimum_bytes=0, look=looked.append
+                )
         self.assertEqual(looked, [])
 
 

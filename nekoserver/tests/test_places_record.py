@@ -298,6 +298,11 @@ WRITERS = {
         'modules/storage.py',
         "storage = config.setdefault('storage', {})",
     ): 'setup: saved by persist_config, which records',
+    (
+        'modules/storage.py',
+        "context.config.setdefault('storage', {}).update(copy.deepcopy(new['records']))",
+    ): 'setup, a new apps or media drive: saved by persist_config, which records',
+    ('new_drives.py', "config['storage'][key] = {}"): 'the apps drive or the media drive only, never in the record',
     ('native_runtime.py', "found['locations'] = config['locations']"): "the runtime's copy (drives.json)",
     ('neko_common.py', "new['locations'] = json.loads(json.dumps(saved['locations']))"): 'current_places itself',
 }

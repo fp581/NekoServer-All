@@ -622,8 +622,9 @@ no drive straight from the shop. For every disk that must not be touched, take
   `Preparing your new drive`, at several moments. Expected: setup run again offers
   **Finish preparing this drive**, or uses the drive when it was ready, and never offers another
   disk's partition to finish.
-- **REC-011 The media drive is lost, and the new one is bare** (RECOVERY.md, "The apps drive or
-  the media drive broke"). Expected: no format command is needed at any point.
+- **REC-011 The media drive is lost, and the new one is bare**
+  (RECOVERY.md, "The apps drive or the media drive broke"). Expected: no format command is
+  needed at any point.
 - **REC-012 Drives straight from the shop** (real hardware): one hard drive, one SSD and one USB
   drive, plugged in as sold. Look only, write nothing. Expected: note for each whether it reads
   as empty, how long the look took, and that the USB drive's row says that it is formatted.

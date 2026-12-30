@@ -2746,9 +2746,10 @@ def clear_leftovers(folder):
 # false under "photos": no removable drive for the weekly offline copy, by choice (the storage page).
 OFFLINE_WANTED = 'external_backup_wanted'
 PAGE_TITLE = 'Where should NekoServer store your apps and files?'
-PAGE_HINT = (
+PAGE_HINT = filled(
     'Choose a drive for each line. The files on it stay, and NekoServer adds folders of its own once you approve the '
-    'installation. ' + drive_table.ONLY_NEW_DRIVES + ' A drive that cannot be used for a line says why.'
+    'installation. {promise} A drive that cannot be used for a line says why.',
+    promise=drive_table.ONLY_NEW_DRIVES,
 )
 # How the page names the drive roles and the places (the terminal's own words are drive_table's).
 PAGE_ROLES = {

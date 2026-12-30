@@ -171,6 +171,8 @@ class RecoveryMenuTests(unittest.TestCase):
         for name, tree in self.files.items():
             for line, words in spec_sources.command_lists(tree):
                 program = words[1] if words[0] == 'sudo' and len(words) > 1 else words[0]
+                if name == 'new_drives.py' and words[:2] == ['e2fsck', '-n']:
+                    continue  # it only looks (-n): whether the filesystem setup made is whole
                 if program in REPAIR_PROGRAMS and (program != 'btrfs' or REPAIR_WORDS & set(words)):
                     repairs.append(name)
         self.assertEqual(set(repairs), {'recovery_wizard.py'}, repairs)

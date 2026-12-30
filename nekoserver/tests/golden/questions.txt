@@ -84,6 +84,8 @@ modules/tv.py
 music-setup.py
     Listener username:
     Listener password (this saves only a token made from it, not the password):
+new_drives.py
+    Prepare this new drive? | Prepare this new drive? | Finish preparing this drive?
 p2p_stream.py
     Paste your TMDB API key, to stream what the server does not have — Jellyfin looks up films and shows you do not have at TMDB, a free film database. Make an account at themoviedb.org, then open Settings, API, and copy the API key. Jellyfin saves it in its own settings.
 questions.py
