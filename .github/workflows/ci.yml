@@ -130,6 +130,27 @@ jobs:
         timeout-minutes: 6
         run: bash ../.github/browser-tests/run.sh
 
+  drives:
+    # The code that writes to a disk, on loop devices: the one erase, and a lost drive replaced
+    # with its photos brought back (tests/storage-loop-tests.sh says what it needs). Only here
+    # the real blkid, wipefs, sfdisk, mkfs and mount answer; the Python job fakes them.
+    name: Drives (loop devices)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ env.RELEASE_DIR }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - name: The filesystems to look into
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends btrfs-progs dosfstools exfatprogs xfsprogs
+      - name: Loop device tests
+        run: sudo bash tests/storage-loop-tests.sh
+
   restore-tool:
     # neko_restore.py is copied onto every card to be run on whatever PC the card ends up
     # in, so it promises Python 3.8 or newer: its own tests run on 3.8 here, so a newer
