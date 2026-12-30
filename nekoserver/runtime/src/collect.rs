@@ -4027,8 +4027,10 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             ),
             _ => continue,
         };
+        // A full space has an id of its own, so the phone names it (notify.rs nest_label).
+        let what = if full { "full" } else { "backup" };
         out.add(
-            format!("nest:backup:{}", nest_alert_id(nest)),
+            format!("nest:{what}:{}", nest_alert_id(nest)),
             "warning",
             title,
             &match detail.as_str() {
@@ -11233,7 +11235,11 @@ mod split_tests {
         nest_backup_alerts(&mut out, &s);
         assert_eq!(out.0[0]["title"], "Your backup space at Gran is full");
         assert_eq!(out.0[0]["detail"], said);
-        assert_eq!(out.0[0]["id"], "nest:backup:first");
+        assert_eq!(out.0[0]["id"], "nest:full:first");
+        assert_eq!(
+            crate::notify::label_of("nest:full:first").unwrap(),
+            "Your space at a Family Nest is full."
+        );
     }
 
     /// A hold is known by its id whatever its words, and one an earlier release wrote in

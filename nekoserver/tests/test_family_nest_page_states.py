@@ -443,6 +443,7 @@ class AlertPlaceTests(unittest.TestCase):
         cases = {
             'nest:kit:first': ['nest', 'nest-kit-first', 'Open the Family Nest page'],
             'nest:backup:n2': ['nest', 'nest-backups-n2', 'Open the Family Nest page'],
+            'nest:full:first': ['nest', 'nest-backups-first', 'Open the Family Nest page'],
             'nest:dated:first': ['nest', 'nest-restore-first', 'Open the Family Nest page'],
             'nest:check:nest-ab12': ['nest', 'nest-slot-nest-ab12', 'Open the Family Nest page'],
             'nest:future:nest-ab12': ['nest', 'nest-slot-nest-ab12', 'Open the Family Nest page'],

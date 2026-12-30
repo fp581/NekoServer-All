@@ -2451,6 +2451,7 @@ function issuePlace(id) {
   const cards = {
     kit: 'nest-kit-' + which,
     backup: 'nest-backups-' + which,
+    full: 'nest-backups-' + which,
     dated: 'nest-restore-' + which,
     check: 'nest-slot-' + which,
     future: 'nest-slot-' + which,

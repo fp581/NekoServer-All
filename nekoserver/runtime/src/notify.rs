@@ -171,6 +171,7 @@ fn nest_label(key: &str) -> Option<String> {
     let said = match what {
         // nest:<what>:<nest> (collect.rs nest_backup_alerts): this home's own backups.
         "backup" if nest => "Your backups to a Family Nest need attention.",
+        "full" if nest => "Your space at a Family Nest is full.",
         "dated" if nest => "Some of your Family Nest backups are dated in the future.",
         "kit" if nest => "No up-to-date Recovery Kit is saved for your Family Nest.",
         // nest:<what>:<slot id> (collect.rs nest_alerts): a slot kept here, said
