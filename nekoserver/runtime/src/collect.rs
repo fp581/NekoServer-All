@@ -3808,7 +3808,7 @@ fn nest_backup(one: &crate::nest::Place, id: String) -> Option<Value> {
         json!({"id": id, "from": invite.from, "state": status["state"],
         "message": status["message"], "hold": status["hold"], "last_success": status["last_success"]["at"],
         "paired_at": modified_at(&one.pairing_file()),
-        "no_folders": crate::nest::client::folders(&settings).is_empty(),
+        "no_folders": crate::nest::client::chosen_folders(one, &settings).is_empty(),
         "missing_folders": status["missing_folders"],
         "future": future_points(&points),
         "old_points": crate::nest::client::pairing(one),
@@ -3992,7 +3992,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
                 message,
             ),
             (true, _, _) => (filled("Backups to {who} failed", &[("who", &who)]), message),
-            // Backups run, but with no folder chosen they carry only what the apps need to
+            // Backups run, but with nothing ticked and no folder added they carry only what the apps need to
             // come back (nest::client::ALWAYS), never the photos and files.
             (false, _, Some(_)) if nothing => {
                 (filled("No folders are backed up to {who}", &[("who", &who)]), message)
@@ -4028,7 +4028,7 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             title,
             &match detail.as_str() {
                 _ if nothing && no_folders => {
-                    "No folders are chosen for these backups. Only what your apps need to come back goes there, when your server has it, not your photos and files. Choose the folders on the Family Nest page.".to_string()
+                    "No folders are chosen for these backups. Only what your apps need to come back goes there, when your server has it, not your photos and files. Choose what to back up on the Family Nest page.".to_string()
                 }
                 "" => "Open the Family Nest page for details. You can also press Test the connection there.".to_string(),
                 said if held => said.to_string(),

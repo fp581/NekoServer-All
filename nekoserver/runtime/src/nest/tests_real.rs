@@ -274,6 +274,40 @@ fn backed_up_files_come_back_the_same() {
     assert!(again["message"].as_str().unwrap().contains("not empty"));
 }
 
+/// Immich's library goes along with no folder added, and stays out once it is unticked.
+#[test]
+#[ignore]
+fn the_photos_go_along_until_they_are_unticked() {
+    let mut nest = Nest::new("apps", 1);
+    let library = nest.files().join("photos/immich-library");
+    fs::create_dir_all(library.join("upload")).unwrap();
+    random_file(&library.join("upload/beach.jpg"), 3_000_000);
+    nest.family.settings["app_folders"] = json!({"photos": library});
+    nest.choose(&[], 0.0);
+    client::backup_now(&nest.family).unwrap();
+    let status = nest.status();
+    assert_eq!(status["state"], "completed", "{status}");
+    let point = nest.snapshots()[0].clone();
+    assert_eq!(point["paths"], json!([library]));
+    let into = nest.base.join("restored");
+    let restored = nest.restore(point["id"].as_str().unwrap(), &into);
+    assert_eq!(restored["state"], "completed", "{restored}");
+    let back = hashes(&into.join(library.strip_prefix("/").unwrap()));
+    assert_eq!(back, hashes(&library));
+    assert_eq!(back.len(), 1);
+    // Unticked, with a folder of the person's own: only that one goes.
+    let docs = nest.files().join("Documents");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("diary.txt"), "today").unwrap();
+    write(
+        &nest.family.client_file("settings.json"),
+        &json!({"folders": [docs], "time": "off", "opted_out": ["photos"]}),
+    )
+    .unwrap();
+    client::backup_now(&nest.family).unwrap();
+    assert_eq!(nest.snapshots()[0]["paths"], json!([docs]));
+}
+
 /// Acceptance test 3: the family's login cannot delete a backup; the host's maintenance
 /// removes exactly what its dry run listed, even when a new backup came in meanwhile.
 #[test]

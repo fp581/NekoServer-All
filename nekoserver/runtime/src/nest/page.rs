@@ -310,6 +310,14 @@ pub fn state(place: &Place) -> Value {
         "most_nests": super::MOST_NESTS})
 }
 
+/// The apps' folders this server has (client::app_folders), for the page's tick boxes.
+fn app_folders_shown(place: &Place, settings: &Value) -> Vec<Value> {
+    client::app_folders(place, settings)
+        .into_iter()
+        .map(|app| json!({"id": app.id, "path": app.path, "chosen": app.chosen}))
+        .collect()
+}
+
 /// One nest this home backs up to, as the page shows it.
 fn client_state(place: &Place) -> Value {
     match client::paired(place) {
@@ -318,10 +326,12 @@ fn client_state(place: &Place) -> Value {
             // Read before the status: the page stops looking once the restore has ended, and
             // the status it keeps showing then must know of that end.
             let restore = read(&place.client_file("restore.json"));
+            let settings = read(&place.client_file("settings.json"));
             json!({
                 "paired": true,
                 "nest": {"from": invite.from, "host_name": invite.host_name, "address": invite.address, "quota_gb": invite.quota_gb},
-                "settings": read(&place.client_file("settings.json")),
+                "app_folders": app_folders_shown(place, &settings),
+                "settings": settings,
                 "status": client::status_shown(place),
                 "check": read(&place.client_file("check.json")),
                 "browse": read(&place.client_file("browse.json")),
@@ -680,6 +690,44 @@ pub fn valid_folder(place: &Place, folder: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The apps whose files are unticked: as the page sends them, or as saved when a page
+/// opened before this release sends none.
+fn opted_out(request: &Value, saved: &Value) -> Result<Vec<&'static str>> {
+    let listed = request["opted_out"]
+        .as_array()
+        .or(saved[client::OPTED_OUT].as_array());
+    listed
+        .into_iter()
+        .flatten()
+        .map(|id| {
+            client::APP_FOLDERS
+                .into_iter()
+                .find(|known| id == known)
+                .ok_or_else(|| {
+                    Error::new("This request is not supported. Reload the page and try again.")
+                })
+        })
+        .collect()
+}
+
+/// Refused when a chosen folder holds an app's files that are unticked: the backup would
+/// carry them all the same, while the page says that it does not.
+fn refuse_unticked_inside(chosen: &[PathBuf], apps: &[client::AppFolder]) -> Result<()> {
+    for app in apps.iter().filter(|app| !app.chosen) {
+        if let Some(folder) = chosen.iter().find(|folder| app.path.starts_with(folder)) {
+            let words = match app.id {
+                client::PHOTOS => "\"{folder}\" holds your photos, which you unticked. Take that folder off the list, or tick Photos (Immich)",
+                _ => "\"{folder}\" holds your Nextcloud files, which you unticked. Take that folder off the list, or tick Nextcloud files",
+            };
+            return Err(Error::new(&filled(
+                words,
+                &[("folder", &Technical(folder.display()))],
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn client_settings(place: &Place, request: &Value) -> Result<Value> {
     let folders = request["folders"].as_array().cloned().unwrap_or_default();
     if folders.len() > MOST_FOLDERS {
@@ -690,14 +738,19 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
     }
     // A folder chosen before stays chosen while its drive is not connected, so changing
     // the time or the limit never needs it taken off the list.
-    let saved = client::folders(&read(&place.client_file("settings.json")));
+    let before = read(&place.client_file("settings.json"));
+    let saved = client::folders(&before);
+    let opted_out = opted_out(request, &before)?;
+    let apps = client::app_folders(place, &json!({(client::OPTED_OUT): opted_out}));
     let mut chosen = vec![];
     for folder in &folders {
         let word = folder.as_str().unwrap_or("");
-        let path = match saved
-            .iter()
-            .find(|p| *p == Path::new(word.trim_end_matches('/')))
-        {
+        let typed = Path::new(word.trim_end_matches('/'));
+        // An app's own folder, typed before the page had its tick: the tick decides.
+        if apps.iter().any(|app| app.path == typed) {
+            continue;
+        }
+        let path = match saved.iter().find(|p| *p == typed) {
             Some(kept) => kept.clone(),
             None => valid_folder(place, word)?,
         };
@@ -705,6 +758,7 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
             chosen.push(path);
         }
     }
+    refuse_unticked_inside(&chosen, &apps)?;
     let time = request["time"].as_str().unwrap_or("02:00");
     if time != "off" && super::minutes(time).is_none() {
         return Err(Error::new("Choose a time like 02:00, or Off"));
@@ -733,6 +787,7 @@ fn client_settings(place: &Place, request: &Value) -> Result<Value> {
         "folders": chosen.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "time": time,
         "limit_mbps": limit,
+        (client::OPTED_OUT): opted_out,
     });
     write(&place.client_file("settings.json"), &settings)?;
     Ok(ok("Saved."))
@@ -742,8 +797,9 @@ fn backup_now(place: &Place) -> Result<Value> {
     if client::paired(place).is_none() {
         return Err(Error::new("Connect your server to a Family Nest first"));
     }
-    if client::folders(&read(&place.client_file("settings.json"))).is_empty() {
-        return Err(Error::new("Choose the folders to back up first"));
+    let settings = read(&place.client_file("settings.json"));
+    if client::chosen_folders(place, &settings).is_empty() {
+        return Err(Error::new("Choose what to back up first"));
     }
     if let Some(hold) = client::backup_held(place) {
         return Err(Error::new(hold.words()));
@@ -1142,6 +1198,46 @@ mod tests {
         )
         .is_err());
         assert_eq!(read(&p.client_file("settings.json"))["time"], "03:00");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_apps_folders_go_by_their_ticks_never_by_the_list() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/nest-ticks-{}", std::process::id()));
+        let mut p = place(&root);
+        let library = root.join("photos/immich-library");
+        p.settings["app_folders"] = json!({"photos": library});
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::create_dir_all(p.client()).unwrap();
+        let saved = || read(&p.client_file("settings.json"));
+        let shown = || app_folders_shown(&p, &saved());
+        // Typed by hand before the ticks: ticked, and off the list at the next save, also
+        // from a page opened before this release.
+        write(
+            &p.client_file("settings.json"),
+            &json!({"folders": [library], "time": "02:00"}),
+        )
+        .unwrap();
+        client_settings(&p, &json!({"folders": [library], "time": "02:00"})).unwrap();
+        assert_eq!(saved()["folders"], json!([]));
+        assert_eq!(shown()[0]["chosen"], true);
+        // Unticked, and still so after a save that says nothing of the ticks.
+        let unticked = json!({"folders": [], "time": "02:00", "opted_out": ["photos"]});
+        client_settings(&p, &unticked).unwrap();
+        assert_eq!(shown()[0]["chosen"], false);
+        client_settings(&p, &json!({"folders": [], "time": "03:00"})).unwrap();
+        assert_eq!(shown()[0]["chosen"], false);
+        // Refused while a folder on the list holds them.
+        let holds =
+            json!({"folders": [root.join("photos")], "time": "02:00", "opted_out": ["photos"]});
+        let refused = client_settings(&p, &holds).unwrap_err().to_string();
+        assert!(refused.contains("holds your photos"), "{refused}");
+        let unknown = json!({"folders": [], "opted_out": ["films"]});
+        assert!(client_settings(&p, &unknown).is_err());
+        // Ticked again.
+        client_settings(&p, &json!({"folders": [], "opted_out": []})).unwrap();
+        assert_eq!(shown()[0]["chosen"], true);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

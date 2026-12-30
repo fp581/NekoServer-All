@@ -1,4 +1,5 @@
-//! The family member's side: back up the chosen folders to the nest, retry by itself
+//! The family member's side: back up the photos, Nextcloud's files and the folders added to
+//! the nest, retry by itself
 //! when the connection breaks, list the restore points and restore one.
 //!
 //! What the page shows comes from `client/status.json`, which only this file writes:
@@ -121,6 +122,51 @@ pub fn folders(settings: &Value) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// The key of a nest's settings.json that names the apps' folders (APP_FOLDERS) the person
+/// unticked. One not named there is backed up, so a server from before this setting and a
+/// new pairing both send them.
+pub const OPTED_OUT: &str = "opted_out";
+
+/// The apps whose files go to every nest unless they are unticked: Immich's photo library
+/// and Nextcloud's files, by their ids in the "app_folders" of the nest's own settings.
+/// Setup writes there where each one is now, for the apps this server has
+/// (modules/family_nest.py), so a moved library is followed.
+pub const APP_FOLDERS: [&str; 2] = [PHOTOS, CLOUD];
+pub const PHOTOS: &str = "photos";
+pub const CLOUD: &str = "cloud";
+
+/// The folder of one app's files (APP_FOLDERS), and whether it is ticked for this nest.
+pub struct AppFolder {
+    pub id: &'static str,
+    pub path: PathBuf,
+    pub chosen: bool,
+}
+
+/// The apps' folders this server has, as `settings` (the page's) choose them.
+pub fn app_folders(place: &Place, settings: &Value) -> Vec<AppFolder> {
+    let opted_out = settings[OPTED_OUT].as_array();
+    APP_FOLDERS
+        .into_iter()
+        .filter_map(|id| {
+            let path = PathBuf::from(place.settings["app_folders"][id].as_str()?);
+            let chosen = !opted_out.is_some_and(|ids| ids.iter().any(|o| o == id));
+            path.is_absolute().then_some(AppFolder { id, path, chosen })
+        })
+        .collect()
+}
+
+/// Everything chosen for the backups to this nest: the folders the person added, then the
+/// apps' folders that are ticked, but for one a folder before it holds already.
+pub fn chosen_folders(place: &Place, settings: &Value) -> Vec<PathBuf> {
+    let mut chosen = folders(settings);
+    for app in app_folders(place, settings) {
+        if app.chosen && !chosen.iter().any(|folder| app.path.starts_with(folder)) {
+            chosen.push(app.path);
+        }
+    }
+    chosen
+}
+
 /// What the apps need to come back after a disaster, on the media drive: always backed up
 /// to every nest with the chosen folders (the owner's decision of 2026-12-20), so a
 /// Recovery Kit brings the apps back without anyone knowing to choose these folders.
@@ -160,12 +206,12 @@ pub fn always_included(place: &Place) -> Vec<(PathBuf, &'static str)> {
     ALWAYS
         .iter()
         .map(|(folder, what)| (media.join(folder), *what))
-        .filter(|(path, _)| std::fs::read_dir(path).is_ok_and(|mut found| found.next().is_some()))
+        .filter(|(path, _)| holds_something(path))
         .collect()
 }
 
-/// Which backup is due now, if any. `always`: something of ALWAYS is there to back up,
-/// so a backup is scheduled also with no folder chosen.
+/// Which backup is due now, if any. `always`: something goes along that nobody typed (an
+/// app's files, or something of ALWAYS), so a backup is scheduled also with no folder added.
 pub fn due(
     settings: &Value,
     status: &Value,
@@ -270,11 +316,11 @@ pub fn tick(place: &Place) -> Result<()> {
         // ended), a backup runs at once where the schedule runs them. Run to the end,
         // setup's restore asks for that backup itself (completed).
         if waited_for_a_person {
-            asked |= on_schedule(&settings);
+            asked |= on_schedule(place, &settings);
         }
         write(&place.client_file("status.json"), &status)?;
     }
-    let always = !always_included(place).is_empty();
+    let always = !always_included(place).is_empty() || !chosen_folders(place, &settings).is_empty();
     match due(
         &settings,
         &status,
@@ -582,7 +628,7 @@ pub fn start_new_backups(place: &Place) -> Result<()> {
             "Backups to this nest are not waiting because of older backups",
         ));
     }
-    if on_schedule(&read(&place.client_file("settings.json"))) {
+    if on_schedule(place, &read(&place.client_file("settings.json"))) {
         common::atomic(&place.client_file("run-now"), b"", 0o600)?;
     }
     Ok(())
@@ -718,7 +764,7 @@ impl<'a> Backup<'a> {
     /// to come back (ALWAYS) after them, but for what a chosen folder holds already. Each
     /// of ALWAYS is noted with its size for the page (always_included).
     fn what_to_back_up(&mut self) -> (Vec<PathBuf>, Vec<PathBuf>) {
-        let (mut present, missing) = split_present(&folders(&self.settings));
+        let (mut present, missing) = split_present(&chosen_folders(self.place, &self.settings));
         let mut noted = vec![];
         for (path, what) in always_included(self.place) {
             noted.push(json!({"path": path, "what": what, "bytes": bytes_here(&path)}));
@@ -728,6 +774,16 @@ impl<'a> Backup<'a> {
         }
         self.status["always_included"] = json!(noted);
         (present, missing)
+    }
+
+    /// Whether each app's files (Immich's photos, Nextcloud's files) were part of this backup.
+    fn app_files_sent(&self) -> (bool, bool) {
+        let apps = app_folders(self.place, &self.settings);
+        let sent = |id: &str| {
+            apps.iter()
+                .any(|app| app.id == id && app.chosen && holds_something(&app.path))
+        };
+        (sent(PHOTOS), sent(CLOUD))
     }
 
     /// When the slot is too small for everything, what the apps need goes first: once a
@@ -830,7 +886,7 @@ impl<'a> Backup<'a> {
                 "No folders are chosen to back up. Choose them on the Family Nest page.".to_string()
             } else {
                 filled(
-                    "None of the folders you chose to back up exists any more: {folders}. Choose folders again on the Family Nest page.",
+                    "None of the folders to back up can be found, or they are empty: {folders}. If they are on a drive, check that it is connected. Your earlier backups at the nest are not affected. You can change what is backed up on the Family Nest page.",
                     &[("folders", &Technical(list_words(&missing)))],
                 )
             };
@@ -849,11 +905,11 @@ impl<'a> Backup<'a> {
         Ok(Some(present))
     }
 
-    /// Read again before each try, so a speed limit or a folder added or removed during the
-    /// wait counts for this try.
+    /// Read again before each try, so a speed limit, or a folder added, removed or unticked
+    /// during the wait, counts for this try. Settings that can not be read change nothing.
     fn read_settings_again(&mut self, present: &mut Vec<PathBuf>) {
         let fresh = read(&self.place.client_file("settings.json"));
-        if !folders(&fresh).is_empty() {
+        if fresh["folders"].is_array() {
             self.settings = fresh;
             let (now_present, _) = self.what_to_back_up();
             if !now_present.is_empty() {
@@ -1164,14 +1220,22 @@ impl<'a> Backup<'a> {
             self.invite.from.clone()
         };
         let words = match ended.kind {
-            Kind::StorageFull => filled(
-                if always_saved {
-                    "The nest is full: this backup didn't fit in the {size} GB of space {who} gives you. Your earlier backups are not affected. The app settings and databases that a new server needs were saved separately, so they can still be restored. Ask {who} for more space, or back up fewer folders."
-                } else {
-                    "The nest is full: this backup didn't fit in the {size} GB of space {who} gives you. Your earlier backups are not affected. Ask {who} for more space, or back up fewer folders."
-                },
-                &[("size", &self.invite.quota_gb), ("who", &Given(&who))],
-            ),
+            Kind::StorageFull => {
+                let full = "The nest is full: this backup didn't fit in the {size} GB of space {who} gives you. Your earlier backups are not affected.";
+                let apps_saved = "The app settings and databases that a new server needs were saved separately, so they can still be restored.";
+                let advice = full_advice(self.app_files_sent());
+                let named: &crate::words::Named =
+                    &[("size", &self.invite.quota_gb), ("who", &Given(&who))];
+                sentences(
+                    [
+                        Some(filled(full, named)),
+                        always_saved.then(|| apps_saved.to_string()),
+                        Some(filled(advice, named)),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                )
+            }
             Kind::Credentials => filled(
                 "The nest refused your server's login or key. Press Test the connection, or ask {who} for a new invite.",
                 &[("who", &Given(&who))],
@@ -1211,6 +1275,17 @@ impl<'a> Backup<'a> {
     }
 }
 
+/// What a backup that did not fit says last: whose files it left unsaved, by whether
+/// Immich's photos and Nextcloud's files were part of it, and what to do.
+fn full_advice(app_files: (bool, bool)) -> &'static str {
+    match app_files {
+        (true, true) => "Your photos and Nextcloud files were not saved this time. Ask {who} for more space, or untick Photos (Immich) or Nextcloud files on the Family Nest page.",
+        (true, false) => "Your photos were not saved this time. Ask {who} for more space, or untick Photos (Immich) on the Family Nest page.",
+        (false, true) => "Your Nextcloud files were not saved this time. Ask {who} for more space, or untick Nextcloud files on the Family Nest page.",
+        (false, false) => "Ask {who} for more space, or back up fewer folders.",
+    }
+}
+
 /// Whether a backup skipped so many files that it is no backup to count on: a thousand or
 /// more, or a tenth or more of them (when at least ten were skipped, so one file open in
 /// another program in a small folder never counts).
@@ -1246,11 +1321,15 @@ pub fn usage_value(used: u64, quota_gb: u64) -> Value {
 /// backing that up as "Backed up" would, after a week, let the nest's tidy-up drop the
 /// good daily restore points.
 fn split_present(wanted: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    wanted.iter().cloned().partition(|p| {
-        p.is_absolute()
-            && p.is_dir()
-            && std::fs::read_dir(p).is_ok_and(|mut entries| entries.next().is_some())
-    })
+    wanted
+        .iter()
+        .cloned()
+        .partition(|p| p.is_absolute() && holds_something(p))
+}
+
+/// Whether `folder` is there and is not empty.
+fn holds_something(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some())
 }
 
 fn list_words(paths: &[PathBuf]) -> String {
@@ -2112,7 +2191,7 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
         // starts once the restore's hold ends, and only after setup's own restore.
         for id in place.nests() {
             let nest = place.for_nest(&id);
-            if on_schedule(&read(&nest.client_file("settings.json"))) {
+            if on_schedule(&nest, &read(&nest.client_file("settings.json"))) {
                 let _ = common::atomic(&nest.client_file("run-now"), b"", 0o600);
             }
         }
@@ -2120,8 +2199,8 @@ fn completed(place: &Place, state: &mut Value, done: &Value, original: bool, unf
 }
 
 /// Whether the schedule backs up to a nest: folders chosen, and a time not "off".
-fn on_schedule(settings: &Value) -> bool {
-    settings["time"] != "off" && !folders(settings).is_empty()
+fn on_schedule(place: &Place, settings: &Value) -> bool {
+    settings["time"] != "off" && !chosen_folders(place, settings).is_empty()
 }
 
 /// A restore into a new folder refused when its files (all of `snapshot` when no `paths`
@@ -2294,15 +2373,18 @@ fn holds_no_files(folder: &Path) -> bool {
 /// and in the alerts until the owner takes it off. Done by the job itself, so it holds
 /// also when nobody waits for the restore (setup let go with Ctrl+C). Only after it
 /// worked: chosen before, a failed restore would leave the next backup to save the empty
-/// folders as the newest restore point.
+/// folders as the newest restore point. The apps' own folders (app_folders) are left to
+/// their ticks: listed here too, unticking one would change nothing.
 fn back_up_restored(place: &Place, paths: &Value) -> Result<()> {
     let file = place.client_file("settings.json");
     let mut settings = read(&file);
+    let apps = app_folders(place, &settings);
     let asked: Vec<&str> = paths
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .filter(|path| !apps.iter().any(|app| app.path == Path::new(path)))
         .collect();
     if !folders(&settings).is_empty() || asked.is_empty() {
         return Ok(());
@@ -2362,6 +2444,138 @@ mod tests {
         let source = include_str!("client.rs");
         let body = &source[source.find("pub fn restore(").unwrap()..];
         assert!(body.contains("back_up_restored(place, &done[\"asked\"])"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A place whose server has Immich and Nextcloud, their files in photos/ and cloud/.
+    fn with_app_folders(root: &Path, place: Place) -> Place {
+        let mut place = place;
+        place.settings["app_folders"] =
+            json!({"photos": root.join("photos"), "cloud": root.join("cloud")});
+        place
+    }
+
+    /// A stand-in for restic that notes the folders of each backup it is asked for in
+    /// `args`, and refuses it at once.
+    fn restic_that_notes_backups(root: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *version*) echo 'restic 0.18.1';; *backup*) echo \"$@\" > {}/args; exit 12;; esac\n",
+            root.display()
+        );
+        let restic = root.join("no-restic");
+        std::fs::write(&restic, script).unwrap();
+        std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn the_apps_folders_are_chosen_until_they_are_unticked() {
+        let (root, place, _) = paired_place("app-folders");
+        let (photos, cloud) = (root.join("photos"), root.join("cloud"));
+        // A server without these apps has only the folders added.
+        let added = json!({"folders": ["/srv/docs"]});
+        assert_eq!(chosen_folders(&place, &added), [PathBuf::from("/srv/docs")]);
+        let place = with_app_folders(&root, place);
+        // Settings from before the ticks, and those of a new pairing, name no opt-out.
+        assert_eq!(
+            chosen_folders(&place, &added),
+            [PathBuf::from("/srv/docs"), photos.clone(), cloud.clone()]
+        );
+        assert_eq!(
+            chosen_folders(&place, &json!({"opted_out": ["photos"]})),
+            [cloud.clone()]
+        );
+        // One a folder added by hand is, or holds, is not sent twice.
+        for held in [&photos, &root] {
+            let typed = json!({"folders": [held], "opted_out": ["cloud"]});
+            assert_eq!(chosen_folders(&place, &typed), [held.clone()]);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With no folder added, a backup is scheduled and carries the apps' files; the folder
+    /// of a drive that is away is named, and the other still goes.
+    #[test]
+    fn a_backup_carries_the_apps_files_and_names_one_that_is_away() {
+        let (root, place, _) = paired_place("app-files");
+        let place = with_app_folders(&root, place);
+        restic_that_notes_backups(&root);
+        let (photos, cloud) = (root.join("photos"), root.join("cloud"));
+        std::fs::create_dir_all(&photos).unwrap(); // the empty folder a drive opens at
+        std::fs::create_dir_all(&cloud).unwrap();
+        std::fs::write(cloud.join("letter.txt"), "a file").unwrap();
+        let settings = json!({"folders": [], "time": "00:00"});
+        write(&place.client_file("settings.json"), &settings).unwrap();
+        tick_when_free(&place);
+        let args = std::fs::read_to_string(root.join("args")).unwrap();
+        assert!(args.contains(&*cloud.to_string_lossy()), "{args}");
+        assert!(!args.contains(&*photos.to_string_lossy()), "{args}");
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["missing_folders"], json!([photos]), "{status}");
+        // Both away: no backup, and the reason is said.
+        std::fs::remove_file(cloud.join("letter.txt")).unwrap();
+        std::fs::remove_file(root.join("args")).unwrap();
+        when_free(&place, "backup.lock");
+        backup_now(&place).unwrap();
+        assert!(!root.join("args").exists());
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["error_kind"], "folders");
+        let said = status["message"].as_str().unwrap();
+        assert!(said.contains("check that it is connected"), "{said}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_unticked_during_the_wait_is_left_out_of_the_next_try() {
+        let (root, place, invite) = paired_place("app-unticked");
+        let place = with_app_folders(&root, place);
+        let (photos, cloud) = (root.join("photos"), root.join("cloud"));
+        for folder in [&photos, &cloud] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("file"), "x").unwrap();
+        }
+        let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
+        let mut backup = Backup::new(&place, invite, json!({"folders": []}), json!({}), lock);
+        let mut present = backup.what_to_back_up().0;
+        assert_eq!(present, [photos, cloud.clone()]);
+        // Settings that can not be read change nothing.
+        backup.read_settings_again(&mut present);
+        assert_eq!(present.len(), 2);
+        let unticked = json!({"folders": [], "opted_out": ["photos"]});
+        write(&place.client_file("settings.json"), &unticked).unwrap();
+        backup.read_settings_again(&mut present);
+        assert_eq!(present, [cloud]);
+        drop(backup);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_backup_that_did_not_fit_names_the_files_and_what_to_untick() {
+        for (sent, unticks) in [
+            ((true, true), "untick Photos (Immich) or Nextcloud files"),
+            ((true, false), "untick Photos (Immich) on"),
+            ((false, true), "untick Nextcloud files on"),
+        ] {
+            let said = full_advice(sent);
+            assert!(said.contains("not saved this time"), "{said}");
+            assert!(said.contains("Ask {who} for more space"), "{said}");
+            assert!(said.contains(unticks), "{said}");
+        }
+        assert!(full_advice((false, false)).contains("fewer folders"));
+    }
+
+    #[test]
+    fn restored_app_folders_stay_with_their_ticks() {
+        let (root, place, _) = paired_place("app-restored");
+        let place = with_app_folders(&root, place);
+        let file = place.client_file("settings.json");
+        write(&file, &json!({"folders": [], "time": "02:00"})).unwrap();
+        back_up_restored(&place, &json!([root.join("photos"), root.join("cloud")])).unwrap();
+        assert_eq!(read(&file)["folders"], json!([]));
+        // They are on the schedule all the same.
+        assert!(on_schedule(&place, &read(&file)));
+        back_up_restored(&place, &json!([root.join("photos"), "/srv/docs"])).unwrap();
+        assert_eq!(read(&file)["folders"], json!(["/srv/docs"]));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3439,14 +3653,18 @@ mod tests {
         );
         std::fs::write(&restic, script).unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The photos are Immich's own folder, which nobody had to add.
+        let place = with_app_folders(&root, place);
         write(
             &place.client_file("settings.json"),
-            &json!({"folders": [photos], "time": "02:00"}),
+            &json!({"folders": [], "time": "02:00"}),
         )
         .unwrap();
         backup_now(&place).unwrap();
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["error_kind"], "storage_full");
+        let said = status["message"].as_str().unwrap();
+        assert!(said.contains("Your photos were not saved this time. Ask Grandma's house for more space, or untick Photos (Immich)"), "{said}");
         assert_eq!(status["always_saved"]["snapshot"], "s1");
         assert!(
             status["message"]

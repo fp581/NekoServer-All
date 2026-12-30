@@ -18,6 +18,8 @@ import questions  # noqa: E402
 from modules import family_nest  # noqa: E402
 
 INVITE = 'NEST1-abc'
+# A server with neither Immich nor Nextcloud (an answer missing means Nextcloud is on).
+NO_APPS = {'nextcloud': {'enabled': False}}
 KIT = {'kit': '/run/nekoserver-kit/sdb1/nekoserver-recovery.kit', 'label': 'GRAN', 'size': 16e9}
 
 
@@ -25,6 +27,44 @@ def answers(*typed):
     """A prompt that answers with `typed`, in order."""
     left = list(typed)
     return lambda _question: left.pop(0)
+
+
+class AppFoldersTests(unittest.TestCase):
+    """The apps' own folders written for the runtime (nest/client.rs APP_FOLDERS)."""
+
+    HOME = {
+        'data_mount': '/srv/nekoserver',
+        'media_mount': '/mnt/nekoserver-media',
+        'photos': {'deploy_immich': True},
+        'nextcloud': {'enabled': True},
+    }
+
+    def written(self, config):
+        return family_nest.settings(config, None, None, Path('/x/compose.yaml'), Path('/x/auth'))['app_folders']
+
+    def test_they_are_where_the_apps_keep_their_files(self):
+        self.assertEqual(
+            self.written(self.HOME),
+            {'photos': '/srv/nekoserver/photos/immich-library', 'cloud': '/mnt/nekoserver-media/cloud/files'},
+        )
+        # Moved on the Drives page: to the media drive, and to an Extra drive.
+        moved = {'locations': {'photos': 'media', 'cloud': 'd3'}, 'storage': {'d3': {'uuid': 'x', 'fstype': 'ext4'}}}
+        self.assertEqual(
+            self.written({**self.HOME, **moved}),
+            {
+                'photos': '/mnt/nekoserver-media/photos/immich-library',
+                'cloud': '/mnt/nekoserver-drives/d3/cloud/files',
+            },
+        )
+
+    def test_an_app_this_server_does_not_have_is_not_named(self):
+        self.assertEqual(list(self.written({**self.HOME, **NO_APPS})), ['photos'])
+        self.assertEqual(self.written({**self.HOME, **NO_APPS, 'photos': {'deploy_immich': False}}), {})
+
+    def test_the_runtime_knows_the_same_ids(self):
+        client = (ROOT / 'runtime' / 'src' / 'nest' / 'client.rs').read_text()
+        for app in family_nest.app_folders(self.HOME):
+            self.assertRegex(client, rf'pub const [A-Z]+: &str = "{app}";')
 
 
 class KitTests(unittest.TestCase):
@@ -184,7 +224,7 @@ class RestorePointTests(unittest.TestCase):
         line offers no slot."""
         with tempfile.TemporaryDirectory() as folder:
             said = []
-            ctx = SimpleNamespace(log=said.append, config={'data_mount': folder}, apply=True)
+            ctx = SimpleNamespace(log=said.append, config={**NO_APPS, 'data_mount': folder}, apply=True)
             self.setup_run(
                 ctx,
                 Path(folder),
@@ -210,7 +250,7 @@ class RestorePointTests(unittest.TestCase):
             (folder / 'client' / 'restore.json').write_text(json.dumps({'state': 'running', 'original': True}))
             (folder / 'client' / 'restore-original.json').write_text('{}')
             said = []
-            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
+            config = {**NO_APPS, 'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
             ctx = SimpleNamespace(log=said.append, config=config, apply=True)
             waited = mock.Mock(return_value={'state': 'completed'})
             self.setup_run(ctx, folder, wait_for_restore=waited)
@@ -225,7 +265,7 @@ class RestorePointTests(unittest.TestCase):
             new_linux = {'SETTINGS': folder / 'not-in-etc-yet.json'}
             chosen = {'folders': [str(folder)]}
             (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
-            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
+            config = {**NO_APPS, 'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
             ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
             offered = mock.Mock()
             self.setup_run(ctx, folder, offer_restore=offered, **new_linux)
@@ -284,7 +324,7 @@ class RestorePointTests(unittest.TestCase):
             for part in ('auth', 'client', 'private'):
                 (data / family_nest.NEST['folder'] / part).mkdir(parents=True)
         section = {'enabled': True, 'restore_offered': answered, **nest}
-        return {'data_mount': str(data), 'family_nest': section}
+        return {**NO_APPS, 'data_mount': str(data), 'family_nest': section}
 
     def pair(self, config, folders=()):
         folder = family_nest.nest_folder(config)
@@ -384,7 +424,7 @@ class RestorePointTests(unittest.TestCase):
             folder = self.paired_folder(folder)
             chosen = {'folders': [str(folder / 'Documents')]}
             (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
-            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': False}}
+            config = {**NO_APPS, 'data_mount': str(folder), 'family_nest': {'restore_offered': False}}
             ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
             runs = []
             offered = mock.Mock(side_effect=lambda *_: runs.append(family_nest.subprocess.run))
@@ -398,7 +438,7 @@ class RestorePointTests(unittest.TestCase):
         stopped part-way still enables it; this home's backups wait (client.rs tick)."""
         with tempfile.TemporaryDirectory() as folder:
             folder = self.paired_folder(folder)
-            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': False}}
+            config = {**NO_APPS, 'data_mount': str(folder), 'family_nest': {'restore_offered': False}}
             ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
             runs = []
 
@@ -433,7 +473,7 @@ class RestorePointTests(unittest.TestCase):
             folder = self.paired_folder(folder)
             chosen = {'folders': [str(folder / 'Pictures/2024')]}
             (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
-            config = {'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
+            config = {**NO_APPS, 'data_mount': str(folder), 'family_nest': {'restore_offered': True}}
             ctx = SimpleNamespace(log=mock.Mock(), config=config, apply=True)
             offered = mock.Mock()
             self.setup_run(ctx, folder, offer_restore=offered)
@@ -448,11 +488,31 @@ class RestorePointTests(unittest.TestCase):
             media.mkdir()
             chosen = {'folders': [str(media / 'Photos')]}
             (folder / 'client' / 'settings.json').write_text(json.dumps(chosen))
-            config = {'data_mount': str(folder), 'media_mount': str(media)}
+            config = {**NO_APPS, 'data_mount': str(folder), 'media_mount': str(media)}
             with mock.patch.object(family_nest, 'nest_folder', return_value=folder):
                 self.assertFalse(family_nest.folders_missing(config))
                 with mock.patch('os.path.ismount', return_value=True):
                     self.assertTrue(family_nest.folders_missing(config))
+
+    def test_an_app_s_files_missing_on_a_new_server_are_offered_unless_unticked(self):
+        """Immich's library goes to the nest without being on the list of folders, so a new
+        drive without it is a reason to offer the restore too."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = self.paired_folder(folder)
+            photos = {'photos': {'deploy_immich': True}}
+            config = {**NO_APPS, **photos, 'data_mount': str(folder), 'media_mount': str(folder / 'media')}
+            chosen = folder / 'client' / 'settings.json'
+            with (
+                mock.patch.object(family_nest, 'nest_folder', return_value=folder),
+                mock.patch('os.path.ismount', return_value=True),
+            ):
+                chosen.write_text(json.dumps({'folders': []}))
+                self.assertTrue(family_nest.folders_missing(config))
+                chosen.write_text(json.dumps({'folders': [], 'opted_out': ['photos']}))
+                self.assertFalse(family_nest.folders_missing(config))
+                chosen.write_text(json.dumps({'folders': []}))
+                (folder / 'photos' / 'immich-library').mkdir(parents=True)
+                self.assertFalse(family_nest.folders_missing(config))
 
     def test_a_restore_that_did_not_finish_stops_setup_and_is_offered_again(self):
         """Setup's restore into the folders' own places failed while nobody waited (a power
@@ -730,7 +790,7 @@ class HostSwitchedOffTests(unittest.TestCase):
         units = data / 'units'
         units.mkdir()
         (units / family_nest.TICK_TIMER).write_text('')
-        return SimpleNamespace(log=mock.Mock(), apply=True, config={'data_mount': str(data)}), units
+        return SimpleNamespace(log=mock.Mock(), apply=True, config={**NO_APPS, 'data_mount': str(data)}), units
 
     def test_switching_off_names_the_slots_and_needs_switch_off_typed(self):
         with tempfile.TemporaryDirectory() as folder:
