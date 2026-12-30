@@ -454,11 +454,11 @@ class EndOfTheDriveTests(ProtectCase):
         self.every_file('refused')
 
     def test_a_filesystem_that_reaches_the_end_never_gets_an_array(self):
+        """It is moved to the new drive first instead (loop_mirror_copy.py)."""
         sh('resize2fs', self.part('old.img'))
-        ended = self.protect({})
-        self.assertEqual(ended['message'], mirror_make.why_words('full_to_the_end'))
-        self.assertEqual(self.arrays(), [])
-        self.assertFalse([step for step in self.steps if 'mdadm' in step or 'wipefs' in step])
+        _config, world = self.world()
+        offer = mirror_make.offer(self.context({}), world['lsblk'], storage_jobs.describe(world))
+        self.assertEqual(offer['way'], mirror_make.COPY)
 
     def test_a_mirror_of_one_drive_an_earlier_try_left_is_joined(self):
         self.protect({})
