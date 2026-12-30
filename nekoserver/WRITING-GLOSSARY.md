@@ -39,6 +39,7 @@ confirmation words and texts kept inside other apps are formats: they keep what 
 | system drive | The drive Linux runs from (said so where a page first names it) | OS disk, system disk |
 | Extra drive | A drive added on the Drives page ("Extra drive d3") | |
 | mirror | Two drives that hold the same files | array, in sentences |
+| second copy | What the second drive of a mirror holds; making it is "Add protection" | redundancy |
 | disk | One physical device, on the Drives page's list | |
 | connected / not connected | The drive is there, or not | mounted / not mounted |
 | old copy | What a move left on the drive the files came from | |
