@@ -867,7 +867,7 @@ function serverApps(s) {
 }
 const severity = urgent => (urgent ? 'critical' : 'warning');
 /* Alerts about a drive: its guide, and the drives panel's cat. */
-const STORAGE_ISSUE = /^(mount|space|smart|heat|nas|array-[a-z]+):/;
+const STORAGE_ISSUE = /^(mount|space|smart|heat|cable|nas|array-[a-z]+):/;
 /* The jobs that update (the monthly run: backup, then updates; the update night, the
  * daily check, a NekoServer upgrade, the system updates): their guide is about updates,
  * not backups. */
@@ -891,6 +891,7 @@ const ALERT_GUIDES = [
   [id => id.startsWith('integrity:'), 'integrity'],
   [id => id.startsWith('smart:'), 'health'],
   [id => id.startsWith('heat:'), 'drive_heat'],
+  [id => id.startsWith('cable:'), 'drive_cable'],
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
   [id => id === 'backups:old-kept', 'old_backups'],
   [id => id.startsWith('job:') || ['backup-key', 'backups:not-on-drive'].includes(id), 'backup'],
@@ -1110,7 +1111,11 @@ function driveIssues(s, add) {
         'storage'
       );
     }
-    if (['fail', 'warning'].includes(smart.status)) {
+    if (smart.said_by) {
+      continue; // the same drive has another card, whose alert names both
+    }
+    const mirrorSaysIt = smart.in_mirror && smart.level !== 'fine';
+    if (['fail', 'warning'].includes(smart.status) && !mirrorSaysIt) {
       add(
         'smart:' + disk.id,
         filled(smart.status === 'fail' ? '{drive} is failing' : '{drive} may fail', { drive: asGiven(name) }),
@@ -2514,6 +2519,10 @@ function issueRow(issue) {
   }
   if (issue.id === OWNER_CHOICE) {
     actions.append(keyed(button('Choose who can see it', showOwners), 'open-' + issue.id));
+  }
+  const cable = cableDrive(text(issue.id));
+  if (cable) {
+    actions.append(cableButton(cable));
   }
   actions.append(
     keyed(
@@ -9439,12 +9448,17 @@ function fullness(percent) {
     ''
   );
 }
-// A drive's own health check (SMART) in the words of its alert (driveIssues).
-const SMART_WORDS = { pass: 'Passed', fail: 'Failing', warning: 'May fail' };
+// A drive's health in a word (drive_health.rs SMART_REASONS has the sentence).
+const SMART_WORDS = { pass: 'good', fail: 'failing', warning: 'needs attention' };
 const TOO_HOT = 'too hot';
+/* The findings of a drive that gives no answer about itself (drive_health.rs no_answer). */
+const SILENT_DRIVE = new Set(['silent', 'silent_usb']);
 function smartLine(smart) {
   if (smart.status === 'nas') {
     return el('p', '', 'Health: watched by your NAS. Keep its own alerts on.');
+  }
+  if (SILENT_DRIVE.has(smart.reason_code)) {
+    return el('p', '', 'Health: this drive doesn’t say.');
   }
   const fine = smart.status === 'pass' || smart.status === 'unknown';
   return el(
@@ -9458,6 +9472,263 @@ function smartLine(smart) {
     ])
   );
 }
+
+/* ---------- a drive's test of itself, and its cable (drive_test.rs, drive_buttons.rs) ---------- */
+/* The last button pressed for each drive ({op, at}): it counts until the readings are newer. */
+const DRIVE_PRESSED = new Map();
+function drivePressed(id) {
+  const pressed = DRIVE_PRESSED.get(id);
+  return pressed && pressed.at > count(state.status?.generated_at) ? pressed.op : '';
+}
+async function driveHealthSent(op, drive) {
+  const answer = await postControl(op, { drive });
+  if (answer.ok) {
+    DRIVE_PRESSED.set(drive, { op, at: nowSeconds() });
+  }
+  toast(answer.ok ? text(answer.message) : controlMessage(answer));
+  withFocus(() => {
+    renderHealth();
+    renderAttention();
+  });
+}
+/* The drive an alert about a cable is about: its id, from the alert's own (a mirror's drive)
+ * or from the drive's card. */
+function cableDrive(id) {
+  if (!id.startsWith('cable:')) {
+    return '';
+  }
+  const key = id.slice('cable:'.length);
+  const row = list(state.status?.storage).find(d => d.id === key);
+  return row ? text(object(row.smart).id) : key;
+}
+function cableButton(drive) {
+  const b = keyed(
+    button('I checked the cable', () => withPin(() => void driveHealthSent('drive-cable-checked', drive))),
+    'cable-' + drive
+  );
+  b.disabled = drivePressed(drive) === 'drive-cable-checked';
+  return b;
+}
+/* Where the drive's test of itself stands, in one line; '' when there is nothing to say. */
+function selfTestLine(smart) {
+  const test = object(smart.self_test),
+    last = object(test.last),
+    pressed = drivePressed(smart.id);
+  if (pressed === 'drive-test') {
+    return 'Self-test: it starts now.';
+  }
+  if (pressed === 'drive-test-stop') {
+    return 'Self-test: stopped.';
+  }
+  if (test.running === true || test.asked === true) {
+    const named = { percent: count(test.percent) };
+    return firstOf(
+      [
+        [
+          test.asked === true && test.running !== true,
+          filled('Self-test: {percent}% done. It waits until another task is done, then goes on.', named)
+        ],
+        [
+          test.asked === true,
+          filled(
+            'Self-test: {percent}% done. It stops by itself when a backup or an update starts, and goes on afterwards.',
+            named
+          )
+        ],
+        [
+          test.whole === true,
+          filled(
+            'Self-test: {percent}% done. NekoServer tests this drive a little each night, only when nothing else is running.',
+            named
+          )
+        ]
+      ],
+      filled('Self-test: {percent}% done.', named)
+    );
+  }
+  if (!numeric(last.at)) {
+    return '';
+  }
+  return filled(last.passed === true ? 'Last self-test: {date}, passed.' : 'Last self-test: {date}, not passed.', {
+    date: day(last.at)
+  });
+}
+/* Why a drive gets no test, or not the one it should (drive_test.rs "cannot" and "remark"). */
+const NO_SELF_TEST = {
+  no_tests: 'This drive can’t test itself. NekoServer still reads what it says about its health.',
+  old_tool: 'Install the newest Linux updates to let NekoServer test this drive.'
+};
+const SELF_TEST_REMARKS = {
+  usb_short: 'The USB case stops this drive’s long test, so NekoServer does the short one.',
+  usb_cut: 'The USB case stops this drive’s self-test. NekoServer tries again next month.',
+  no_end: 'This drive does not finish its self-test. NekoServer tries again next month.'
+};
+/* What comes next for the drive's test. */
+function selfTestNext(test) {
+  const done = { percent: count(test.percent) };
+  return firstOf(
+    [
+      [
+        test.own_schedule === true,
+        'Self-test: your Linux tests this drive on a schedule of its own, so NekoServer starts none.'
+      ],
+      [Boolean(test.cannot), NO_SELF_TEST[test.cannot] || NO_SELF_TEST.no_tests],
+      [Boolean(test.remark), SELF_TEST_REMARKS[test.remark] || ''],
+      [
+        test.late === true,
+        filled(
+          'Self-test: this drive needs longer than a month, because your server is busy at night. {percent}% done.',
+          done
+        )
+      ],
+      [
+        test.waiting === true && numeric(test.percent),
+        filled('Self-test: {percent}% of this month’s test is done. It goes on at night.', done)
+      ],
+      [
+        test.waiting === true || !numeric(object(test.last).at),
+        'Self-test: it waits for a quiet hour at night, when this drive is awake and not in use.'
+      ]
+    ],
+    'Self-test: the next one starts next month.'
+  );
+}
+/* A counter of the drive: how high it is, and how much of it is new since NekoServer
+ * began counting. */
+const DRIVE_COUNTERS = {
+  unreadable: ['Places the drive could not read: none.', 'Places the drive could not read: {count}.'],
+  replaced: ['Worn places it replaced with spare ones: none.', 'Worn places it replaced with spare ones: {count}.'],
+  cable: ['Errors on the cable: none.', 'Errors on the cable: {count}.']
+};
+function counterLine(name, counter, since) {
+  const { count: all, new: fresh } = object(counter),
+    [none, some] = DRIVE_COUNTERS[name];
+  if (!numeric(all)) {
+    return '';
+  }
+  if (all === 0) {
+    return none;
+  }
+  const growth =
+    fresh > 0
+      ? 'New ones since NekoServer began counting on {date}: {fresh}.'
+      : 'No new ones since NekoServer began counting on {date}.';
+  return sentences(filled(some, { count: all }), filled(growth, { date: day(since), fresh }));
+}
+function runningFor(hours) {
+  const days = Math.floor(hours / 24),
+    years = Math.floor(days / 365);
+  if (years < 1) {
+    return counted(days, { one: 'Running for {count} day in all.', other: 'Running for {count} days in all.' });
+  }
+  return counted(years, {
+    one: 'Running for more than {count} year in all.',
+    other: 'Running for more than {count} years in all.'
+  });
+}
+const WELL_AGAIN_DAYS = 30;
+function wellAgainLine(well) {
+  if (!numeric(well.at) || nowSeconds() - well.at > WELL_AGAIN_DAYS * 86400) {
+    return '';
+  }
+  return well.places === true
+    ? 'This drive is well again. The places it could not read were repaired.'
+    : 'This drive is well again.';
+}
+/* The cards whose details are open, so that a refresh does not close them. */
+const OPEN_HEALTH = new Set();
+function healthDetails(disk, smart) {
+  const details = object(smart.details),
+    box = el('details', 'more'),
+    lines = el('ul');
+  const said = smart.no_history
+    ? ['NekoServer can’t tell this drive from others by its serial number, so it can’t follow its health over time.']
+    : [
+        wellAgainLine(object(details.well_again)),
+        selfTestNext(object(smart.self_test)),
+        ...Object.keys(DRIVE_COUNTERS).map(name => counterLine(name, details[name], details.since)),
+        numeric(details.hours) ? runningFor(details.hours) : ''
+      ];
+  lines.append(...said.filter(Boolean).map(line => el('li', '', line)));
+  box.append(
+    keyed(el('summary', '', 'About this drive’s health'), 'drive-health-' + disk.id),
+    lines,
+    hint('A drive can still fail without any warning. Backups are what protect your files.')
+  );
+  box.open = OPEN_HEALTH.has(disk.id);
+  box.addEventListener('toggle', () => (box.open ? OPEN_HEALTH.add(disk.id) : OPEN_HEALTH.delete(disk.id)));
+  return box;
+}
+function testTakes(minutes) {
+  return minutes >= 90
+    ? counted(Math.round(minutes / 60), { one: 'It takes about {count} hour.', other: 'It takes about {count} hours.' })
+    : counted(minutes, { one: 'It takes about {count} minute.', other: 'It takes about {count} minutes.' });
+}
+function confirmDriveTest(disk, smart) {
+  const test = object(smart.self_test);
+  const said = [
+    filled(
+      '{drive} tests itself. Your files are not changed, and your apps keep running, though films may take longer to start.',
+      { drive: asGiven(text(disk.name, 'Drive')) }
+    ),
+    sentences(
+      numeric(test.minutes) ? testTakes(test.minutes) : '',
+      'It stops by itself when a backup or an update starts, and goes on afterwards.'
+    )
+  ];
+  withPin(() =>
+    confirmDialog(
+      '',
+      'Test this drive now?',
+      said,
+      'Test this drive',
+      () => void driveHealthSent('drive-test', smart.id)
+    )
+  );
+}
+/* "Test this drive now", or "Stop this test" while one runs. None for a drive that takes no
+ * test, or is failing: that one is not worked harder. */
+function driveTestButton(disk, smart) {
+  const test = object(smart.self_test),
+    pressed = drivePressed(smart.id);
+  if (!smart.id || test.cannot || test.own_schedule === true || smart.status === 'fail') {
+    return null;
+  }
+  const running = pressed ? pressed === 'drive-test' : test.running === true || test.asked === true;
+  const key = 'drive-test-' + disk.id;
+  return keyed(
+    running
+      ? button('Stop this test', () => withPin(() => void driveHealthSent('drive-test-stop', smart.id)))
+      : button('Test this drive now', () => confirmDriveTest(disk, smart)),
+    key
+  );
+}
+/* What a drive's card says of its health below the line above. */
+function healthNodes(disk, smart) {
+  const line = smart.id ? selfTestLine(smart) : '',
+    actions = el('div', 'update-actions');
+  const nodes = [
+    ...(line ? [el('p', '', line)] : []),
+    ...(smart.reason && !['pass', 'nas'].includes(smart.status) ? [hint(text(smart.reason))] : []),
+    ...(smart.too_hot === true ? [hint(HOT_DRIVE)] : [])
+  ];
+  if (numeric(smart.cable)) {
+    nodes.push(hint(counted(smart.cable, CABLE_SAID)));
+    actions.append(cableButton(smart.id));
+  }
+  const test = driveTestButton(disk, smart);
+  if (test) {
+    actions.append(test);
+  }
+  if (actions.children.length) {
+    nodes.push(actions);
+  }
+  return smart.id || smart.no_history ? [...nodes, healthDetails(disk, smart)] : nodes;
+}
+const CABLE_SAID = {
+  one: 'The connection to this drive made {count} error in the last 7 days. Check its cable.',
+  other: 'The connection to this drive made {count} errors in the last 7 days. Check its cable.'
+};
 function arrayLine(a) {
   const [, label] = ARRAY_BADGES[a.status] || ARRAY_BADGES.unknown;
   const named = { array: asGiven(text(a.name, 'Drive array')), state: label, progress: a.progress };
@@ -9489,9 +9760,12 @@ function memberRow(m) {
   const health = ['fail', 'warning'].includes(smart.status)
     ? text(smart.reason, 'Its health check found a problem')
     : '';
+  const cable = numeric(smart.cable)
+    ? counted(smart.cable, { one: '{count} cable error this week', other: '{count} cable errors this week' })
+    : '';
   const row = el('div', 'row');
   row.append(
-    el('span', 'mono', joined([text(m.device, 'drive'), errors, health, smart.too_hot === true ? TOO_HOT : ''])),
+    el('span', 'mono', joined([text(m.device, 'drive'), errors, health, cable, smart.too_hot === true ? TOO_HOT : ''])),
     badge(smart.status === 'fail' || memberFaulty(m) ? 'fail' : 'pass', text(m.state, 'state unknown'))
   );
   return row;
@@ -9529,12 +9803,7 @@ function driveCard(disk, old, arrays) {
     el('p', '', filled('{used} used of {total}', { used: bytes(disk.used), total: bytes(disk.total) })),
     smartLine(smart)
   );
-  if (smart.reason && !['pass', 'nas'].includes(smart.status)) {
-    card.append(hint(text(smart.reason)));
-  }
-  if (smart.too_hot === true) {
-    card.append(hint(HOT_DRIVE));
-  }
+  card.append(...healthNodes(disk, smart));
   if (disk.network === true) {
     const nas = nasLine();
     if (nas) {
@@ -10822,7 +11091,8 @@ const GUIDES = {
    * drive come first. */
   health: {
     title: 'A drive is wearing out or failing',
-    intro: 'When a drive’s health check warns, the drive can stop working any day. Act while it still works.',
+    intro:
+      'When the alert says to replace the drive, it can stop working any day. Act while it still works. When it only names a sign of damage or wear, check your backups and have a new drive ready.',
     steps: [
       'Open Backups and check that every backup shows a recent good copy. Connect the USB backup drive if it is not connected.',
       'Get a new drive at least as big. Connect it next to the old one and format it yourself first, because the move below never formats a drive.',
@@ -10840,6 +11110,18 @@ const GUIDES = {
       'Switch your server off and remove the dust inside.',
       'Give the drive more air: move your server out of a closed cupboard, or fit a small heat sink on the SSD.',
       'Wait 30 minutes. NekoServer then reads the temperature again, and the alert goes away once the drive has cooled down.'
+    ]
+  },
+  /* Errors between a drive and the server, and no sign that the drive is failing (drive_words.rs). */
+  drive_cable: {
+    title: 'Check a drive’s cable',
+    intro:
+      'The drive and your server count errors on the way between them. A loose or worn cable is the usual cause. Data is sent again after each error, so nothing is known to be lost.',
+    steps: [
+      'Switch your server off.',
+      'Unplug the drive’s data cable at both ends and push it in firmly again. If you have another cable, use that one.',
+      'Switch your server on and press “I checked the cable” at the alert. NekoServer then counts again from zero.',
+      'If the errors come back with a new cable, try another socket on the main board.'
     ]
   },
   acceptance: {
