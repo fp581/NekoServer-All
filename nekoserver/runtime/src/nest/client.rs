@@ -131,9 +131,9 @@ pub const OPTED_OUT: &str = "opted_out";
 /// and Nextcloud's files, by their ids in the "app_folders" of the nest's own settings.
 /// Setup writes there where each one is now, for the apps this server has
 /// (modules/family_nest.py), so a moved library is followed.
-pub const APP_FOLDERS: [&str; 2] = [PHOTOS, CLOUD];
-pub const PHOTOS: &str = "photos";
-pub const CLOUD: &str = "cloud";
+pub const APP_FOLDERS: [&str; 2] = [PHOTOS_ID, CLOUD_ID];
+pub const PHOTOS_ID: &str = "photos";
+pub const CLOUD_ID: &str = "cloud";
 
 /// The folder of one app's files (APP_FOLDERS), and whether it is ticked for this nest.
 pub struct AppFolder {
@@ -783,7 +783,7 @@ impl<'a> Backup<'a> {
             apps.iter()
                 .any(|app| app.id == id && app.chosen && holds_something(&app.path))
         };
-        (sent(PHOTOS), sent(CLOUD))
+        (sent(PHOTOS_ID), sent(CLOUD_ID))
     }
 
     /// When the slot is too small for everything, what the apps need goes first: once a

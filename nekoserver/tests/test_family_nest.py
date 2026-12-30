@@ -64,7 +64,7 @@ class AppFoldersTests(unittest.TestCase):
     def test_the_runtime_knows_the_same_ids(self):
         client = (ROOT / 'runtime' / 'src' / 'nest' / 'client.rs').read_text()
         for app in family_nest.app_folders(self.HOME):
-            self.assertRegex(client, rf'pub const [A-Z]+: &str = "{app}";')
+            self.assertRegex(client, rf'pub const [A-Z_]+: &str = "{app}";')
 
 
 class KitTests(unittest.TestCase):

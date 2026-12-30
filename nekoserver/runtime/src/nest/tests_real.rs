@@ -279,7 +279,7 @@ fn backed_up_files_come_back_the_same() {
 #[ignore]
 fn the_photos_go_along_until_they_are_unticked() {
     let mut nest = Nest::new("apps", 1);
-    let library = nest.files().join("photos/immich-library");
+    let library = nest.files().join("library");
     fs::create_dir_all(library.join("upload")).unwrap();
     random_file(&library.join("upload/beach.jpg"), 3_000_000);
     nest.family.settings["app_folders"] = json!({"photos": library});

@@ -716,7 +716,7 @@ fn refuse_unticked_inside(chosen: &[PathBuf], apps: &[client::AppFolder]) -> Res
     for app in apps.iter().filter(|app| !app.chosen) {
         if let Some(folder) = chosen.iter().find(|folder| app.path.starts_with(folder)) {
             let words = match app.id {
-                client::PHOTOS => "\"{folder}\" holds your photos, which you unticked. Take that folder off the list, or tick Photos (Immich)",
+                client::PHOTOS_ID => "\"{folder}\" holds your photos, which you unticked. Take that folder off the list, or tick Photos (Immich)",
                 _ => "\"{folder}\" holds your Nextcloud files, which you unticked. Take that folder off the list, or tick Nextcloud files",
             };
             return Err(Error::new(&filled(
