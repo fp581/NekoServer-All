@@ -27,7 +27,7 @@ To do this another time, press Enter alone at the address, or press **Set up pho
 - **To switch alerts off:** run `sudo bash install.sh` and switch **Send alerts to my phone** off on the first page.
 - **The whole server is off?** Then it cannot send its own alert. For that, set up outage warnings ([HEARTBEAT.md](HEARTBEAT.md)): a service outside your home warns you when your server stops checking in.
 
-Who can read your alerts: on the public ntfy server (`ntfy.sh`), anyone who knows a topic's address can read it without signing in. A long random name makes it hard to guess, but it is not a lock. The alerts name what is wrong ("Media drive needs attention."), never your files, passwords or addresses. For a topic only you can read, use an ntfy server with accounts and an access token.
+Who can read your alerts: on the public ntfy server (`ntfy.sh`), anyone who knows a topic's address can read it without signing in. A long random name makes it hard to guess, but it is not a lock. The alerts name what is wrong ("Media drive needs attention."), never your files, passwords or addresses. When a mirror loses a drive, the alert also has that drive's make, size and serial number. For a topic only you can read, use an ntfy server with accounts and an access token.
 
 ---
 

@@ -393,6 +393,36 @@ unmounts the drive. Evidence: the review, `/etc/fstab`, `findmnt`, the app snaps
 manifest, `tar -t` of the monthly snapshot, the rollback's log, the dashboard, the
 journal with the drive away. Cleanup: snapshot.
 
+## A mirror names the drive it lost
+
+By hand, when the code of `known_drives.rs`, `mirror_words.rs` or `bays.rs` changed. A virtual machine whose disks have a model and a
+serial number (set in the machine's settings), once with an mdadm RAID1 and once with a Btrfs
+RAID1 as the media drive, and a spare disk. Run it in this order:
+
+1. The mirror whole: the Drives page lists both disks under **Mirrors**, and
+   `/var/lib/nekoserver-drives/known.json` holds them, readable by root only.
+2. One disk detached while the server runs, and something written on the mirror. Expected within
+   a few minutes: the alert, the phone alert and the mirror's card name that disk by its serial
+   number, and the other one as the one to leave in.
+3. The same again from the snapshot, but with the server off while the first disk is detached, so
+   that the kernel names shift. The same disk is named.
+4. The spare added from the page. While it is filled, the old disk is still named, and the note is
+   unchanged. The result names both disks. Once the mirror is whole, the note holds the new one.
+   Then the other old disk is detached: that one is named.
+5. The power cut while the spare is filled: after the start the failed disk is still named.
+6. A server of an earlier release whose mirror has already lost a disk, upgraded: no disk is named
+   as failed, and the one that works is listed.
+7. An mdadm mirror with a spare of its own: the spare takes over, and the failed disk is named.
+8. Two disks with one serial number: no disk is named, and the working one is told by its port.
+
+`tests/mirror-loop-tests.sh` (as root) checks on real arrays that Linux still shows what the note
+is made from. The rest needs real hardware, and nothing else proves it: a bay's light (that only the right bay
+blinks, that it stops after 30 minutes, after a restart and when the rebuild starts, and that
+**No** takes the button away); what a USB case gives as its serial number, awake and asleep; and
+that the serial number shown is the one on the label, for each brand at hand. Evidence: the alert, the
+phone's message, the page, the note before and after, `cat /proc/mdstat` or `btrfs filesystem show`.
+Cleanup: snapshot.
+
 ## The eight safety rules
 
 Each rule holds across many tests. The invariant is stated for NekoServer, with the

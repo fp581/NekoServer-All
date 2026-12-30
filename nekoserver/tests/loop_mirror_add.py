@@ -88,6 +88,26 @@ class MirrorOnLoopTests(unittest.TestCase):
             sleep=lambda seconds: time.sleep(1),
         )
 
+    def md_shows(self, md, slots):
+        """What known_drives.rs reads of an array: its identity, and the slot of each member
+        that works."""
+        folder = Path(f'/sys/block/{md}/md')
+        links = [link for link in Path('/dev/disk/by-id').glob('md-uuid-*') if Path(os.readlink(link)).name == md]
+        self.assertTrue(links or (folder / 'uuid').exists(), 'the array has an identity of its own')
+        self.assertEqual((folder / 'raid_disks').read_text().strip(), '2')
+        self.assertEqual((folder / 'degraded').read_text().strip(), str(2 - len(slots)))
+        working = [dev for dev in folder.glob('dev-*') if 'in_sync' in (dev / 'state').read_text()]
+        self.assertEqual({dev.name[len('dev-') :]: (dev / 'slot').read_text().strip() for dev in working}, slots)
+
+    def btrfs_shows(self, uuid, devices, missing=()):
+        """The same of an open Btrfs mirror: its numbers, which of them are missing, and the
+        devices, by their kernel names."""
+        folder = Path('/sys/fs/btrfs') / uuid
+        flags = {info.name: (info / 'missing').read_text().strip() for info in (folder / 'devinfo').iterdir()}
+        self.assertEqual({name for name, flag in flags.items() if flag == '1'}, set(missing))
+        there = {link.name for link in (folder / 'devices').iterdir() if link.exists()}
+        self.assertEqual(there, {Path(device).name for device in devices})
+
     def files(self, folder, count=12):
         """Files of random data written in `folder`: {name: sha256}."""
         written = {}
@@ -112,12 +132,14 @@ class MirrorOnLoopTests(unittest.TestCase):
         pool.mkdir()
         sh('mount', f'{a}p2', str(pool))
         written = self.files(pool)
+        self.btrfs_shows(uuid, [f'{a}p2', f'{b}p2'])
         sh('umount', str(pool))
         # The drive is lost: its loop device goes, and the pool opens degraded on the one left.
         self.lose('b.img', b)
         subprocess.run(['btrfs', 'device', 'scan', '--forget'], check=False)
         sh('mount', '-o', 'degraded', f'{a}p2', str(pool))
         self.addCleanup(lambda: subprocess.run(['umount', str(pool)], check=False))
+        self.btrfs_shows(uuid, [f'{a}p2'], missing=['2'])
         written |= self.files(pool, 3)  # written while the drive was missing: balanced after
         array = mirror_add.find(f'btrfs-{uuid}', run, '/sys/block')
         self.assertTrue(array['degraded'])
@@ -128,6 +150,7 @@ class MirrorOnLoopTests(unittest.TestCase):
         self.assertIn('your data is on both drives again', result['message'])
         self.assertEqual(self.journal, ['erase', 'add', 'rebuild'])
         self.assertTrue(self.cleared, 'the journal goes: the page is never held')
+        self.btrfs_shows(uuid, [f'{a}p2', f'{c}p2'])
         shown = sh('btrfs', 'filesystem', 'show', '--raw', uuid)
         self.assertNotIn('missing', shown.lower())
         self.assertIn(f'{c}p2', shown)
@@ -162,10 +185,12 @@ class MirrorOnLoopTests(unittest.TestCase):
         sh('mount', f'/dev/{md}', str(mounted))
         self.addCleanup(lambda: subprocess.run(['umount', str(mounted)], check=False))
         written = self.files(mounted)
+        self.md_shows(md, {f'{Path(a).name}p2': '0', f'{Path(b).name}p2': '1'})
         # The drive is lost.
         sh('mdadm', f'/dev/{md}', '--fail', f'{b}p2')
         sh('mdadm', f'/dev/{md}', '--remove', f'{b}p2')
         self.lose('b.img', b)
+        self.md_shows(md, {f'{Path(a).name}p2': '0'})
         array = mirror_add.find(f'md-{md}', run, '/sys/block')
         self.assertTrue(array and array['degraded'], array)
         disk, c = self.loop('c.img', 112)
@@ -180,6 +205,7 @@ class MirrorOnLoopTests(unittest.TestCase):
                 break
             time.sleep(1)
         self.assertEqual(Path(f'/sys/block/{md}/md/degraded').read_text().strip(), '0')
+        self.md_shows(md, {f'{Path(a).name}p2': '0', f'{Path(c).name}p2': '1'})
         self.assertIn(f'{Path(c).name}p2', sh('mdadm', '--detail', f'/dev/{md}'))
         sh('sync')
         sh('sh', '-c', 'echo 3 > /proc/sys/vm/drop_caches')

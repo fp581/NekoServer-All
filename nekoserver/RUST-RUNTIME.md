@@ -5,7 +5,7 @@ This page is the technical reference for the compiled program that runs NekoServ
 | Native command | Installed task |
 | --- | --- |
 | serve | Continuously running localhost dashboard HTTP service, including live hardware readings and the process list (unprivileged; fan and light changes are only passed to `control`) |
-| control | Root fan-curve and RGB lighting service behind a private socket (`--restore` hands every fan back to the motherboard; `--set-pin` reads a new PIN on standard input) |
+| control | Root fan-curve and RGB lighting service behind a private socket, which also switches the light of a failed drive's bay (`--restore` hands every fan back to the motherboard; `--set-pin` reads a new PIN on standard input) |
 | hardware | Prints what the dashboard can read on the server (sensors, graphics, network, drives), for checking detection |
 | media-health | The app health check: a GET-only local media API and container audit. It runs before and after a media app's update and in the monthly check, and every hour when `monitoring.enabled` is `true` |
 | maintenance, maintenance-resume | The monthly check, and finishing or undoing an update or check that was cut off |
@@ -24,7 +24,7 @@ This page is the technical reference for the compiled program that runs NekoServ
 | diagnostic-report | The report for a helper, printed as plain text (`sudo bash install.sh --report`; the dashboard's Help page gets the same through the control service). Only the fields listed in `src/shared.json` can be in it, and free text goes through `src/report_filter.rs`. It writes nothing and sends nothing. |
 | name-lookup-check | Every 10 minutes (`nekoserver-name-lookup-check.timer`): whether names on the internet can be looked up, by asking for the address of `api.github.com`, which the daily update check uses too. When that fails, it tries the last address it found, to tell a broken name lookup from an internet that is down. The dashboard's collector, which has no network, reads the result |
 | jellyfin-streaming-sync | Started when P2P Stream writes into its two folders (a systemd folder watch), and every 10 minutes by a timer, because the watch is not recursive and misses a new episode in a season folder that was there already. It looks only at the title and season folders changed since its last check, and asks Jellyfin to scan "Streaming films" or "Streaming shows" when something found in search is not listed there or has no poster, at most every 20 seconds per library |
-| collect | Scheduled dashboard metrics, disks/SMART, application state and sanitized reports |
+| collect | Scheduled dashboard metrics, disks/SMART, application state and sanitized reports; notes the drives' names in `/var/lib/nekoserver-drives` |
 | preservation | Weekly original-photo archive and Immich database dump |
 | weekly | Scheduled mounted external add-only photo copy |
 | hdd-policy | Guarded media SATA standby setup at installation/boot |
