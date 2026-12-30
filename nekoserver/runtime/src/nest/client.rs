@@ -3563,7 +3563,7 @@ mod tests {
         let before = json!({"usage": usage_value(100_000_000_000, 500)});
         let full = Ended::stopped(Kind::StorageFull, "507 Insufficient Storage".into());
         Backup::new(&place, invite, json!({}), before, lock)
-            .failed_with(&full, false)
+            .failed_with(&full)
             .unwrap();
         let usage = read(&place.client_file("status.json"))["usage"].clone();
         assert_eq!(usage["percent"], 94.0);
