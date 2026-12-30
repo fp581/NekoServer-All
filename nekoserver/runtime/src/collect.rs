@@ -3399,6 +3399,52 @@ fn mark_held(s: &mut Value) {
         }
     }
 }
+/// The tasks that stop apps for a while, each with the one app it stops (None: any of
+/// them): the nightly app backup, the Immich database copy, the weekly USB copy, the monthly
+/// check, the update night, an upgrade (its setup starts the apps anew) and the system
+/// updates (a new Docker starts every app anew).
+const APP_STOPPING_TASKS: [(&str, Option<&str>); 8] = [
+    ("applications", None),
+    ("database", Some("immich")),
+    ("external", Some("nextcloud")),
+    ("maintenance", None),
+    ("updates", None),
+    ("upgrade", None),
+    ("system_updates", None),
+    ("system_updates_monthly", None),
+];
+/// Whether a task at work now may stop `app`: one of APP_STOPPING_TASKS, a change on the
+/// Drives or the Media folders page, or an app being added or removed.
+fn task_pauses(s: &Value, app: &str) -> bool {
+    let by_task = s["backups"].as_array().into_iter().flatten().any(|job| {
+        job["status"] == "running"
+            && APP_STOPPING_TASKS
+                .iter()
+                .any(|(id, only)| job["id"] == *id && only.is_none_or(|only| only == app))
+    });
+    by_task
+        || s["storage_job"]["working"] == true
+        || s["add_apps"]["job"]["status"] == "running"
+        || s["media_change"]["state"] == "working"
+}
+/// Marks the apps a task at work may stop (`task_pauses`), and those of them that are stopped
+/// now (`stopped_by_task`): decided here, once, for the alerts, the phone and the page. The
+/// second ones raise nothing until the task is over; still stopped then, they do. An app that
+/// runs and does not answer, or keeps restarting, is not the task's doing.
+fn mark_paused_by_tasks(s: &mut Value) {
+    let marks: Vec<bool> = s["applications"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|app| task_pauses(s, text(&app["id"])))
+        .collect();
+    let apps = s["applications"].as_array_mut().into_iter().flatten();
+    for (app, pauses) in apps.zip(marks) {
+        let stopped = ["exited", "created", "missing", "paused"].contains(&text(&app["state"]));
+        app["task_pauses"] = json!(pauses);
+        app["stopped_by_task"] = json!(pauses && stopped);
+    }
+}
 /// The names in setup's list of recommended download sources waiting for an answer, cut
 /// to a sensible length; anything else in the file is dropped.
 fn recommended_sources(report: &Value) -> Value {
@@ -3633,7 +3679,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     load_alerts(&mut out, s);
     nas_hold_alert(&mut out, s, &held, named);
     for a in s["applications"].as_array().into_iter().flatten() {
-        if !held_rows.iter().any(|h| h["id"] == a["id"]) {
+        if a["stopped_by_task"] != true && !held_rows.iter().any(|h| h["id"] == a["id"]) {
             app_alert(&mut out, a);
         }
     }
@@ -4981,12 +5027,13 @@ fn media_alerts(out: &mut Alerts, s: &Value) {
         );
     }
     // Failed checks only of apps that are stopped on purpose (held: a drive away, Docker
-    // down) are said by that one alert; "restart it on Your apps" can't help them.
+    // down) are said by that one alert; "restart it on Your apps" can't help them. Nor can
+    // it help an app a task has stopped, which starts again by itself.
     let held_ids: Vec<&str> = s["applications"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|a| a["held"] == true)
+        .filter(|a| a["held"] == true || a["stopped_by_task"] == true)
         .map(|a| text(&a["id"]))
         .collect();
     let failed: Vec<&str> = s["media"]["checks"]
@@ -5814,6 +5861,7 @@ pub fn run(a: &Args) -> Result<()> {
     result["media_change"] =
         json!({"state": media["state"], "message": media["message"], "at": media["at"]});
     mark_held(&mut result);
+    mark_paused_by_tasks(&mut result);
     result["alerts"] = alerts(&result);
     // The readings are published even when the SSD can't keep the collector's own state
     // (unplugged since the readings began, or remounted read-only after errors): a
@@ -9803,6 +9851,48 @@ mod user_panel_tests {
         assert_eq!(raised[0]["level"], "warning");
         assert_eq!(raised[0]["title"], "Apps drive is too hot");
         assert_eq!(raised[0]["detail"], HOT_ADVICE);
+    }
+    /// An app a task has stopped raises nothing while that task runs, and is an alert once it
+    /// is over and the app still stopped. Any other trouble is said at once.
+    #[test]
+    fn an_app_stopped_by_a_task_at_work_waits_for_its_end() {
+        let raised = |app: &str, state: &str, part: Value| {
+            let mut s = json!({"applications": [
+                {"id": app, "name": app, "state": state, "health": "unknown", "responding": null}]});
+            for (key, value) in part.as_object().unwrap() {
+                s[key.as_str()] = value.clone();
+            }
+            mark_held(&mut s);
+            mark_paused_by_tasks(&mut s);
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| text(&a["id"]).starts_with("app:"))
+        };
+        let task =
+            |id: &str, status: &str| json!({"backups": [{"id": id, "name": id, "status": status}]});
+        for (id, only) in APP_STOPPING_TASKS {
+            assert!(
+                !raised(only.unwrap_or("qbittorrent"), "exited", task(id, "running")),
+                "{id}"
+            );
+            assert!(
+                raised("qbittorrent", "exited", task(id, "pass")),
+                "{id} is over"
+            );
+        }
+        // One that stops a single app says nothing for the others.
+        assert!(raised("qbittorrent", "exited", task("database", "running")));
+        assert!(raised("jellyfin", "exited", task("music", "running")));
+        for part in [
+            json!({"storage_job": {"working": true}}),
+            json!({"add_apps": {"job": {"status": "running"}}}),
+            json!({"media_change": {"state": "working"}}),
+        ] {
+            assert!(!raised("jellyfin", "missing", part.clone()), "{part}");
+        }
+        assert!(raised("jellyfin", "restarting", task("updates", "running")));
     }
     /// Samba stopped by the settings backup at work is that backup's plan, not an alert;
     /// stopped while it is not at work, or failed, it is.

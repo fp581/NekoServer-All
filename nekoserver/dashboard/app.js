@@ -927,40 +927,22 @@ function issueCollector() {
   };
   return { rows, add };
 }
-/* The jobs that stop apps for a while, each with the one app it pauses ('' for all): the
- * nightly app backup, the weekly Immich database copy, the weekly USB copy, the monthly
- * run, the weekly update night (each app is stopped while its new version goes in), a
- * NekoServer upgrade (its setup restarts the apps) and the weekly and monthly system updates
- * (a new Docker package restarts every app). */
-const APP_STOPPING_JOBS = new Map([
-  ['applications', ''],
-  ['database', 'immich'],
-  ['external', 'nextcloud'],
-  ['maintenance', ''],
-  ['updates', ''],
-  ['upgrade', ''],
-  ['system_updates', ''],
-  ['system_updates_monthly', '']
-]);
 function alertIssues(s, add) {
-  /* A drive move, an add (its setup restarts apps) and a Media folders change pause every
-   * app too. While a job pauses an app, that app's alert says this may be expected, in
-   * place of the collector's advice to restart it, which waits until the job ends. */
-  const paused = new Set(s.backups.filter(j => j.status === 'running').map(j => APP_STOPPING_JOBS.get(j.id)));
-  const allPaused =
-    paused.has('') ||
-    object(s.storage_job).working === true ||
-    s.add_apps?.job?.status === 'running' ||
-    object(s.media_change).state === 'working';
+  /* While a task that stops apps is at work (collect.rs task_pauses), an app's alert says this may be expected, in
+   * place of the collector's advice to restart it, which waits until the task ends. */
+  const paused = new Set(
+    serverApps(s)
+      .filter(a => a.task_pauses === true)
+      .map(a => 'app:' + a.id)
+  );
   for (const alert of s.alerts) {
     const raw = text(alert.id),
       id = raw.startsWith('backup:') ? 'job:' + raw.slice(7) : raw;
     const unit = unitFor(id);
-    const byJob = id.startsWith('app:') && (allPaused || paused.has(id.slice(4)));
     add(
       id || 'alert-' + s.alerts.indexOf(alert),
       text(alert.title, 'Your server needs attention'),
-      byJob
+      paused.has(id)
         ? 'A backup, an update, an app being added or removed, or a drive or media folder change is running. It pauses your apps for a while, so this may be expected. They start again when it ends.'
         : text(alert.detail, 'Select View guide to see what to do.'),
       guideFor(id),
@@ -980,9 +962,12 @@ function appIssues(s, add) {
     notSetUp = apps.filter(a => appState(a) === 'not_set_up');
   for (const app of apps) {
     const st = appState(app);
+    if (heldByDrive(app) || app.stopped_by_task === true) {
+      continue; // stopped on purpose: a drive's alert says it, or it starts again by itself
+    }
     // As the collector does, a reading Docker did not answer in time ("unknown") and a
     // health check still starting (an app restarted by a backup or an update) raise nothing.
-    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st) && !heldByDrive(app)) {
+    if (!APP_OK.has(st) && !['not_set_up', 'unknown', 'starting'].includes(st)) {
       add(
         'app:' + app.id,
         filled('{app} · {state}', { app: asGiven(appSpec(app.id, app).name), state: appStateLabel(st) }),
