@@ -631,7 +631,8 @@ no drive straight from the shop. For every disk that must not be touched, take
 
 ## A second drive for the media drive (Add protection)
 
-The change that turns the family's media drive into a mirror where it stands (`mirror_make.py`).
+The change that turns the family's media drive into a mirror, where it stands (`mirror_make.py`) or
+by a move to the new drive first (`mirror_copy.py`: REC-019 and REC-021 to REC-025).
 CI does it with the real mdadm, Btrfs and mkfs on loop devices (`tests/mirror-loop-tests.sh`):
 every file is compared by checksum before and after, the power fails before each step and at 10%,
 50% and 90% of the copy, and each time the media drive ALONE must open with every file. It cannot
@@ -659,12 +660,34 @@ loses what its own cache held. Before each case, write a checksum list of the me
   restart, or only as RECOVERY.md says.
 - **REC-018 Btrfs**: REC-013 to REC-017 with a Btrfs media drive. Expected for REC-016: Btrfs refuses to
   open the new drive alone.
-- **REC-019 A media drive without room at its end** (made with `mkfs.ext4` by hand). Expected: the page
-  refuses with the reason; the steps in STORAGE.md, "Add protection to the media drive", work as
-  written with two more disks.
+- **REC-019 A media drive without room at its end** (made with `mkfs.ext4` by hand), the whole way with
+  one new disk: Add protection, a week of use with a restart in it, then **Use the old drive as the
+  second copy**. Once on each Linux of REC-013. Expected: `findmnt /mnt/nekoserver-media` shows
+  `/dev/md...` with a new UUID after the first part and the same after the second; every app works after
+  each; setup run again finds the drive; no alert says that a mirror lost a drive; at the end the page
+  says that the files are on two drives. Then REC-014 on the result.
 - **REC-020 Real hard drives** (two of the same size, inside the server; then one in a USB 3 case).
   Expected: note the time for each terabyte beside what the page said, and the time left it showed
   after ten minutes.
+- **REC-021 Power off during the move to the new drive** (hard power-off of the VM): while the new disk is
+  erased, twice while the files are copied, while they are compared, at the switch (the page says
+  "Switching your apps"), and while setup runs after it. Expected each time: the server starts, the
+  apps start by themselves, and the page says that the change was undone, or that the files are on the
+  new drive. Undone, the new disk is offered again at once.
+- **REC-022 Go back to the old drive**, after a file was added: once with both drives connected, once with
+  the new one taken out. Expected: the apps use the old drive with the files as they were at the move;
+  the new file is still on the new drive; nothing was erased.
+- **REC-023 Power off after the second yes**: while the old drive is erased, and at 50% of the copy.
+  Expected: all files open from the new drive; the page offers the step again, or the copy goes on by
+  itself. NekoServer never erases the old drive a second time without being asked.
+- **REC-024 The second yes is refused.** Stop the dashboard's collector, or take the new drive's `protection.json`
+  away (`/etc/nekoserver-backups/storage/`), or use a disk whose SMART test fails. Expected: the
+  page says why, and the old drive's checksum list is the same after.
+- **REC-025 Real hard drives, the move first**: 1 TB or more of real files with many small ones. Expected: note
+  how long the apps were paused beside what the page said (every file is compared while they are); the
+  new drive's own test ends in about 2 minutes; the backups made late by the copy are not called
+  overdue before their next time; with the clock 15 days on, the Alerts page reminds of the second
+  copy and the phone gets nothing.
 
 ## Compatibility fixtures
 

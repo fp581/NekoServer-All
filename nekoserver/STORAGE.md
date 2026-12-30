@@ -347,25 +347,50 @@ A mirror that lost a drive keeps the server going. An mdadm array runs on its re
 
 A media drive on one disk can get a second drive: the two then hold the same, and one of them can fail without losing a file. This does not replace your backups, because a file you delete is deleted on both drives.
 
-Connect a drive of the same size or bigger, open the dashboard's **Drives** page, press **Scan for drives**, then **Add protection**. Choose the drive. The page says what is on it, how long the copy takes, and whether your apps pause. **Everything on the drive you choose is erased**, so it asks for the words it shows and your PIN. The media drive itself is never erased, and your files stay where they are.
+Connect a drive of the same size or bigger, open the dashboard's **Drives** page, press **Scan for drives**, then **Add protection**. Choose the drive. The page says what is on it, how long the copy takes, and whether your apps pause. **Everything on the drive you choose is erased**, so it asks for the words it shows and your PIN.
 
-What happens depends on the media drive's filesystem:
+What happens depends on how the media drive was prepared:
 
 - **ext4 or XFS with unused room at the end.** Every drive prepared by NekoServer 2.1 or newer has it: 128 MB. Your apps pause for a few minutes. The drive becomes a RAID1 array of one drive (mdadm, with its notes in the unused room), and your apps start again. Then the second drive is added and filled while you use your apps. This copies the whole drive, whatever is on it: about 7 hours for 4 TB.
 - **Btrfs on one drive.** The second drive is added to it, and Btrfs rewrites everything onto both drives. Your apps keep running. At least 10 GB of the media drive must not be in use by any part of the filesystem yet.
-- **Any other ext4 or XFS drive.** NekoServer refuses, and changes nothing. Making its filesystem smaller could damage your only copy if the power fails. The safe way is below.
+- **Any other ext4 or XFS drive**, which is almost every drive set up before 2.1. Its filesystem has no unused room, and making it smaller could damage your only copy if the power fails. So your files move to the new drive first, and the old drive joins later. See [When your files move to the new drive first](#when-your-files-move-to-the-new-drive-first).
 
 Your files are protected only when the copy is done. Until then the page says so. You can close the page, and a restart or a power cut is fine: the copy goes on where it was. The nightly backups go on too. Upgrades and other changes on the Drives page wait. Keep the media drive connected: until the copy is done, it holds the only whole copy.
 
-**When the page says that it cannot add protection to the drive as it is**, use two new drives. Your old media drive is not changed.
+It is refused, with the reason, for a media drive that is failing or has counted errors, is encrypted or uses LVM, is on a NAS, or shares its disk with the apps drive or Linux. The second drive cannot be a USB stick, a memory card, or a drive on a slow USB socket (USB 2). NekoServer also lets the new drive test itself first, which takes about 2 minutes, and does not use a drive that finds errors.
 
-1. Connect the first new drive. On the **Drives** page, press **Erase and prepare** on it. This gives it the unused room at its end. It becomes an Extra drive: press **Stop using this drive**, so that it is free again.
-2. Move the media drive to it with `migrate.py`, as [Moving to a bigger drive](#moving-to-a-bigger-drive) says from its step 2 on.
-3. Connect the second new drive and press **Add protection**.
+### When your files move to the new drive first
 
-Keep the old drive until you are sure. NekoServer does not offer it as the second drive, because you can still go back to it.
+This has two parts, and you decide when the second one starts.
 
-It is also refused, with the reason, for a media drive that is failing or has counted errors, is encrypted or uses LVM, is on a NAS, or shares its disk with the apps drive or Linux. The second drive cannot be a USB stick, a memory card, or a drive on a slow USB socket (USB 2).
+**Part one: your files move to the new drive.**
+
+1. The new drive is erased and prepared as a mirror that has one drive so far.
+2. Everything on the media drive is copied to it while your apps keep running: about 2 hours for each terabyte.
+3. Your apps pause. NekoServer copies the last changes, then reads both drives and compares every file by its checksum. This also takes about 2 hours for each terabyte. If one file differs, the new drive is not used.
+4. Your apps use the new drive. The old drive was only read, and it keeps everything as it was.
+
+Backups, updates and other changes on the Drives page wait during part one. If the server stops before step 4, NekoServer undoes the change at the next start, and you start again.
+
+**Between the parts** the page says **Half done**. Your files are on one drive and are not protected yet. Look around for a day: play a film, open a photo, look at the Backups page. If something is wrong, press **Go back to the old drive**. It erases nothing. What was saved since the move stays on the new drive, but your apps do not see it there.
+
+**Part two: the old drive becomes the second copy.** Press **Use the old drive as the second copy**. NekoServer checks first that your apps really use the new drive, that the server is well, and that the new drive has no errors. Then **the old drive is erased**, so you type its words and your PIN. The copy takes about 7 hours for 4 TB, with your apps running. Until it is done, your files are on one drive only. After that you can no longer go back.
+
+NekoServer never starts part two by itself. After 14 days the **Alerts** page reminds you that it is still to come.
+
+**Which sizes work.** The two drives together hold as much as the smaller one, less 128 MB. The rest of a bigger drive stays unused. The new drive may be smaller than the old one, when your files fit on it with some room to spare.
+
+**When the old drive is broken or gone** and part two is still to come, connect another drive and press **Scan for drives**. The page then offers it as the second copy.
+
+**To use the new drive for something else after you went back.** NekoServer leaves it alone, because what was saved since the move may be only on it. When you no longer need that, erase it in a terminal. `lsblk` shows the drive (sdX, say), its partition (sdX1) and the array on it (md127, say). Check that it is not your media drive: **this deletes everything on the drive you name.**
+
+```bash
+sudo mdadm --stop /dev/md127
+sudo wipefs --all /dev/sdX1
+sudo wipefs --all /dev/sdX
+```
+
+Then press **Scan for drives**.
 
 ## Private account inventory
 
