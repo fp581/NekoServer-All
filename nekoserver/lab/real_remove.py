@@ -24,10 +24,21 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path.cwd())]
 
 import add_apps  # noqa: E402
 import remove_apps  # noqa: E402
-from real_setup import SETTINGS, SIGN_IN_PAUSE, check, finished, json_under, prowlarr, set_up_apps  # noqa: E402
+from real_setup import (  # noqa: E402
+    SETTINGS,
+    SIGN_IN_PAUSE,
+    check,
+    finished,
+    json_under,
+    prowlarr,
+    set_up_apps,
+    wait_until,
+)
 
 DASHBOARD_SETTINGS = Path('/etc/nekoserver-dashboard/config.json')
 NIGHTLY = 'nekoserver-app-backup.service'
+STEP_RECORDS = 'installer/state/state.json'
+WAITS_FOR_TAILSCALE = 'gateway_tailnet'
 # How long the removal's setup run may take to reach its steps, and to end once carried on.
 TO_ITS_STEPS = 10 * 60
 TO_ITS_END = 40 * 60
@@ -48,15 +59,6 @@ def containers(app):
 
 def report(data):
     return json_under(data, add_apps.FACTS['report'])
-
-
-def wait_until(look, seconds):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        if look():
-            return True
-        time.sleep(2)
-    return False
 
 
 def files_of(config, item, apps):

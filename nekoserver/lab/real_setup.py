@@ -103,6 +103,16 @@ def check(condition, text, saw=None):
         print(f'FAIL: {text}' + (f'\n   saw: {saw}' if saw is not None else ''), flush=True)
 
 
+def wait_until(look, seconds, pause=2):
+    """Whether `look()` came true within `seconds`, asked again after each `pause`."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if look():
+            return True
+        time.sleep(pause)
+    return False
+
+
 def finished():
     """The last line of a run, and its exit code: 1 when a check failed."""
     print('\nAll passed.' if not FAILED else '\nFailed: ' + '; '.join(FAILED))
@@ -455,6 +465,7 @@ def way_back():
 NEWER_OWN, SOMEONES = 'neko-lab-newer', 'someones-app'
 STATUS = 'http://127.0.0.1:8787/api/status'
 ALERT_WAIT = 300  # seconds the dashboard gets to take a reading with the alert in it
+READING_PAUSE = 10
 
 
 def settings_and_data():
@@ -484,20 +495,29 @@ def healed():
     return finished()
 
 
-def upgrade_alert():
-    """The dashboard's alert about the upgrade, waited for; {} when none came."""
-    until = time.monotonic() + ALERT_WAIT
-    while time.monotonic() < until:
-        try:
-            with urllib.request.urlopen(STATUS, timeout=30) as answer:
-                alerts = json.loads(answer.read()).get('alerts', [])
-        except (OSError, ValueError):
-            alerts = []
-        found = next((a for a in alerts if a.get('id') == 'backup:upgrade' and a.get('level') == 'critical'), None)
-        if found:
-            return found
-        time.sleep(10)
-    return {}
+def dashboard_reading():
+    """What the dashboard shows now: its last reading; {} when it does not answer."""
+    try:
+        with urllib.request.urlopen(STATUS, timeout=30) as answer:
+            return json.loads(answer.read())
+    except (OSError, ValueError):
+        return {}
+
+
+def upgrade_alert(ended):
+    """The dashboard's alert about the upgrade in a reading taken after it `ended`, waited
+    for; {} when none came. A reading from before shows an upgrade still at work, and the lab
+    runs it outside its service, so the dashboard then says it was cut off."""
+    found = {}
+
+    def shown():
+        reading = dashboard_reading()
+        if reading.get('generated_at', 0) > ended:
+            found.update(next((a for a in reading.get('alerts', []) if a.get('id') == 'backup:upgrade'), {}))
+        return found.get('level') == 'critical'
+
+    wait_until(shown, ALERT_WAIT, READING_PAUSE)
+    return found
 
 
 def stopped():
@@ -512,7 +532,7 @@ def stopped():
     command = f'sudo bash {record.get("previous")}/install.sh'
     check(report.get('status') == 'fail' and command in str(report.get('reason')), 'the report has the command', report)
     check(SOMEONES in running_containers(), "someone else's container still runs")
-    detail = str(upgrade_alert().get('detail'))
+    detail = str(upgrade_alert(report['finished_at']).get('detail'))
     print('   the alert says:', detail)
     check('Running now:' in detail and 'Jellyfin' in detail, 'the alert names the apps that run', detail)
     check(detail.endswith(command), 'the alert ends with the command', detail)

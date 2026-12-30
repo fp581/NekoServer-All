@@ -15,9 +15,16 @@ sys.path.insert(0, str(ROOT))
 import back_blockers  # noqa: E402
 import neko_common  # noqa: E402
 
-spec = importlib.util.spec_from_file_location('dashboard_upgrade', ROOT / 'lab/dashboard_upgrade.py')
-lab = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(lab)
+
+def lab_script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / f'lab/{name}.py')
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    return script
+
+
+lab = lab_script('dashboard_upgrade')
+checks = lab_script('real_setup')
 
 
 class InstalledReleaseTests(unittest.TestCase):
@@ -94,6 +101,30 @@ class NextReleaseTests(unittest.TestCase):
             # Only NekoServer's own is one the second try may stop.
             self.assertEqual(name.startswith(back_blockers.PROJECTS), blocker == 'nekoservers')
         self.assertIn('8989:8989', (ROOT / 'compose/sonarr.yaml').read_text())
+
+
+class UpgradeAlertTests(unittest.TestCase):
+    ENDED = 1000.0
+
+    def alert(self, *readings):
+        with (
+            mock.patch.object(checks, 'dashboard_reading', side_effect=readings),
+            mock.patch.object(checks.time, 'sleep'),
+        ):
+            return checks.upgrade_alert(self.ENDED)
+
+    def reading(self, at, detail, level='critical'):
+        return {'generated_at': at, 'alerts': [{'id': 'backup:upgrade', 'level': level, 'detail': detail}]}
+
+    def test_a_reading_from_before_the_end_is_not_the_answer(self):
+        """The first real run read the alert of a reading taken while the upgrade was at work."""
+        before = self.reading(self.ENDED - 5, 'Stopped half way')
+        after = self.reading(self.ENDED + 40, 'NekoServer has stopped trying.')
+        self.assertEqual(self.alert(before, {}, after)['detail'], 'NekoServer has stopped trying.')
+
+    def test_without_an_alert_in_time_there_is_none(self):
+        with mock.patch.object(checks, 'ALERT_WAIT', 0):
+            self.assertEqual(self.alert(), {})
 
 
 if __name__ == '__main__':
