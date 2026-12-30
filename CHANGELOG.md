@@ -38,6 +38,7 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **A healthy SSD is no longer called failing**: some makers use the number that usually counts unreadable places for something else, such as how much was read. NekoServer now also checks the name of each value.
 - **An SSD that is only too hot gets an alert of its own**, "Apps drive is too hot", which says what to do. Before, NekoServer said that the drive was failing.
 - **NekoServer warns when a drive says that it could not read some of its data**, now or in the past. Before, it did not look at that counter.
+- **Your apps get up to two minutes to close when your server switches off or restarts**, as in the nightly backup. Docker ended them after 10 seconds before, which a big app on a slow server does not always manage. Switching off can take up to two minutes longer. To set this, the upgrade restarts each app once.
 
 ## v2.0.0-rc.17
 

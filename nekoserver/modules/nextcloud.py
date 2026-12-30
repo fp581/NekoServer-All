@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import nextcloud_restore
 
 from neko_common import (
+    APP_STOP_SECONDS,
     LOCATIONS,
     cloud_files,
     files_root,
@@ -602,13 +603,9 @@ def model(config, image, first_admin=None):
             OVERWRITECLIURL=opts['public_url'],
         )
     services = {
-        # A minute to stop (Docker's default is 10 s): Postgres writes out what it holds in
-        # memory first, so it starts again without having to recover (backups, updates and
-        # shutting the PC down all stop it).
         'database': {
             'image': 'postgres:17-bookworm',
             'restart': 'unless-stopped',
-            'stop_grace_period': '60s',
             'environment': {
                 'POSTGRES_DB': 'nextcloud',
                 'POSTGRES_USER': 'nextcloud',
@@ -652,6 +649,10 @@ def model(config, image, first_admin=None):
     # As the other apps: no program in them can gain rights (a setuid one) after it starts.
     for service in services.values():
         service['security_opt'] = ['no-new-privileges=true']
+    # Time to save what they hold in memory whenever they stop (Postgres then starts again
+    # without having to recover). Redis keeps nothing here.
+    for name in ('database', 'nextcloud', 'cron'):
+        services[name]['stop_grace_period'] = f'{APP_STOP_SECONDS}s'
     return {'services': services}
 
 

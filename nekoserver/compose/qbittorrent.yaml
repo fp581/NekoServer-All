@@ -27,6 +27,7 @@ services:
         bind:
           create_host_path: false
     restart: unless-stopped
+    stop_grace_period: 120s
     security_opt:
       - no-new-privileges=true
     networks:

@@ -388,6 +388,11 @@ INTERNET_ONLY_SANDBOX = (
 # coordinate), plus the recovery itself. Without a journal to process it returns at once.
 RESUME_TIMEOUT = '3h30min'
 # Docker waits for both drives (written by the docker step, checked by recovery).
+# Seconds an app that saves files gets to close before Docker ends it by force, whenever the
+# server switches off or restarts. The nightly backup gives the same (the runtime's
+# clean_stop.rs STOP_LIMIT). Docker's own 10 seconds cut off a big database on a slow server.
+# The templates in compose/ say it too.
+APP_STOP_SECONDS = 120
 DOCKER_STORAGE_DROPIN = SYSTEMD_UNITS / 'docker.service.d/10-nekoserver-storage.conf'
 
 

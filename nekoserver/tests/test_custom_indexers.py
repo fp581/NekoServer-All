@@ -476,7 +476,7 @@ class MediaStepTests(unittest.TestCase):
         restart = text.index("if name == 'prowlarr' and new_definitions:")
         self.assertLess(install, start, 'the file is there before Prowlarr first starts')
         self.assertLess(start, restart)
-        self.assertIn("run_cmd([*base, 'restart'], timeout=120)", text[restart : restart + 300])
+        self.assertIn("run_cmd([*base, 'restart'], timeout=300)", text[restart : restart + 300])
 
 
 if __name__ == '__main__':

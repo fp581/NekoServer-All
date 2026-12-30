@@ -22,6 +22,8 @@ DOCKER_ANSWERS = 60
 # Seconds Docker gets to start: it brings back every app's container first, which takes a
 # slow PC minutes.
 DOCKER_STARTS = 300
+# The same for Docker's service to stop: it waits for its apps to close (neko_common.APP_STOP_SECONDS).
+DOCKER_STOPS = 300
 # Seconds systemd and the other read-only commands get, and an app's page on this server:
 # each answers in a moment, but not on a slow PC right after setup's own work.
 SYSTEM_ANSWERS = 30
