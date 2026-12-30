@@ -21,6 +21,7 @@ from neko_common import (
     atomic_json,
     atomic_write,
     check_units,
+    findmnt,
     safe_path,
     verify_storage,
     write_units,
@@ -464,6 +465,30 @@ def refresh_drive_unit(config, log, run=subprocess.run, unit=None):
     return True
 
 
+def install_mirror_program(config, log):
+    """mdadm, for a media drive that Add protection on the Drives page can give a second drive
+    (mirror_make.wants_mdadm); on no other server. Protection is an extra: setup goes on without
+    the program, and the Drives page then says what is missing."""
+    import mirror_make
+    import storage_jobs
+
+    if shutil.which('mdadm'):
+        return
+    record = (config.get('storage') or {}).get('media_hdd') or {}
+    source = findmnt('SOURCE', str(config.get('media_mount') or ''))
+    if not source or not mirror_make.wants_mdadm(storage_jobs.ran, record, source):
+        return
+    try:
+        host.current().install(['mdadm'])
+    except RuntimeError as problem:
+        log(
+            filled(
+                'Add protection on the Drives page is not ready yet: mdadm could not be installed. {why}',
+                why=str(problem),
+            )
+        )
+
+
 def install_drive_return(config, project, run=subprocess.run):
     # any_user: the name lookup check has a user of its own.
     binary = native_runtime.deploy(
@@ -542,6 +567,7 @@ def run(context):
         'Server settings: sleep is off and the logs have a size limit. The screen may still go dark when idle; that '
         'does not stop the server.'
     )
+    install_mirror_program(context.config, context.log)
     install_drive_return(context.config, Path(__file__).resolve().parents[1])
     context.log(
         'Drive return: when the apps drive or the media drive is connected again after it was away, NekoServer opens '

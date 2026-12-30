@@ -56,6 +56,7 @@ PACKAGES = {
     'caddy': 'The home gateway: one address with HTTPS for all your apps',
     'samba': 'Shared folders on your home network',
     'hdparm': 'Lets the media drive spin down when nothing uses it',
+    'mdadm': 'Keeps the second copy of the media drive, when you add protection to it',
     'smartmontools': "Reads the drives' own health reports (SMART)",
     'qrencode': 'Draws the QR codes you scan with your phone',
     'xdg-utils': 'Opens pages in your browser during setup',
