@@ -462,6 +462,14 @@ awake and asleep; a sleeping drive that stays asleep until its tenth night; a lo
 and a drive that is really failing. Evidence: the card, the alert, the phone's message, `round.json`, the
 drive's own list (`smartctl -l selftest`) and the service's log. Cleanup: snapshot.
 
+**The thresholds.** `lab/check_drive_rules.py` runs the rules about the counters over one quarter of
+Backblaze's published readings, before a release that changes one. For July to September 2025 (332,915
+drives, 1,254 failures): "Replace the drive" would have been said of 5,576 drives that did not fail in
+that quarter, and before 728 of the failures; "Watch" alone before 80; nothing before 446. The cable
+alert came for 154 drives that did not fail. The design's aim, fewer than 1 healthy drive in 500 a year
+told to be replaced, is **not met**. Some of those drives will have failed later, which one quarter does
+not show.
+
 ## The eight safety rules
 
 Each rule holds across many tests. The invariant is stated for NekoServer, with the
