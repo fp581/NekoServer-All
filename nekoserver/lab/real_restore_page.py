@@ -264,20 +264,26 @@ def choose_pin():
     return pin
 
 
+def unlocked(page, pin, name, **body):
+    """Whether the page takes the PIN, tried once the control service answers again after its
+    restart: before that it refuses everything as unavailable, the right PIN too. The request
+    `name` must need the PIN; its refusal without one shows that the service is there."""
+    wait_until(lambda: page.ask(name, **body).get('error') == 'E43', CONTROL_STARTS)
+    locked = page.ask(name, **body)
+    check(locked.get('error') == 'E43', 'without the PIN the page is refused', locked)
+    answer = page.unlock(pin)
+    check(page.token, 'the dashboard PIN setup saved unlocks it', answer)
+    return bool(page.token)
+
+
 def main():
     config = real_home.settings()
     from neko_common import photo_library
 
     library, media = photo_library(config), Path(config['media_mount'])
     path = photo_backed_up(config, library)
-    pin = choose_pin()
     page = Page()
-    wait_until(lambda: page.ask('restore-start', job='look').get('error') == 'E43', CONTROL_STARTS)
-    locked = page.ask('restore-start', job='look')
-    check(locked.get('error') == 'E43', 'without the PIN the page is refused', locked)
-    answer = page.unlock(pin)
-    check(page.token, 'the dashboard PIN setup saved unlocks it', answer)
-    if not page.token:
+    if not unlocked(page, choose_pin(), 'restore-start', job='look'):
         return finished()
     found = page.job('look')
     photos, night = recommended(found, 'photos'), recommended(found, 'apps')

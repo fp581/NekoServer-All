@@ -242,6 +242,36 @@ class RestorePageTests(unittest.TestCase):
         restarted.assert_called_once()
         self.assertNotIn(pin, str(said.call_args_list))
 
+    def test_the_pin_is_tried_only_once_the_control_service_answers(self):
+        """Just restarted, it refuses the right PIN too, and nothing after it would work."""
+        away, locked = {'error': 'E21', 'ok': False}, {'error': 'E43', 'ok': False}
+
+        def tried(*answers):
+            asked, left = [], list(answers)
+            page = real_restore_page.Page()
+
+            def ask(name, **body):
+                asked.append(name)
+                if name != 'unlock':
+                    return left.pop(0) if len(left) > 1 else left[0]
+                return {'ok': True, 'token': 't'} if left == [locked] else away
+
+            page.ask = ask
+            with (
+                mock.patch.object(real_restore_page, 'CONTROL_STARTS', 0.2),
+                mock.patch('real_setup.time.sleep'),
+                mock.patch.object(real_restore_page, 'check') as check,
+            ):
+                return real_restore_page.unlocked(page, '12345678', 'switch-off-prepare'), asked, check.call_args
+
+        fine, asked, _ = tried(away, away, locked)
+        self.assertTrue(fine)
+        self.assertEqual(asked.index('unlock'), 4)
+        # It never answers: said with the server's own answer.
+        fine, _, said = tried(away)
+        self.assertFalse(fine)
+        self.assertEqual(said.args[2], away)
+
     def test_the_page_and_the_control_service_name_the_same_jobs(self):
         """Its fields are the ones restore.rs passes on, and its answers the tool's files."""
         answers = APP.split('const RESTORE_ANSWERS = {')[1].split('}')[0]

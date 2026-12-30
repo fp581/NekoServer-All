@@ -31,7 +31,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path.cwd())]
 
 import neko_common  # noqa: E402
-from real_restore_page import DASHBOARD, Page, choose_pin  # noqa: E402
+from real_restore_page import DASHBOARD, Page, choose_pin, unlocked  # noqa: E402
 from real_setup import SETTINGS, SIGN_IN_PAUSE, check, finished, wait_until  # noqa: E402
 
 FACTS = neko_common.SHARED['switch_off']
@@ -64,6 +64,16 @@ def timers():
         'list-units', '--plain', '--no-legend', '--state=active', 'nekoserver-*.timer', 'nekoserver-*.path'
     )
     return {line.split()[0] for line in listed.stdout.splitlines() if line.split()}
+
+
+class Stopped(Exception):
+    """What comes next needs the step that failed."""
+
+
+def need(condition, text, saw=None):
+    check(condition, text, saw)
+    if not condition:
+        raise Stopped(text)
 
 
 def controls():
@@ -112,7 +122,10 @@ class Server:
 
     def prepare(self):
         answer = self.page.ask('switch-off-prepare')
-        check(answer.get('ok'), 'the preparation starts', answer)
+        need(answer.get('ok'), 'the preparation starts', answer)
+
+    def gets_ready(self, text):
+        need(self.reaches('ready'), text, self.now())
 
     def reaches(self, *phases, seconds=TO_READY):
         return wait_until(lambda: self.phase() in phases, seconds, pause=1)
@@ -127,9 +140,6 @@ class Server:
 
 
 def before_it_starts(server):
-    stranger = Page()
-    refused = stranger.ask('switch-off-prepare')
-    check(refused.get('error') == 'E43', 'without the PIN nothing starts', refused)
     early = server.page.ask('switch-off-now', id='')
     check(early.get('error') == 'E47', 'Switch off is refused before anything is prepared', early)
 
@@ -147,7 +157,7 @@ def a_task_is_waited_for(server):
         time.sleep(15)
         check(server.phase() == 'waiting', 'it goes on waiting', server.phase())
         check(len(running()) >= len(server.apps) - 1, 'only qBittorrent may be closed yet', sorted(running()))
-    check(server.reaches('ready'), 'once the task is done it gets ready', server.now()[0])
+    server.gets_ready('once the task is done it gets ready')
 
 
 def closed_and_held(server):
@@ -176,28 +186,32 @@ def nobody_switches_off(server):
 
 def called_off(server):
     server.prepare()
-    check(server.reaches('ready'), 'ready once more')
+    server.gets_ready('ready once more')
     answer = server.ask('switch-off-cancel')
     check(answer.get('ok'), 'Start everything again is taken', answer)
     server.all_runs('called off')
 
 
 def killed_in(server, phase):
-    """SIGKILL in this phase; systemd starts the program again."""
-    server.prepare()
-    if phase == 'starting':
-        server.reaches('ready')
-        server.ask('switch-off-cancel')
-    reached = wait_until(lambda: server.phase() == phase, TO_READY, pause=0.1)
-    check(reached, f'the phase "{phase}" is reached')
-    systemctl('kill', '--signal=KILL', UNIT)
+    """SIGKILL in this phase; systemd starts the program again. With no task at work the
+    waiting is over in a moment, so there one is played until the program was killed."""
+    with open(USB_LOCK, 'a') as held:
+        if phase == 'waiting':
+            fcntl.flock(held, fcntl.LOCK_EX)
+        server.prepare()
+        if phase == 'starting':
+            server.gets_ready('ready before it is called off')
+            server.ask('switch-off-cancel')
+        reached = wait_until(lambda: server.phase() == phase, TO_READY, pause=0.1)
+        check(reached, f'the phase "{phase}" is reached')
+        systemctl('kill', '--signal=KILL', UNIT)
     server.all_runs(f'killed while {phase}')
 
 
 def the_next_start(server):
     """The service of the next start, over a note an earlier start of the server left."""
     server.prepare()
-    check(server.reaches('ready'), 'ready before the next start')
+    server.gets_ready('ready before the next start')
     systemctl('stop', UNIT)
     note = json.loads(NOTE.read_text())
     note['boot'] = 'an earlier start'
@@ -217,7 +231,8 @@ def the_next_start(server):
 
 def main():
     page = Page()
-    page.unlock(choose_pin())
+    if not unlocked(page, choose_pin(), 'switch-off-prepare'):
+        return finished()
     shorter_pause()
     server = Server(page)
     print(f'{len(server.apps)} containers and {len(server.timers)} timers run')
@@ -230,6 +245,8 @@ def main():
         for phase in KILLED_IN:
             killed_in(server, phase)
         the_next_start(server)
+    except Stopped as why:
+        print(f'Nothing more is tried after: {why}')
     finally:
         DROP_IN.unlink(missing_ok=True)
         systemctl('daemon-reload')
