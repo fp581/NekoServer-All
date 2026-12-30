@@ -462,13 +462,26 @@ awake and asleep; a sleeping drive that stays asleep until its tenth night; a lo
 and a drive that is really failing. Evidence: the card, the alert, the phone's message, `round.json`, the
 drive's own list (`smartctl -l selftest`) and the service's log. Cleanup: snapshot.
 
-**The thresholds.** `lab/check_drive_rules.py` runs the rules about the counters over one quarter of
-Backblaze's published readings, before a release that changes one. For July to September 2025 (332,915
-drives, 1,254 failures): "Replace the drive" would have been said of 5,576 drives that did not fail in
-that quarter, and before 728 of the failures; "Watch" alone before 80; nothing before 446. The cable
-alert came for 154 drives that did not fail. The design's aim, fewer than 1 healthy drive in 500 a year
-told to be replaced, is **not met**. Some of those drives will have failed later, which one quarter does
-not show.
+**The thresholds.** "Replace the drive" must be said of fewer than 1 in 500 drives a year that did not
+fail. `lab/check_drive_rules.py` measures that over one quarter of Backblaze's published readings, before
+a release that changes a threshold (with `--keep` a second run needs no network). The thresholds were
+chosen on July to September 2025, for the most failures caught under that limit. April to June 2025 is
+the check that they were not fitted to one quarter.
+
+| | July to September 2025 | April to June 2025 |
+| --- | --- | --- |
+| Drives, drive years, failures | 332,915, 81,826, 1,254 | 322,499, 79,158, 1,061 |
+| **Replace**: drives that did not fail | 161 (1 in 508 a year) | 129 (1 in 614 a year) |
+| **Replace** before the failure | 209 (17%) | 139 (13%) |
+| **Watch**: drives that did not fail | 11,748 (4,361 of them new after the second day, 1 in 19 a year) | 10,637 (3,842, 1 in 21 a year) |
+| **Watch** alone before the failure | 606 (48%) | 681 (64%) |
+| Nothing before the failure | 439 (35%) | 241 (23%) |
+| **Check the cable**: drives that did not fail | 154 (1 in 531 a year) | 203 (1 in 390 a year) |
+
+A drive that failed after the quarter counts as one that did not fail, so the counts of wrong alerts are
+too high. The rest of the watched drives had their signs when the quarter began: about 1 drive in 45.
+The data is nearly all hard drives in a data centre. It has no self-tests and no verdict of the drive's
+own, so it says nothing of those two rules, nor of SSDs.
 
 ## The eight safety rules
 

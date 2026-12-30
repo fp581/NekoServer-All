@@ -143,7 +143,7 @@ fn title(row: &Value, code: &str, failing: bool) -> String {
     } else if WORN_CODES.contains(&code) {
         "{drive} is worn"
     } else if READING_CODES.contains(&code) {
-        "{drive} has trouble reading a few places"
+        "{drive} has trouble reading some places"
     } else if REPLACING_CODES.contains(&code) {
         "{drive} shows signs of wear"
     } else if code == "test_failed" {
@@ -251,7 +251,7 @@ pub fn phone_line(s: &Value, id: &str) -> Option<String> {
     } else if WORN_CODES.contains(&code) {
         "Your {drive} is worn. Plan to replace it."
     } else if READING_CODES.contains(&code) {
-        "{drive}: a few places can't be read."
+        "{drive}: some places can't be read."
     } else {
         "{drive} may fail."
     };
@@ -315,10 +315,7 @@ mod tests {
             ))
         };
         let few = watched("few_unreadable", 3);
-        assert_eq!(
-            few.title,
-            "The Media drive has trouble reading a few places"
-        );
+        assert_eq!(few.title, "The Media drive has trouble reading some places");
         assert!(few
             .detail
             .starts_with("3 places on it could not be read. The drive still works."));
@@ -409,7 +406,7 @@ mod tests {
                 json!({"status": "warning", "reason_code": "few_unreadable"})
             )
             .unwrap(),
-            "Extra drive d3: a few places can't be read."
+            "Extra drive d3: some places can't be read."
         );
         assert_eq!(
             line(

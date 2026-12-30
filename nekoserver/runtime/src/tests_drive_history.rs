@@ -87,32 +87,49 @@ fn one_odd_reading_never_raises_an_alert() {
     assert_eq!(first.later(0.1, &[("uncorrectable", 2172)]), FINE);
 }
 #[test]
-fn an_uncorrectable_count_growing_on_two_days_asks_for_a_new_drive() {
+fn data_lost_again_and_again_asks_for_a_new_drive() {
     let mut seen = Seen::first(&[("uncorrectable", 2172)]);
     assert_eq!(seen.later(1.0, &[("uncorrectable", 2174)]), WATCH);
     assert_eq!((seen.code(), &seen.h["found"]), ("lost_data", &json!(2)));
-    assert_eq!(seen.later(1.0, &[("uncorrectable", 2180)]), REPLACE);
-    assert_eq!(
-        (seen.code(), &seen.h["found"]),
-        ("lost_data_again", &json!(8))
-    );
+    let limit = 2172 + FAILING_LOST;
+    assert_eq!(seen.later(1.0, &[("uncorrectable", limit - 1)]), WATCH);
+    assert_eq!(seen.later(1.0, &[("uncorrectable", limit)]), REPLACE);
+    assert_eq!(seen.code(), "lost_data_again");
     // It never ends by itself.
     seen.tests.passed_at = seen.now + 90.0 * DAY;
-    assert_eq!(seen.later(100.0, &[("uncorrectable", 2180)]), REPLACE);
+    assert_eq!(seen.later(100.0, &[("uncorrectable", limit)]), REPLACE);
+    // What is older than a month does not add up.
+    let mut slow = Seen::first(&[("uncorrectable", 0)]);
+    assert_eq!(
+        slow.later(1.0, &[("uncorrectable", FAILING_LOST - 1)]),
+        WATCH
+    );
+    assert_eq!(slow.later(40.0, &[("uncorrectable", FAILING_LOST)]), WATCH);
 }
 #[test]
-fn a_few_unreadable_places_are_watched_after_a_day_and_many_mean_a_new_drive() {
+fn lost_data_beside_new_unreadable_places_is_worse() {
+    let level = |unreadable: u64, lost: u64| {
+        let mut seen = Seen::first(&[("unreadable", 3), ("uncorrectable", 9)]);
+        let counts = [("unreadable", 3 + unreadable), ("uncorrectable", 9 + lost)];
+        seen.later(0.5, &counts).to_string()
+    };
+    assert_eq!(level(1, FAILING_LOST_AND_UNREADABLE), REPLACE);
+    assert_eq!(level(1, FAILING_LOST_AND_UNREADABLE - 1), WATCH);
+    // The unreadable places were there before.
+    assert_eq!(level(0, FAILING_LOST_AND_UNREADABLE), WATCH);
+}
+#[test]
+fn unreadable_places_are_watched_and_never_mean_a_new_drive_alone() {
     let mut seen = Seen::first(&[("unreadable", 0)]);
-    assert_eq!(seen.later(1.0, &[("unreadable", 3)]), FINE);
-    assert_eq!(seen.later(1.1, &[("unreadable", 3)]), WATCH);
+    assert_eq!(seen.later(1.0, &[("unreadable", 9)]), FINE);
+    assert_eq!(seen.later(1.1, &[("unreadable", 9)]), WATCH);
     assert_eq!(seen.code(), "few_unreadable");
-    // More of them on a second day.
-    assert_eq!(seen.later(1.0, &[("unreadable", 5)]), REPLACE);
-    assert_eq!(seen.code(), "bad_sectors");
-    // Many are said at once, and are the drive's end once they stay for a day.
-    let mut many = Seen::first(&[("unreadable", 40)]);
-    assert_eq!(many.level(), WATCH);
-    assert_eq!(many.later(1.0, &[("unreadable", 40)]), REPLACE);
+    for places in [20, 200, 5000] {
+        assert_eq!(seen.later(1.0, &[("unreadable", places)]), WATCH);
+    }
+    // Many are said at once.
+    let mut many = Seen::first(&[("unreadable", 0)]);
+    assert_eq!(many.later(1.0, &[("unreadable", MANY_UNREADABLE)]), WATCH);
 }
 #[test]
 fn a_drive_that_slept_has_not_said_it_again() {
@@ -139,15 +156,12 @@ fn a_repaired_drive_is_well_again_after_a_whole_test() {
     assert_eq!(untested.later(15.0, &[("unreadable", 0)]), FINE);
 }
 #[test]
-fn replaced_places_are_a_reason_to_watch_and_a_series_a_reason_to_act() {
+fn replaced_places_alone_are_a_reason_to_watch() {
     let mut seen = Seen::first(&[("replaced", 8)]);
-    assert_eq!(seen.later(1.0, &[("replaced", 9)]), WATCH);
-    assert_eq!(seen.later(1.0, &[("replaced", 10)]), WATCH);
-    assert_eq!(seen.later(1.0, &[("replaced", 11)]), REPLACE);
-    assert_eq!(seen.code(), "replaced_many");
-    // Fifty in a month are as bad.
-    let mut at_once = Seen::first(&[("replaced", 0)]);
-    assert_eq!(at_once.later(1.0, &[("replaced", 50)]), REPLACE);
+    for places in [9, 10, 11, 5000] {
+        assert_eq!(seen.later(1.0, &[("replaced", places)]), WATCH);
+        assert_eq!(seen.code(), "replaced_some");
+    }
     // Many from before are said once, and end like any other sign.
     let mut old = Seen::first(&[("replaced", 100)]);
     assert_eq!((old.level(), old.code()), (WATCH, "replaced_before"));
@@ -155,15 +169,22 @@ fn replaced_places_are_a_reason_to_watch_and_a_series_a_reason_to_act() {
     old.tests.passed_at = old.now;
     assert_eq!(old.later(1.0, &[("replaced", 100)]), FINE);
     assert_eq!(old.later(1.0, &[("replaced", 100)]), FINE);
+    assert_eq!(Seen::first(&[("replaced", 99)]).level(), FINE);
 }
 #[test]
-fn two_different_signs_mean_a_new_drive() {
-    let mut seen = Seen::first(&[("replaced", 0), ("uncorrectable", 0)]);
-    assert_eq!(
-        seen.later(1.0, &[("replaced", 1), ("uncorrectable", 1)]),
-        REPLACE
-    );
-    assert_eq!(seen.code(), "two_signs");
+fn damage_that_spreads_in_two_ways_asks_for_a_new_drive() {
+    let grown = |unreadable: u64, replaced: u64| {
+        let mut seen = Seen::first(&[("unreadable", 3), ("replaced", 7)]);
+        let counts = [("unreadable", 3 + unreadable), ("replaced", 7 + replaced)];
+        seen.later(0.5, &counts);
+        (seen.level().to_string(), seen.code().to_string())
+    };
+    let failing = grown(FAILING_UNREADABLE, FAILING_REPLACED);
+    assert_eq!(failing, (REPLACE.into(), "two_signs".into()));
+    assert_eq!(grown(FAILING_UNREADABLE - 1, FAILING_REPLACED).0, WATCH);
+    assert_eq!(grown(FAILING_UNREADABLE, FAILING_REPLACED - 1).0, WATCH);
+    // Two small signs are watched.
+    assert_eq!(grown(20, 1).0, WATCH);
 }
 #[test]
 fn a_failed_self_test_is_watched_until_the_same_part_fails_again() {
@@ -226,13 +247,13 @@ fn a_checked_cable_counts_only_new_errors() {
     assert_eq!(cable_errors(&seen.h, seen.now), Some(12));
 }
 #[test]
-fn cable_errors_with_unreadable_places_ask_for_a_new_drive() {
+fn cable_errors_with_unreadable_places_speak_of_the_drive() {
     let mut seen = Seen::first(&[("cable", 0), ("unreadable", 0)]);
     seen.later(1.0, &[("cable", 200), ("unreadable", 2)]);
     assert_eq!(cable_errors(&seen.h, seen.now), None);
     seen.later(1.0, &[("cable", 400), ("unreadable", 4)]);
     assert_eq!(cable_errors(&seen.h, seen.now), None);
-    assert_eq!(seen.level(), REPLACE);
+    assert_eq!(seen.level(), WATCH);
 }
 /// The standard's statistics and the maker's attribute count differently: one that comes or
 /// goes never looks like growth of the other.

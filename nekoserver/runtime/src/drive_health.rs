@@ -31,12 +31,11 @@ const FEW_UNREADABLE: &str = "Some places on it could not be read";
 const LOST_DATA: &str = "It could not give back some of its data";
 const LOST_DATA_AGAIN: &str = "It keeps failing to give back some of its data";
 const REPLACED_SOME: &str = "It replaced more worn places with spare ones";
-const REPLACED_MANY: &str = "It keeps replacing worn places with spare ones";
 const REPLACED_BEFORE: &str =
     "It had already replaced many worn places with spare ones when NekoServer first looked";
 const TEST_FAILED: &str = "It did not pass its self-test";
 const TEST_FAILED_AGAIN: &str = "It did not pass its self-test, twice";
-const TWO_SIGNS: &str = "It shows two different signs of damage";
+const TWO_SIGNS: &str = "More and more places on it can no longer be read, and it replaces more and more with spare ones";
 const SMART_ASLEEP: &str =
     "Its health is not known yet. The drive is asleep, and NekoServer does not wake it to ask";
 const SMART_SILENT: &str = "This drive doesn't say how healthy it is. NekoServer still notices when the drive disconnects, stops taking new files or fills up";
@@ -44,7 +43,7 @@ const SMART_SILENT_USB: &str = "The USB case it is in passes no health informati
 const SMART_UNREAD: &str = "NekoServer could not check its health just now. It tries again later";
 /// Each SMART finding: its id (saved beside the words as "reason_code", a format) and its
 /// words.
-const SMART_REASONS: [(&str, &str); 22] = [
+const SMART_REASONS: [(&str, &str); 21] = [
     ("passed", SMART_PASSED),
     ("failed", SMART_FAILED),
     ("nvme_critical", NVME_CRITICAL),
@@ -58,7 +57,6 @@ const SMART_REASONS: [(&str, &str); 22] = [
     ("lost_data", LOST_DATA),
     ("lost_data_again", LOST_DATA_AGAIN),
     ("replaced_some", REPLACED_SOME),
-    ("replaced_many", REPLACED_MANY),
     ("replaced_before", REPLACED_BEFORE),
     ("test_failed", TEST_FAILED),
     ("test_failed_again", TEST_FAILED_AGAIN),
@@ -297,19 +295,13 @@ pub fn plain_finding(v: &Value, code: i32) -> (&'static str, &'static str) {
         ("pass", "passed")
     }
 }
-/// Unreadable places from which a drive is said to be failing.
-pub const MANY_UNREADABLE: u64 = 10;
 /// The status and the finding (SMART_REASONS) of a drive that answered, from this answer
 /// alone; the gravest one when there are several.
 fn verdict(v: &Value, passed: bool, code: i32) -> (&'static str, &'static str) {
-    let unreadable = attribute(v, &UNREADABLE_NOW).unwrap_or(0);
-    if unreadable >= MANY_UNREADABLE {
-        return ("fail", "bad_sectors");
-    }
     if let Some(finding) = own_verdict(v, passed) {
         return ("fail", finding);
     }
-    if unreadable > 0 {
+    if counts_any(v, &UNREADABLE_NOW) {
         ("warning", "few_unreadable")
     } else if counts_any(v, &UNREADABLE_EVER) {
         ("warning", "read_errors")

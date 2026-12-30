@@ -6,22 +6,27 @@ one a day of about 300,000 hard drives, with the day each one failed.
 
 Run by hand before a release that changes a threshold in runtime/src/drive_history.rs. The
 rules are written a second time here, for one reading a day: a change there is made here too.
-The archive (about 1 GB) is read over the network as it is needed, and nothing is written.
+The archive (about 1 GB) is read over the network as it is needed, and nothing is written unless
+--keep asks for it.
 SSDs are few in this data, and there are no self-tests in it, so it proves nothing about those.
 """
 
 import argparse
 import collections
 import io
+import json
 import urllib.request
 import zipfile
+from pathlib import Path
 
 # drive_history.rs: the days in which growth counts, and the thresholds.
 DAMAGE_DAYS = 30
 CABLE_DAYS = 7
 MANY_UNREADABLE = 10
-MANY_REPLACED = 50
-REPLACED_OFTEN = 3
+FAILING_LOST = 150
+FAILING_LOST_AND_UNREADABLE = 50
+FAILING_UNREADABLE = 500
+FAILING_REPLACED = 20
 REPLACED_BEFORE = 100
 CABLE_ERRORS = 10
 CABLE_ERRORS_A_DAY = 100
@@ -85,11 +90,11 @@ class Grown:
 class Drive:
     """One drive's history, judged each day as drive_history.rs does."""
 
-    __slots__ = ('counters', 'unreadable_since', 'many_since', 'old_replaced', 'first')
+    __slots__ = ('counters', 'unreadable_since', 'old_replaced', 'first')
 
     def __init__(self, day, counts):
         self.counters = {name: Grown(count) for name, count in counts.items()}
-        self.unreadable_since = self.many_since = None
+        self.unreadable_since = None
         self.old_replaced = counts.get('replaced', 0) >= REPLACED_BEFORE
         self.first = dict.fromkeys(LEVELS)
 
@@ -104,8 +109,10 @@ class Drive:
             else:
                 self.counters[name] = Grown(count)
         places = counts.get('unreadable', 0)
-        self.unreadable_since = (self.unreadable_since or day) if places else None
-        self.many_since = (self.many_since or day) if places >= MANY_UNREADABLE else None
+        if not places:
+            self.unreadable_since = None
+        elif self.unreadable_since is None:
+            self.unreadable_since = day
         self.judge(day, places)
 
     def judge(self, day, places):
@@ -113,20 +120,14 @@ class Drive:
         unreadable, lost, replaced = (self.grew(name, month) for name in ('unreadable', 'uncorrectable', 'replaced'))
         cable = self.grew('cable', day - CABLE_DAYS + 1)
         failing = (
-            (self.many_since is not None and day > self.many_since)
-            or (len(unreadable) >= 2 and places > 0)
-            or len(lost) >= 2
-            or len(replaced) >= REPLACED_OFTEN
-            or sum(replaced) >= MANY_REPLACED
+            sum(lost) >= FAILING_LOST
+            or (unreadable and sum(lost) >= FAILING_LOST_AND_UNREADABLE)
+            or (sum(unreadable) >= FAILING_UNREADABLE and sum(replaced) >= FAILING_REPLACED)
         )
-        signs = (
-            (self.unreadable_since is not None and day > self.unreadable_since) or places >= MANY_UNREADABLE,
-            bool(lost),
-            bool(replaced) or self.old_replaced,
-        )
-        if failing or sum(signs) > 1:
+        for_a_day = self.unreadable_since is not None and day > self.unreadable_since
+        if failing:
             self.seen('replace', day)
-        elif any(signs):
+        elif for_a_day or places >= MANY_UNREADABLE or lost or replaced or self.old_replaced:
             self.seen('watch', day)
         elif ((len(cable) > 1 and sum(cable) >= CABLE_ERRORS) or max(cable, default=0) >= CABLE_ERRORS_A_DAY) and not (
             unreadable or lost or replaced
@@ -169,41 +170,70 @@ def read_days(archive):
         print(f'{name} read', flush=True)
 
 
+def collected(archive):
+    """What is needed of a quarter: each drive's first and last day, the day it failed, and for
+    one that ever counted anything the days on which its counters changed."""
+    seen, failures, changes = {}, {}, {}
+    for day, serial, failed, counts in read_days(archive):
+        seen.setdefault(serial, [day, day])[1] = day
+        rows = changes.get(serial)
+        if counts and (rows[-1][1] != counts if rows else any(counts.values())):
+            changes.setdefault(serial, []).append([day, counts])
+        if failed:
+            failures[serial] = day
+    return {'seen': seen, 'failures': failures, 'changes': changes}
+
+
+def judged(quarter):
+    """Each drive that ever counted anything, judged on every day it was there."""
+    drives = {}
+    for serial, rows in quarter['changes'].items():
+        first, last = quarter['seen'][serial]
+        changed = {day: counts for day, counts in rows}
+        # Nothing was counted before the first change.
+        counts = changed.get(first) or dict.fromkeys(rows[0][1], 0)
+        drive = drives[serial] = Drive(first, counts)
+        for day in range(first, last + 1):
+            counts = changed.get(day, counts)
+            drive.read(day, counts)
+    return drives
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('archive', help="the address of one quarter's archive, or its file")
-    given = parser.parse_args().archive
-    source = io.BufferedReader(Remote(given), BLOCK) if given.startswith('https://') else given
-    drives, failures, days, today = {}, {}, 0, 0
-    with zipfile.ZipFile(source) as archive:
-        for today, serial, failed, counts in read_days(archive):
-            days += 1
-            drive = drives.get(serial)
-            if drive is None:
-                drives[serial] = Drive(today, counts)
-            elif counts:
-                drive.read(today, counts)
-            if failed:
-                failures[serial] = today
-    report(drives, failures, days, today + 1)
+    parser.add_argument('archive', help="the address of one quarter's archive, or its file, or a file --keep made")
+    parser.add_argument('--keep', help='a file to keep what is needed of the archive in, for another run')
+    asked = parser.parse_args()
+    given = asked.archive
+    if given.endswith('.json'):
+        quarter = json.loads(Path(given).read_text())
+    else:
+        source = io.BufferedReader(Remote(given), BLOCK) if given.startswith('https://') else given
+        with zipfile.ZipFile(source) as archive:
+            quarter = collected(archive)
+    if asked.keep:
+        Path(asked.keep).write_text(json.dumps(quarter))
+    report(judged(quarter), quarter)
 
 
-def report(drives, failures, days, quarter):
-    healthy = [drive for serial, drive in drives.items() if serial not in failures]
-    years = days / 365.0
-    print(f'\n{len(drives)} drives over {quarter} days ({years:.0f} drive years), {len(failures)} failed')
+def report(drives, quarter):
+    """How often each level was said of a drive that did not fail in the quarter, and what was
+    said before each failure. A drive that failed later counts as one that did not, so the
+    first number is higher than the truth."""
+    seen, failures = quarter['seen'], quarter['failures']
+    years = sum(last - first + 1 for first, last in seen.values()) / 365.0
+    print(f'{len(seen)} drives, {years:.0f} drive years, {len(failures)} failed')
     for level in LEVELS:
-        accused = sum(drive.first[level] is not None for drive in healthy)
-        rate = f'1 in {years / accused:.0f}' if accused else 'none'
-        print(f'{level}: {accused} drives that did not fail ({rate} a year)')
-    warned = collections.Counter()
+        said = sum(drive.first[level] is not None for serial, drive in drives.items() if serial not in failures)
+        rate = f'1 in {years / said:.0f}' if said else 'none'
+        print(f'{level}: said of {said} drives that did not fail ({rate} a year)')
+    before = collections.Counter()
     for serial, failed_on in failures.items():
-        first = drives[serial].first
-        said = [level for level in LEVELS if first[level] is not None]
-        before = [level for level in said if first[level] < failed_on]
-        warned['replace' if 'replace' in before else 'watch' if 'watch' in before else 'nothing'] += 1
-    for what, number in warned.most_common():
-        print(f'said before the day it failed: {what}: {number} of {len(failures)}')
+        first = drives[serial].first if serial in drives else {}
+        warned = [level for level in ('replace', 'watch') if first.get(level) is not None and first[level] < failed_on]
+        before[warned[0] if warned else 'nothing'] += 1
+    for what, number in before.most_common():
+        print(f'before the day it failed: {what}: {number} ({100 * number / len(failures):.0f}%)')
 
 
 if __name__ == '__main__':

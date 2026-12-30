@@ -9,7 +9,7 @@
 //! never raises an alert. The collector is the only program that writes these files.
 use crate::{
     common::{self, Result},
-    drive_health::{is_drive_id, Counter, Reading, MANY_UNREADABLE},
+    drive_health::{is_drive_id, Counter, Reading},
     space_history::day_number,
 };
 use chrono::{DateTime, Local};
@@ -48,9 +48,17 @@ const CABLE_DAYS: i64 = 7;
 /// and in one day alone.
 const CABLE_ERRORS: u64 = 10;
 const CABLE_ERRORS_A_DAY: u64 = 100;
-/// Worn places replaced in DAMAGE_DAYS, and on how many days, from which the drive is failing.
-const MANY_REPLACED: u64 = 50;
-const REPLACED_OFTEN: usize = 3;
+/// Growth in DAMAGE_DAYS from which a drive is failing, and not only watched. It could not
+/// give its data back this often; or this often while more places became unreadable; or this
+/// many places became unreadable and this many were replaced. Chosen with
+/// lab/check_drive_rules.py to say so of fewer than 1 in 500 drives a year that did not fail:
+/// less damage than this is common on drives that go on for years.
+const FAILING_LOST: u64 = 150;
+const FAILING_LOST_AND_UNREADABLE: u64 = 50;
+const FAILING_UNREADABLE: u64 = 500;
+const FAILING_REPLACED: u64 = 20;
+/// Unreadable places that are said at once; fewer are said once they stay for a day.
+const MANY_UNREADABLE: u64 = 10;
 /// Replaced places a drive may have when it is first seen without a word about it.
 const REPLACED_BEFORE: u64 = 100;
 /// The finding about them.
@@ -232,7 +240,7 @@ fn note_own_verdict(h: &mut Value, own: Option<&str>, now: f64) {
         }
     };
 }
-/// Since when there are unreadable places, since when many, and since when none.
+/// Since when there are unreadable places, and since when none.
 fn note_unreadable(h: &mut Value, now: f64) {
     let Some(count) = count(h, Counter::Unreadable) else {
         return;
@@ -245,7 +253,6 @@ fn note_unreadable(h: &mut Value, now: f64) {
     let before = &h["unreadable_since"];
     h["unreadable_since"] = json!({
         "some": since(&before["some"], count > 0),
-        "many": since(&before["many"], count >= MANY_UNREADABLE),
         "none": since(&before["none"], count == 0),
     });
 }
@@ -321,35 +328,29 @@ fn test_sign(tests: &Tests) -> Option<Sign> {
 }
 fn unreadable_sign(h: &Value, now: f64) -> Option<Sign> {
     let places = count(h, Counter::Unreadable)?;
-    let grew = growth(h, Counter::Unreadable, day_of(now) - DAMAGE_DAYS, 0).len();
     // By the last reading, not by the clock: a drive that slept since has not said it again.
     let read_at = h["at"].as_f64().unwrap_or(now);
-    let for_a_day = |which: &str| {
-        let since = h["unreadable_since"][which].as_f64();
-        since.is_some_and(|since| read_at - since >= DAY)
-    };
-    if for_a_day("many") || (grew >= 2 && places > 0) {
-        sign("bad_sectors", true, places)
-    } else if places >= MANY_UNREADABLE || for_a_day("some") {
+    let since = h["unreadable_since"]["some"].as_f64();
+    let for_a_day = since.is_some_and(|since| read_at - since >= DAY);
+    if places >= MANY_UNREADABLE || for_a_day {
         sign("few_unreadable", false, places)
     } else {
         None
     }
 }
 fn lost_data_sign(h: &Value, now: f64) -> Option<Sign> {
-    let grown = growth(h, Counter::Uncorrectable, day_of(now) - DAMAGE_DAYS, 0);
-    match grown.len() {
-        0 => None,
-        1 => sign("lost_data", false, grown[0]),
-        _ => sign("lost_data_again", true, grown.iter().sum()),
+    let lost = damage(h, Counter::Uncorrectable, now);
+    let unreadable = damage(h, Counter::Unreadable, now);
+    if lost >= FAILING_LOST || (unreadable > 0 && lost >= FAILING_LOST_AND_UNREADABLE) {
+        sign("lost_data_again", true, lost)
+    } else if lost > 0 {
+        sign("lost_data", false, lost)
+    } else {
+        None
     }
 }
 fn replaced_sign(h: &Value, now: f64) -> Option<Sign> {
-    let grown = growth(h, Counter::Replaced, day_of(now) - DAMAGE_DAYS, 0);
-    let sum: u64 = grown.iter().sum();
-    if grown.len() >= REPLACED_OFTEN || sum >= MANY_REPLACED {
-        return sign("replaced_many", true, sum);
-    }
+    let sum = damage(h, Counter::Replaced, now);
     if sum > 0 {
         return sign("replaced_some", false, sum);
     }
@@ -361,25 +362,36 @@ fn replaced_sign(h: &Value, now: f64) -> Option<Sign> {
     }
     sign(FROM_BEFORE, false, before)
 }
-/// What the signs together say: the gravest, or two at once, which is failing too.
+/// Many more unreadable places and many more replaced ones, both in DAMAGE_DAYS.
+fn spreading_sign(h: &Value, now: f64) -> Option<Sign> {
+    let unreadable = damage(h, Counter::Unreadable, now);
+    let spreads =
+        unreadable >= FAILING_UNREADABLE && damage(h, Counter::Replaced, now) >= FAILING_REPLACED;
+    spreads
+        .then(|| sign("two_signs", true, unreadable))
+        .flatten()
+}
+/// How much a counter grew in DAMAGE_DAYS.
+fn damage(h: &Value, counter: Counter, now: f64) -> u64 {
+    growth(h, counter, day_of(now) - DAMAGE_DAYS, 0)
+        .iter()
+        .sum()
+}
+/// What the signs together say: the one that means the drive is failing, else the first.
 fn finding(h: &Value, tests: &Tests, now: f64) -> Option<Sign> {
     let signs: Vec<Sign> = [
         own_sign(h),
         test_sign(tests),
-        unreadable_sign(h, now),
+        spreading_sign(h, now),
         lost_data_sign(h, now),
+        unreadable_sign(h, now),
         replaced_sign(h, now),
     ]
     .into_iter()
     .flatten()
     .collect();
-    if let Some(failing) = signs.iter().find(|sign| sign.failing) {
-        return Some(failing.clone());
-    }
-    if signs.len() > 1 {
-        return sign("two_signs", true, signs.len() as u64);
-    }
-    signs.into_iter().next()
+    let failing = signs.iter().find(|sign| sign.failing).cloned();
+    failing.or_else(|| signs.into_iter().next())
 }
 /// The history's level brought up to date, once two readings are in it. "Failing" never ends
 /// by itself; a sign to watch ends only once the drive is well again.
