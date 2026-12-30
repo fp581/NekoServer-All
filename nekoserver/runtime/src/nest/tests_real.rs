@@ -480,6 +480,23 @@ fn a_full_slot_says_so_and_keeps_its_backups() {
         "the failed backup is never a success"
     );
 
+    // The nest's clean-up frees what that upload left behind. The next backup then sends
+    // what the apps need before the rest, which still does not fit.
+    let (_, left) = crate::common::room(&mount).unwrap();
+    host::maintain(&nest.host, &host::slots(&nest.host)[0]).unwrap();
+    let (_, freed) = crate::common::room(&mount).unwrap();
+    eprintln!("free after the failed upload: {left}, after the clean-up: {freed}");
+    assert!(freed > left, "{freed} is not more than {left}");
+    let lists = nest.base.join("family-ssd/backups/password-lists");
+    fs::create_dir_all(&lists).unwrap();
+    random_file(&lists.join("list"), 12_000_000);
+    client::backup_now(&nest.family).unwrap();
+    let status = nest.status();
+    assert_eq!(status["error_kind"], "storage_full", "{status}");
+    let apps = nest.snapshots()[0].clone();
+    assert_eq!(apps["paths"], json!([lists]));
+    assert_eq!(status["always_saved"]["snapshot"], apps["id"], "{status}");
+
     // The backup made before is still whole.
     let into = nest.base.join("restored");
     assert_eq!(nest.restore(&first, &into)["state"], "completed");

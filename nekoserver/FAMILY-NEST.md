@@ -433,7 +433,8 @@ of the apps' settings (`backups/media-applications`), Immich's weekly database c
 you choose nothing else, and count toward your space. The page lists them with their size. When
 your space is too small for everything, they go first. After a backup that did not fit,
 they are saved on their own, so the nest has a backup that a new server can bring the apps
-back from. They do not hold your photos or Nextcloud's files. To get those back too, leave
+back from. The next backups send them before the rest, until everything fits again. If even
+they don't fit, the page says so. They do not hold your photos or Nextcloud's files. To get those back too, leave
 **Photos (Immich)** and **Nextcloud files** ticked, in a space that is big enough for them.
 
 **When it fails**, it waits and tries again by itself: after 2, 5, 10, 20, 40, 60, 60 and

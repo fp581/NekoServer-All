@@ -697,6 +697,8 @@ struct Backup<'a> {
     settings: Value,
     status: Value,
     lock: File,
+    /// What the apps need was saved on its own during this run (always_alone).
+    always_saved: bool,
 }
 
 /// What one restic run ended with.
@@ -734,7 +736,7 @@ enum Then {
     TryAgain,
     Stop,
     Saved(Ended),
-    Failed(Ended, bool),
+    Failed(Ended),
 }
 
 impl<'a> Backup<'a> {
@@ -757,6 +759,7 @@ impl<'a> Backup<'a> {
             settings,
             status,
             lock,
+            always_saved: false,
         }
     }
 
@@ -786,26 +789,40 @@ impl<'a> Backup<'a> {
         (sent(PHOTOS_ID), sent(CLOUD_ID))
     }
 
-    /// When the slot is too small for everything, what the apps need goes first: once a
-    /// backup with the chosen folders did not fit, ALWAYS is backed up on its own, so the
-    /// nest holds a restore point a new server can bring the apps back from. True when it
-    /// was saved.
-    fn always_alone(&mut self, tried: &[PathBuf]) -> Result<bool> {
+    /// One try of the whole backup. After one that did not fit, what the apps need goes
+    /// first: the whole one would again fill the room those files need, and what it leaves
+    /// behind stays until the nest's clean-up. When not even they fit, the rest is not tried.
+    fn try_whole(&mut self, present: &[PathBuf]) -> Result<Then> {
+        let was_full = self.status["usage"]["full"] == true;
+        if was_full && !self.always_saved {
+            let ended = self.always_alone(present)?;
+            if let Some(ended) = ended.filter(|ended| ended.kind == Kind::StorageFull) {
+                return Ok(Then::Failed(ended));
+            }
+        }
+        let ended = self.attempt(present)?;
+        self.after_attempt(ended, present)
+    }
+
+    /// When the slot is too small for everything, ALWAYS is backed up on its own (noted in
+    /// `always_saved`), so the nest holds a restore point a new server can bring the apps
+    /// back from. None when there is nothing to send apart from what was `tried`.
+    fn always_alone(&mut self, tried: &[PathBuf]) -> Result<Option<Ended>> {
         let always: Vec<PathBuf> = always_included(self.place)
             .into_iter()
             .map(|(path, _)| path)
             .filter(|path| tried.contains(path))
             .collect();
         if always.is_empty() || always.len() == tried.len() {
-            return Ok(false);
+            return Ok(None);
         }
         let ended = self.attempt(&always)?;
-        let saved = matches!(ended.kind, Kind::Done | Kind::DoneWithUnreadable)
+        self.always_saved = matches!(ended.kind, Kind::Done | Kind::DoneWithUnreadable)
             && self.confirmed(&ended.snapshot).unwrap_or(false);
-        if saved {
+        if self.always_saved {
             self.status["always_saved"] = json!({"at": super::now(), "snapshot": ended.snapshot});
         }
-        Ok(saved)
+        Ok(Some(ended))
     }
 
     fn save(&self) -> Result<()> {
@@ -854,15 +871,14 @@ impl<'a> Backup<'a> {
                     if pairing(self.place)["old_points"] == "held" {
                         return self.say_held("failed", Hold::OldPoints);
                     }
-                    let ended = self.attempt(&present)?;
-                    self.after_attempt(ended, &present)?
+                    self.try_whole(&present)?
                 }
             };
             match then {
                 Then::TryAgain => {}
                 Then::Stop => return Ok(()),
                 Then::Saved(ended) => return self.saved(&ended),
-                Then::Failed(ended, alone) => return self.failed_with(&ended, alone),
+                Then::Failed(ended) => return self.failed_with(&ended),
             }
         }
     }
@@ -935,7 +951,7 @@ impl<'a> Backup<'a> {
             .to_string();
         let lost = Ended::stopped(kind, reason);
         if !kind.transient() {
-            return Ok(Some(Then::Failed(lost, false)));
+            return Ok(Some(Then::Failed(lost)));
         }
         self.try_again_or_stop(&lost).map(Some)
     }
@@ -964,8 +980,10 @@ impl<'a> Backup<'a> {
             },
             kind if kind.transient() => self.try_again_or_stop(&ended),
             _ => {
-                let alone = ended.kind == Kind::StorageFull && self.always_alone(present)?;
-                Ok(Then::Failed(ended, alone))
+                if ended.kind == Kind::StorageFull && !self.always_saved {
+                    self.always_alone(present)?;
+                }
+                Ok(Then::Failed(ended))
             }
         }
     }
@@ -1207,13 +1225,13 @@ impl<'a> Backup<'a> {
         }
         if !invite.same_slot(&self.invite) {
             self.status = json!({"attempt": 0, "missing_folders": self.status["missing_folders"]});
+            self.always_saved = false;
         }
         self.invite = invite;
         Ok(true)
     }
 
-    /// `always_saved`: the slot was full, and what the apps need was saved separately.
-    fn failed_with(mut self, ended: &Ended, always_saved: bool) -> Result<()> {
+    fn failed_with(mut self, ended: &Ended) -> Result<()> {
         let who = if self.invite.from.is_empty() {
             "the nest's owner".to_string()
         } else {
@@ -1222,14 +1240,19 @@ impl<'a> Backup<'a> {
         let words = match ended.kind {
             Kind::StorageFull => {
                 let full = "Your space at the nest is full. This backup didn't fit in the {size} GB that {who} gives you. Your earlier backups are not affected.";
-                let apps_saved = "The app settings and databases that a new server needs were saved separately, so they can still be restored.";
+                let apps = if self.always_saved {
+                    "The app settings and databases that a new server needs were saved separately, so they can still be restored."
+                } else {
+                    "The app settings and databases that a new server needs could not be saved this time either."
+                };
+                let has_apps = !always_included(self.place).is_empty();
                 let advice = full_advice(self.app_files_sent());
                 let named: &crate::words::Named =
                     &[("size", &self.invite.quota_gb), ("who", &Given(&who))];
                 sentences(
                     [
                         Some(filled(full, named)),
-                        always_saved.then(|| apps_saved.to_string()),
+                        has_apps.then(|| apps.to_string()),
                         Some(filled(advice, named)),
                     ]
                     .into_iter()
@@ -3636,7 +3659,8 @@ mod tests {
     }
 
     /// A slot too small for everything: once the backup with the chosen folders did not
-    /// fit, what the apps need is saved separately, and the page says so.
+    /// fit, what the apps need is saved separately, and the page says so. The next backup
+    /// sends that first, and says outright when not even that fits.
     #[test]
     fn a_full_slot_still_takes_what_the_apps_need() {
         use std::os::unix::fs::PermissionsExt;
@@ -3648,8 +3672,9 @@ mod tests {
         std::fs::write(root.join("backups/immich-database/immich-1.sql"), "x").unwrap();
         let restic = root.join("no-restic");
         let script = format!(
-            "#!/bin/sh\ncase \"$*\" in\n*version*) echo 'restic 0.18.1';;\n*backup*{}*) echo 'Fatal: 507 Insufficient Storage (507)' >&2; exit 1;;\n*backup*) echo '{{\"message_type\":\"summary\",\"snapshot_id\":\"s1\"}}';;\n*snapshots*) echo '[{{\"id\":\"s1\"}}]';;\nesac\n",
-            photos.display()
+            "#!/bin/sh\nfull() {{ echo 'Fatal: 507 Insufficient Storage (507)' >&2; exit 1; }}\ncase \"$*\" in\n*version*) echo 'restic 0.18.1';;\n*backup*{photos}*) echo everything >> {root}/order; full;;\n*backup*) echo apps >> {root}/order; [ -e {root}/no-room ] && full; echo '{{\"message_type\":\"summary\",\"snapshot_id\":\"s1\"}}';;\n*snapshots*) echo '[{{\"id\":\"s1\"}}]';;\nesac\n",
+            photos = photos.display(),
+            root = root.display()
         );
         std::fs::write(&restic, script).unwrap();
         std::fs::set_permissions(&restic, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -3673,6 +3698,26 @@ mod tests {
                 .contains("saved separately"),
             "{status}"
         );
+        let order = || std::fs::read_to_string(root.join("order")).unwrap();
+        assert_eq!(order(), "everything\napps\n");
+        // The next backup: what the apps need goes first, and once.
+        std::fs::remove_file(root.join("order")).unwrap();
+        when_free(&place, "backup.lock");
+        backup_now(&place).unwrap();
+        assert_eq!(order(), "apps\neverything\n");
+        let said = read(&place.client_file("status.json"))["message"].to_string();
+        assert!(said.contains("saved separately"), "{said}");
+        // Not even that fits: said, and the rest is not tried.
+        std::fs::remove_file(root.join("order")).unwrap();
+        std::fs::write(root.join("no-room"), "").unwrap();
+        when_free(&place, "backup.lock");
+        backup_now(&place).unwrap();
+        assert_eq!(order(), "apps\n");
+        let status = read(&place.client_file("status.json"));
+        assert_eq!(status["error_kind"], "storage_full");
+        let said = status["message"].as_str().unwrap();
+        assert!(said.contains("could not be saved this time"), "{said}");
+        assert!(!said.contains("saved separately"), "{said}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
