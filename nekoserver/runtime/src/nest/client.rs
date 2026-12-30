@@ -1221,7 +1221,7 @@ impl<'a> Backup<'a> {
         };
         let words = match ended.kind {
             Kind::StorageFull => {
-                let full = "The nest is full: this backup didn't fit in the {size} GB of space {who} gives you. Your earlier backups are not affected.";
+                let full = "Your space at the nest is full. This backup didn't fit in the {size} GB that {who} gives you. Your earlier backups are not affected.";
                 let apps_saved = "The app settings and databases that a new server needs were saved separately, so they can still be restored.";
                 let advice = full_advice(self.app_files_sent());
                 let named: &crate::words::Named =
@@ -1243,7 +1243,7 @@ impl<'a> Backup<'a> {
             Kind::NoRepository => super::connect::not_found(&who),
             _ => filled("The backup failed: {reason}", &[("reason", &ended.reason)]),
         };
-        // The slot full: its use is asked again, so the meter beside "The nest is full" is
+        // The slot full: its use is asked again, so the meter beside "Your space is full" is
         // never the last success's figure. When restic cannot say, the meter says only
         // that it is full.
         if ended.kind == Kind::StorageFull {
