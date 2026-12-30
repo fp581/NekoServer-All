@@ -1062,3 +1062,4 @@ def run(ctx):
             'Nextcloud is running. On this server it opens at http://localhost:8088 . Later steps set up its address for '
             'your phones and other computers.'
         )
+        nextcloud_restore.earlier_left(config, base, ctx.log)

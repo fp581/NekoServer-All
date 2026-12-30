@@ -5,6 +5,7 @@
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
 - **Your computers keep their Nextcloud files also when Nextcloud's installation needed a second try**: the setup run that finishes the installation now tells the computers that sync with it. Before, only the first run did, so a slow drive could leave them untold.
+- **Setup says so when your earlier Nextcloud was not brought back**: this happens when the Family Nest answers only after setup made a new, empty Nextcloud. Setup now says that the accounts, calendars, contacts and shares from before are missing, and which copy brings them back. RECOVERY.md has the steps for that copy too.
 
 ## v2.0.0-rc.17
 

@@ -1505,7 +1505,9 @@ class InterruptedSetupTests(unittest.TestCase):
             self.told = told
             stack.enter_context(mock.patch.object(nextcloud, 'atomic_write', side_effect=track(real_write)))
             stack.enter_context(mock.patch.object(nextcloud, 'atomic_json', side_effect=track(real_json)))
-            nextcloud.run(self.Ctx(cfg))
+            ctx = self.Ctx(cfg)
+            nextcloud.run(ctx)
+        self.said = ctx.logs
         return calls, writes
 
     def test_nextcloud_over_another_installs_data_says_which_folder_and_what_to_do(self):
@@ -1556,6 +1558,32 @@ class InterruptedSetupTests(unittest.TestCase):
                 self.assertEqual(self.told.call_count, 1)
                 self.nextcloud(data)
                 self.assertEqual(self.told.call_count, 0)
+
+    def test_the_step_ends_with_the_earlier_nextcloud_that_was_not_brought_back(self):
+        import nextcloud_restore
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d)
+            night = data / 'hdd' / nextcloud_restore.NIGHTLY_DIR / 'snapshot-1790000000000000-1'
+            night.mkdir(parents=True)
+            (night / 'nextcloud.sql').write_text('core\tinstalledat\t1780000000.5\t2\n')
+            (night / 'manifest.json').write_text(
+                json.dumps(
+                    {
+                        'format': 'neko-maintenance-v1',
+                        'kind': nextcloud_restore.NIGHTLY,
+                        'apps': ['nextcloud'],
+                        'created_at': 1790000000,
+                        'paths': {'data': ['appdata/nextcloud/html', 'compose/nextcloud']},
+                        'sha256': {'data': 'a', 'database': 'b'},
+                    }
+                )
+            )
+            with mock.patch.object(nextcloud_restore, 'installed_at', return_value=1795000000.0):
+                self.nextcloud(data)
+            self.assertIn('Nextcloud is running', self.said[-2])
+            self.assertIn(str(night / 'nextcloud.sql'), self.said[-1])
 
     def test_nextcloud_left_by_an_older_release_without_managed_json(self):
         with tempfile.TemporaryDirectory() as d:

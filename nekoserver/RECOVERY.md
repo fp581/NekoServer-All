@@ -96,7 +96,7 @@ For the day the server is gone with every drive in the house, and its backups we
    - every folder you had chosen on the old server, in its place (a folder whose drive is not on the new server, or that does not fit, is left out and named: connect its drive or make room, run `sudo bash install.sh` and choose **Restore from Family Nest** again, or restore it from the Family Nest page into a folder you choose);
    - what the apps need, always included: the list of app passwords, the nightly backup of the apps' settings, Immich's database copies and Nextcloud's nightly backup, back in `/mnt/nekoserver-media/backups/` (on a server without a media drive, in `backups/` on the apps drive).
 5. **The apps.** Setup goes on and sets up the apps:
-   - **Nextcloud**: when its files folder came back too, setup finds Nextcloud's own backup and asks *Bring Nextcloud back from the backup of DATE?* Answer yes (it asks for the old backup password). Without its files folder it is set up empty.
+   - **Nextcloud**: when its files folder came back too, setup finds Nextcloud's own backup and asks *Bring Nextcloud back from the backup of DATE?* Answer yes (it asks for the old backup password). Without its files folder it is set up empty. Setup then says which copy brings back the accounts, calendars, contacts and shares: see [Nextcloud's database](#nextclouds-database).
    - **Immich** starts with an empty database: your photos come back into its library (when its library folder was chosen on the old server), but Immich shows them only once its database copy is loaded. Follow [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive), steps 1, 3 and 4, with the copies in `/mnt/nekoserver-media/backups/immich-database/`; skip step 2 (the photos are back already). You do not have to set a version: when the restore brought the copies back, setup reads the version from the newest one and installs that Immich.
    - **The other apps' settings** (Jellyfin's users and what was watched, Sonarr, Radarr and the others): recovery menu → **1. Restore something from a backup** → **App settings, from a nightly backup**, then [APP-BACKUPS.md](APP-BACKUPS.md#putting-one-apps-settings-back) for each app you want back.
    - **The app passwords**: recovery menu → **1. Restore something from a backup** → **The list of app passwords**. It asks for the **backup password** of the old server.
@@ -104,6 +104,8 @@ For the day the server is gone with every drive in the house, and its backups we
 6. **Backups go on.** Once setup's restore has finished with no folder left out, the restored folders are backed up to the same space. Until then, the backups to the nest wait. They also wait while the nest holds backups from before the rebuild that you have not restored. The **Family Nest** page and the **Alerts** page say so. This way new backups don't push those out. When you have everything you need, press **Start new backups** on the Family Nest page. Keep the Recovery Kit you used: it still opens the same space.
 
 **The nest did not answer** (asleep, offline, its drive not connected): the apps start without the restore, and the next `sudo bash install.sh` asks again. Do not let the nest's owner make your space again. No new backup goes to the nest while it holds your old backups.
+
+By then, setup may have made a new, empty Nextcloud. The restore still brings back Nextcloud's files and its nightly backup, but setup does not put that backup in place of the new Nextcloud. The accounts, calendars, contacts and shares from before are missing until you bring them back by hand. Setup says so at the end of its Nextcloud step and names the copy to use. Follow [Nextcloud's database](#nextclouds-database) with that copy.
 
 **Several nests.** Setup restores from one kit (the first nest's). For each other nest, paste its kit on the Family Nest page under **Back up to one more nest**: its backups wait the same way, and you can restore its backups from there into a folder you choose.
 
@@ -486,6 +488,8 @@ After a drive broke or a restore, Nextcloud on your server has older files than 
 
 The weekly USB copy first makes a copy of Nextcloud's database (users, shares, calendars, contacts and settings) with `pg_dump`. It is saved on the media drive in `/mnt/nekoserver-media/backups/nextcloud-database/` and on the USB drive in `nextcloud-database/` (the newest 4 in each place). Each copy `nextcloud-<date>.sql` has a `.sql.json` note with the Nextcloud version that made it and its checksum; `NEXTCLOUD-VERSION.txt` names the version of the newest one. The copy is made only while Nextcloud is switched on and the USB backup is set up, and not while an app update or the monthly check is unfinished. If it can't be made, or the newest is more than 8 days old, the weekly USB copy shows as **Incomplete**.
 
+The nightly backup holds a copy of the database too, made the same way. It is on the media drive, as `nextcloud.sql` in each folder of `/mnt/nekoserver-media/backups/nextcloud-nightly/`. After a restore from a Family Nest, this is the copy you have.
+
 After a new apps drive, setup does this for you when the media drive still holds Nextcloud's files and its backup: see [The apps drive or the media drive broke](#the-apps-drive-or-the-media-drive-broke). To put a database copy back by hand (onto a Nextcloud set up anew, say), on a server where Nextcloud is set up again with the same major version (the first number in the note's version):
 
 1. Find the copy and check it first. Its folder opens only with `sudo` (not in the file manager): on the media drive it is `/mnt/nekoserver-media/backups/nextcloud-database/`; on the USB drive, plugged in, `nextcloud-database` under `/media/` and your user name on a server with a desktop (without one, open the drive as in **Rebuild Immich from the USB drive**, step 1). List the copies, then compare the checksum with the `sha256` in the copy's `.sql.json` note; the two must be the same:
@@ -497,6 +501,16 @@ sudo cat /mnt/nekoserver-media/backups/nextcloud-database/nextcloud-DATE.sql.jso
 ```
 
    For the USB drive's copy use `/media/$USER/*/nextcloud-database/` in place of the media drive's folder.
+
+   **For a nightly backup's copy** (after a restore from a Family Nest, say), use these commands instead. The first lists the copies with their dates:
+
+```bash
+sudo sh -c 'ls -l /mnt/nekoserver-media/backups/nextcloud-nightly/*/nextcloud.sql'
+sudo sha256sum /mnt/nekoserver-media/backups/nextcloud-nightly/snapshot-NUMBER/nextcloud.sql
+sudo cat /mnt/nekoserver-media/backups/nextcloud-nightly/snapshot-NUMBER/manifest.json
+```
+
+   Take the copy that setup named at the end of its Nextcloud step. If you no longer have that message, take the newest one made **before** you set up the new server. A newer one beside it can be the backup of the new, empty Nextcloud, which holds none of your accounts. In `manifest.json`, the checksum to compare is the one after `"database"`, and `nextcloud_version` is the Nextcloud version that made the copy.
 2. Find the name of the database account Nextcloud signs in with. Nextcloud made it for itself when it was set up, and its own settings file (`config.php`) names it. The copy must be loaded as this account, or Nextcloud cannot read its own tables afterwards:
 
 ```bash
@@ -511,7 +525,7 @@ c=/srv/nekoserver/compose/nextcloud
 sudo docker compose -p neko-nextcloud -f $c/compose.yaml --env-file $c/.env stop nextcloud cron
 ```
 
-4. Empty the database and load the copy into it, with the name from step 2 in place of `DBUSER` and your copy (from step 1, with its folder) in place of `/path/to/nextcloud-DATE.sql`:
+4. Empty the database and load the copy into it, with the name from step 2 in place of `DBUSER` and your copy (from step 1, with its folder) in place of `/path/to/nextcloud-DATE.sql`. A nightly backup's copy is called `nextcloud.sql`:
 
 ```bash
 sudo docker compose -p neko-nextcloud -f $c/compose.yaml --env-file $c/.env exec -T database sh -c 'dropdb -U nextcloud nextcloud && createdb -U nextcloud -O DBUSER nextcloud'
@@ -527,8 +541,8 @@ sudo cat /path/to/nextcloud-DATE.sql | sudo docker compose -p neko-nextcloud -f 
    sudo docker compose -p neko-nextcloud -f $c/compose.yaml --env-file $c/.env run --rm -u www-data --entrypoint php nextcloud occ maintenance:data-fingerprint
    ```
 
-6. Start Nextcloud again with `sudo bash install.sh`. The copy brought back the accounts you had before, with their passwords, so it says NekoServer couldn't sign in to Nextcloud with its saved login (the ones made for the new, empty Nextcloud). When you restored the list of app passwords first, type `c` at Nextcloud, and it takes the administrator's login from that list. Without the list, run it once more, type `c` and type the login. Setup then also puts that administrator's name in NekoServer's settings, in place of the one made for the new Nextcloud. Then put your files back (above, **Nextcloud files**) and let Nextcloud find them: `sudo docker exec -u www-data neko-nextcloud-nextcloud-1 php occ files:scan --all`. Links you had shared to files you upload again do not come back, although the copy holds them: a file uploaded again is a new file to Nextcloud. Share those files again.
+6. Start Nextcloud again with `sudo bash install.sh`. The copy brought back the accounts you had before, with their passwords, so it says NekoServer couldn't sign in to Nextcloud with its saved login (the ones made for the new, empty Nextcloud). When you restored the list of app passwords first, type `c` at Nextcloud, and it takes the administrator's login from that list. Without the list, run it once more, type `c` and type the login. Setup then also puts that administrator's name in NekoServer's settings, in place of the one made for the new Nextcloud. Then put your files back (above, **Nextcloud files**), unless a restore from a Family Nest already did, and let Nextcloud find them: `sudo docker exec -u www-data neko-nextcloud-nextcloud-1 php occ files:scan --all`. Links you had shared to files you upload again do not come back, although the copy holds them: a file uploaded again is a new file to Nextcloud. Share those files again.
 
-Nextcloud's own guide (docs.nextcloud.com, "Restoring backup") has the details. Some settings Nextcloud keeps encrypted with its own secret (passwords for external storage, for example) need the old `config.php`. It is in each monthly snapshot (**The list of app passwords** in the recovery menu). This restore was not tried on a real server by NekoServer's tests: try it once before you rely on it.
+Nextcloud's own guide (docs.nextcloud.com, "Restoring backup") has the details. Some settings Nextcloud keeps encrypted with its own secret (passwords for external storage, for example) need the old `config.php`. It is in each monthly snapshot (**The list of app passwords** in the recovery menu). NekoServer's tests did these steps on a rebuilt test server with the USB drive's copy: the accounts, calendars, contacts and files came back. That server had no shares, so shares were not tested.
 
 Changed photo sidecars appear twice on the backup (`name.xmp` and `name.neko-<date>.xmp`); the dated one is a later edit, saved on that date. A hidden note (`.name.xmp.neko-latest`) says which copy matches the file as the backup last saw it, also after an edit was undone. The recovery menu (`sudo bash install.sh --recover`) restores that current version of each file unless you ask for all of them. It checks every restored file against the backup's list of checksums. A file damaged on this backup, or missing from it, is not restored: the rest comes back, and those files are named at the end and in `NOT-RESTORED.txt` in the restore folder, so you can take them from the other backup (photos are on both the media drive and the USB drive; Nextcloud files only on the USB drive). A damaged copy is still saved as it is in the restore's `damaged-as-is` folder (a photo or PDF with a few bad bytes often still opens in part; nothing checked it). Damage a restore finds is also added to the list the menu's **Fix damaged backup copies** (under **Check or repair a drive**) works from (and the dashboard shows), so that option then offers to fix it, as it would after a monthly check. A saved copy you accepted as lost in the repair menu is named as such (with where its damaged copy is stored, in `neko-damaged`) and is not asked about again at each restore. A file it cannot read at all still stops the restore. See STORAGE.md, "How backups are verified".

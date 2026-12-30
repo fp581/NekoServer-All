@@ -736,5 +736,66 @@ class FailedStepTests(unittest.TestCase):
             self.assertIn('is damaged', said)
 
 
+DAY = 86400
+
+
+class EarlierNextcloudLeftTests(unittest.TestCase):
+    """The Family Nest answered only after setup had made a new, empty Nextcloud: the earlier
+    one's nightly backup came back beside it, and setup says that it was not brought back."""
+
+    OLD, NEW = SNAPSHOT_AT - 90 * DAY, SNAPSHOT_AT  # when each Nextcloud was installed
+
+    def night(self, server, at, installed):
+        run = server.add_nightly(at)
+        rows = f'core\tinstalledat\t{installed}\t2\tf\n' if installed else ''
+        (run / 'nextcloud.sql').write_text(
+            'COPY public.oc_appconfig (appid, configkey, configvalue, type, lazy) FROM stdin;\n'
+            f'core\tinstalled.at\t1\t2\tf\n{rows}\\.\n'
+        )
+        return run
+
+    def said(self, server, running, code=0):
+        answer = subprocess.CompletedProcess([], code, f'{running}\n', '')
+        server.said.clear()
+        nextcloud_restore.earlier_left(server.config, ['compose'], server.said.append, lambda *a, **kw: answer)
+        return server.said
+
+    def test_the_newest_backup_of_the_earlier_nextcloud_is_named_not_the_new_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            self.night(server, self.NEW - 2 * DAY, self.OLD)
+            newest = self.night(server, self.NEW - DAY, self.OLD)
+            self.night(server, self.NEW + DAY, self.NEW)
+            (said,) = self.said(server, self.NEW)
+            self.assertIn(f'with this copy: {newest / "nextcloud.sql"} .', said)
+            self.assertIn('accounts, calendars, contacts and shares from before are missing', said)
+            self.assertIn(str(server.files), said)
+            # The section it names is there.
+            self.assertIn("### Nextcloud's database", (ROOT / 'RECOVERY.md').read_text())
+            # Loaded by hand: the running Nextcloud is the earlier one now, and the backup of
+            # the empty one beside it is nothing to bring back.
+            self.assertEqual(self.said(server, self.OLD), [])
+
+    def test_nothing_is_said_without_an_earlier_nextcloud_or_when_it_cannot_be_told(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            nextcloud_restore.earlier_left(server.config, ['compose'], server.said.append, self.fail)  # no backup
+            self.assertEqual(server.said, [])
+            self.night(server, self.NEW + DAY, self.NEW)
+            self.night(server, self.NEW - 2 * DAY, None)
+            self.assertEqual(self.said(server, self.NEW), [])
+            self.night(server, self.NEW - DAY, self.OLD)
+            self.assertEqual(self.said(server, 'not a time'), [])
+            self.assertEqual(self.said(server, self.NEW, code=1), [])
+
+    def test_nothing_is_said_once_the_owner_let_the_old_backups_go(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server(tmp)
+            self.night(server, self.NEW - DAY, self.OLD)
+            self.assertEqual(len(self.said(server, self.NEW)), 1)
+            nextcloud_restore.backup_origin.let_go(server.config, {'nextcloud': {'earlier'}})
+            self.assertEqual(self.said(server, self.NEW), [])
+
+
 if __name__ == '__main__':
     unittest.main()
