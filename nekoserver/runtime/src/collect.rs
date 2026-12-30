@@ -1964,6 +1964,8 @@ impl JobSeen {
                 .into_iter()
                 .flatten()
                 .reduce(f64::max);
+            let waited = crate::storage::Storage::default().backups_waited(now);
+            let ran = counted_after_a_wait(ran, waited, max);
             // The drive's one alert speaks for these until their first run on it.
             !(earlier.is_some() && SAID_BY_THE_DRIVE.contains(&key))
                 && job_overdue(weekly, ran, installed, &timer, now, max)
@@ -2350,6 +2352,15 @@ fn job_overdue(
     let since = success.or(installed);
     first_overdue(success, installed, now, max)
         && !(weekly && week_left_out(since, timer["next_run_at"].as_f64(), now, max))
+}
+/// From when a job's time is counted: its last success (`ran`), or the end of the whole-drive copy
+/// that made it wait (`waited`: its start and end) when the job was on time as that copy began. It
+/// is then overdue only once it has missed its next time after the copy too.
+fn counted_after_a_wait(ran: Option<f64>, waited: Option<(f64, f64)>, max: f64) -> Option<f64> {
+    match (ran, waited) {
+        (Some(last), Some((began, ended))) if last < ended && began - last <= max => Some(ended),
+        _ => ran,
+    }
 }
 fn first_overdue(success: Option<f64>, installed: Option<f64>, now: f64, max: f64) -> bool {
     match success {
@@ -3438,7 +3449,8 @@ fn task_pauses(s: &Value, app: &str) -> bool {
     by_task
         || (s["storage_job"]["working"] == true
             // Its hours of copying stop no app: one that is down then is the app's own trouble.
-            && s["storage_job"]["step"] != crate::storage::SECOND_COPY)
+            && ![crate::storage::SECOND_COPY, crate::storage::COPY_DRIVE]
+                .contains(&text(&s["storage_job"]["step"])))
         || s["add_apps"]["job"]["status"] == "running"
         || s["media_change"]["state"] == "working"
 }
@@ -3717,6 +3729,7 @@ pub(crate) fn alerts(s: &Value) -> Value {
     old_backup_alerts(&mut out, s);
     streaming_key_alerts(&mut out, s);
     finishing_alert(&mut out, s);
+    protection_reminder(&mut out, s);
     change_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
@@ -5418,6 +5431,30 @@ fn finishing_alert(out: &mut Alerts, s: &Value) {
         );
     }
 }
+/// The quiet reminder that the media drive's old drive still waits to become the second copy
+/// (mirror_copy.py). It has no phone label (notify.rs): nothing is wrong, and there is no hurry.
+const SECOND_COPY_WAITS: &str = "drives:second-copy";
+fn protection_reminder(out: &mut Alerts, s: &Value) {
+    let days = common::SHARED["storage_jobs"]["protection_reminder_days"]
+        .as_f64()
+        .unwrap_or(14.0);
+    let (Some(since), Some(now)) = (
+        s["half_protected_since"].as_f64(),
+        s["generated_at"].as_f64(),
+    ) else {
+        return;
+    };
+    let at_work = s["storage_job"]["working"] == true || s["storage_job"]["unfinished"] == true;
+    if at_work || now - since < days * 86400.0 {
+        return;
+    }
+    out.add(
+        SECOND_COPY_WAITS.into(),
+        "warning",
+        "Your media drive is not protected yet".into(),
+        "The old drive is ready to become the second copy. Open the Drives page.",
+    );
+}
 /// The alert of a Drives page change the server is finishing by itself.
 const STORAGE_FINISHING: &str = "drives:finishing";
 /// The alerts of a Drives page and a Media folders change that did not end well (notify.rs
@@ -5871,6 +5908,7 @@ pub fn run(a: &Args) -> Result<()> {
     let storage = crate::storage::Storage::default();
     result["data_kinds"] = json!(crate::storage::data_kinds(&cfg, &storage.look()));
     result["storage_job"] = storage.job_with(&cfg);
+    result["half_protected_since"] = json!(storage.half_protected_since(&cfg));
     // The Media folders page's last change (media_locations.py).
     let media = crate::media_folders::Folders::default().last_change();
     result["media_change"] =
@@ -7041,6 +7079,27 @@ mod change_alert_tests {
         );
         assert!(crate::notify::label_of(STORAGE_CHANGE).is_some());
         assert!(crate::notify::label_of(MEDIA_CHANGE).is_some());
+    }
+    /// The old drive that could become the second copy is a reminder after two weeks, on the page
+    /// only, and not while a change is at work or waits.
+    #[test]
+    fn the_second_copy_still_to_make_is_reminded_of_after_two_weeks() {
+        let day = 86400.0;
+        let raised = |days: f64, job: Value| {
+            let s = json!({"generated_at": 1e8, "half_protected_since": 1e8 - days * day, "storage_job": job});
+            alerts(&s)
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a["id"] == SECOND_COPY_WAITS)
+        };
+        assert!(!raised(13.0, json!({})));
+        assert!(raised(15.0, json!({})));
+        assert!(!raised(15.0, json!({"working": true})));
+        assert!(!raised(15.0, json!({"unfinished": true})));
+        let nothing = json!({"generated_at": 1e8, "half_protected_since": null});
+        assert!(!alerts(&nothing).to_string().contains(SECOND_COPY_WAITS));
+        assert!(crate::notify::label_of(SECOND_COPY_WAITS).is_none());
     }
     /// A change at work keeps its journal ("unfinished") and needs nobody; one the server
     /// finishes by itself after a start is said so, without the Retry it would refuse.
@@ -8337,6 +8396,14 @@ mod os_tests {
         assert!(!first_overdue(None, Some(now - day), now, day));
         // Set up three days ago and never successful: overdue.
         assert!(first_overdue(None, Some(now - 3.0 * day), now, day));
+        // Two days of copying a drive held it up: counted from the end of that copy, unless it was
+        // overdue before the copy began, or ran after it.
+        let copy = Some((now - 3.0 * day, now - day));
+        let from = |ran: f64| counted_after_a_wait(Some(ran), copy, 2.0 * day);
+        assert_eq!(from(now - 4.0 * day), Some(now - day));
+        assert_eq!(from(now - 6.0 * day), Some(now - 6.0 * day));
+        assert_eq!(from(now - 0.5 * day), Some(now - 0.5 * day));
+        assert_eq!(counted_after_a_wait(None, copy, day), None);
         // No schedule on this server: nothing is due.
         assert!(!first_overdue(None, None, now, day));
         // With a success, only its age counts.
@@ -9909,9 +9976,10 @@ mod user_panel_tests {
         }
         assert!(raised("jellyfin", "restarting", task("updates", "running")));
         // The hours in which the media drive's second copy is made stop no app.
-        let copying =
-            json!({"storage_job": {"working": true, "step": crate::storage::SECOND_COPY}});
-        assert!(raised("jellyfin", "exited", copying));
+        for step in [crate::storage::SECOND_COPY, crate::storage::COPY_DRIVE] {
+            let copying = json!({"storage_job": {"working": true, "step": step}});
+            assert!(raised("jellyfin", "exited", copying), "{step}");
+        }
     }
     /// A mirror whose second copy is being made for the first time lost no drive: no alert.
     #[test]

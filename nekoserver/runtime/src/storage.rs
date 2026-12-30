@@ -50,8 +50,18 @@ const ASK_DISK: &str = "Press Scan for drives, then choose the drive again from 
 
 /// The job that gives the media drive a second drive, as its journal and result name it.
 const PROTECT: &str = "protect";
+/// The jobs after it when the files moved to the new drive first (mirror_copy.py): the old drive
+/// becomes the second copy, or is used again.
+const PROTECT_JOIN: &str = "protect_join";
+const PROTECT_BACK: &str = "protect_back";
+/// The Drives jobs whose copying goes on by itself with every app running once it has started: a
+/// mirror's replacement drive, and the media drive's second one.
+pub(crate) const FILL_BY_THEMSELVES: [&str; 4] =
+    ["mirror_add", PROTECT, PROTECT_JOIN, PROTECT_BACK];
 /// The step of a Drives job in which a second copy is made, for hours, with every app running.
 pub(crate) const SECOND_COPY: &str = "second_copy";
+/// The step in which a whole media drive is copied to a new one, for hours, with every app running.
+pub(crate) const COPY_DRIVE: &str = "copy_drive";
 
 /// The page's ops (serve.rs names them) and the job each one starts.
 fn job_of(op: &str) -> Option<&'static str> {
@@ -65,6 +75,8 @@ fn job_of(op: &str) -> Option<&'static str> {
         "app_mirror_add" => "mirror_add",
         // The media drive's second drive (mirror_make.py).
         "app_mirror_make" => PROTECT,
+        "app_mirror_join" => PROTECT_JOIN,
+        "app_mirror_back" => PROTECT_BACK,
         // A change that could not be finished: tried again, or given up.
         "app_data_retry" => "retry",
         "app_data_give_up" => "give_up",
@@ -78,6 +90,7 @@ pub fn needs_pin(op: &str, request: &Value) -> bool {
         "app_data_delete_old"
         | "app_mirror_add"
         | "app_mirror_make"
+        | "app_mirror_join"
         | "app_data_retry"
         | "app_data_give_up" => true,
         _ => false,
@@ -161,7 +174,7 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
         Ok(())
     };
     match job {
-        "look" | "retry" | "give_up" => {}
+        "look" | "retry" | "give_up" | PROTECT_BACK => {}
         "use" => {
             disk(&mut asked)?;
             let how = request["how"]
@@ -200,7 +213,7 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             // checks it itself (storage_jobs.py delete_old, delete_kept).
             tick(&mut asked, "saved_ok");
         }
-        PROTECT => {
+        PROTECT | PROTECT_JOIN => {
             disk(&mut asked)?;
             confirm(&mut asked)?;
         }
@@ -356,10 +369,34 @@ impl Storage {
         json!({"ok": true, "looked_at": look["at"], "look": look, "storage_job": self.job_with(cfg)})
     }
     /// Whether the media drive's second copy is being made: the job's note is past its commit
-    /// point, and goes once both drives hold everything (mirror_make.py).
+    /// point, and goes once both drives hold everything (mirror_make.py, mirror_copy.py).
     pub fn protecting(&self) -> bool {
         let journal = self.read("journal", 1_000_000);
-        journal["job"] == PROTECT && journal["committed"] == true
+        (journal["job"] == PROTECT || journal["job"] == PROTECT_JOIN)
+            && journal["committed"] == true
+            && journal["phase"] == "copy"
+    }
+    /// Since when (Unix time) the media drive is on its new drive alone, with the old one ready to
+    /// become the second copy (protection.json, mirror_copy.py). None when nothing is half done, or
+    /// the settings name another media drive than the record.
+    pub fn half_protected_since(&self, cfg: &Value) -> Option<f64> {
+        let record = self.read("protection", 100_000);
+        let waits = matches!(record["step"].as_str(), Some("moved" | "erasing"));
+        let same = record["new"]["uuid"] == cfg["storage"]["media_hdd"]["uuid"];
+        (waits && same).then(|| record["copied_at"].as_f64())?
+    }
+    /// When the copy of the whole media drive to its new drive began and ended (`now` while it is at
+    /// work): it holds the operation lock, so every backup waited meanwhile.
+    pub fn backups_waited(&self, now: f64) -> Option<(f64, f64)> {
+        let journal = self.read("journal", 1_000_000);
+        if journal["job"] == PROTECT && journal["phase"] == "move" {
+            return Some((journal["undo"]["started_at"].as_f64()?, now));
+        }
+        let record = self.read("protection", 100_000);
+        Some((
+            record["started_at"].as_f64()?,
+            record["copied_at"].as_f64()?,
+        ))
     }
     /// The job as /api/status gives it, with `stuck`.
     pub fn job_with(&self, cfg: &Value) -> Value {
@@ -813,6 +850,18 @@ mod tests {
         let mut unsaid = erase();
         unsaid["confirm"] = json!(null);
         assert!(checked("app_mirror_make", &unsaid).is_err());
+        // The second yes, to the old drive: the same, with the PIN again. Going back erases nothing.
+        assert_eq!(
+            checked("app_mirror_join", &erase()).unwrap()["job"],
+            "protect_join"
+        );
+        assert!(needs_pin("app_mirror_join", &json!({})));
+        assert!(checked("app_mirror_join", &unsaid).is_err());
+        assert_eq!(
+            checked("app_mirror_back", &erase()).unwrap(),
+            json!({"job": "protect_back"})
+        );
+        assert!(!needs_pin("app_mirror_back", &json!({})));
     }
 
     /// The second copy is being made from the job's commit point until its note goes; another
@@ -821,15 +870,46 @@ mod tests {
     fn a_second_copy_is_being_made_while_its_committed_note_is_there() {
         let (s, _systemd, root) = storage("protecting");
         assert!(!s.protecting());
-        for (job, committed, being_made) in [
-            ("protect", true, true),
-            ("protect", false, false),
-            ("mirror_add", true, false),
+        for (job, phase, committed, being_made) in [
+            ("protect", "copy", true, true),
+            ("protect_join", "copy", true, true),
+            ("protect", "erase", false, false),
+            // The files are still on their way to the new drive: no mirror of two is being made.
+            ("protect", "move", true, false),
+            ("mirror_add", "copy", true, false),
         ] {
-            let note = json!({"format": fact("format"), "job": job, "committed": committed});
+            let note = json!({"format": fact("format"), "job": job, "phase": phase, "committed": committed});
             fs::write(root.join("state/journal.json"), note.to_string()).unwrap();
-            assert_eq!(s.protecting(), being_made, "{job} {committed}");
+            assert_eq!(s.protecting(), being_made, "{job} {phase}");
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Between the two steps the record says since when the old drive waits, only while the
+    /// settings still name the new drive; and which hours the backups waited for the copy.
+    #[test]
+    fn the_record_between_the_steps_says_since_when_the_old_drive_waits() {
+        let (s, _systemd, root) = storage("half-protected");
+        let cfg = json!({"storage": {"media_hdd": {"uuid": "new-1"}}});
+        assert_eq!(s.half_protected_since(&cfg), None);
+        assert_eq!(s.backups_waited(900.0), None);
+        for (step, uuid, since) in [
+            ("moved", "new-1", Some(500.0)),
+            ("erasing", "new-1", Some(500.0)),
+            ("whole", "new-1", None),
+            ("left", "new-1", None),
+            ("moved", "another", None),
+        ] {
+            let record = json!({"format": fact("format"), "step": step, "new": {"uuid": uuid},
+                "started_at": 100.0, "copied_at": 500.0});
+            fs::write(root.join("state/protection.json"), record.to_string()).unwrap();
+            assert_eq!(s.half_protected_since(&cfg), since, "{step} {uuid}");
+        }
+        assert_eq!(s.backups_waited(900.0), Some((100.0, 500.0)));
+        let note = json!({"format": fact("format"), "job": "protect", "phase": "move",
+            "undo": {"started_at": 700.0}});
+        fs::write(root.join("state/journal.json"), note.to_string()).unwrap();
+        assert_eq!(s.backups_waited(900.0), Some((700.0, 900.0)));
         fs::remove_dir_all(root).unwrap();
     }
 

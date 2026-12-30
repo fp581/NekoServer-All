@@ -168,11 +168,15 @@ pub fn unfinished_job(journals: &[&Path]) -> Option<String> {
     ];
     // A shorter list holds the last of these journals, so each keeps its own words.
     let first = WHAT.len() - journals.len();
+    // A drive move with a note of the Drives page beside its own was started there
+    // (mirror_copy.py), and is finished there, not in a terminal.
+    let from_the_page = journals.last().is_some_and(|drives| drives.exists());
+    let move_at = journals.len().wrapping_sub(2);
     let (at, (path, (job, how))) = journals
         .iter()
         .zip(&WHAT[first..])
         .enumerate()
-        .find(|(_, (p, _))| p.exists())?;
+        .find(|(at, (p, _))| p.exists() && !(from_the_page && *at == move_at))?;
     // An app update (the first journal) names the apps it stopped and snapshotted
     // ("models"); the monthly check (its journal's kind "audit") changes no version, so it
     // is said as itself.
@@ -251,7 +255,8 @@ pub enum Change<'a> {
 /// what they wrote there would be deleted by the copy its Try again makes. A mirror's
 /// replacement drive is not held: once its Btrfs copy has started, it runs with the pool
 /// open and the apps running (mirror_add.py), however long it takes. Nor is the media drive's
-/// second drive (mirror_make.py).
+/// second drive (mirror_make.py); while its files still move to that drive, the move's own
+/// journal holds the apps (mirror_copy.py).
 pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     let skipped: &[usize] = match change {
         Change::Apps(restarting) => {
@@ -275,11 +280,12 @@ pub fn waits_for(change: Change, journals: &[&Path; 7]) -> Option<String> {
     }
     unfinished_job(&asked[4..]).or_else(|| unfinished_job(&asked))
 }
-/// Whether the Drives page's journal is a mirror's replacement drive, or the media drive's
-/// second one, whose copy has started (committed), which never holds the apps' start (4).
+/// Whether the Drives page's journal is one of the jobs whose copy goes on by itself once it has
+/// started (committed), which never holds the apps' start (4).
 fn mirror_copy_started(journal: &Path) -> bool {
     let drives = common::json(journal, 64000);
-    matches!(drives["job"].as_str(), Some("mirror_add" | "protect")) && drives["committed"] == true
+    let job = drives["job"].as_str().unwrap_or("");
+    crate::storage::FILL_BY_THEMSELVES.contains(&job) && drives["committed"] == true
 }
 /// `state` is systemd's answer to `systemctl is-active` (empty when it gave none in time).
 fn blocking_job_with(
@@ -1062,7 +1068,10 @@ mod tests {
         assert!(said().contains(
             "press Retry there. For a drive that is lost for good, press Finish without that drive"
         ));
+        // A drive move the Drives page runs has both notes, and is finished on the page.
         fs::write(&files[5], "{}").unwrap();
+        assert!(said().starts_with("A change on the Drives page"));
+        fs::remove_file(&files[6]).unwrap();
         assert!(said().contains("sudo python3 migrate.py resume"));
         fs::write(&files[4], "{}").unwrap();
         assert!(said().contains("Updates page"));
@@ -1135,6 +1144,11 @@ mod tests {
             (
                 Change::Start,
                 r#"{"job": "protect", "committed": true}"#.to_string(),
+                [false, false, false, false, false, true, false],
+            ),
+            (
+                Change::Start,
+                r#"{"job": "protect_join", "committed": true}"#.to_string(),
                 [false, false, false, false, false, true, false],
             ),
             (

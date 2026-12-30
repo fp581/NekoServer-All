@@ -140,7 +140,10 @@ fn md_array(block: &Path, name: &str) -> Value {
     } else if !worn.is_empty() {
         ("warning", "A drive needed several tries to be read, which is an early sign that it may be failing: {worn}")
     } else if one_drive {
-        (SINGLE, "There is no second copy: this mirror has one drive. To add a second one, open the Drives page and press Add protection")
+        (
+            SINGLE,
+            "There is no second copy: this mirror has one drive. To add one, open the Drives page",
+        )
     } else {
         ("healthy", "Every drive is in place")
     };
