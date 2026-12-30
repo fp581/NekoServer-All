@@ -52,6 +52,7 @@ class MistypedSettingsTests(unittest.TestCase):
                 'retention_reviewed': True,
                 'existing_media_asked': True,
                 'locations': {'photos': 'ssd'},
+                'replaced_drives': {'x': {'place': 'media'}},
             }
         )
         settings['tv']['wanted'] = True  # an answer setup saved (guided_setup.wanted)

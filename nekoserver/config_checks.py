@@ -255,6 +255,7 @@ SETTINGS_BEYOND_TEMPLATE = {
         'existing_media_answered',  # existing_page.ANSWERED
         'cards',  # the backup cards switch (explanations.EXTRAS "backup_cards"), saved once chosen
         'family_nest',  # the Family Nest switch and its sides (modules/family_nest.py), saved once chosen
+        'replaced_drives',  # the lost drives replaced on the dashboard (neko_common.REPLACED_DRIVES)
         'subtitles',  # the automatic subtitles' languages and hidden switch (subtitles.py, SUBTITLES.md)
     ),
     'tv': ('big_picture',),  # asked once by the TV step (modules/tv.big_picture), saved once answered

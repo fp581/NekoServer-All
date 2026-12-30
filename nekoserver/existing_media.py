@@ -199,7 +199,8 @@ def drives_copies(path):
     import storage_jobs
 
     names = tuple(
-        name.split('{', 1)[0] for name in (storage_jobs.OLD_NAME, storage_jobs.NEW_COPY, storage_jobs.DELETING)
+        name.split('{', 1)[0]
+        for name in (storage_jobs.OLD_NAME, storage_jobs.NEW_COPY, storage_jobs.DELETING, storage_jobs.RESTORING)
     )
     parts = Path(path).parts
     return [str(Path(*parts[: i + 1])) for i, part in enumerate(parts) if part.startswith(names)]
@@ -225,6 +226,7 @@ def own_on_drives(config):
         storage_jobs.OLD_NAME: 'an old copy the Drives page keeps after a move',
         storage_jobs.NEW_COPY: 'a copy a move on the Drives page is making',
         storage_jobs.DELETING: 'an old copy the Drives page is deleting',
+        storage_jobs.RESTORING: 'files that are coming back from a backup',
     }
     for name in sorted(extra_drives(config)):
         try:

@@ -53,10 +53,7 @@ THE_LOST_ONE = 'That disk is the drive you said is lost. NekoServer changes noth
 UNREADABLE = 'NekoServer cannot read the backup chosen for {kind}: {why}'
 CONNECT_FIRST = 'Connect the drive with that backup, or choose to restore these files later. Then try again.'
 READY = '{drive} is new and ready to use: {model}, {size}.'
-FILES_NEXT = {
-    True: 'Your files come back next. This page shows how far they are.',
-    False: '',
-}
+FILES_NEXT = 'Your files come back next. This page shows how far they are.'
 
 
 # ---- what is lost ----------------------------------------------------------------------------------
@@ -281,7 +278,7 @@ def ready(job):
     words = filled(
         READY, drive=jobs.place_words(place), model=plan['model'] or 'the disk', size=size_words(plan['size'])
     )
-    return f'{words} {FILES_NEXT[bool(restoring_list.next_kinds(job.state))]}'.strip()
+    return f'{words} {FILES_NEXT}' if restoring_list.next_kinds(job.state) else words
 
 
 def set_up(job, place):

@@ -39,7 +39,6 @@ from neko_common import (
 )
 from translatable import counted, filled, technical
 
-RESTORING = 'nekoserver-restoring-{kind}-{id}'
 RESTORING_NAME = re.compile(r'nekoserver-restoring-(photos|cloud|music|movies)-[0-9a-f]{16}')
 INTO = 'files'  # the folder in it that becomes the kind's own
 HDD, USB = restore_page.HDD, restore_page.USB
@@ -261,7 +260,7 @@ class Shown:
         if now - self.last < restore_page.PROGRESS_EVERY:
             return
         self.last = now
-        percent = 100 * self.bytes / self.size if self.size else None
+        percent = min(100, 100 * self.bytes / self.size) if self.size else None
         counts = {'files_done': self.done, 'files_total': self.files, 'bytes_done': self.bytes}
         self.job.progress('restore', **counts, bytes_total=self.size, percent=percent)
 
@@ -352,7 +351,10 @@ def copied(files, into, others, shown):
 def lacking_after(checked, root, lacking, into):
     """What `lacking` ({path in the restore: checksum}) still lacks once every file the backup at
     `root` holds with the same checksum was copied from it."""
-    located = wizard.Located(root, read_ledger(root))
+    try:
+        located = wizard.Located(root, read_ledger(root))
+    except RuntimeError:
+        return lacking  # its checksum list is damaged: nothing in it can be told from a damaged copy
     left = {}
     for target, sha in lacking.items():
         key = target.as_posix()
@@ -579,7 +581,7 @@ def from_backup(job, kind, copy, place):
     target = place_for(job.config, kind)
     free_for(target)  # asked again right before the rename: known now, no copy is made for nothing
     root = jobs.root_of(job.config, place)
-    staging = root / RESTORING.format(kind=kind, id=job.id)
+    staging = root / jobs.RESTORING.format(kind=kind, id=job.id)
     job.journal('restore', False, staging=str(staging), to=place)
     restoring_list.mark(kind, FILES_COPYING, job.state, copy=copy, folder=str(staging))
     job.progress('restore')

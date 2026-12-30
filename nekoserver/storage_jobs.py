@@ -2202,6 +2202,7 @@ RUN_FOLDER = Path(FACTS.get('folder', '/run/nekoserver-control/storage'))
 NEW_COPY = 'nekoserver-new-{kind}-{id}'
 OLD_NAME = 'nekoserver-old-{kind}-{id}'
 DELETING = 'nekoserver-deleting-{kind}-{id}'
+RESTORING = 'nekoserver-restoring-{kind}-{id}'  # what comes back from a backup (lost_files.py)
 # The units a Drives job runs in (the job, the boot's resume, the finish after Docker):
 # one job at a time, under the operation lock, so the one at work is this job.
 FINISH_UNIT = 'nekoserver-storage-finish'
