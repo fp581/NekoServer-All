@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mirror_make  # noqa: E402
 import storage_jobs  # noqa: E402
-from mirror_make import BTRFS, JOIN, MD, Layout  # noqa: E402
+from mirror_make import BTRFS, COPY, JOIN, MD, Layout  # noqa: E402
 from tests.test_storage_refusals import disk, part, world  # noqa: E402
 
 GB, TB = 10**9, 10**12
@@ -129,6 +129,8 @@ class Server:
             )
         if argv[0] == 'blockdev':
             return 0, f'{PARTITION}\n'
+        if said.startswith('smartctl --test'):
+            return 4, ''  # a drive that takes no test (SelfTestTests has those that do)
         if argv[0] == 'smartctl':
             return 0, json.dumps({'smart_status': {'passed': True}})
         if said.startswith('mdadm --create'):
@@ -268,12 +270,15 @@ class WayTests(unittest.TestCase):
         for layout, way in (
             (room, (MD, None)),
             (room._replace(fstype='xfs'), (MD, None)),
-            (room._replace(spare=mirror_make.END_NEEDED - 1), (None, 'full_to_the_end')),
-            (room._replace(spare=0), (None, 'full_to_the_end')),
+            (room._replace(spare=mirror_make.END_NEEDED - 1), (COPY, None)),
+            (room._replace(spare=0), (COPY, None)),
+            (room._replace(spare=0, fstype='xfs'), (COPY, None)),
+            (room._replace(spare=0, alone=False), (None, 'not_alone')),
+            (room._replace(alone=False), (MD, None)),
             (room._replace(spare=None), (None, 'unread')),
             (room._replace(clean=False), (None, 'errors')),
             (room._replace(program=False), (None, 'program')),
-            (room._replace(spare=0, program=False), (None, 'full_to_the_end')),
+            (room._replace(spare=0, program=False), (None, 'program')),
             (btrfs, (BTRFS, None)),
             (btrfs._replace(unallocated=mirror_make.UNALLOCATED_NEEDED - 1), (None, 'no_room')),
             (btrfs._replace(unallocated=None), (None, 'unread')),
@@ -313,13 +318,6 @@ class SurveyTests(Case):
         self.assertAlmostEqual(found.seconds / 3600, 7.4, 1)
         # The new drive's partition is no bigger than that, on a bigger drive too.
         self.assertLess(found.part_size, found.need)
-
-    def test_an_ext4_that_reaches_the_end_is_never_given_an_array(self):
-        server = self.server(spare=0)
-        ended = self.job(server)
-        self.assertEqual((ended['state'], ended['promise']), ('failed', 'nothing_changed'))
-        self.assertIn('STORAGE.md', ended['message'])
-        self.assertEqual(server.did('mdadm') + server.did('erase') + server.did('stop'), [])
 
     def test_a_drive_shared_with_the_apps_or_linux_is_refused_and_no_program_asked(self):
         beside_apps = disk('sda', serial='S-OLD', children=[holds('sda1', 'ext4', MEDIA), holds('sda2', 'ext4', APPS)])
@@ -368,6 +366,61 @@ class SurveyTests(Case):
         self.assertEqual((found.way, found.filesystem), (MD, PARTITION - ROOM))
 
 
+class SelfTestTests(Case):
+    """A drive's health and its own short test, before anything is erased for it."""
+
+    def answers(self, *logs, started=0):
+        """What `untrusted` says of a drive whose log reads `logs`, one after the other."""
+        server, logs = self.server(), list(logs)
+        real = server.run
+
+        def run(argv, timeout=None):
+            if '--log=selftest' in argv:
+                return 0, json.dumps(logs.pop(0) if len(logs) > 1 else logs[0])
+            return (started, '') if '--test=short' in argv else real(argv, timeout)
+
+        server.run = run
+        return mirror_make.untrusted(server.context(), '/dev/sdc')
+
+    def test_a_drive_is_waited_for_and_then_judged(self):
+        def sata(value):
+            return {'ata_smart_data': {'self_test': {'status': {'value': value}}}}
+
+        def nvme(running, result):
+            table = [{'self_test_result': {'value': result}}]
+            return {'nvme_self_test_log': {'current_self_test_operation': {'value': running}, 'table': table}}
+
+        def sas(value):
+            return {'scsi_self_test_0': {'result': {'value': value}}}
+
+        good, damaged, cut_short = None, mirror_make.DAMAGED, mirror_make.TEST_CUT_SHORT
+        for logs, said in (
+            ([sata(0xF9), sata(0xF1), sata(0)], good),
+            ([sata(0xF9), sata(0x74)], damaged),
+            ([sata(0x21)], cut_short),
+            ([sata(0xF9)], cut_short),  # never ends
+            ([nvme(1, 0), nvme(0, 0)], good),
+            ([nvme(0, 7)], damaged),
+            ([nvme(0, 2)], cut_short),
+            ([sas(15), sas(0)], good),
+            ([sas(5)], damaged),
+        ):
+            with self.subTest(logs=logs):
+                self.assertEqual(self.answers(*logs), said)
+
+    def test_a_drive_that_hides_its_health_is_not_refused(self):
+        self.assertIsNone(self.answers({}, started=4))
+        self.assertIsNone(self.answers({'smartctl': {}}))
+
+    def test_a_new_drive_with_errors_is_not_erased(self):
+        server = self.server()
+        failed = {'ata_smart_data': {'self_test': {'status': {'value': 0x70}}}}
+        server.says = {'smartctl --test': (0, ''), 'smartctl --json --cap': (0, json.dumps(failed))}
+        ended = self.job(server)
+        self.assertEqual((ended['message'], ended['promise']), (mirror_make.DAMAGED, 'nothing_erased'))
+        self.assertEqual(server.did('erase'), [])
+
+
 class SecondDriveTests(Case):
     def rows(self, *disks, server=None):
         shown = self.offer(server or self.server(), old_disk(), *disks)
@@ -395,6 +448,10 @@ class SecondDriveTests(Case):
             row = self.rows(new_disk(tran='usb'), server=server)[NEW]
             self.assertEqual(row['ok'], ok, speed)
             self.assertEqual(row['notes'], [mirror_make.ON_USB] if ok else [])
+            server.says['smartctl'] = (1, 'Unknown USB bridge')
+            if ok:
+                hidden = self.rows(new_disk(tran='usb'), server=server)[NEW]
+                self.assertEqual(hidden['notes'], [mirror_make.ON_USB, mirror_make.HEALTH_HIDDEN])
             self.assertEqual(row['words'], None if ok else mirror_make.SLOW_USB)
 
     def test_a_new_drive_that_is_failing_is_refused(self):
@@ -671,17 +728,16 @@ class CutOffTests(Case):
 
 
 class SetupTests(Case):
-    def test_setup_installs_mdadm_only_for_a_drive_with_room_at_its_end(self):
-        for record, spare, wanted in (
-            ({'fstype': 'ext4'}, ROOM, True),
-            ({'fstype': 'ext4'}, 0, False),
-            ({'fstype': 'btrfs'}, ROOM, False),
-            ({'fstype': 'ext4', 'network': {'transport': 'iscsi'}}, ROOM, False),
-            ({'fstype': 'ext4', 'folder': '/var/lib/nekoserver/media'}, ROOM, False),
-            ({}, ROOM, False),
+    def test_setup_installs_mdadm_only_for_an_ext4_or_xfs_drive_of_its_own(self):
+        for record, wanted in (
+            ({'fstype': 'ext4'}, True),
+            ({'fstype': 'xfs'}, True),
+            ({'fstype': 'btrfs'}, False),
+            ({'fstype': 'ext4', 'network': {'transport': 'iscsi'}}, False),
+            ({'fstype': 'ext4', 'folder': '/var/lib/nekoserver/media'}, False),
+            ({}, False),
         ):
-            server = self.server(spare=spare)
-            self.assertEqual(mirror_make.wants_mdadm(server.run, record, '/dev/sda1'), wanted, record)
+            self.assertEqual(mirror_make.wants_mdadm(record), wanted, record)
 
     def test_a_program_that_cannot_be_installed_never_stops_setup(self):
         from unittest import mock
@@ -698,7 +754,6 @@ class SetupTests(Case):
             family = types.SimpleNamespace(install=mock.Mock(side_effect=refuses))
             with (
                 mock.patch.object(server_os.shutil, 'which', return_value=None),
-                mock.patch.object(server_os, 'findmnt', return_value='/dev/sda1'),
                 mock.patch.object(server_os.host, 'current', return_value=family),
                 mock.patch.object(mirror_make, 'wants_mdadm', return_value=wanted),
             ):

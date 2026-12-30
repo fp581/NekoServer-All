@@ -932,6 +932,59 @@ class ProtectJournalTests(Marked):
         self.assertIn('stopped trying', last_result(self.root)['message'])
         self.assertIsNone(saved_journal(self.root))
 
+    def test_a_second_yes_cut_off_is_not_repeated_and_its_filling_goes_on(self):
+        ended = {'state': 'undone', 'message': 'The old drive may be erased already.', 'advice': None}
+        filled = {'state': 'done', 'message': 'On two drives.', 'advice': None}
+        with (
+            mock.patch('mirror_copy.join_undone', side_effect=lambda ctx: ctx['clear']() or ended),
+            mock.patch('mirror_copy.join_finished', return_value=filled) as finished,
+            mock.patch.object(storage_jobs, 'hand_to_finish') as handed,
+        ):
+            self.job('protect_join').journal('erase', False, way='md')
+            self.assertEqual(self.resume(), 1)
+            self.assertEqual(last_result(self.root)['state'], 'undone')
+            handed.assert_not_called()
+            self.job('protect_join').journal('copy', True, way='md', old='x-part1')
+            self.assertEqual(self.resume(), 0)
+            handed.assert_called_once()
+            self.assertEqual(self.finish(), 0)
+        self.assertEqual(finished.call_args.args[0]['old'], 'x-part1')
+
+    def test_the_way_back_cut_off_is_finished_after_docker(self):
+        self.answer = {'state': 'done', 'message': 'The old drive again.', 'advice': None}
+        self.job('protect_back').journal('move', True, way='copy', back=True)
+        with mock.patch.object(storage_jobs, 'hand_to_finish') as handed:
+            self.assertEqual(self.resume(), 0)
+        handed.assert_called_once()
+        self.assertEqual(self.finish(), 0)
+        self.assertEqual(last_result(self.root)['message'], 'The old drive again.')
+
+    def test_the_settings_a_move_wrote_are_taken_into_every_copy_of_them(self):
+        self.contexts.clear()
+        job = self.job('protect')
+        storage_jobs.protect_context(job)
+        moved = json.loads(json.dumps(self.config))
+        moved['storage']['media_hdd'] = {'uuid': 'new-1', 'previous_drive': {'uuid': 'hdd-1'}}
+        self.contexts[-1]['moves'].taken(moved)
+        self.assertEqual(self.config['storage']['media_hdd']['uuid'], 'new-1')
+        for n in range(len(self.settings)):
+            self.assertEqual(self.saved(n)['storage']['media_hdd'], moved['storage']['media_hdd'])
+
+    def test_a_scan_frees_a_new_drive_that_is_connected_again(self):
+        import mirror_copy
+
+        record = mirror_copy.Protection(self.root / 'state')
+        record.write(step=mirror_copy.LEFT)
+        with mock.patch.object(mirror_copy, 'tidied', side_effect=lambda ctx: record.gone()) as tidied:
+            self.job('protect_join').journal('copy', True)
+            storage_jobs.protection_tidied(self.config, self.root / 'state')
+            tidied.assert_not_called()
+            (self.root / 'state' / storage_jobs.JOURNAL).unlink()
+            self.run_job('look')
+            self.assertEqual(last_result(self.root)['message'], storage_jobs.TIDIED)
+            self.run_job('look')
+        tidied.assert_called_once()
+
     def test_the_dashboards_own_reading_says_whether_the_media_drive_is_failing(self):
         reading = self.root / 'status.json'
         for storage, fails in (

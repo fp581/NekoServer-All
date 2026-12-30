@@ -119,6 +119,25 @@ def md_array(sys_block, name):
     }
 
 
+def array_with(sys_block, kname):
+    """The mdadm array (md_array) that holds the partition or disk `kname`, or None."""
+    for held in sorted(Path(sys_block).glob(f'md*/md/dev-{kname}')):
+        return md_array(sys_block, held.parents[1].name)
+    return None
+
+
+# A partition no bigger than this is a computer's own (EFI, Windows' reserved one), not files.
+SMALL_PARTITION = 2**30
+
+
+def holds_only(disk, uuid):
+    """Whether the filesystem `uuid` is all a disk (a storage_jobs.describe row) holds, small
+    partitions of a computer's own aside: erasing the disk then loses nothing but that one."""
+    found = disk['filesystems']
+    others = [f for f in found if f.get('uuid') != uuid and not 0 < int(f.get('size') or 0) <= SMALL_PARTITION]
+    return not others and any(f.get('uuid') == uuid for f in found)
+
+
 def md_members(md):
     """The members still working: (kernel name, data offset in sectors)."""
     members = []

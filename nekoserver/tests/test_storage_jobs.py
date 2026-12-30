@@ -913,6 +913,49 @@ class ProtectTests(MirrorTests):
         self.assertEqual(self.handed, [])
 
 
+class SecondYesTests(Jobs):
+    """The old media drive, named by the settings as the one to go back to, becomes the second copy
+    only with its own record and its own words."""
+
+    def setUp(self):
+        super().setUp()
+        self.disk = disk('sdc', serial='S-AAAA', size=TB4, children=[part('sdc1', fstype='ext4', uuid='old-1')])
+        self.config['storage']['media_hdd']['previous_drive'] = {'uuid': 'old-1'}
+        self.record, self.joined = {'old': {'uuid': 'old-1'}}, []
+        done = {'state': 'done', 'message': 'On two drives.', 'advice': None}
+        for patch in (
+            mock.patch('mirror_copy.half_record', side_effect=lambda ctx: self.record),
+            mock.patch('mirror_copy.second_yes', side_effect=lambda row, ctx: self.joined.append(row) or done),
+            mock.patch.object(storage_jobs, 'world_now', return_value=world(self.disk)),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def press(self, confirm='4 TB AAAA', job='protect_join'):
+        self.page_showed(self.disk)
+        asked = {'by_id': 'ata-WDC WD40EFRX_S-AAAA', 'serial': 'S-AAAA', 'size_bytes': TB4}
+        return self.run_job(job, disk=asked, confirm=confirm)
+
+    def test_with_its_record_and_its_words_it_joins(self):
+        self.assertEqual(self.press(), 0)
+        self.assertEqual(self.joined[0]['serial'], 'S-AAAA')
+
+    def test_other_words_erase_nothing(self):
+        self.assertEqual(self.press('4 TB BBBB'), 1)
+        self.assertEqual((self.joined, last_result(self.root)['promise']), ([], 'nothing_erased'))
+
+    def test_without_its_record_it_is_refused_as_ever(self):
+        self.record = None
+        self.assertEqual(self.press(), 1)
+        self.assertEqual(self.joined, [])
+        self.assertIn('Your files were moved off this drive', last_result(self.root)['message'])
+
+    def test_no_other_job_takes_the_old_drive(self):
+        for job in ('protect', 'mirror_add'):
+            self.assertEqual(self.press(job=job), 1, job)
+            self.assertIn('Your files were moved off this drive', last_result(self.root)['message'], job)
+
+
 class OutOfTheWayTests(unittest.TestCase):
     """Old copies, new copies at work and copies being deleted sit at a drive's top, where
     no backup, snapshot, app or size check looks;

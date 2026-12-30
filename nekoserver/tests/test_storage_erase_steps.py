@@ -201,6 +201,27 @@ class DataLayoutTests(Erase):
             self.assertTrue(table.endswith(said), table)
             self.assertEqual('size=' in table, said != '\n')
 
+    def test_the_drive_the_files_move_to_becomes_a_mirror_of_one_with_a_filesystem(self):
+        array = {'dev': '/dev/md127'}
+        with mock.patch('mirror_add.array_with', return_value=array) as found:
+            made = self.erase(layout='mirror_first', label='neko-media', part_size=GB, array_size=GB // 2, uuid='u-1')
+        self.assertEqual(made, self.part1, 'its partition, which is what a mirror knows the drive by')
+        self.assertEqual(found.call_args.args[1], 'loop7p1')
+        writes = [argv for argv, _stdin in self.writes() if argv[0] in ('wipefs', 'sfdisk', 'mdadm', 'mkfs.ext4')]
+        self.assertEqual([argv[0] for argv in writes], ['wipefs', 'sfdisk', 'mdadm', 'mkfs.ext4'])
+        for word in ('--create', '--raid-devices=1', '--metadata=1.0', f'--size={GB // 2 // 1024}'):
+            self.assertIn(word, writes[2])
+        self.assertEqual(writes[2][-1], self.part1)
+        self.assertEqual(writes[3], ('mkfs.ext4', '-q', '-L', 'neko-media', '-U', 'u-1', '/dev/md127'))
+        # The disk is found again right before the array is made, as before each other write.
+        made_at = next(n for n, event in enumerate(self.events) if event[0][0] == 'mdadm')
+        self.assertEqual(self.events[made_at - 1], ('look', {}))
+
+    def test_an_array_that_did_not_start_gets_no_filesystem(self):
+        with mock.patch('mirror_add.array_with', return_value=None), self.assertRaises(RuntimeError):
+            self.erase(layout='mirror_first', part_size=GB, array_size=GB // 2)
+        self.assertNotIn('mkfs.ext4', [argv[0] for argv, _stdin in self.writes()])
+
     def test_an_unknown_layout_writes_nothing(self):
         with self.assertRaises(ValueError):
             self.erase(layout='raid0')
@@ -278,6 +299,35 @@ class CheckAgainTests(Erase):
     def test_the_disk_found_again_is_returned(self):
         row = storage_jobs.recheck(BY_ID, SERIAL, SIZE, 0, {}, self.by_id, self.look)
         self.assertEqual((row['by_id'], row['path'], row['dev']), (BY_ID, self.device, 'loop7'))
+
+
+class OldMediaDriveTests(Erase):
+    """The drive the files were moved off: erased only when its own filesystem is let go of by name."""
+
+    def setUp(self):
+        super().setUp()
+        self.disk = self.loop('loop7', children=[part('loop7p1', fstype='ext4', uuid='old-media', size=4 * GB)])
+        self.shown = {'path': '/dev/sdb2', 'type': 'part', 'pkname': 'sdb', 'partn': 2}
+        self.plug('loop7p2', f'{BY_ID}-part2')
+        self.config = {'storage': {'media_hdd': {'uuid': 'new', 'previous_drive': {'uuid': 'old-media'}}}}
+
+    def look(self, config):
+        return world(self.disk, by_id={}, named=storage_jobs.settings_uuids(config))
+
+    def test_it_is_refused_without_its_name_or_with_another(self):
+        for released in (None, 'new', 'another'):
+            code, _words = self.refused(layout='mirror_member', like='/dev/sdb2', config=self.config, released=released)
+            self.assertEqual(code, 'migrate_old', released)
+
+    def test_it_is_refused_with_other_files_beside_the_media(self):
+        self.disk['children'].append(part('loop7p3', fstype='ntfs', uuid='holiday', size=8 * GB))
+        code, _words = self.refused(layout='mirror_member', like='/dev/sdb2', config=self.config, released='old-media')
+        self.assertEqual(code, 'migrate_old')
+
+    def test_named_by_its_filesystem_it_is_laid_out_like_the_new_drive(self):
+        made = self.erase(layout='mirror_member', like='/dev/sdb2', config=self.config, released='old-media')
+        self.assertTrue(made.endswith('loop7p2'))
+        self.assertIn('sfdisk', [argv[0] for argv, _stdin in self.writes()])
 
 
 class MirrorLayoutTests(Erase):

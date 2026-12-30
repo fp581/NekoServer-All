@@ -21,7 +21,6 @@ from neko_common import (
     atomic_json,
     atomic_write,
     check_units,
-    findmnt,
     safe_path,
     verify_storage,
     write_units,
@@ -470,13 +469,11 @@ def install_mirror_program(config, log):
     (mirror_make.wants_mdadm); on no other server. Protection is an extra: setup goes on without
     the program, and the Drives page then says what is missing."""
     import mirror_make
-    import storage_jobs
 
     if shutil.which('mdadm'):
         return
     record = (config.get('storage') or {}).get('media_hdd') or {}
-    source = findmnt('SOURCE', str(config.get('media_mount') or ''))
-    if not source or not mirror_make.wants_mdadm(storage_jobs.ran, record, source):
+    if not mirror_make.wants_mdadm(record):
         return
     try:
         host.current().install(['mdadm'])

@@ -1,11 +1,12 @@
 """Add protection (the Drives page): the media drive, on one disk until now, gets a second
-drive, and the two become a mirror. The files stay on the drive they are on.
+drive, and the two become a mirror.
 
 storage_jobs.py runs it as root (`run_job`, `resume` before Docker at a start, `finish` after
 it, `give_up`, and `survey` for its look) and hands it its own functions (Context), as it does
 for mirror_add.py, whose steps this file shares. This file erases nothing itself: the new drive
 goes through storage_jobs.erase, and the media drive is never erased, formatted or divided
-again. There are two ways (`way_of`), and any other layout is refused with the reason:
+again here. The media drive's layout decides the way (`way_of`), and any other layout is refused
+with the reason:
 
 - MD, an ext4 or XFS filesystem that ends well before its partition does (every drive NekoServer
   prepared since 2.1: storage_jobs.SPARE_END). mdadm's notes at the END of a partition (metadata
@@ -16,6 +17,8 @@ again. There are two ways (`way_of`), and any other layout is refused with the r
   every piece as RAID1, with the apps running. Btrfs lets an old piece go only once its two new
   copies are written, and goes on by itself after a restart.
 - JOIN: a mirror of one drive an earlier try left. Only the second drive is added.
+- COPY, any other ext4 or XFS filesystem: nothing is unused at its end, so the files are moved to
+  the new drive first, and the old one joins later, after a second yes. In mirror_copy.py.
 
 What each disk holds when the power fails at a phase of the journal ("new" is the second drive):
 
@@ -45,9 +48,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 import mirror_add
+from storage_jobs import MARGIN, SPARE_END
 from translatable import filled, listed, size_words
 
-MD, BTRFS, JOIN = 'md', 'btrfs', 'join'
+MD, BTRFS, JOIN, COPY = 'md', 'btrfs', 'join', 'copy'
 MIB = 2**20
 # md's notes and its map of what is not copied yet go into the unused end of the partition. They
 # take less than 1 MiB; less room than this is not used, so nothing is ever tight.
@@ -107,6 +111,7 @@ class Layout(NamedTuple):
     clean: bool = True  # ext4: closed or open in good order, no errors noted in it
     unallocated: int | None = None  # Btrfs: bytes no piece has taken
     errors: int | None = None  # Btrfs: read, write and checksum errors counted
+    alone: bool = True  # its disk holds no other files
 
 
 # Why a drive gets no protection, in words; the keys are way_of's codes.
@@ -128,11 +133,10 @@ WHY_NOT = {
         "Your server does not have Btrfs's own program, which this needs. Install it with your Linux's package "
         'manager (btrfs-progs, on openSUSE btrfsprogs), then press Scan for drives.'
     ),
-    'full_to_the_end': (
-        'NekoServer cannot add protection to this drive as it is. A mirror needs a little unused room at the end of '
-        'the drive, and the files on this one may use all of it. Your films and backups stay as they are. The safe '
-        'way is to move them to a new drive that has this room, and then add protection to that one. STORAGE.md says '
-        'how, under "Add protection to the media drive".'
+    'not_alone': (
+        'The Media drive also has another partition with files on it. The last step of adding protection erases the '
+        'whole drive, so NekoServer does not start. Move those files to another drive and delete that partition, '
+        'then press Scan for drives.'
     ),
     'errors': (
         'The Media drive has counted errors, so check it first. Run  sudo bash install.sh --recover  and choose '
@@ -184,19 +188,21 @@ def btrfs_way(layout):
 
 
 def end_way(layout):
-    """ext4 and XFS: the room at the end is asked before the program, so nobody installs one
-    for a drive that cannot use it."""
+    """ext4 and XFS: where the drive stands with room at its end, by a move to the new drive
+    without. The program is asked last, so nobody installs it for a drive that is refused."""
     if layout.fstype not in ('ext4', 'xfs') or layout.spare is None:
         return None, 'unread'
     if not layout.clean:
         return None, 'errors'
-    if layout.spare < END_NEEDED:
-        return None, 'full_to_the_end'
-    return (MD, None) if layout.program else (None, 'program')
+    way = MD if layout.spare >= END_NEEDED else COPY
+    if way == COPY and not layout.alone:
+        return None, 'not_alone'
+    return (way, None) if layout.program else (None, 'program')
 
 
-def why_words(why):
-    return filled(WHY_NOT[why], size=size_words(UNALLOCATED_NEEDED))
+def why_words(why, short=UNALLOCATED_NEEDED):
+    """`short`: the bytes of files to delete first, for a drive that is too full."""
+    return filled(WHY_NOT[why], size=size_words(short))
 
 
 # ---- reading the media drive ---------------------------------------------------------------
@@ -214,6 +220,9 @@ class Survey(NamedTuple):
     need: int = 0  # bytes the new drive must have
     part_size: int = 0  # the size of its partition: no bigger, so any drive that fits can replace it
     seconds: int = 0  # how long the copy takes, about
+    used: int = 0  # COPY: the bytes its files take
+    disk: dict | None = None  # COPY: the media drive's own disk (a storage_jobs.describe row)
+    short: int = UNALLOCATED_NEEDED  # why_words' own
 
 
 def numbers(pattern, said):
@@ -257,14 +266,20 @@ def btrfs_errors(run, mount):
     return sum(int(n) for n in counted) if rc == 0 and counted else None
 
 
-def failing(run, path):
-    """Whether the drive's own health check (SMART) says it is failing. A drive that does not
-    answer, as in many USB cases, is not called failing."""
+def health(run, path):
+    """The drive's own health check (SMART): True, False, or None for a drive that does not answer,
+    as in many USB cases."""
     _rc, said = run(['smartctl', '--json', '--health', path])
     try:
-        return json.loads(said)['smart_status']['passed'] is False
+        return json.loads(said)['smart_status']['passed'] is True
     except (ValueError, KeyError, TypeError):
-        return False
+        return None
+
+
+def failing(run, path):
+    """Whether its health check says that the drive is failing. One that does not answer is not
+    called failing."""
+    return health(run, path) is False
 
 
 def holding(tree, uuid):
@@ -300,6 +315,8 @@ def survey(ctx, tree, disks):
     way, why = way_of(layout)
     if way is None:
         return Survey(None, why)
+    if way == COPY:
+        return copy_survey(ctx, row, disk)
     size, part_size, need = sizes(ctx, way, row, filesystem, used)
     half = half_of(ctx, row['path'])
     member = mirror_add.member_name(disk['by_id'], half, ctx.dev)
@@ -315,6 +332,35 @@ def survey(ctx, tree, disks):
         need=need,
         part_size=part_size,
         seconds=int(size * (BALANCE_PASSES if way == BTRFS else 1) / SPEED),
+    )
+
+
+def array_room(*disk_sizes):
+    """The bytes each half of the mirror holds when it is made anew on disks of these sizes: as much
+    as fits on the smallest, less the room NekoServer leaves unused on every drive it prepares, so a
+    drive sold as the same size can replace either. Whole MiB."""
+    return (min(disk_sizes) - SPARE_END) // MIB * MIB
+
+
+def copy_survey(ctx, row, disk):
+    """The Survey of a media drive whose files move to the new drive first. The mirror is no bigger
+    than this drive, so its files must fit in a little less than it has now."""
+    used, room = ctx.media.used(), array_room(disk['size_bytes'])
+    member = mirror_add.member_name(disk['by_id'], row['path'], ctx.dev)
+    if member is None or room <= 0:
+        return Survey(None, 'unread')
+    if used * MARGIN > room:
+        return Survey(None, 'no_room', short=int(used - room / MARGIN))
+    return Survey(
+        way=COPY,
+        why=None,
+        path=row['path'],
+        member=member,
+        disk_size=disk['size_bytes'],
+        need=int(used * MARGIN) + SPARE_END,
+        seconds=int(used / SPEED),
+        used=used,
+        disk=disk,
     )
 
 
@@ -343,7 +389,8 @@ def layout_of(ctx, row, disk, drives, tree):
     filesystem, clean = filesystem_end(ctx.run, layout.fstype, row['path'])
     whole = device_size(ctx.run, row['path'])
     spare = whole - filesystem if whole and filesystem else None
-    return layout._replace(program=ctx.has_md(), spare=spare, clean=clean), filesystem, None
+    alone = mirror_add.holds_only(disk, ctx.media.record.get('uuid'))
+    return layout._replace(program=ctx.has_md(), spare=spare, clean=clean, alone=alone), filesystem, None
 
 
 def disks_of(tree, uuid):
@@ -387,6 +434,7 @@ ON_USB = (
     'A drive on a USB cable works, but if its plug comes loose the second copy is behind until it has caught up. A '
     'drive inside the server is better.'
 )
+HEALTH_HIDDEN = 'NekoServer cannot read the health of this drive through its USB case, so it cannot check it first.'
 SSD_BESIDE_HDD = 'It works at the speed of the hard drive beside it.'
 SIZES_DIFFER = 'The new drive has {new} and the Media drive {old}. Together they hold {both}. The rest of the bigger drive stays unused.'
 # Two drives sold as the same size differ by less than this.
@@ -425,6 +473,8 @@ def drive_notes(ctx, disk, seen, media_disk):
     ]
     old, new = seen.disk_size, disk['size_bytes']
     notes = [ON_USB] if disk['tran'] == 'usb' else []
+    if notes and health(ctx.run, disk['path']) is None:
+        notes.append(HEALTH_HIDDEN)
     if spins == [False, True]:
         notes.append(SSD_BESIDE_HDD)
     if abs(new - old) > old * SAME_SIZE:
@@ -438,12 +488,16 @@ NOT_LISTED = ('system', 'role')
 
 def offer(ctx, tree, disks):
     """look.json's `protect`: whether the media drive can get a second one, how, and which disks
-    can be it. None when there is nothing to say (it is on two drives already)."""
+    can be it, and `half` when its files moved to a new drive and the old one can join
+    (mirror_copy.half_done). None when there is nothing to say (it is on two drives already)."""
+    import mirror_copy
+
     seen = survey(ctx, tree, disks)
     if seen.why == ALREADY:
         return None
+    half = mirror_copy.half_done(ctx, disks)
     if seen.way is None:
-        return {'way': None, 'why_not': why_words(seen.why), 'disks': []}
+        return {'way': None, 'why_not': why_words(seen.why, seen.short), 'disks': [], 'half': half}
     media_disk = mirror_add.disk_of(Path(half_of(ctx, seen.path)).name)
     rows = []
     for disk in disks:
@@ -464,8 +518,75 @@ def offer(ctx, tree, disks):
         'why_not': None,
         'min_bytes': seen.need,
         'seconds': seen.seconds,
+        'copy': mirror_copy.times(seen) if seen.way == COPY else None,
         'disks': rows,
+        'half': half,
     }
+
+
+# ---- the new drive's own test -----------------------------------------------------------------
+
+TEST_GOOD, TEST_HAS_ERRORS, TEST_NOT_DONE, TEST_UNREAD = 'good', 'errors', 'not_done', 'unread'
+TEST_LOOK = 15  # seconds between two looks at the test
+TEST_LOOKS = 60  # a short test takes about two minutes; no drive takes this long
+# smartctl's exit code: these bits say that the drive did not take the command.
+SMART_NO_ANSWER = 0b111
+# What a drive's log says of a test: 0 is good, and these are a test that runs or that ended without
+# a verdict (SATA, whose status byte has it in its upper half, and SAS alike; NVMe). Anything else
+# is an error found.
+RUNNING, CUT_SHORT, NVME_CUT_SHORT = 15, (1, 2), (1, 2, 3, 4, 8, 9)
+TEST_CUT_SHORT = (
+    "The new drive did not finish its own test, so NekoServer does not use it yet. Check the drive's cable and "
+    'power, then try again.'
+)
+
+
+def test_code(shown):
+    """(the code of the last test, the codes that are no verdict) of smartctl's JSON."""
+    if 'nvme_self_test_log' in shown:
+        log = shown['nvme_self_test_log']
+        if log['current_self_test_operation']['value']:
+            return RUNNING, NVME_CUT_SHORT
+        return log['table'][0]['self_test_result']['value'], NVME_CUT_SHORT
+    if 'scsi_self_test_0' in shown:
+        return shown['scsi_self_test_0']['result']['value'], CUT_SHORT
+    return shown['ata_smart_data']['self_test']['status']['value'] >> 4, CUT_SHORT
+
+
+def self_test_state(said):
+    """What a drive's log of its tests (smartctl's JSON) says of the last one: one of the TEST_
+    words, or None while it runs."""
+    try:
+        code, cut_short = test_code(json.loads(said))
+    except (ValueError, KeyError, TypeError, IndexError):
+        return TEST_UNREAD
+    if code == RUNNING:
+        return None
+    if code in cut_short:
+        return TEST_NOT_DONE
+    return TEST_HAS_ERRORS if code else TEST_GOOD
+
+
+def untrusted(ctx, path, words=(DAMAGED, TEST_CUT_SHORT)):
+    """Why a drive may not be trusted with the files (one of `words`: damaged, not tested), or None:
+    its health check, then its own short test, which takes about two minutes. A drive that does not
+    take the test, or keeps no log of it that can be read (many USB cases), is not refused: the page
+    said before the start that its health is hidden."""
+    damaged, not_tested = words
+    ctx.progress('self_test')
+    if failing(ctx.run, path):
+        return damaged
+    if ctx.run(['smartctl', '--test=short', path])[0] & SMART_NO_ANSWER:
+        return None
+    state = None  # still running after the last look: not done either
+    for _ in range(TEST_LOOKS):
+        ctx.sleep(TEST_LOOK)
+        state = self_test_state(ctx.run(['smartctl', '--json', '--capabilities', '--log=selftest', path])[1])
+        if state is not None:
+            break
+    if state in (TEST_GOOD, TEST_UNREAD):
+        return None
+    return damaged if state == TEST_HAS_ERRORS else not_tested
 
 
 # ---- the job --------------------------------------------------------------------------------
@@ -523,18 +644,37 @@ def do(ctx, argv):
     return output
 
 
+class Filled(NamedTuple):
+    """What is said of the drive that is filled when it does not end well."""
+
+    not_taken: str  # the mirror did not take it
+    gone: str  # it stopped answering before it held everything
+    advice: str
+
+
+NEW_DRIVE = Filled(NOT_TAKEN, NEW_DRIVE_GONE, NEW_DRIVE_GONE_ADVICE)
+
+
 def run_job(disk, ctx, tree, disks):
     """The job from the page. `disk`: the row of the new drive, checked against the page and the
     words typed (storage_jobs.confirmed_disk). Returns result.json's fields."""
     seen = survey(ctx, tree, disks)
     if seen.way is None:
-        words = 'The Media drive is on more than one drive already.' if seen.why == ALREADY else why_words(seen.why)
+        two = seen.why == ALREADY
+        words = 'The Media drive is on more than one drive already.' if two else why_words(seen.why, seen.short)
         return said('failed', words, promise='nothing_changed')
     problem = drive_problem(ctx, disk, seen.need)
     if problem:
         return said('failed', problem, promise='nothing_erased')
     if ctx.away(ctx.media.mount):
         return said('failed', 'The Media drive is not connected. Plug it in, then try again.', promise='nothing_erased')
+    problem = untrusted(ctx, disk['path'])
+    if problem:
+        return said('failed', problem, promise='nothing_erased')
+    if seen.way == COPY:
+        import mirror_copy
+
+        return mirror_copy.moved_over(disk, seen, ctx)
     ctx.journal('erase', False, {'way': seen.way, 'old': seen.member, 'disk': ctx.identity(disk)})
     ctx.progress('erase')
     target, member, refused = mirror_add.erased_member(
@@ -659,11 +799,7 @@ def checked_for_reading(device, names, ctx):
 def array_of(member, ctx):
     """The array that holds the drive with the stable name `member`, or None."""
     kname = mirror_add.resolve(ctx.dev, member)
-    if kname is None:
-        return None
-    for held in sorted(Path(ctx.sys_block).glob(f'md*/md/dev-{kname}')):
-        return mirror_add.md_array(ctx.sys_block, held.parents[1].name)
-    return None
+    return mirror_add.array_with(ctx.sys_block, kname) if kname else None
 
 
 def unmarked(member, inside, ctx):
@@ -730,6 +866,12 @@ class Pace:
             return {}
         return {'seconds_left': int((total - done) * passed / copied_now), 'speed': copied_now / passed}
 
+    def counts(self, done, total):
+        """progress' counts for bytes, and whether the drive writes slowly."""
+        found = self.of(done, total)
+        slow = 0 < found.pop('speed', SLOW) < SLOW
+        return {'bytes_done': done, 'bytes_total': total, 'slow': slow, **found}
+
 
 def copied(ctx, undo):
     """The second copy followed until it is whole or cannot be: the fields of the result."""
@@ -738,8 +880,9 @@ def copied(ctx, undo):
     return joined(ctx, undo)
 
 
-def joined(ctx, undo):
-    """The new drive in the array of the media drive, and md's copy onto it followed."""
+def joined(ctx, undo, words=NEW_DRIVE):
+    """The drive undo['new'] in the array of the drive the files are on (undo['old']), and md's copy
+    onto it followed. `words`: what is said of it when it does not end well."""
     array = array_of(undo['old'], ctx)
     try:
         if not mirror_add.is_member(array, undo['new'], ctx):
@@ -751,12 +894,12 @@ def joined(ctx, undo):
             do(ctx, ['mdadm', '--grow', array['dev'], '--raid-devices=2'])
     except Stopped as error:
         ctx.clear()
-        return said('failed', NOT_TAKEN + not_started_words(undo), str(error))
+        return said('failed', words.not_taken + not_started_words(undo), str(error))
     whole = md_followed(array, undo['new'], ctx)
     ctx.clear()
     if whole:
         return said('done', DONE + not_started_words(undo))
-    return said('failed', NEW_DRIVE_GONE + not_started_words(undo), NEW_DRIVE_GONE_ADVICE)
+    return said('failed', words.gone + not_started_words(undo), words.advice)
 
 
 def added(array, part, ctx):
@@ -806,9 +949,7 @@ def md_followed(array, new, ctx):
         if quiet > QUIET_LOOKS:
             return False
         if total:
-            counts = pace.of(done, total)
-            slow = 0 < counts.pop('speed', SLOW) < SLOW
-            ctx.progress('second_copy', bytes_done=done, bytes_total=total, slow=slow, **counts)
+            ctx.progress('second_copy', **pace.counts(done, total))
         ctx.sleep(LOOK_EVERY)
     return True
 
@@ -880,6 +1021,10 @@ def resume(journal, ctx):
     it is undone, or None when what it had begun is whole, and it goes on (its journal is then
     committed). The table at the top of this file says which."""
     undo, phase = journal.get('undo') or {}, journal.get('phase')
+    if undo.get('way') == COPY:
+        import mirror_copy
+
+        return mirror_copy.undone(undo, ctx)
     if phase == 'add' and mirror_add.is_member(ctx.media.pool(), undo.get('new'), ctx):
         ctx.journal('copy', True)
         return None
@@ -915,12 +1060,23 @@ def finish(journal, ctx):
     """The second copy a restart (or Retry) goes on with. The media drive holds the only whole copy,
     so it is waited for, and without it the journal stays."""
     undo = journal.get('undo') or {}
+    if undo.get('way') == COPY:
+        import mirror_copy
+
+        return mirror_copy.move_finished(undo, ctx)
+    if waited_for(undo, ctx):
+        ctx.let_go()
+        return copied(ctx, undo)
+    return said('failed', WAITS_FOR_DRIVE)
+
+
+def waited_for(undo, ctx):
+    """Whether the media drive is open, and in its array, within the time a start may need."""
     for _ in range(mirror_add.OPEN_LOOKS):
         if ready(undo, ctx):
-            ctx.let_go()
-            return copied(ctx, undo)
+            return True
         ctx.sleep(30)
-    return said('failed', WAITS_FOR_DRIVE)
+    return False
 
 
 def ready(undo, ctx):
@@ -929,7 +1085,7 @@ def ready(undo, ctx):
 
 GIVEN_UP = 'NekoServer stopped trying to finish the change. Your files are on the Media drive and are not protected. '
 GIVEN_UP_MD = GIVEN_UP + (
-    'If the new drive is connected, the copy onto it may still go on by itself, and this page shows it.'
+    'If both drives are connected, the second copy may still go on by itself, and this page shows it.'
 )
 GIVEN_UP_BTRFS = GIVEN_UP + (
     'The new drive is part of the Media drive already, so do not take it out or erase it. RECOVERY.md says how to '
@@ -940,6 +1096,10 @@ GIVEN_UP_BTRFS = GIVEN_UP + (
 def give_up(journal, ctx):
     """Cancel this change: the words of its result. Before the commit point it is undone; after
     it, only the watching ends, because the new drive is in the mirror already."""
+    if (journal.get('undo') or {}).get('way') == COPY and journal.get('committed'):
+        import mirror_copy
+
+        return mirror_copy.move_given_up(journal['undo'], ctx)
     if not journal.get('committed'):
         fields = resume(journal, ctx)
         if fields is not None:
@@ -958,6 +1118,12 @@ class Media:
 
     def names(self):
         return sorted(os.listdir(self.mount))
+
+    def used(self):
+        """The bytes its files take."""
+        import migrate
+
+        return migrate.used_bytes(self.mount)
 
     def close(self):
         """Closed, with what was open inside its folder, which is returned."""
@@ -1000,7 +1166,7 @@ MD_START_TIMER = 'nekoserver-mirror-start.timer'
 class Context(mirror_add.Context):
     """What the job is given: mirror_add's Context and, for the media drive, its folder (`media`),
     the settings, the one list of refusals, the apps' stop and start, and `noted`: what the journal
-    holds, with its phase."""
+    holds, with its phase. `protection` and `moves` are mirror_copy.py's."""
 
     def __init__(
         self,
@@ -1013,12 +1179,15 @@ class Context(mirror_add.Context):
         media_failing=lambda: False,
         clock=time.monotonic,
         check_folder=CHECK_FOLDER,
+        protection=None,
+        moves=None,
         **shared,
     ):
         super().__init__(**shared)
         self.media, self.config, self.refusal = media, config, refusal
         self.stop_apps, self.start_apps, self.noted = stop_apps, start_apps, noted
         self.media_failing, self.clock, self.check_folder = media_failing, clock, check_folder
+        self.protection, self.moves = protection, moves
 
     def has(self, program):
         return shutil.which(program) is not None
@@ -1033,13 +1202,8 @@ class Context(mirror_add.Context):
         return {key: disk[key] for key in ('by_id', 'serial', 'size_bytes')}
 
 
-def wants_mdadm(run, record, source):
+def wants_mdadm(record):
     """Whether setup should install mdadm for a later Add protection: the media drive (its record in
-    the settings, open from `source`) is one NekoServer prepared, with room at its end. No other
-    server gets the program, which changes how a computer starts."""
-    fstype = record.get('fstype')
-    if fstype not in ('ext4', 'xfs') or record.get('network') or record.get('folder'):
-        return False
-    filesystem, _clean = filesystem_end(run, fstype, source)
-    whole = device_size(run, source)
-    return bool(filesystem and whole) and whole - filesystem >= END_NEEDED
+    the settings) is an ext4 or XFS drive of its own. No other server gets the program, which
+    changes how a computer starts."""
+    return record.get('fstype') in ('ext4', 'xfs') and not (record.get('network') or record.get('folder'))

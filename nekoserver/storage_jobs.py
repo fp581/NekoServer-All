@@ -456,10 +456,13 @@ NAMED_WORDS = {
 }
 
 
-def refusal(disk, minimum_bytes):
+def refusal(disk, minimum_bytes, released=None):
     """Why this disk (a `describe` row) may never be used, erased or added to a mirror, or
     None. The one list: the Drives page's offers and the mirror's rebuild both come from
-    here, and `erase` asks it again right before it writes."""
+    here, and `erase` asks it again right before it writes. `released`: the one filesystem whose
+    drive may be erased although the files were moved off it: the old media drive, after the
+    person's second yes (protect_join_job, which alone passes it), and only while the disk
+    holds nothing else."""
     if not disk.get('by_id') or not disk.get('unique') or not disk.get('serial'):
         return refused(
             'unknown', 'NekoServer cannot be sure which disk this is, because it has no serial number of its own.'
@@ -468,6 +471,8 @@ def refusal(disk, minimum_bytes):
         return refused('system', 'Your server runs from this disk (the system drive).')
     for code in ('role', 'settings', 'offline_backup', 'cards', 'migrate_old'):
         if code in disk.get('named', ()):
+            if code == 'migrate_old' and released and given_up(disk, released):
+                continue
             return refused(code, NAMED_WORDS[code])
     if 'linux_raid_member' in disk.get('signatures', ()) and disk.get('holders'):
         return refused('mirror_member', 'It is part of a RAID array that is running.')
@@ -486,6 +491,13 @@ def refusal(disk, minimum_bytes):
     if int(disk.get('size_bytes') or 0) < int(minimum_bytes or 0):
         return refused('small', f'It is too small. It needs at least {size_words(minimum_bytes)}.')
     return None
+
+
+def given_up(disk, released):
+    """Whether the old media drive's filesystem `released` is all the disk holds."""
+    import mirror_add
+
+    return mirror_add.holds_only(disk, released)
 
 
 def refused(code, words):
@@ -596,9 +608,9 @@ def device_of(by_id, folder=BY_ID):
     return os.path.realpath(link)
 
 
-def recheck(by_id, serial, size_bytes, minimum_bytes, config, folder=BY_ID, look=None):
+def recheck(by_id, serial, size_bytes, minimum_bytes, config, folder=BY_ID, look=None, released=None):
     """The disk as it is right now, or Refused: the same disk (by-id, serial and size), no
-    refusal, and nothing holding it."""
+    refusal (`released`: refusal's own), and nothing holding it."""
     path = device_of(by_id, folder)
     if not path:
         raise Refused('unknown', 'The disk is not plugged in any more.')
@@ -613,7 +625,7 @@ def recheck(by_id, serial, size_bytes, minimum_bytes, config, folder=BY_ID, look
     row = rows[0]
     if row['by_id'] != by_id or row['serial'] != serial or row['size_bytes'] != int(size_bytes):
         raise Refused('unknown', 'Another disk is plugged in where this one was.' + AND_NOTHING_ERASED)
-    why = refusal(row, minimum_bytes)
+    why = refusal(row, minimum_bytes, released)
     if why:
         raise Refused(why['code'], why['words'])
     try:
@@ -700,6 +712,8 @@ def erase(
     uuid=None,
     partuuid=None,
     part_size=None,
+    array_size=None,
+    released=None,
 ):
     """Erase the disk named by `by_id` (its `serial` and `size_bytes` as the person saw
     them) and lay it out; returns the device to use: the new ext4 partition (`data`; the
@@ -707,7 +721,9 @@ def erase(
     for a mirror (`mirror_member`, `like` a present member's /dev path) a partition like
     that member's or, when the members are whole disks, the disk itself; or for the second drive
     of a mirror not made yet (`mirror_second`, mirror_make.py) one empty partition, `part_size` bytes
-    or, on a disk without that much, all of it. `journal(fields)`
+    or, on a disk without that much, all of it; or for the drive the media drive moves to
+    (`mirror_first`, mirror_copy.py) such a partition, in a mirror of that one drive, `array_size`
+    bytes of it, which holds the new ext4 filesystem. `released`: refusal's own. `journal(fields)`
     is told each step's new ids before the step writes, so a cut-off erase is recognised
     and never run again. Raises Refused before anything is written to a disk that may not be.
 
@@ -723,7 +739,9 @@ def erase(
     written = []  # the programs that wrote to the disk so far (checked_before_write)
 
     def checked():
-        return checked_before_write(lambda: recheck(by_id, serial, size_bytes, minimum, config, folder, look), written)
+        return checked_before_write(
+            lambda: recheck(by_id, serial, size_bytes, minimum, config, folder, look, released), written
+        )
 
     def write(argv, **given):
         written.append(argv[0])  # noted first: a write that fails part-way may have written
@@ -733,7 +751,7 @@ def erase(
     disk = row['path']
     if layout == 'mirror_member':
         return mirror_layout(by_id, disk, like, checked, tell, folder, write)
-    if layout not in ('data', 'mirror_second'):
+    if layout not in ('data', 'mirror_second', 'mirror_first'):
         raise ValueError(f'unknown layout {layout}')
     partuuid, fsuuid = partuuid or str(uuids.uuid4()), uuid or str(uuids.uuid4())
     tell({'phase': 'erase', 'partuuid': partuuid, 'uuid': fsuuid})
@@ -751,12 +769,34 @@ def erase(
     part = partition_path(by_id, 1, folder)
     if layout == 'mirror_second':
         return part
+    if layout == 'mirror_first':
+        checked()
+        mirror_of_one(part, array_size, (label or LABEL)[:16], fsuuid, write)
+        return part
     tell({'phase': 'format', 'partuuid': partuuid, 'uuid': fsuuid, 'partition': part})
     size = filesystem_size(part)
     checked()
     write(['mkfs.ext4', '-q', '-L', (label or LABEL)[:16], '-U', fsuuid, part, size])
     settle()
     return part
+
+
+def mirror_of_one(part, size, label, fsuuid, write):
+    """A mirror of the one drive that has the new partition `part`, `size` bytes of it, with a new
+    ext4 filesystem on it. The disk is not checked again before mkfs: the running array holds it
+    now, so nothing else can, and the filesystem goes into the array that has this partition."""
+    import mirror_add
+    import mirror_make
+
+    write(mirror_make.one_drive_command(part, size))
+    settle()
+    array = mirror_add.array_with(mirror_add.SYS_BLOCK, Path(part).name)
+    if array is None:
+        raise RuntimeError(f'The mirror on {part} did not start')
+    write(['mkfs.ext4', '-q', '-L', label, '-U', fsuuid, array['dev']])
+    # The move finds the new filesystem by its UUID, right after this: Linux looks at the array again.
+    run(['udevadm', 'trigger', '--action=change', f'--name-match={array["dev"]}'])
+    settle()
 
 
 def wipe_all(row, checked, write):
@@ -2209,7 +2249,20 @@ def left_alone():
     return (*OWN_UNITS, *PAGE_UNITS)
 
 
-JOBS = ('look', 'use', 'release', 'move', 'back', 'delete_old', 'mirror_add', 'protect', 'retry', 'give_up')
+JOBS = (
+    'look',
+    'use',
+    'release',
+    'move',
+    'back',
+    'delete_old',
+    'mirror_add',
+    'protect',
+    'protect_join',
+    'protect_back',
+    'retry',
+    'give_up',
+)
 
 
 class Stop(RuntimeError):
@@ -2423,15 +2476,15 @@ def next_drive(config, fstab=None, record=None):
     raise Stop('NekoServer found no free name for another drive.' + AND_NOTHING_CHANGED)
 
 
-def chosen_disk(job, minimum):
+def chosen_disk(job, minimum, released=None):
     """The disk the request names, as it is now, or Stop: the same by-id, serial and size
-    the page showed, and no refusal."""
+    the page showed, and no refusal (`released`: refusal's own)."""
     asked = job.request['disk']
     rows = describe(dict(world_now(job.config), named=settings_uuids(job.config)))
     found = [d for d in rows if d['by_id'] == asked['by_id']]
     if len(found) != 1 or found[0]['serial'] != asked['serial'] or found[0]['size_bytes'] != asked['size_bytes']:
         raise Stop('That disk is not plugged in the way the page showed it.' + AND_NOTHING_CHANGED, LOOK_AGAIN)
-    why = refusal(found[0], minimum)
+    why = refusal(found[0], minimum, released)
     if why:
         raise Stop(f'NekoServer cannot use that disk. {why["words"]}' + AND_NOTHING_CHANGED)
     return found[0]
@@ -3245,6 +3298,7 @@ def waiting_work(config, state=None, out=print):
     elif read_state(WAITING, state) is not None:
         (Path(state or STATE) / WAITING).unlink(missing_ok=True)
     tidy_found(config, state)
+    protection_tidied(config, state, out)
 
 
 def do_waiting(config, entry, place, state=None):
@@ -4932,10 +4986,10 @@ def mirror_job(job):
     return mirror_add.run_job(job.request, mirror_context(job))
 
 
-def confirmed_disk(job):
+def confirmed_disk(job, released=None):
     """The disk a mirror's job may erase, as it is now, or Stop: the one the page showed, with
-    what it showed on it, and the words typed are its words."""
-    row = chosen_disk(job, 0)
+    what it showed on it, and the words typed are its words (`released`: refusal's own)."""
+    row = chosen_disk(job, 0, released)
     if not same_words(job.request.get('confirm', ''), confirm_words(row)):
         raise Stop(
             'The words you typed do not match the disk.' + AND_NOTHING_ERASED, f'Type exactly: {confirm_words(row)}'
@@ -4944,13 +4998,14 @@ def confirmed_disk(job):
     return row
 
 
-# ---- the media drive gets a second drive (mirror_make.py, with this file's erase) -------------
+# ---- the media drive gets a second drive (mirror_make.py and mirror_copy.py, with this file's erase)
 
 
 def protect_context(job, started_here=True):
     """mirror_make's Context. `started_here`: the apps the job stopped are this start's, so it
     starts them again; after a restart Docker starts them itself, once the resume has ended."""
     import migrate
+    import mirror_copy
     import mirror_make
     from neko_common import drive_folder
 
@@ -4963,8 +5018,25 @@ def protect_context(job, started_here=True):
         start_apps=lambda stopped: (migrate.start_again(stopped, out=job.out) or []) if started_here else [],
         noted=lambda: {**job.undo(), 'phase': (read_state(JOURNAL, job.state) or {}).get('phase')},
         media_failing=media_failing,
+        protection=mirror_copy.Protection(job.state),
+        moves=mirror_copy.Moves(
+            job.settings_files[-1] if job.settings_files else None,
+            taken=lambda config: settings_taken(job, config),
+            own=left_alone(),
+            out=job.out,
+            umask=system_umask_held,
+        ),
         **mirror_named(job),
     )
+
+
+def settings_taken(job, config):
+    """The settings a whole-drive move wrote into its one file, taken by the job and put into every
+    other copy of them."""
+    if config != job.config:
+        job.config.clear()
+        job.config.update(config)
+    job.save_settings()
 
 
 # The dashboard's last reading, whose judgement of a drive's health is the one the pages show.
@@ -4998,20 +5070,79 @@ def protect_job(job):
 
     row = confirmed_disk(job)
     world = dict(world_now(job.config), named=settings_uuids(job.config))
-    return mirror_make.run_job(row, protect_context(job), world['lsblk'], describe(world))
+    fields = mirror_make.run_job(row, protect_context(job), world['lsblk'], describe(world))
+    protection_tidied(job.config, job.state, job.out)
+    return fields
+
+
+def protect_join_job(job):
+    """The second yes: the old media drive, which the files were moved off, becomes the second copy.
+    The only caller that names a drive `refusal` may let go of, and only the one remembered."""
+    import mirror_copy
+
+    ctx = protect_context(job)
+    record = mirror_copy.half_record(ctx)
+    row = confirmed_disk(job, released=record['old']['uuid'] if record else None)
+    return mirror_copy.second_yes(row, ctx)
+
+
+def protect_back_job(job):
+    import mirror_copy
+
+    return mirror_copy.gone_back(protect_context(job))
 
 
 def protect_resumed(job, saved):
-    """mirror_make.resume for a journal of this start (Retry) or an earlier one."""
+    """One of PROTECT_JOBS cut off before its commit point, in this start (Retry) or an earlier one."""
+    import mirror_copy
     import mirror_make
 
-    return mirror_make.resume(saved, protect_context(job, started_here=saved.get('boot') == this_boot()))
+    ctx = protect_context(job, started_here=saved.get('boot') == this_boot())
+    return mirror_copy.join_undone(ctx) if job.action == 'protect_join' else mirror_make.resume(saved, ctx)
 
 
 def protect_finished(job, saved):
+    import mirror_copy
     import mirror_make
 
-    return mirror_make.finish(saved, protect_context(job))
+    ctx = protect_context(job)
+    if job.action == 'protect_join':
+        return mirror_copy.join_finished(saved['undo'], ctx)
+    fields = mirror_make.finish(saved, ctx)
+    protection_tidied(job.config, job.state, job.out)
+    return fields
+
+
+def protect_given_up(job, saved):
+    """Cancel this change for one of PROTECT_JOBS: the words of its result."""
+    import mirror_copy
+    import mirror_make
+
+    ctx = protect_context(job, started_here=saved.get('boot') == this_boot())
+    if job.action == 'protect_join' and not saved.get('committed'):
+        return mirror_copy.join_undone(ctx)['message']
+    return mirror_make.give_up(saved, ctx)
+
+
+def protection_waits(state):
+    """Whether a new drive whose try ended while it was not connected is still to be made free."""
+    import mirror_copy
+
+    return (mirror_copy.Protection(state or STATE).read() or {}).get('step') == mirror_copy.LEFT
+
+
+def protection_tidied(config, state=None, out=print):
+    """mirror_copy.tidied, at a start, before each job and after Add protection; what does not work
+    now is tried again. Not while a change is unfinished, which may still need what is remembered."""
+    import mirror_copy
+
+    if mirror_copy.Protection(state or STATE).read() is None or read_state(JOURNAL, state) is not None:
+        return
+    looking = Job({'id': None, 'job': 'look'}, config, [], state, out=out)
+    try:
+        mirror_copy.tidied(protect_context(looking))
+    except (OSError, RuntimeError, KeyError) as error:
+        out(f'What Add protection left could not be tidied up yet: {error}')
 
 
 def mirror_add_finished(job, saved):
@@ -5022,7 +5153,14 @@ def mirror_add_finished(job, saved):
 
 # The jobs that end by themselves once a mirror's new drive is filled. They follow it for hours
 # with the apps running, keep their own journal, and say their own results.
-MIRROR_JOBS = {'mirror_add': mirror_job, 'protect': protect_job}
+MIRROR_JOBS = {
+    'mirror_add': mirror_job,
+    'protect': protect_job,
+    'protect_join': protect_join_job,
+    'protect_back': protect_back_job,
+}
+# Those that give the media drive its second drive.
+PROTECT_JOBS = ('protect', 'protect_join', 'protect_back')
 
 
 # ---- running a request, and the boot's resume ------------------------------------------------
@@ -5211,7 +5349,7 @@ def waiting_now(job):
     import migrate
     from neko_common import OPERATION_LOCK, hold_operation
 
-    if not waiting(job.state):
+    if not waiting(job.state) and not protection_waits(job.state):
         return False
     held = hold_operation(OPERATION_LOCK)
     if held is None:
@@ -5219,9 +5357,9 @@ def waiting_now(job):
     with held:
         if read_state(JOURNAL, job.state) or nightly_at_work(job.config) or migrate.nothing_at_work():
             return False
-        before = waiting(job.state)
+        before = waiting(job.state), protection_waits(job.state)
         waiting_work(job.config, job.state, job.out)
-        return waiting(job.state) != before
+        return (waiting(job.state), protection_waits(job.state)) != before
 
 
 NIGHTLY_AT_WORK = (
@@ -5390,10 +5528,8 @@ def give_up(job, stuck):
                 STUCK_HERE_ADVICE,
             )
             return
-        if cut.action == 'protect':
-            import mirror_make
-
-            words = mirror_make.give_up(stuck, protect_context(cut, started_here=stuck.get('boot') == this_boot()))
+        if cut.action in PROTECT_JOBS:
+            words = protect_given_up(cut, stuck)
         elif not stuck.get('committed'):
             try:
                 undo_cut_off(cut, stuck)
@@ -5764,7 +5900,7 @@ def resumed(config, settings_files, state=None, folder=None, out=print, hand_off
         import mirror_add
 
         return mirror_result(job, mirror_add.resume(saved, mirror_context(job)), power_cut=True)
-    if job.action == 'protect' and not saved.get('committed'):
+    if job.action in PROTECT_JOBS and not saved.get('committed'):
         ended = protect_resumed(job, saved)
         if ended:
             return mirror_result(job, ended, power_cut=True)
@@ -6447,7 +6583,7 @@ def finish_mirror(job, saved):
     if job.following is None:
         job.out('Another run follows the copy onto the new drive already; this one leaves it to that run.')
         return 1
-    fields = (protect_finished if job.action == 'protect' else mirror_add_finished)(job, saved)
+    fields = (protect_finished if job.action in PROTECT_JOBS else mirror_add_finished)(job, saved)
     state = 'resumed' if fields['state'] == 'done' else fields['state']
     looked_again(job)
     return mirror_result(job, {**fields, 'state': state}, power_cut=True)
