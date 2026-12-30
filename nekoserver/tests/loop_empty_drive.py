@@ -126,6 +126,8 @@ class LookOnLoopTests(LoopCase):
         held = os.open(device, os.O_RDONLY | os.O_EXCL)
         self.assertIsNotNone(empty_drive.look(row, SMALLEST))
         os.close(held)
+        # Linux keeps it for the next image on the same loop device.
+        self.addCleanup(lambda: sh('blockdev', '--setrw', device))
         sh('blockdev', '--setro', device)
         self.assertEqual(self.look(device), empty_drive.READ_ONLY)
 
@@ -181,9 +183,9 @@ class PrepareOnLoopTests(LoopCase):
         self.assert_ready(new, device)
 
     def test_a_stop_at_each_moment_is_finished_and_only_on_the_noted_disk(self):
-        for phase in ('erase', 'partition', 'format'):
+        for number, phase in enumerate(('erase', 'partition', 'format')):
             with self.subTest(phase):
-                _, device = self.loop(f'cut-{phase}.img')
+                _, device = self.loop(f'cut{number}.img')  # (a name with "-part" in it is a partition's)
                 new = self.new(device)
                 self.stopped_after(phase, new)
                 sh('udevadm', 'settle')
