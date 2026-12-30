@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 
 from neko_common import SHARED, atomic_json
 from translatable import counted
@@ -21,6 +22,7 @@ BEFORE = {
 }
 BEFORE_DRIVE = ' - from before the apps drive was replaced'
 SINCE = ' - made since the drive change'
+NIGHT = re.compile(r'snapshot-\d+-\d+', re.ASCII)  # a nightly app backup's folder (app_snapshot.rs)
 MANIFEST = 'manifest.json'  # a backup's own record, in its folder
 
 
@@ -116,13 +118,27 @@ def marked(config, kind, runs, made):
     return [(folder, label + (old if folder in before else SINCE)) for folder, label in runs]
 
 
+def nights(folder):
+    """The finished nightly app backups in `folder`."""
+    found = Path(folder).glob('snapshot-*-*')
+    return [path for path in found if NIGHT.fullmatch(path.name) and (path / MANIFEST).is_file()]
+
+
+def night_made(path):
+    """When a nightly app backup was made (seconds), from its folder's name."""
+    return int(path.name.split('-')[1]) / 1e6
+
+
+def earlier_nights(config, folder):
+    """The nightly app backups in `folder` from before the apps drive was replaced."""
+    return from_before(config, 'apps', [(path, '') for path in nights(folder)], night_made)
+
+
 def nights_from_before(config, folder):
     """How many nightly app backups in `folder` (on the backup drive) are from before the
     apps drive was replaced: for setup to say they are kept and how to restore them. None
     are known before the first backup on this drive wrote its id."""
-    root = Path(folder)
-    runs = [(path, '') for path in root.glob('snapshot-*-*') if (path / MANIFEST).is_file()]
-    return len(from_before(config, 'apps', runs, lambda path: int(path.name.split('-')[1]) / 1e6))
+    return len(earlier_nights(config, folder))
 
 
 def restored_from(config, kind, folder, made):

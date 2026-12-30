@@ -398,11 +398,13 @@ fn seal(snapshot: &Path, name: &str, into: &Path, key_dir: &Path, scratch: &Path
             ));
         }
         let nightly = common::json(&snapshot.join("manifest.json"), 128_000_000);
-        // Which apps drive the settings came from travels with them (origin.rs).
+        // Which apps drive the settings came from travels with them (origin.rs), and the
+        // server's release channel, for a rebuilt server (release_channel.py).
         common::atomic_json(
             &into.join("manifest.json"),
             &json!({"format": FORMAT, "snapshot": name, "created_at": nightly["created_at"],
-                "sha256": sums, "origin": nightly["origin"]}),
+                "sha256": sums, "origin": nightly["origin"],
+                "release_channel": nightly["release_channel"]}),
         )?;
         fs::File::open(into)?.sync_all()?;
         Ok(())
