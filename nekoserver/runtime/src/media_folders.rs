@@ -427,8 +427,15 @@ fn is_own(path: &str, own: &[String]) -> bool {
         .any(|o| path == o || path.starts_with(&format!("{o}/")))
 }
 /// The folders the Drives page's jobs make at a drive's top: an old copy, a
-/// copy under way, one being deleted. Never offered, nor anything inside them.
-const JOB_FOLDERS: [&str; 3] = ["nekoserver-old-", "nekoserver-new-", "nekoserver-deleting-"];
+/// copy under way, one being deleted, and deleted files that wait before they are gone for
+/// good. Never offered, nor anything inside them.
+const JOB_FOLDERS: [&str; 5] = [
+    "nekoserver-old-",
+    "nekoserver-oldpart-",
+    "nekoserver-new-",
+    "nekoserver-deleting-",
+    "nekoserver-deleted-",
+];
 fn is_job_folder(name: &str) -> bool {
     JOB_FOLDERS.iter().any(|start| name.starts_with(start))
 }
@@ -1003,6 +1010,8 @@ mod tests {
             "nekoserver-old-photos-0123456789abcdef",
             "nekoserver-new-movies-0123456789abcdef",
             "nekoserver-deleting-music-0123456789abcdef",
+            "nekoserver-deleted-photos-0123456789abcdef",
+            "nekoserver-oldpart-movies-0123456789abcdef",
             // A name the page could not show or send back as it is: each is left out.
             "back\\slash",
             "new\nline",

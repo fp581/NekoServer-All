@@ -61,6 +61,11 @@ fn job_of(op: &str) -> Option<&'static str> {
         // A change that could not be finished: tried again, or given up.
         "app_data_retry" => "retry",
         "app_data_give_up" => "give_up",
+        // One app's files on one drive (part_jobs.py).
+        "app_part_move" => "move_part",
+        "app_part_delete" => "delete_part",
+        "app_deleted_back" => "bring_back",
+        "app_deleted_now" => "delete_now",
         _ => return None,
     })
 }
@@ -68,7 +73,12 @@ fn job_of(op: &str) -> Option<&'static str> {
 pub fn needs_pin(op: &str, request: &Value) -> bool {
     match op {
         "app_drive_use" => request["how"] != "take_over",
-        "app_data_delete_old" | "app_mirror_add" | "app_data_retry" | "app_data_give_up" => true,
+        "app_data_delete_old"
+        | "app_mirror_add"
+        | "app_data_retry"
+        | "app_data_give_up"
+        | "app_part_delete"
+        | "app_deleted_now" => true,
         _ => false,
     }
 }
@@ -103,6 +113,17 @@ fn hex16(value: &Value) -> Option<&str> {
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     })
 }
+
+/// One app's files on one drive, as drive_parts.py names them: "library", or the slot of a
+/// folder of the Media folders page ("movies-2").
+fn part(value: &Value) -> Option<&str> {
+    value.as_str().filter(|v| {
+        (1..=40).contains(&v.len())
+            && v.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+const ASK_PART: &str = "Press Scan for drives, then choose the files again.";
 
 /// The request as storage_jobs.py takes it: only the fields the job needs, each one
 /// checked; Err(why) in the person's words. The PIN is never written.
@@ -161,6 +182,14 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             if how == "erase" {
                 confirm(&mut asked)?;
                 tick(&mut asked, "extra_ok");
+                // "Erase it and move Photos there": the move that follows once the drive is
+                // ready (storage_jobs.py run_request).
+                if !request["part"].is_null() {
+                    let part = part(&request["part"]).ok_or(ASK_PART)?;
+                    let mut then = json!({"part": part});
+                    kind(&mut then)?;
+                    asked["then"] = then;
+                }
             }
         }
         "release" => {
@@ -188,6 +217,33 @@ pub fn checked(op: &str, request: &Value) -> std::result::Result<Value, &'static
             // The window's tick that what may be the only copy of a file was saved: the job
             // checks it itself (storage_jobs.py delete_old, delete_kept).
             tick(&mut asked, "saved_ok");
+        }
+        "move_part" => {
+            kind(&mut asked)?;
+            asked["part"] = json!(part(&request["part"]).ok_or(ASK_PART)?);
+            asked["to"] = json!(place(&request["to"]).ok_or("Choose the drive to move it to.")?);
+        }
+        "delete_part" => {
+            kind(&mut asked)?;
+            asked["part"] = json!(part(&request["part"]).ok_or(ASK_PART)?);
+            // The drive the page showed ("" for one the settings name no filesystem for): the
+            // job refuses another one in its place.
+            let uuid = &request["uuid"];
+            asked["uuid"] = match uuid.as_str() {
+                Some("") => json!(""),
+                _ => json!(words(uuid, 100).ok_or(ASK_PART)?),
+            };
+            confirm(&mut asked)?;
+            // The window's tick that these files are gone for good after the wait: the job
+            // checks it itself (part_jobs.py asked_delete).
+            tick(&mut asked, "sure");
+        }
+        "bring_back" | "delete_now" => {
+            kind(&mut asked)?;
+            asked["copy"] = json!(hex16(&request["copy"]).ok_or(ASK_PART)?);
+            if job == "delete_now" {
+                confirm(&mut asked)?;
+            }
         }
         _ => {
             let array = request["array"]
@@ -413,7 +469,12 @@ pub(crate) fn stuck_in(cfg: &Value, journal: &Value, table: &str, by_uuid: &Path
             .into_iter()
             .collect(),
         Some("move" | "back") if undo["here_away"] == true => named("to").into_iter().collect(),
-        Some("move" | "back") => [named("here"), named("to")].into_iter().flatten().collect(),
+        Some("move" | "back" | "move_part") => {
+            [named("here"), named("to")].into_iter().flatten().collect()
+        }
+        // A delete past its commit point needs no drive: its files are set aside.
+        Some("delete_part") if journal["committed"] == true => Vec::new(),
+        Some("delete_part" | "bring_back" | "delete_now") => entry_places(&undo["entry"]),
         _ => Vec::new(),
     };
     let needs: Vec<Value> = needs
@@ -428,6 +489,18 @@ pub(crate) fn stuck_in(cfg: &Value, journal: &Value, table: &str, by_uuid: &Path
     json!({"job": journal["job"], "kind": journal["request"]["kind"],
         "committed": journal["committed"] == true, "needs": needs,
         "tried_again": journal["tried_again"] == true})
+}
+/// The drives deleted files are on, each once (part_jobs.py places_of).
+fn entry_places(entry: &Value) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for item in entry["items"].as_array().into_iter().flatten() {
+        if let Some(place) = item["place"].as_str() {
+            if !found.iter().any(|known| known == place) {
+                found.push(place.to_string());
+            }
+        }
+    }
+    found
 }
 /// Why a drive is away: nothing at its folder, or its device is gone.
 const AWAY_MISSING: &str = "missing";
@@ -781,6 +854,109 @@ mod tests {
         assert!(mirror("btrfs-1b2c3d4e-aaaa").is_ok());
         assert!(mirror("md0").is_err() && mirror("md-../x").is_err());
         assert!(checked("app_format", &json!({})).is_err());
+    }
+
+    /// The jobs on one app's files: the files named by the page's own names, never by a path,
+    /// and each job given only what it needs.
+    #[test]
+    fn the_jobs_on_one_apps_files_are_checked_field_by_field() {
+        let delete = json!({"kind": "movies", "part": "library", "uuid": "1b2c-3d",
+            "confirm": "delete all films and shows", "sure": true, "to": "d3", "pin": "123456"});
+        assert_eq!(
+            checked("app_part_delete", &delete).unwrap(),
+            json!({"job": "delete_part", "kind": "movies", "part": "library", "uuid": "1b2c-3d",
+                "confirm": "delete all films and shows", "sure": true})
+        );
+        for (key, bad) in [
+            ("part", json!("../photos")),
+            ("part", json!("/mnt/x")),
+            ("part", json!("")),
+            ("part", json!(null)),
+            ("uuid", json!(null)),
+            ("uuid", json!("a\nb")),
+            ("confirm", json!("")),
+            ("kind", json!("tv")),
+        ] {
+            let mut wrong = delete.clone();
+            wrong[key] = bad.clone();
+            assert!(checked("app_part_delete", &wrong).is_err(), "{key}: {bad}");
+        }
+        // A drive without a filesystem in the settings is said so; a tick counts only when true.
+        let mut plain = delete.clone();
+        plain["uuid"] = json!("");
+        plain["sure"] = json!("yes");
+        let asked = checked("app_part_delete", &plain).unwrap();
+        assert_eq!(asked["uuid"], "");
+        assert!(asked.get("sure").is_none(), "{asked}");
+        assert_eq!(
+            checked(
+                "app_part_move",
+                &json!({"kind": "movies", "part": "movies-2", "to": "d4", "x": 1})
+            )
+            .unwrap(),
+            json!({"job": "move_part", "kind": "movies", "part": "movies-2", "to": "d4"})
+        );
+        let copy = "0123456789abcdef";
+        assert_eq!(
+            checked(
+                "app_deleted_back",
+                &json!({"kind": "photos", "copy": copy, "confirm": "x"})
+            )
+            .unwrap(),
+            json!({"job": "bring_back", "kind": "photos", "copy": copy})
+        );
+        assert!(checked("app_deleted_now", &json!({"kind": "photos", "copy": copy})).is_err());
+        assert!(checked(
+            "app_deleted_back",
+            &json!({"kind": "photos", "copy": "../x"})
+        )
+        .is_err());
+        // The PIN is typed again for what deletes; bringing back and moving delete nothing.
+        for (op, again) in [
+            ("app_part_delete", true),
+            ("app_deleted_now", true),
+            ("app_deleted_back", false),
+            ("app_part_move", false),
+        ] {
+            assert_eq!(needs_pin(op, &json!({})), again, "{op}");
+        }
+        // "Erase it and move Photos there": only with an erase, and only a whole answer.
+        let mut then = erase();
+        then["kind"] = json!("photos");
+        assert!(checked("app_drive_use", &then)
+            .unwrap()
+            .get("then")
+            .is_none());
+        then["part"] = json!("library");
+        assert_eq!(
+            checked("app_drive_use", &then).unwrap()["then"],
+            json!({"kind": "photos", "part": "library"})
+        );
+        then["kind"] = json!("everything");
+        assert!(checked("app_drive_use", &then).is_err());
+    }
+
+    /// The drives a cut-off job on deleted files needs: each once, and none past the commit
+    /// point of a delete.
+    #[test]
+    fn a_cut_off_delete_names_its_drives_until_its_files_are_set_aside() {
+        let entry = json!({"items": [{"place": "media"}, {"place": "ssd"}, {"place": "ssd"}]});
+        let places = |job: &str, committed: bool| -> Vec<String> {
+            let journal = json!({"job": job, "committed": committed, "undo": {"entry": entry}});
+            let stuck = stuck_in(&json!({}), &journal, "", Path::new("/nowhere"));
+            stuck["needs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|need| need["place"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(places("delete_part", false), ["media", "ssd"]);
+        assert!(places("delete_part", true).is_empty());
+        assert_eq!(places("delete_now", true), ["media", "ssd"]);
+        let journal = json!({"job": "move_part", "undo": {"here": "d3", "to": "d4"}});
+        let stuck = stuck_in(&json!({}), &journal, "", Path::new("/nowhere"));
+        assert_eq!(stuck["needs"].as_array().unwrap().len(), 2);
     }
 
     /// A job is written for the root tool and its unit started; one at a time, and none

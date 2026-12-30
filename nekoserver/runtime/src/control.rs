@@ -1926,7 +1926,11 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         | "app_data_delete_old"
         | "app_mirror_add"
         | "app_data_retry"
-        | "app_data_give_up" => storage_request(service, config, op, request),
+        | "app_data_give_up"
+        | "app_part_move"
+        | "app_part_delete"
+        | "app_deleted_back"
+        | "app_deleted_now" => storage_request(service, config, op, request),
         // The Restore page (restore.rs): its jobs run as root in a service of their own.
         restore::STATE => service.restores.state(),
         restore::START => restore_request(service, config, request),
@@ -4132,6 +4136,14 @@ mod tests {
         assert_eq!(answer(&s, &delete)["error"], "E44");
         delete["pin"] = json!("2468");
         assert_eq!(answer(&s, &delete)["error"], "E47");
+        // So for one app's files on a drive, and for deleted files deleted for good.
+        for op in ["app_part_delete", "app_deleted_now"] {
+            let mut gone = json!({"op": op, "token": token, "kind": "music", "part": "library",
+                "uuid": "", "copy": "0123456789abcdef", "confirm": "delete all music"});
+            assert_eq!(answer(&s, &gone)["error"], "E44", "{op}");
+            gone["pin"] = json!("2468");
+            assert_eq!(answer(&s, &gone)["error"], "E47", "{op}");
+        }
         // Try again and Finish without that drive: the PIN again too.
         for op in ["app_data_retry", "app_data_give_up"] {
             let mut finish = json!({"op": op, "token": token});

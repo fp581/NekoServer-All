@@ -425,7 +425,7 @@ pub(crate) fn ask_control(
 }
 
 /// The Drives page's fields (storage.rs checks each one).
-const STORAGE_FIELDS: [&str; 13] = [
+const STORAGE_FIELDS: [&str; 17] = [
     "disk",
     "serial",
     "size_bytes",
@@ -443,6 +443,14 @@ const STORAGE_FIELDS: [&str; 13] = [
     "old_copy_ok",
     // "Erase and prepare" for a disk a mirror could take: the tick for an Extra drive.
     "extra_ok",
+    // Deleting an old copy or set-aside files that may hold the only copy of a file: the tick
+    // that it was saved. Left out here, the job never sees it and refuses every such delete.
+    "saved_ok",
+    // One app's files on one drive: which, the drive the page showed, and the tick that they
+    // are gone for good after the wait.
+    "part",
+    "uuid",
+    "sure",
 ];
 // The Media folders page's fields. "slot": the folder a remove names. "backup": the music
 // backup's answer. "drive": the Extra drive a folder is made on. "when_full": a folder made
@@ -1144,6 +1152,11 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     ("mirror-add", "app_mirror_add"),
     ("data-retry", "app_data_retry"),
     ("data-give-up", "app_data_give_up"),
+    // One app's files on one drive, and what was deleted there and still waits.
+    ("part-move", "app_part_move"),
+    ("part-delete", "app_part_delete"),
+    ("deleted-back", "app_deleted_back"),
+    ("deleted-now", "app_deleted_now"),
     // The Restore page (restore.rs): what is there now, and one job.
     ("restore-state", crate::restore::STATE),
     ("restore-start", crate::restore::START),
@@ -1740,6 +1753,14 @@ pub(crate) mod tests {
         let tick = json!({"disk": "ata-X_1", "how": "erase", "extra_ok": true});
         let request = control_request("app_drive_use", &tick, &Who::default(), None);
         assert_eq!(request["extra_ok"], true, "{request}");
+        let tick = json!({"kind": "photos", "copy": "c", "saved_ok": true, "part": "library",
+            "uuid": "u", "sure": true});
+        for op in ["app_data_delete_old", "app_part_delete"] {
+            let request = control_request(op, &tick, &Who::default(), None);
+            for field in ["saved_ok", "part", "uuid", "sure"] {
+                assert_eq!(request[field], tick[field], "{op}: {request}");
+            }
+        }
         let request = control_request("app_media_change", &drive, &Who::default(), None);
         assert!(request.get("disk").is_none() && request.get("confirm").is_none());
         let request = control_request("app_restart", &body, &Who::default(), None);
@@ -2584,6 +2605,10 @@ pub(crate) mod tests {
             ("mirror-add", "app_mirror_add"),
             ("data-retry", "app_data_retry"),
             ("data-give-up", "app_data_give_up"),
+            ("part-move", "app_part_move"),
+            ("part-delete", "app_part_delete"),
+            ("deleted-back", "app_deleted_back"),
+            ("deleted-now", "app_deleted_now"),
         ] {
             let reply = post(
                 &format!("/api/control/{path}"),
