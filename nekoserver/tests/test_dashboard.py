@@ -101,6 +101,9 @@ class DashboardFilesTests(unittest.TestCase):
             'drive': 'drives',
             'data': 'drives',
             'mirror': 'drives',
+            # The page about a broken or missing drive, opened from there.
+            'lost': 'drives',
+            'cloud': 'drives',
             # The Downloads through a VPN card on Your apps.
             'download': 'apps',
             # The Backups page's "Old backups may go".

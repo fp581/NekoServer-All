@@ -47,6 +47,10 @@ def sh(*argv, stdin=None):
 @unittest.skipUnless(ROOT, 'makes loop devices: root, through tests/storage-loop-tests.sh')
 class OnLoops(unittest.TestCase):
     def setUp(self):
+        # Set again for each test: another one of this run takes it away (loop_storage_jobs.py).
+        flag = mock.patch.dict(os.environ, {storage_jobs.TEST_FLAG: '1'})
+        flag.start()
+        self.addCleanup(flag.stop)
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.work = Path(work.name)
@@ -116,6 +120,7 @@ class LostMediaDrive(OnLoops):
 
     def setUp(self):
         super().setUp()
+        named = storage_jobs.by_id_names
         self.state, self.media = self.work / 'state', self.work / 'media'
         for folder in (
             self.state,
@@ -143,7 +148,7 @@ class LostMediaDrive(OnLoops):
         self.new = self.loop('new.img', 640)
         self.setups = 0
         for patch in (
-            mock.patch.object(storage_jobs, 'by_id_names', functools.partial(storage_jobs.by_id_names, self.by_id)),
+            mock.patch.object(storage_jobs, 'by_id_names', lambda folder=None: named(self.by_id)),
             mock.patch.object(storage_jobs, 'erase', functools.partial(storage_jobs.erase, folder=self.by_id)),
             mock.patch.object(storage_jobs, 'setup_again', self.setup),
             mock.patch.object(storage_jobs, 'nightly_at_work', lambda config: None),

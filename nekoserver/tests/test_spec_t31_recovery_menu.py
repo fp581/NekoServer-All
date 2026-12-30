@@ -85,17 +85,30 @@ class RecoveryMenuTests(unittest.TestCase):
             for line, module in spec_sources.imports(tree)
             if module.split('.')[0] == 'recovery_wizard'
         ]
-        # The dashboard's Restore page uses the menu's restores, never the menu itself
-        # (test_recovery_sections.py). It is a program of its own, started by its unit: no
-        # step of an install or an update loads it.
-        self.assertEqual(sorted(name for name, _ in importers), ['installer.py', 'restore_page.py'], importers)
-        loads_the_page = [
-            name
-            for name, tree in self.files.items()
-            for _, module in spec_sources.imports(tree)
-            if module == 'restore_page'
+        # The dashboard's Restore page, and the restore of a lost drive's files, use the menu's
+        # restores, never the menu itself (test_recovery_sections.py). Each runs in a program of its
+        # own, started by its unit: no step of an install or an update loads them.
+        self.assertEqual(
+            sorted(name for name, _ in importers), ['installer.py', 'lost_files.py', 'restore_page.py'], importers
+        )
+
+        def loaded_by(wanted):
+            return [
+                name
+                for name, tree in self.files.items()
+                for _, module in spec_sources.imports(tree)
+                if module == wanted
+            ]
+
+        self.assertEqual(loaded_by('restore_page'), ['lost_files.py'])
+        self.assertEqual(loaded_by('lost_files'), ['lost_drive.py'])
+        # The Drives page's tool, which steps of setup read facts from, loads it for its jobs alone.
+        self.assertEqual(loaded_by('lost_drive'), ['storage_jobs.py'])
+        jobs = self.files['storage_jobs.py']
+        [loads] = [
+            f for f in ast.walk(jobs) if isinstance(f, ast.FunctionDef) and 'import lost_drive' in ast.unparse(f)
         ]
-        self.assertEqual(loads_the_page, [])
+        self.assertEqual(loads.name, 'lost_drive_tools')
         tree = self.files['installer.py']
         node = next(n for n in ast.walk(tree) if isinstance(n, ast.Import) and n.names[0].name == 'recovery_wizard')
         self.assertEqual(enclosing_ifs(tree, node), ['args.recover'])

@@ -807,10 +807,13 @@ class InstallPathTests(unittest.TestCase):
                     names = [node.module or '']
                 if 'recovery_wizard' in names:
                     starts.append(path.name)
-        # The Restore page uses the menu's restores, never the menu or its drive repairs.
-        self.assertEqual(sorted(starts), ['installer.py', 'restore_page.py'])
-        page = (ROOT / 'restore_page.py').read_text()
-        self.assertEqual(re.findall(r'wizard\.(?:run|menu_loop|\w*(?:check_read_only|repair)\w*)\b', page), [])
+        # The Restore page and the restore of a lost drive's files use the menu's restores, never the
+        # menu or its drive repairs.
+        restores = ['lost_files.py', 'restore_page.py']
+        self.assertEqual(sorted(starts), ['installer.py', *restores])
+        for name in restores:
+            page = (ROOT / name).read_text()
+            self.assertEqual(re.findall(r'wizard\.(?:run|menu_loop|\w*(?:check_read_only|repair)\w*)\b', page), [])
         # ... and there, only under --recover.
         tree = ast.parse((ROOT / 'installer.py').read_text())
         guarded = [
