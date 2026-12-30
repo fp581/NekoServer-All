@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **Family Nest backs up your photos and Nextcloud files by itself**: before, a backup held them only when you had typed their folders, and still said "Backup completed". Untick **Photos (Immich)** or **Nextcloud files** on the Family Nest page if you don't want them at the nest, and the page then says that they are not in this backup. The first backup after this upgrade takes longer and needs more space. If your space is too small, the page says what was not saved and what to do.
+
 ## v2.0.0-rc.17
 
 Two fixes on top of rc.16, found by a test with Nextcloud's own sync program and by the disaster tests.

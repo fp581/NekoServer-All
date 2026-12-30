@@ -28,7 +28,7 @@ Seerr, Sonarr, Radarr, Bazarr, Lidarr, Prowlarr and qBittorrent come with **Also
 
 Also included: shared folders on your home network (Samba) and, if you want them, Steam on a TV connected to the server and phone alerts when something fails (ntfy).
 
-**What you can switch on** (setup's first page): **Steam on your TV** (for a TV plugged into the server: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut), phone alerts, outage warnings, the AI assistant, downloads through a VPN, **Family Nest** (your chosen folders backed up to a family member's NekoServer in another house, over Tailscale, and room on yours for theirs: [FAMILY-NEST.md](FAMILY-NEST.md)), drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on, here or later on the dashboard's **Add apps** page ([DASHBOARD.md](DASHBOARD.md#add-apps)).
+**What you can switch on** (setup's first page): **Steam on your TV** (for a TV plugged into the server: Steam with controller and graphics support, Remote Play from your gaming PC, Bluetooth for a controller and a YouTube shortcut), phone alerts, outage warnings, the AI assistant, downloads through a VPN, **Family Nest** (your photos, Nextcloud files and the folders you add, backed up to a family member's NekoServer in another house, over Tailscale, and room on yours for theirs: [FAMILY-NEST.md](FAMILY-NEST.md)), drives in a NAS, and **backup cards**: a copy of your photos and documents on SD cards or USB sticks you keep somewhere else, filled a little more each night one is plugged in ([BACKUP-CARDS.md](BACKUP-CARDS.md)). Each is off until you switch it on, here or later on the dashboard's **Add apps** page ([DASHBOARD.md](DASHBOARD.md#add-apps)).
 
 ---
 
@@ -290,7 +290,7 @@ What is copied, where, and when (times are in your `timezone`):
 | The one app being updated, just before its update | Media drive | On the update night (Wednesdays), only when a new version is installed |
 | Music, on servers with the music backup: off until you set `"backup_enabled": true` under `"music"`, unless your music is on an Extra drive or in a folder you chose to back up ([MUSIC.md](MUSIC.md#the-music-backup)) | Media drive | Every night |
 | Photos and videos (Immich) and Nextcloud files, with **Backup cards** switched on | SD cards or USB sticks you store somewhere else | Every night one of your backup cards is plugged in |
-| The folders you choose and what the apps need to come back, with **Family Nest** switched on | A family member's NekoServer in another house, encrypted, over Tailscale ([FAMILY-NEST.md](FAMILY-NEST.md)) | Every day at the time you choose |
+| Photos and videos (Immich), Nextcloud files, the folders you add and what the apps need to come back, with **Family Nest** switched on | A family member's NekoServer in another house, encrypted, over Tailscale ([FAMILY-NEST.md](FAMILY-NEST.md)) | Every day at the time you choose |
 | **Films and shows**, and music without the music backup | **Not backed up** | |
 | **Folders you made yourself** on the media drive or another drive, outside your apps | **Not backed up**, unless you choose them for a Family Nest | |
 
