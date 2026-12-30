@@ -133,6 +133,31 @@ map names the findings row of each run instead.
 **Lab (before a release, when the code it covers changed).** `lab/nas_lab.py`: the iSCSI
 interruption tests, which need a kernel with iSCSI and a VM; run by hand as root.
 
+### Prepare to switch off
+
+`runtime/src/switch_off/tests_*.rs` run the whole program against a stand-in server with a clock of its own:
+the order apps close in, every condition "safe" needs taken away in turn, the program killed at every question
+it puts to the server and started again, the power cut at each of them and the server started again, two people
+pressing at once, and an old page. `tests/test_switch_off_page.py` reads what the page says in every phase, and
+the browser tests press its buttons at 390 and 320 pixels.
+
+`lab/real_switch_off.py` does it with Immich, Nextcloud and Navidrome (Real apps, job `real-switch-off`): closed
+in order, started again by the clock, by the button, after a SIGKILL in each phase, and by the service of the
+next start, which is played with a note of an earlier one. **It has not been run yet.**
+
+A runner cannot be switched off. These cases need a virtual machine, and none has been run yet:
+
+1. The whole way with **Switch off**, 10 minutes off, then a start: every app runs and takes its login.
+2. The same, started during the nightly backup, during the weekly USB copy, and during a move of files.
+3. A hard power-off in each phase.
+4. Nobody switches off: after the pause (`--pause`, in a drop-in, shortens it) everything runs.
+5. The media drive detached while the machine is off: the Home page names it, the apps wait, and start once it
+   is attached again.
+6. Eight hours off, over the time of the nightly backup: no backup is called late, and the next night runs.
+7. Uploads into Nextcloud and Immich until the apps close: every accepted file is there afterwards.
+
+And on a real computer: the case opened, and a drive's cable left off on purpose.
+
 ## Sealed off from the real computer
 
 The Python tests never touch the computer they run on. They pass the same way on CI's

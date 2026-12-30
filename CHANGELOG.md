@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Changes for 2.1, the release after 2.0.0, go here, one plain line each, until its first tag.
+Changes for 2.1, the release after 2.0.0, go here, one plain line each, until its first tag. The first changes for 2.2 are at the end.
 
 - **The reason an app was not ready for an update is true in two more cases**: an app that already had the whole hour for its database update is no longer told to raise `health_wait_seconds`, which could not help. An app that was already down before the update is no longer said to have a version that does not start.
 - **The dashboard says when your server cannot look up names on the internet**, as can happen after a power cut: your apps still work at home, but updates, downloads and setup hang. The alert says what to do, and another one says when the server cannot reach the internet at all. Your server checks this every 10 minutes.
@@ -35,6 +35,11 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **The dashboard has a Restore page**: get photos, Nextcloud's files, the list of app passwords, an app's settings, or one file or folder back from a backup, by date and without a terminal. It shows what comes back and checks the free room first. It always restores into a new folder and replaces nothing. The recovery menu in a terminal stays, for the day the dashboard does not open.
 - **Only the owner sees the dashboard.** It opens on the server itself and on devices signed in to Tailscale with the account your server uses, with no extra step. A friend or relative you shared the server or an app with gets a short page instead, which says nothing about your server's status, drives or backups. If your server can't check who is asking, it shows that page too.
 - **You choose who else can see the dashboard**, in its Settings, with your PIN. It lists the people in your Tailscale network, so you don't have to type a login. Until you add them, they can no longer open the dashboard, also when they used it before. An alert tells you so, and goes away once you have chosen. If you gave the server itself a Tailscale tag, add yourself there, on the server. DASHBOARD.md explains it ("Who can see the dashboard").
+
+### For 2.2
+
+- **Prepare to switch off**: before you open the case or move your server, one button on the Server health page lets NekoServer finish what is running and close your apps properly. The page says when it is safe, and has buttons to switch off or restart. If you do nothing, your apps start again after 2 hours. After the start, the Home page says whether every drive is connected and every app runs, and names a drive that is missing.
+- **No false alarms after switching off on purpose**: your apps get 15 minutes to start before an app becomes an alert, and a backup is not called late because the server was off. A missing drive is still an alert at once.
 
 ## v2.0.0-rc.17
 

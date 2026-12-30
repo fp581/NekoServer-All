@@ -73,7 +73,7 @@ To install it, open the secure Tailscale address (https) or the server's own add
 | **Sensors** | Every temperature sensor (grouped: processor, graphics, drives, motherboard…), fan speeds, power use and voltages. |
 | **Fans & lights** | Fan speeds by temperature, fixed speeds, or the motherboard's own control, for every fan; finding which fan is which; colours, brightness and effects for RGB lighting. |
 | **Processes** | Every process, including those inside each app (running, waiting, paused or finished), with processor and memory use. The badge counts them all; while you search, it shows the matches beside the total. Search and sort. Right-click a program (on a phone, tap ⋯) to restart its app, or to close an app opened on the desktop. |
-| **Server health** | Drive space and health, RAID arrays and Btrfs pools (each drive of an array, rebuilds with their progress, and the error counters that show a drive going bad early); **Startup services**: what starts with the server, and whether it runs now; and **Health checks**: outage warnings, phone alerts, app health checks and waiting updates. |
+| **Server health** | Drive space and health, RAID arrays and Btrfs pools (each drive of an array, rebuilds with their progress, and the error counters that show a drive going bad early); **Startup services**: what starts with the server, and whether it runs now; **Health checks**: outage warnings, phone alerts, app health checks and waiting updates; and **Prepare to switch off**, for when you open the case or move the server (see **Switch your server off** below). |
 | **Updates** | Three tabs. **App updates**: the version each app runs, the new versions waiting and the night each installs, with **Update now** if you don't want to wait. **NekoServer upgrade**: the release this server runs, a newer one to upgrade to, and whether the update night upgrades **NekoServer** automatically (*Automatic upgrades: off* when setup switched that off). **Linux updates**: the Linux updates that are waiting, and whether the server needs a restart. Changing anything here needs the PIN. |
 | **Media folders** | Your films, shows and music: the NekoServer library and the folders of yours connected to it, whether each is there now, and where new downloads go. Add a folder, disconnect one, or send new downloads elsewhere; see **Media folders** below. Needs the PIN on every device. |
 | **Drives** | Every disk in the server and what it is (the apps drive, the media drive, the USB backup drive, an Extra drive, a mirror's drive, the system drive, or not in use), and where your photos, films and shows, music, Nextcloud files and backups are stored, with their size. **Use this drive** or **Erase and prepare** for a disk not in use, **Stop using this drive** for an empty Extra drive, **Move to…** another drive, the old copy a move leaves (a **Switch … back to …** button, such as *Switch Photos back to Extra drive d3*, and **Delete old copy**), and **Add the replacement drive** for a mirror that lost one. To erase a disk or delete an old copy, you type the words shown and your PIN again. Needs the PIN on every device. |
@@ -350,6 +350,25 @@ sudo bash install.sh --report
 
 It shows the same report and saves it as a new file in the folder you are in. Only you can read that file. It asks for your Linux password, not for the PIN. If NekoServer's background program doesn't run at all, it makes a shorter report and says so.
 
+## Switch your server off
+
+Before you open the case or move your server, let NekoServer finish what it is doing and close your apps. An app that is closed properly has saved everything.
+
+1. Open **Server health** and press **Prepare to switch off** (with your PIN). The question says what is running right now.
+2. A page covers the dashboard on every device and says what it is waiting for. Nothing is cut off: a backup or a copy runs to its end, which can take hours. No new task starts meanwhile. To stop waiting, press **Start everything again**.
+3. When the page says that it is safe, press **Switch off** or **Restart**. From another device it asks once more, because nobody can switch your server on again from there.
+4. Wait until the lights are off and the fans have stopped, then unplug the power cable.
+
+To start your server again, plug it in and press its power button. Your apps start by themselves.
+
+**If you do nothing, your apps start again after 2 hours.** **Give me 2 more hours** adds 2 hours, as often as you like.
+
+**After the start**, the Home page says how it went: whether every drive is connected, whether the apps run, and which drive is missing if a cable came loose, by its model and the end of its serial number. The apps wait for a missing apps drive or media drive, and start once it is connected. A missing drive is always an alert at once. Apps that are still starting are none for the first 15 minutes, and no backup is called late because the server was off.
+
+**If something goes wrong**, your apps start again and the page says why. After a power cut, or when you use the power button instead, the next start does the same.
+
+NekoServer can't see everything: whether someone is watching a film, which files are open in a shared folder, or whether a drive really saved what it said it saved.
+
 ## After a restart or a power cut
 
 When the server starts again, NekoServer starts by itself: the drives, then the apps, Tailscale (with your phone addresses) and the dashboard. (After a power cut, the computer itself starts again only when its BIOS/UEFI is set to: [SERVER-OS.md](SERVER-OS.md).) **Server health** → **Startup services** shows each of these. Anything that did not come back is on the **Alerts** page.
@@ -421,6 +440,22 @@ Only the owner's devices get as far as the PIN (see *Who can see the dashboard*)
 **Restart app** stops all of an app's parts together and in order, then starts them again. Its **database and cache keep running**: Immich restarts its server and machine learning, Nextcloud its web part and its background jobs. **Close app** sends Linux's ordinary "please quit" signal (SIGTERM) to every process of the app's systemd unit in `app.slice`; **Force close** sends SIGKILL. The server refuses a restart while a backup, an app update or the monthly check runs, or one that stopped half way still has to be finished (E47). If a restart is ever cut off half way (the server loses power, say), the parts it had stopped are started again once no backup or update needs the apps stopped (its note is saved in `/etc/nekoserver-control`).
 
 "Not responding" comes from Docker's health check where the app has one (Immich, Seerr), or, when you switched them on (`"enabled": true` under `"monitoring"`; they are off by default), the app health checks, which ask each app for a page every hour (**App health checks** on **Server health**).
+
+### Prepare to switch off in detail
+
+`nekoserver-switch-off.service` does the work as root (`runtime/src/switch_off.rs`) and goes on when the page is closed. In this order:
+
+1. NekoServer's timers and folder watches are stopped, never disabled. The dashboard's readings, the phone alerts and the outage check-ins go on. qBittorrent closes as soon as no task at work needs it.
+2. Every service at work, setup, the copy to the USB drive and both locks are waited for, 12 hours at most. A family member's backup into this server's nest is waited for up to 20 minutes, then only mentioned. Then the operation lock and the backups' lock are taken and held.
+3. The apps close with 120 seconds each: first every container that needs another one, then the databases. A media app that had to be ended by force gets one second try. Samba, the home addresses and Docker stop. Every drive is written out (`sync --file-system`).
+
+"Safe" is said only when all of it worked. A step that fails starts everything again.
+
+What was stopped is in `/etc/nekoserver-backups/switch-off.json`, on the system drive, written before each step. Docker does not start an app that was stopped by a command, so four ways bring them back: the 2 hours; systemd, which starts the program again when it ends by force (it goes on from the note, with the same end); any failed step; and `nekoserver-switch-off-resume.service` at the next start, or when a missing drive is connected again. With a note that can't be read, it starts every app that is meant to run. `switch-off-last.json` beside it says how the last one ended.
+
+```bash
+sudo journalctl -u nekoserver-switch-off.service -u nekoserver-switch-off-resume.service -n 100
+```
 
 ### Startup services in detail
 

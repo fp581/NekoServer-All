@@ -33,6 +33,8 @@ This page is the technical reference for the compiled program that runs NekoServ
 | notify | Phone alerts through ntfy, and durable deduplication/retry tracking |
 | app-snapshot | Nightly private media app state snapshots on the separate media drive |
 | app-resume | Restart original containers after failure/interruption or reboot |
+| switch-off | Prepare to switch off: waits for running tasks, closes the apps, stops Docker, writes the drives out, and starts everything again when nobody switches off ([DASHBOARD.md](DASHBOARD.md#prepare-to-switch-off-in-detail)) |
+| switch-off-resume | The next start after it: checks the drives and starts the apps it had closed |
 | nest | Family Nest jobs ([FAMILY-NEST.md](FAMILY-NEST.md)), one systemd instance each (`nekoserver-nest@<job>.service`): `tick` (every 10 minutes: a backup or a clean-up that is due), `backup`, `check` (the connection test), `snapshots`, `restore`, `slot` (make a space, a *slot* in the code), `preview` and `maintain` (old backups on the nest), `mount` (the spaces, at every start), `pair`. They run restic and read restic's JSON |
 | nest-kit | Opens a Recovery Kit for setup (`--kit <file>`, the passphrase on standard input), or lists the USB keys that hold one (`--find <folder>`) |
 

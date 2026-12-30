@@ -16,7 +16,7 @@ To do this another time, press Enter alone at the address, or press **Set up out
 
 **Try it once.** Don't rely on a warning you never saw arrive. [Server check and maintenance](#server-check-and-maintenance) says how to stop only the check-ins for a quarter of an hour and watch the warning come.
 
-**Going away, or switching the server off on purpose?** Pause the check on the service's website, and resume it afterwards.
+**Going away, or switching the server off on purpose?** Pause the check on the service's website, and resume it afterwards. **Prepare to switch off** on the dashboard ([DASHBOARD.md](DASHBOARD.md#switch-your-server-off)) closes your apps first. It can't pause the check for you, and says so.
 
 What it cannot tell you: a missing check-in means only that the service heard nothing from your server. The cause may be the server, the power, your router, your internet provider or the service itself. And a check-in only says that Linux runs and is online, not that every app and backup is well. The dashboard and the phone alerts watch those.
 

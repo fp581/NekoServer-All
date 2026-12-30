@@ -132,6 +132,7 @@ other their names.
 | app health checks | The hourly check of the apps | media monitor, app connection checks, detailed app checks |
 | server check | The checklist run by acceptance.py | acceptance test |
 | Startup services | What starts with the server. "Starts automatically" and "running now" are two facts | Starts by itself |
+| Prepare to switch off; Start everything again | The button that closes the apps before the server is switched off, and the one that calls it off. "Your server is getting ready to be switched off" while it works, "It is safe to switch off now" when it is done | maintenance mode |
 
 ## States
 
