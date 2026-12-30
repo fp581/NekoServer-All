@@ -5585,7 +5585,9 @@ def worked(job):
     job.result('working', '')
     try:
         if job.action in MIRROR_JOBS:
-            return mirror_result(job, MIRROR_JOBS[job.action](job))
+            fields = MIRROR_JOBS[job.action](job)
+            looked_again(job)
+            return mirror_result(job, fields)
         message = WORK[job.action](job)
     except Stop as stop:
         saved = read_state(JOURNAL, job.state) or {}
@@ -5708,7 +5710,6 @@ def mirror_result(job, fields, power_cut=False):
         # Its result and progress are the page's now: the rebuild's end is not written over them.
         job.out(f'The mirror job ended ({fields["state"]}): {fields["message"]}')
     else:
-        looked_again(job)  # the page shows the disks as they are now, and offers no drive twice
         message = fields['message']
         if fields.get('promise'):  # mirror_add.py's words, with the code of what they promise
             message = JobWords(message + ' ', fields['promise'], '.')
@@ -6448,6 +6449,7 @@ def finish_mirror(job, saved):
         return 1
     fields = (protect_finished if job.action == 'protect' else mirror_add_finished)(job, saved)
     state = 'resumed' if fields['state'] == 'done' else fields['state']
+    looked_again(job)
     return mirror_result(job, {**fields, 'state': state}, power_cut=True)
 
 

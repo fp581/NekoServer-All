@@ -899,6 +899,8 @@ class ProtectTests(MirrorTests):
         self.assertIs(self.handed[0]['refused'], storage_jobs.Refused)
         self.assertIs(self.handed[0]['refusal'], storage_jobs.refusal)
         self.assertIsNone(saved_journal(self.root))
+        # A new look: the page no longer offers what is done (the harness's look shows no disk).
+        self.assertEqual(storage_jobs.read_state(storage_jobs.LOOK, self.root / 'state')['disks'], [])
 
     def test_other_words_erase_nothing(self):
         self.page_showed(self.disk)
