@@ -867,7 +867,7 @@ function serverApps(s) {
 }
 const severity = urgent => (urgent ? 'critical' : 'warning');
 /* Alerts about a drive: its guide, and the drives panel's cat. */
-const STORAGE_ISSUE = /^(mount|space|smart|heat|nas|array-[a-z]+):/;
+const STORAGE_ISSUE = /^(mount|space|space-soon|room-next|smart|heat|nas|array-[a-z]+):/;
 /* The jobs that update (the monthly run: backup, then updates; the update night, the
  * daily check, a NekoServer upgrade, the system updates): their guide is about updates,
  * not backups. */
@@ -9513,6 +9513,17 @@ function arrayCard(a, old) {
   }
   return card;
 }
+/* How long the space on a drive lasts, in the collector's words (space_report.rs), with what
+ * "full" means there behind a small (i). */
+const WHAT_FULL_MEANS =
+  'NekoServer counts until the room that backups and updates need would be used up, not until the very last byte. This is a guess from the last weeks. A big download changes it.';
+function forecastLine(forecast) {
+  const line = el('p', 'forecast', forecast.said);
+  if (text(forecast.left)) {
+    line.append(' ', infoTip('full', WHAT_FULL_MEANS));
+  }
+  return line;
+}
 function driveCard(disk, old, arrays) {
   const card = el('article', 'card'),
     smart = object(disk.smart);
@@ -9527,6 +9538,7 @@ function driveCard(disk, old, arrays) {
     ),
     meter(disk.used_percent, fullness(count(disk.used_percent))),
     el('p', '', filled('{used} used of {total}', { used: bytes(disk.used), total: bytes(disk.total) })),
+    ...(text(object(disk.forecast).said) ? [forecastLine(disk.forecast)] : []),
     smartLine(smart)
   );
   if (smart.reason && !['pass', 'nas'].includes(smart.status)) {
@@ -9562,6 +9574,44 @@ function driveCard(disk, old, arrays) {
     }
   }
   return card;
+}
+/* "What takes the space": one card for each drive, from the weekly measurement. */
+const NOT_MEASURED =
+  'Not measured yet. NekoServer does this once a week, between 5:30 and 7:00 in the morning, when no other task is running.';
+const NOT_MEASURED_TASKS = 'Not known yet. NekoServer finds out once a week, when it measures what takes the space.';
+const ESTIMATED = 'On this drive the sizes are estimates.';
+function sizeRow(row) {
+  const node = el('div', 'row');
+  node.append(
+    el('span', '', text(row.name)),
+    el('span', '', joined([numeric(row.size) ? bytes(row.size) : '', text(row.said)]))
+  );
+  return node;
+}
+function sizesCard(drive) {
+  const card = el('article', 'card');
+  card.append(el('h3', '', text(drive.name, 'Drive')), ...list(drive.rows).map(sizeRow));
+  if (text(drive.fastest)) {
+    card.append(el('p', '', filled('Growing fastest: {name}.', { name: drive.fastest })));
+  }
+  if (drive.estimated === true) {
+    card.append(hint(ESTIMATED));
+  }
+  return card;
+}
+function spaceTaskRow(task) {
+  const row = el('div', 'row');
+  row.append(el('p', '', text(task.said)), badge(...(task.enough ? ['pass', 'Enough'] : ['warning', 'Not enough'])));
+  return row;
+}
+function renderSpace(space) {
+  const sizes = object(space.sizes),
+    drives = list(sizes.drives),
+    tasks = list(space.next);
+  put('space-sizes', drives.map(sizesCard));
+  $('space-measured').textContent = text(sizes.said) || NOT_MEASURED;
+  const none = space.next ? 'No monthly check or app update that needs room is planned.' : NOT_MEASURED_TASKS;
+  put('space-next', tasks.length ? tasks.map(spaceTaskRow) : [empty(none)]);
 }
 function staysRunning(unit) {
   return unit.endsWith('.service') && !unit.endsWith('-resume.service') && unit !== 'nekoserver-hdd-policy.service';
@@ -10620,6 +10670,7 @@ function renderHealth() {
   const apart = arrays.filter(a => !words(a.holds).some(id => held.has(id)));
   const driveCards = s.storage.map(disk => driveCard(disk, old, arrays)).concat(apart.map(a => arrayCard(a, old)));
   put('drives', driveCards.length ? driveCards : [empty('No drives found.')]);
+  renderSpace(object(s.space));
   put(
     'startup',
     s.startup.length ? s.startup.map(startupRow) : [empty('The startup check runs with the next status update.')]

@@ -430,6 +430,24 @@
             A sleeping drive is not woken to check it, so its health can show as "Not checked yet".
           </p>
         </section>
+        <section class="panel" data-page="health">
+          <header class="section-head">
+            <div>
+              <h2>What takes the space</h2>
+              <p id="space-measured"></p>
+            </div>
+          </header>
+          <div id="space-sizes" class="card-grid two"></div>
+        </section>
+        <section class="panel" data-page="health">
+          <header class="section-head">
+            <div>
+              <h2>Room for the next backups and updates</h2>
+              <p>The numbers include the room NekoServer keeps free on each drive. The task itself measures again.</p>
+            </div>
+          </header>
+          <div id="space-next" class="row-list"></div>
+        </section>
         <section class="panel" data-page="health" data-alert-for="startup">
           <header class="section-head">
             <div>
