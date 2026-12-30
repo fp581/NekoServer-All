@@ -3020,9 +3020,43 @@ def nextcloud_enabled(config):
     """Nextcloud is set up, read the one way everything reads it: on unless its "enabled"
     is false, as modules/nextcloud.py runs it (and config_checks.nextcloud_default writes
     a missing one in as true). Read as off, a missing "enabled" would leave a running
-    Nextcloud out of the dashboard, the capacity notes and the weekly USB copy."""
+    Nextcloud out of the dashboard, the capacity notes and the weekly USB copy. Off too while
+    its files are still to come back from a lost drive: nothing then starts it, opens its
+    address or backs up what it lacks (modules/nextcloud.py closed_until_files_are_back)."""
+    return nextcloud_chosen(config) and not files_awaited('cloud')
+
+
+def nextcloud_chosen(config):
+    """The settings have Nextcloud on, also while it is closed (files_awaited)."""
     section = config.get('nextcloud')
     return not (isinstance(section, dict) and section.get('enabled') is False)
+
+
+# The files that come back after their drive was lost, one line per kind (lost_files.py).
+RESTORING_LIST = Path(SHARED['storage_jobs']['state']) / SHARED['storage_jobs']['restoring']
+RESTORING_FORMAT = SHARED['storage_jobs']['restoring_format']
+# A line's states: not back yet (the first three), in their place but the app not told yet,
+# and back with the app told.
+FILES_WAITING, FILES_COPYING, FILES_FAILED = 'waiting', 'copying', 'failed'
+FILES_PLACED, FILES_BACK = 'placed', 'done'
+NOT_BACK = (FILES_WAITING, FILES_COPYING, FILES_FAILED)
+
+
+def restoring_state(kind, path=None):
+    """How far the files of `kind` are on their way back (the state of their line), or None when
+    none are awaited. A list that is there and cannot be read counts as "not back yet": an app
+    is never opened without its files because of it."""
+    path = Path(path or RESTORING_LIST)
+    saved = read_journal(path, RESTORING_FORMAT)
+    lines = saved.get('lines') if saved else None
+    if not isinstance(lines, list):
+        return FILES_FAILED if os.path.lexists(path) else None
+    return next((line.get('state') for line in lines if isinstance(line, dict) and line.get('kind') == kind), None)
+
+
+def files_awaited(kind, path=None):
+    """The drive with the files of `kind` was lost, and they are not back on the new one yet."""
+    return restoring_state(kind, path) in NOT_BACK
 
 
 # The optional questions setup asks (the media apps, the backup times, and when it

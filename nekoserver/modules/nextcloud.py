@@ -14,6 +14,7 @@ import time
 from types import SimpleNamespace
 
 import nextcloud_restore
+import restoring_list
 
 from neko_common import (
     APP_STOP_SECONDS,
@@ -765,14 +766,10 @@ MAINTENANCE_JOURNAL = neko_common.MAINTENANCE_JOURNAL
 
 def stop_installed(ctx, run_command=None, hold=None, journal=None):
     """Nextcloud turned off: never installed means nothing to do; installed means its
-    containers (app, database, Redis, cron) are stopped and removed, as every other app's
-    are (`docker compose down`, never with volumes). Every file, the database and the Compose
-    file are folders on the drives and stay; turning it on again makes the containers anew.
-    Runs under the lock monthly maintenance and the backups hold, so it never stops
-    Nextcloud in the middle of an update, its health checks or a rollback."""
-    folder = Path(ctx.config['data_mount']) / DEFINITION
-    manifest, env = folder / COMPOSE_FILE, folder / '.env'
-    if not manifest.is_file():
+    containers are stopped and removed (containers_removed). Every file, the database and the
+    Compose file are folders on the drives and stay; turning it on again makes the containers
+    anew."""
+    if not (Path(ctx.config['data_mount']) / DEFINITION / COMPOSE_FILE).is_file():
         ctx.log('Nextcloud: switched off, and not installed.')
         return
     if not ctx.apply:
@@ -780,8 +777,25 @@ def stop_installed(ctx, run_command=None, hold=None, journal=None):
             'Nextcloud: switched off. This run only looked: when setup installs, it stops Nextcloud and keeps its files.'
         )
         return
+    containers_removed(ctx.config, run_command, hold, journal)
+    try:
+        folder = cloud_files(ctx.config)
+    except (KeyError, RuntimeError):
+        ctx.log(TURNED_OFF_NO_DRIVES)  # settings without the drives
+        return
+    ctx.log(filled(TURNED_OFF, folder=technical(str(folder))))
+
+
+def containers_removed(config, run_command=None, hold=None, journal=None):
+    """The containers of an installed Nextcloud (app, database, Redis, cron) stopped and
+    removed, as every other app's are (`docker compose down`, never with volumes): nothing
+    then starts them, a restart of the server included. Runs under the lock monthly
+    maintenance and the backups hold, so it never stops Nextcloud in the middle of an update,
+    its health checks or a rollback."""
+    folder = Path(config['data_mount']) / DEFINITION
+    manifest, env = folder / COMPOSE_FILE, folder / '.env'
     journal = Path(journal or MAINTENANCE_JOURNAL)  # looked up now (tests point it elsewhere)
-    with (hold or lock)(ctx.config):
+    with (hold or lock)(config):
         if journal.exists():
             raise RuntimeError(filled(neko_common.UPDATE_HALF_WAY, app='Nextcloud'))
         base = [
@@ -797,12 +811,22 @@ def stop_installed(ctx, run_command=None, hold=None, journal=None):
             *compose_image_override(manifest),
         ]
         (run_command or command)(base + ['down'])
-    try:
-        folder = cloud_files(ctx.config)
-    except (KeyError, RuntimeError):
-        ctx.log(TURNED_OFF_NO_DRIVES)  # settings without the drives
-        return
-    ctx.log(filled(TURNED_OFF, folder=technical(str(folder))))
+
+
+# Said by every setup run while Nextcloud's files are still to come back (lost_files.py).
+CLOSED_WITHOUT_FILES = (
+    'Nextcloud stays closed until its files are back. Its drive was lost, and an empty Nextcloud could make the computers '
+    'that sync with it delete their own copies. The dashboard\'s page "Broken or missing drive" shows how far the files are.'
+)
+
+
+def closed_until_files_are_back(ctx, run_command=None, hold=None, journal=None):
+    """Nextcloud's files are still to come back from a backup of a lost drive: its containers
+    are gone and no empty files folder is made, so no computer that syncs with it can take the
+    empty server for deleted files."""
+    if ctx.apply and (Path(ctx.config['data_mount']) / DEFINITION / COMPOSE_FILE).is_file():
+        containers_removed(ctx.config, run_command, hold, journal)
+    ctx.log(CLOSED_WITHOUT_FILES)
 
 
 # What switching Nextcloud off keeps and what stops: the person is told where the files
@@ -955,6 +979,17 @@ def brought_up_to_date(ctx, owned, image, files):
         ctx.log('Nextcloud: brought up to date with this NekoServer release. Your settings stay the same.')
 
 
+def files_told_before_opening(base, log):
+    """Nextcloud's files are back in their place from a backup of its lost drive, and Nextcloud
+    has not run since the drive went. Before anyone can reach it: synced computers are told to
+    keep what they have that is newer, and the file list is read again. Both in a container of
+    their own, since Nextcloud's maintenance mode leaves out the file scan."""
+    nextcloud_restore.downloaded(base, log)
+    nextcloud_restore.computers_keep_their_files(base, subprocess.run, started=False)
+    log('Nextcloud: finding its files again before it opens. This can take a while.')
+    nextcloud_restore.scanned_all(base, subprocess.run, started=False)
+
+
 def compose_base(manifest, env):
     """Docker Compose for Nextcloud's project, with its settings files."""
     base = [
@@ -1002,6 +1037,8 @@ def run(ctx):
     opts = options(ctx.config)
     if not opts.get('enabled', True):
         return stop_installed(ctx)
+    if neko_common.files_awaited('cloud'):
+        return closed_until_files_are_back(ctx)
     if not ctx.apply:
         ctx.log('This run only looked: Nextcloud was not changed.')
         return
@@ -1042,9 +1079,14 @@ def run(ctx):
         verify_storage(config)
         base = compose_base(manifest, env)
         command(base + ['config', '-q'])
+        files_back = neko_common.restoring_state('cloud') == neko_common.FILES_PLACED
+        if files_back:
+            files_told_before_opening(base, ctx.log)
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         finish_install(base, ctx.log)
         account_folders(base, config, folder, fresh, given_back, ctx.log)
+        if files_back:
+            restoring_list.mark('cloud', neko_common.FILES_BACK)
         if opts.get('image', 'auto') == 'auto':
             config['nextcloud']['image'] = image
             ctx.persist_config()

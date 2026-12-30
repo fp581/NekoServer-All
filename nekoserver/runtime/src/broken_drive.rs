@@ -241,7 +241,8 @@ fn gone_before(world: &World, old: &Value) -> Option<Value> {
 fn has_kind(cfg: &Value, kind: &str) -> bool {
     match kind {
         "photos" => common::immich_wanted(cfg),
-        "cloud" => cfg["nextcloud"]["enabled"] == true,
+        // Closed while files of an earlier lost drive are still to come back.
+        "cloud" => cfg["nextcloud"]["enabled"] == true || cfg["nextcloud"]["closed"] == true,
         "movies" | "music" => {
             let installed = apps::installed(cfg);
             rows(&SHARED["apps"])

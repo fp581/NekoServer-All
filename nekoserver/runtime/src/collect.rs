@@ -3458,11 +3458,22 @@ fn task_pauses(s: &Value, app: &str) -> bool {
         || s["add_apps"]["job"]["status"] == "running"
         || s["media_change"]["state"] == "working"
 }
+/// Each app that cannot work until the files of a lost drive are back (restoring.rs): Immich
+/// starts, finds its folders gone and stops, over and over. Nextcloud is closed by setup.
+fn apps_without_files(restoring: &Value) -> Vec<&'static str> {
+    [("photos", "immich"), ("cloud", "nextcloud")]
+        .into_iter()
+        .filter(|(kind, _)| crate::restoring::app_waits(restoring, kind))
+        .map(|(_, app)| app)
+        .collect()
+}
 /// Marks the apps a task at work may stop (`task_pauses`), and those of them that are stopped
 /// now (`stopped_by_task`): decided here, once, for the alerts, the phone and the page. The
 /// second ones raise nothing until the task is over; still stopped then, they do. An app that
-/// runs and does not answer, or keeps restarting, is not the task's doing.
+/// runs and does not answer, or keeps restarting, is not the task's doing, unless its files are
+/// still on their way back from a backup (`apps_without_files`).
 fn mark_paused_by_tasks(s: &mut Value) {
+    let waits = apps_without_files(&s["restoring"]);
     let marks: Vec<bool> = s["applications"]
         .as_array()
         .into_iter()
@@ -3473,7 +3484,7 @@ fn mark_paused_by_tasks(s: &mut Value) {
     for (app, pauses) in apps.zip(marks) {
         let stopped = ["exited", "created", "missing", "paused"].contains(&text(&app["state"]));
         app["task_pauses"] = json!(pauses);
-        app["stopped_by_task"] = json!(pauses && stopped);
+        app["stopped_by_task"] = json!((pauses && stopped) || waits.contains(&text(&app["id"])));
     }
 }
 /// The names in setup's list of recommended download sources waiting for an answer, cut
@@ -3934,7 +3945,15 @@ fn nest_backup_alerts(out: &mut Alerts, s: &Value) {
             hold_of(nest),
             Some(Hold::RestoreAtWork | Hold::SetupRestore)
         );
+        let lost_drive = hold_of(nest) == Some(Hold::LostDrive);
         let (title, detail) = match (failed, stale, last) {
+            (true, _, _) if lost_drive => (
+                filled(
+                    "Backups to {who} are waiting for the files of a lost drive",
+                    &[("who", &who)],
+                ),
+                message,
+            ),
             (true, _, _) if held => (
                 filled(
                     "Backups to {who} are waiting for setup's restore to finish",
@@ -5904,6 +5923,7 @@ pub fn run(a: &Args) -> Result<()> {
     let media = crate::media_folders::Folders::default().last_change();
     result["media_change"] =
         json!({"state": media["state"], "message": media["message"], "at": media["at"]});
+    result["restoring"] = crate::restoring::shown();
     mark_held(&mut result);
     mark_paused_by_tasks(&mut result);
     result["alerts"] = alerts(&result);
@@ -9937,6 +9957,24 @@ mod user_panel_tests {
             assert!(!raised("jellyfin", "missing", part.clone()), "{part}");
         }
         assert!(raised("jellyfin", "restarting", task("updates", "running")));
+    }
+    /// Immich cannot start before its photos are back from a lost drive: that is expected.
+    #[test]
+    fn immich_without_its_photos_is_no_alert_while_they_are_on_their_way_back() {
+        let raised = |app: &str, state: &str| {
+            let mut s = json!({
+                "applications": [{"id": app, "name": app, "state": "restarting", "health": "unknown", "responding": false}],
+                "restoring": {"lines": [{"kind": "photos", "state": state}]}});
+            mark_paused_by_tasks(&mut s);
+            let alerts = alerts(&s);
+            let mut ids = alerts.as_array().unwrap().iter().map(|a| text(&a["id"]));
+            ids.any(|id| id.starts_with("app:"))
+        };
+        for state in ["waiting", "copying", "failed", "placed"] {
+            assert!(!raised("immich", state), "{state}");
+            assert!(raised("jellyfin", state), "{state}");
+        }
+        assert!(raised("immich", "done"));
     }
     /// Samba stopped by the settings backup at work is that backup's plan, not an alert;
     /// stopped while it is not at work, or failed, it is.

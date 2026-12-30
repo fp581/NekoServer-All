@@ -14,6 +14,7 @@ from neko_common import (
     cards_enabled,
     cards_settings,
     nest_enabled,
+    nextcloud_chosen,
     nextcloud_enabled,
     SHARED,
     immich_wanted,
@@ -600,9 +601,10 @@ def storage_units(data, settings=None):
         # Before every writer NekoServer starts: the apps (Docker) and the shared folders
         # (Samba, named smb on Arch and Fedora, smbd on Debian and Ubuntu). A save over a share
         # at the new place before an undo there has run is then never possible.
-        + f'Before=docker.service {" ".join(RESUME_BEFORE_SHARES)}\nConditionPathExists='
-        + str(Path(facts['state']) / facts['journal'])
-        + '\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
+        + f'Before=docker.service {" ".join(RESUME_BEFORE_SHARES)}\n'
+        # A change that was cut off, or files of a lost drive still on their way back.
+        + ''.join(f'ConditionPathExists=|{Path(facts["state"]) / facts[name]}\n' for name in ('journal', 'restoring'))
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
         + f'{run} resume {configs}\n'
         + INSTALL_MULTI_USER,
     }
@@ -1070,6 +1072,8 @@ def collector_settings(cfg, smart, interval=60, not_here=None):
     clean['runtime'] = {'backend': cfg.get('runtime', {}).get('backend')}
     clean['gateway'] = {k: cfg.get('gateway', {}).get(k) for k in ('services', 'lan_ip', 'lan_cidr')}
     clean['nextcloud'] = {'enabled': nextcloud_enabled(cfg)}
+    if nextcloud_chosen(cfg) and not nextcloud_enabled(cfg):
+        clean['nextcloud']['closed'] = True  # its files are still to come back (files_awaited)
     cards = cards_settings(cfg)
     if cards:
         clean['cards'] = cards  # backup cards switched on: the Backups page shows the set

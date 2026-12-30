@@ -400,12 +400,16 @@ pub const RESTORE_AT_WORK: &str = "A restore is running. You can back up when it
 /// Why the backups wait while setup's restore into the folders' own places is unfinished.
 pub const SETUP_RESTORE_UNFINISHED: &str = "Backups wait, because setup's restore did not finish putting the folders back in their original places. A backup now would save half-restored folders as your newest backup. Run setup again on your server to finish that restore, or choose Continue without restoring there: sudo bash install.sh";
 
+/// Why the backups wait while files of a lost drive are still to come back.
+pub const LOST_DRIVE_HELD: &str = "Backups wait, because files of a lost drive are not back yet. A backup now would save your folders without them as your newest backup. The page Broken or missing drive shows how far they are.";
+
 /// Why no backup may start now, if one may not. Not while a restore from any nest is at
 /// work: setup's restore puts the snapshot's folders in the settings before it has
 /// finished, and a backup of half-restored folders would be saved as the newest restore
 /// point (and called "Backed up"). Nor while setup's restore into the folders' own places
 /// is unfinished: setup stopped part-way keeps the timer on for the nest's side
-/// (family_nest.py), and those folders may be half restored. Nor while this nest holds
+/// (family_nest.py), and those folders may be half restored. Nor while files of a lost drive
+/// are still to come back: a backup without them would push out the ones that have them. Nor while this nest holds
 /// restore points from before this server was paired with it (see pairing).
 pub fn backup_held(place: &Place) -> Option<Hold> {
     if any_restore_at_work(place) {
@@ -414,6 +418,9 @@ pub fn backup_held(place: &Place) -> Option<Hold> {
     let unfinished = place.for_nest("").client_file("restore-original.json");
     if unfinished.exists() {
         return Some(Hold::SetupRestore);
+    }
+    if crate::restoring::any_awaited() {
+        return Some(Hold::LostDrive);
     }
     (pairing(place)["old_points"] == "held").then_some(Hold::OldPoints)
 }
@@ -429,10 +436,17 @@ pub enum Hold {
     SetupRestore,
     /// The nest holds restore points from before this server was paired with it.
     OldPoints,
+    /// Files of a lost drive are still to come back (restoring.rs).
+    LostDrive,
 }
 
 impl Hold {
-    const ALL: [Hold; 3] = [Hold::RestoreAtWork, Hold::SetupRestore, Hold::OldPoints];
+    const ALL: [Hold; 4] = [
+        Hold::RestoreAtWork,
+        Hold::SetupRestore,
+        Hold::OldPoints,
+        Hold::LostDrive,
+    ];
 
     /// The id saved in status.json "hold". A format, never reworded or translated.
     pub fn id(self) -> &'static str {
@@ -440,6 +454,7 @@ impl Hold {
             Hold::RestoreAtWork => "restore_at_work",
             Hold::SetupRestore => "setup_restore",
             Hold::OldPoints => "old_points",
+            Hold::LostDrive => "lost_drive",
         }
     }
 
@@ -449,6 +464,7 @@ impl Hold {
             Hold::RestoreAtWork => RESTORE_AT_WORK,
             Hold::SetupRestore => SETUP_RESTORE_UNFINISHED,
             Hold::OldPoints => OLD_POINTS_HELD,
+            Hold::LostDrive => LOST_DRIVE_HELD,
         }
     }
 
@@ -2338,7 +2354,15 @@ mod tests {
             assert_eq!(hold_of(&status), Some(hold));
         }
         let ids = Hold::ALL.map(Hold::id);
-        assert_eq!(ids, ["restore_at_work", "setup_restore", "old_points"]);
+        assert_eq!(
+            ids,
+            [
+                "restore_at_work",
+                "setup_restore",
+                "old_points",
+                "lost_drive"
+            ]
+        );
         // An id this release does not know is no hold, whatever the words say.
         let unknown = json!({"hold": "later_kind", "message": SETUP_RESTORE_UNFINISHED});
         assert_eq!(hold_of(&unknown), None);

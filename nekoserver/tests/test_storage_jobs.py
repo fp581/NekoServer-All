@@ -1166,6 +1166,7 @@ class UnitTests(unittest.TestCase):
         'request': 'request.json',
         'state': '/etc/nekoserver-backups/storage',
         'journal': 'journal.json',
+        'restoring': 'restoring.json',
     }
 
     def test_a_job_waits_for_a_docker_that_is_starting_but_not_for_ever(self):
@@ -1196,7 +1197,7 @@ class UnitTests(unittest.TestCase):
         resume = units['nekoserver-storage-resume.service']
         # Before the apps and the shared folders: nothing writes at a new place before an undo there.
         self.assertIn('Before=docker.service smb.service smbd.service nmb.service nmbd.service\n', resume)
-        self.assertIn('ConditionPathExists=/etc/nekoserver-backups/storage/journal.json\n', resume)
+        self.assertIn('ConditionPathExists=|/etc/nekoserver-backups/storage/journal.json\n', resume)
         self.assertIn('storage_jobs.py resume --config', resume)
         self.assertIn('WantedBy=multi-user.target', resume)
 

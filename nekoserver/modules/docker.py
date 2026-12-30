@@ -19,6 +19,7 @@ from neko_common import (
     atomic_write,
     atomic_json,
     findmnt,
+    files_awaited,
     VERSION,
     DOCKER_STORAGE_DROPIN,
 )
@@ -415,7 +416,18 @@ def run(context):
     write_atomic(daemon_file, json.dumps(daemon, indent=2) + '\n')
     if settings.get('enable_service', True):
         start_on_ssd(target)
+        close_apps_without_files(context.config)
     context.log(f'Docker keeps its data in {target}. ' + WAITS_FOR_DRIVES)
+
+
+def close_apps_without_files(config):
+    """Docker, just started, starts every app it ran before. Nextcloud is closed again at once
+    while its files are still to come back from a lost drive, not only when its own step runs."""
+    from modules import nextcloud
+
+    definition = Path(config['data_mount']) / nextcloud.DEFINITION / nextcloud.COMPOSE_FILE
+    if files_awaited('cloud') and definition.is_file():
+        nextcloud.containers_removed(config)
 
 
 def stop_empty_store(context, target):

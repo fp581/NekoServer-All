@@ -47,6 +47,7 @@ mod preferences;
 mod report;
 mod report_filter;
 mod restore;
+mod restoring;
 mod serve;
 mod shared_folders;
 mod space_history;

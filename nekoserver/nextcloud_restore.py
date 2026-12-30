@@ -782,17 +782,24 @@ def ready(base, status, wait=None):
         sleep(10)
 
 
+def php_in(started):
+    """The Compose words that run PHP in Nextcloud: in the app when it is `started`, else in a
+    container of its own, which no computer reaches."""
+    if started:
+        return ['exec', '-T', '-u', 'www-data', 'nextcloud', 'php']
+    return ['run', '--rm', '-T', '-u', 'www-data', '--entrypoint', 'php', 'nextcloud']
+
+
 def computers_keep_their_files(base, run=subprocess.run, started=True):
     """Tells synced computers that this Nextcloud was replaced by an older or empty one
     (OLDER_THAN_COMPUTERS). Always before they can see that a file is gone: before a file scan
     drops it from the list, and before a Nextcloud with an older database is `started` (then in
     a container of its own, which no computer reaches). Never on an ordinary setup run: files
     deleted on the server since a computer's last sync would come back from it."""
-    php = ['exec', '-T', '-u', 'www-data', 'nextcloud', 'php']
-    if not started:
-        php = ['run', '--rm', '-T', '-u', 'www-data', '--entrypoint', 'php', 'nextcloud']
     try:
-        done = run([*base, *php, *OLDER_THAN_COMPUTERS], capture_output=True, text=True, timeout=600, check=False)
+        done = run(
+            [*base, *php_in(started), *OLDER_THAN_COMPUTERS], capture_output=True, text=True, timeout=600, check=False
+        )
     except subprocess.TimeoutExpired:
         raise RuntimeError(COMPUTERS_NOT_TOLD.format(why='it did not answer within 10 minutes')) from None
     if done.returncode:
@@ -807,9 +814,9 @@ def downloaded(base, log):
         pull_images([*base, 'pull', '--quiet', *named], 'Nextcloud', log)
 
 
-def scanned_all(base, run):
+def scanned_all(base, run, started=True):
     done = run(
-        base + ['exec', '-T', '-u', 'www-data', 'nextcloud', 'php', 'occ', 'files:scan', '--all'],
+        [*base, *php_in(started), 'occ', 'files:scan', '--all'],
         capture_output=True,
         text=True,
         timeout=6 * 3600,
