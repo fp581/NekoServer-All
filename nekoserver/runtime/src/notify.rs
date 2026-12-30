@@ -1,6 +1,7 @@
 //! ntfy delivery from sanitized local monitoring, with durable deduplication.
 use crate::{
     common::{self, Error, Result},
+    switch_off::after,
     words::filled,
     Args,
 };
@@ -84,6 +85,8 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         crate::collect::WAY_BACK_STOPPED => {
             "The NekoServer upgrade failed, and so did going back to the earlier release."
         }
+        after::NOT_READY => "Your server isn't ready to switch off.",
+        after::APPS_LEFT => "Your apps did not start again.",
         crate::collect::STREAMING_KEY_NEEDED => "Streaming in Jellyfin needs a free TMDB key.",
         "home-network" => "Your server's address on your home network changed.",
         "name-lookup" => "Your server can't look up names on the internet.",
@@ -682,6 +685,7 @@ fn plan(
         unknown: &unknown,
         gone: if fresh { retired(s) } else { BTreeSet::new() },
         listed: Listed::of(s),
+        pause: &s["switch_off"],
         fresh,
     };
     for id in keys {
@@ -719,6 +723,8 @@ struct Seen<'a> {
     /// Things no longer looked after (an app switched off, say).
     gone: BTreeSet<String>,
     listed: Listed,
+    /// "Prepare to switch off" (/api/status "switch_off"): what it stopped is not solved.
+    pause: &'a Value,
     /// The readings are this run's own.
     fresh: bool,
 }
@@ -736,6 +742,7 @@ impl Seen<'_> {
             && self.fresh
             && !self.unknown.contains(id)
             && !self.listed.unread(id)
+            && !after::explains(self.pause, id)
     }
 }
 /// A problem that is active now: its entry kept (made on its first sight), and whether a

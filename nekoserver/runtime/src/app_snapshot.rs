@@ -22,7 +22,7 @@ pub(crate) static JOURNAL: std::sync::LazyLock<&str> =
 const RESUME_FORMAT: &str = "neko-app-resume-v1";
 const LOCK: &str = "/run/nekoserver-app-snapshot.lock";
 use crate::common::MEDIA_APPS as SERVICES;
-fn docker(args: &[&str]) -> Result<String> {
+pub(crate) fn docker(args: &[&str]) -> Result<String> {
     let mut command = vec!["docker", "--host", "unix:///var/run/docker.sock"];
     command.extend_from_slice(args);
     let (code, output) = common::command(&command, time_limit(args))?;
@@ -71,8 +71,13 @@ pub(crate) fn inspect(id: &str) -> Result<Value> {
         .ok_or_else(|| Error::new("Docker doesn't know this container any more"))
 }
 fn identity(v: &Value, service: &str, id: &str) -> bool {
+    let project = format!("neko-{service}");
+    belongs(v, (project.as_str(), service), id)
+}
+/// The container is `id`, of this Compose project and service.
+fn belongs(v: &Value, (project, service): (&str, &str), id: &str) -> bool {
     v["Id"] == id
-        && v["Config"]["Labels"]["com.docker.compose.project"] == format!("neko-{service}")
+        && v["Config"]["Labels"]["com.docker.compose.project"] == project
         && v["Config"]["Labels"]["com.docker.compose.service"] == service
 }
 /// The apps the resume journal says to start again: at most one row for each media app.
@@ -164,18 +169,31 @@ pub(crate) fn running_since(state: &Value, stopped_at: SystemTime) -> bool {
         && chrono::DateTime::parse_from_rfc3339(started)
             .is_ok_and(|at| SystemTime::from(at) > stopped_at)
 }
-fn restart(service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
-    if !SERVICES.contains(&service) {
-        return Err(Error::new("NekoServer doesn't know this app"));
-    }
-    let project = format!("label=com.docker.compose.project=neko-{service}");
+/// Which container runs again after `restart_container`.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Restarted {
+    /// The one that was stopped.
+    Same,
+    /// The one that took its place (the app was set up again).
+    Replaced,
+    /// None: it is gone, and this many others have its labels.
+    Unclear(usize),
+}
+/// Starts the container of the Compose project and service again that was stopped at
+/// `stopped_at`, or the one that took its place.
+pub(crate) fn restart_container(
+    (project, service): (&str, &str),
+    id: &str,
+    stopped_at: SystemTime,
+) -> Result<Restarted> {
+    let of_project = format!("label=com.docker.compose.project={project}");
     let label = format!("label=com.docker.compose.service={service}");
     let listed = docker(&[
         "ps",
         "-aq",
         "--no-trunc",
         "--filter",
-        &project,
+        &of_project,
         "--filter",
         &label,
     ])?;
@@ -183,7 +201,7 @@ fn restart(service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
     match found(id, &labelled) {
         Found::Same => {
             let state = inspect(id)?;
-            if !identity(&state, service, id) {
+            if !belongs(&state, (project, service), id) {
                 return Err(Error::new("Its container was changed while it was stopped"));
             }
             // Cut off while the apps were being stopped: a stop Docker is still finishing
@@ -199,12 +217,13 @@ fn restart(service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
             if inspect(id)?["State"]["Running"] != true {
                 return Err(Error::new("It did not start again"));
             }
+            Ok(Restarted::Same)
         }
-        // Set up again since the backup stopped it (by setup or the monthly update): the
-        // app's one container now is the one to have running.
+        // Set up again since it was stopped (by setup or the monthly update): the app's one
+        // container now is the one to have running.
         Found::Replaced(new) => {
             let state = inspect(&new)?;
-            if !identity(&state, service, &new) {
+            if !belongs(&state, (project, service), &new) {
                 return Err(Error::new("Its container was changed while it was stopped"));
             }
             if state["State"]["Running"] != true {
@@ -213,12 +232,26 @@ fn restart(service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
             if inspect(&new)?["State"]["Running"] != true {
                 return Err(Error::new("It did not start again"));
             }
-            println!("{}", filled(
-                "{app} was set up again since the backup stopped it. Its new container is running.",
-                &[("app", &crate::apps::app_name(service))],
-            ));
+            Ok(Restarted::Replaced)
         }
-        Found::Unclear(count) => return Err(Error::new(&unclear(service, count))),
+        Found::Unclear(count) => Ok(Restarted::Unclear(count)),
+    }
+}
+/// A media app the backup stopped, started again.
+fn restart(service: &str, id: &str, stopped_at: SystemTime) -> Result<()> {
+    if !SERVICES.contains(&service) {
+        return Err(Error::new("NekoServer doesn't know this app"));
+    }
+    let project = format!("neko-{service}");
+    match restart_container((project.as_str(), service), id, stopped_at)? {
+        Restarted::Same => {}
+        Restarted::Replaced => {
+            println!("{}", filled(
+            "{app} was set up again since the backup stopped it. Its new container is running.",
+            &[("app", &crate::apps::app_name(service))],
+        ))
+        }
+        Restarted::Unclear(count) => return Err(Error::new(&unclear(service, count))),
     }
     Ok(())
 }

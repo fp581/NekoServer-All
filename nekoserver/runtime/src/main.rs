@@ -47,6 +47,7 @@ mod shared_folders;
 mod startup;
 mod storage;
 mod streaming_sync;
+mod switch_off;
 mod system_check;
 mod system_update;
 #[cfg(test)]
@@ -158,14 +159,15 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, diagnostic-report, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, switch-off, switch-off-resume, job-states, diagnostic-report, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
         "storage-guard" | "gateway-guard" | "drive-return" | "nas-watch" | "heartbeat"
         | "home-address" | "hdd-policy" | "host-snapshot" | "host-resume" | "immich-resume"
         | "cloud-resume" | "seal-passwords" | "system-check" | "job-states"
-        | "diagnostic-report" => vec!["config"],
+        | "switch-off-resume" | "diagnostic-report" => vec!["config"],
+        "switch-off" => vec!["config", "pause"],
         "music-backup"
         | "app-snapshot"
         | "app-resume"
@@ -282,6 +284,8 @@ fn entry() -> Result<()> {
         "check-compose" => maintenance::check_compose(&a),
         "check-drives" => backup::check_drives(&a),
         "download-vpn" => download_vpn::keep_command(&a),
+        "switch-off" => switch_off::run(&a),
+        "switch-off-resume" => switch_off::resume(&a),
         "job-states" => collect::job_states(&a),
         "diagnostic-report" => report::run(&a),
         "nest" => nest::run(&a),

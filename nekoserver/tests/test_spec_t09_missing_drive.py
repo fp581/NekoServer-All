@@ -91,6 +91,11 @@ NOT_CHECKED = {
     'name-lookup-check': 'the check of the name lookup: it writes only in /run and /var/lib, on the system disk',
     'check-drives': 'it is the drive check, run by setup',
     'check-compose': "a check of an app's compose file, run by setup",
+    'switch-off': (
+        'Prepare to switch off: its note is on the system drive, and a drive that is away is what it must '
+        "be able to say; it takes the jobs' lock on the app SSD only after guard_data (switch_off/machine.rs hold)"
+    ),
+    'switch-off-resume': 'the same after the start: it says which drive is missing, and Docker checks the drives',
     'nest': (
         'Family Nest: its jobs need the app SSD (RequiresMountsFor in the unit) and write to '
         "the family's own slots, which are image files mounted under /srv, not to the drives"

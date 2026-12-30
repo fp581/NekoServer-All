@@ -398,6 +398,7 @@ def control_units(
         found.update(media_overflow_units(data, settings))
         found.update(storage_units(data, settings) if 'storage_jobs' in SHARED else {})
         found[RESTORE_PAGE] = restore_unit(data)
+        found.update(switch_off_units(binary))
     return found
 
 
@@ -626,6 +627,45 @@ def restore_unit(data):
         + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/restore_page.py run --config {bundle}/config.json --request {request}\n'
     )
+
+
+# "Prepare to switch off" on the Server health page (runtime switch_off.rs), and what follows it
+# after the next start (switch_off/after.rs). Both run from the system drive: a drive that is
+# missing after the case was open is what they must be able to say.
+SWITCH_OFF = SHARED['switch_off']['unit']
+SWITCH_OFF_RESUME = SHARED['switch_off']['resume']
+# The tasks a start may catch up on: they wait until the apps run again and are checked.
+AFTER_THE_CHECK = (
+    'nekoserver-app-backup.service',
+    'nekoserver-host-backup.service',
+    'nekoserver-immich-db-backup.service',
+    'nekoserver-maintenance.service',
+    'nekoserver-music-backup.service',
+    'nekoserver-photo-backup.service',
+    'nekoserver-photo-preservation.service',
+    'nekoserver-update-check.service',
+    'nekoserver-updates.service',
+)
+
+
+def switch_off_units(binary):
+    """The service that prepares, which goes on when the page is closed and is started again
+    when it was ended by force; and the one that finishes it at the next start, there only for
+    a note that is left. That one waits for no drive and not for Docker, which may both be
+    missing: it looks at them itself, for its own limited times (35 minutes at most with a job
+    that holds the lock, then 15 for the apps)."""
+    command = f'ExecStart={binary} {{command}}{CONFIG_FLAG}{COLLECTOR_SETTINGS}\n'
+    note = SHARED['switch_off']['note']
+    return {
+        SWITCH_OFF: '[Unit]\nDescription=NekoServer prepare to switch off (from the dashboard)\nStartLimitIntervalSec=0\n'
+        + '[Service]\nType=exec\nUMask=0077\nRestart=on-failure\nRestartSec=5\n'
+        + command.format(command='switch-off'),
+        SWITCH_OFF_RESUME: '[Unit]\nDescription=NekoServer start the apps and check the drives after a switch-off\n'
+        + f'After=local-fs.target\nBefore={" ".join(AFTER_THE_CHECK)}\nConditionPathExists={note}\n'
+        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=90min\n'
+        + command.format(command='switch-off-resume')
+        + INSTALL_MULTI_USER,
+    }
 
 
 def cards_paths(data):
@@ -1447,7 +1487,7 @@ def start_services(definitions, code, control, log, fans=True):
     if started:
         start_control(started, log)
     resume = SHARED.get('storage_jobs', {}).get('resume')
-    for unit in (resume, REMOVE_RESUME):
+    for unit in (resume, REMOVE_RESUME, SWITCH_OFF_RESUME):
         if unit in definitions:
             systemctl('enable', unit)
     systemctl('restart', SERVICE)

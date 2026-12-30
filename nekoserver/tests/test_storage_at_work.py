@@ -58,6 +58,9 @@ WRITE = {
     'nekoserver-storage-resume.service',
     # The TMDB key pasted on the dashboard: it changes Jellyfin's plugin settings.
     'nekoserver-streaming-key.service',
+    # Prepare to switch off, and the check after the start: they stop and start every app.
+    'nekoserver-switch-off.service',
+    'nekoserver-switch-off-resume.service',
     'nekoserver-update-now@.service',
     'nekoserver-updates.service',
     'nekoserver-upgrade@.service',

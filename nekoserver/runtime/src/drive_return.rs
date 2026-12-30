@@ -83,16 +83,18 @@ fn refresh_commands(
 /// and host snapshots with Nextcloud's nightly and weekly pauses, the weekly Immich pause,
 /// a photo snapshot, an upgrade), in the order they are finished: the monthly update's journal first (it
 /// decides whether apps roll back), then the others', and a cut-off upgrade last (its
-/// way back runs setup over the apps the others put back). Each finds its own journal and does nothing without one. Starting
+/// way back runs setup over the apps the others put back). Last comes what "Prepare to
+/// switch off" had stopped, when a drive was missing after the case was open. Each finds its own journal and does nothing without one. Starting
 /// Docker alone does not do this: containers a job stopped stay stopped under
 /// `unless-stopped`.
-const RESUMES: [&str; 6] = [
+const RESUMES: [&str; 7] = [
     "nekoserver-maintenance-resume.service",
     "nekoserver-app-resume.service",
     "nekoserver-host-resume.service",
     "nekoserver-immich-resume.service",
     "nekoserver-immich-snapshot-resume.service",
     "nekoserver-upgrade-resume.service",
+    "nekoserver-switch-off-resume.service",
 ];
 
 /// The device (MAJ:MIN) and source (/dev/sdb1, or /dev/sdb1[/@data] for a Btrfs
@@ -219,7 +221,7 @@ pub fn run(a: &Args) -> Result<()> {
     let mut told = false;
     while changes_at_work() {
         if !told {
-            println!("Drive return: an upgrade, a change on the Drives page, a drive move or setup is running and starts the apps itself. Waiting for it to finish.");
+            println!("Drive return: an upgrade, a change on the Drives page, a drive move, setup or Prepare to switch off is running and starts the apps itself. Waiting for it to finish.");
             told = true;
         }
         thread::sleep(Duration::from_secs(10));
@@ -330,16 +332,18 @@ pub fn run(a: &Args) -> Result<()> {
     })
 }
 
-/// Whether an upgrade, a Drives page job, a drive move (each keeps its journal while at
-/// work) or setup (the recovery menu's drive check, an Add) holds the operation lock: it
+/// Whether the server is getting ready to be switched off (its apps are stopped on purpose),
+/// or an upgrade, a Drives page job, a drive move (each keeps its journal while at work) or
+/// setup (the recovery menu's drive check, an Add) holds the operation lock: it
 /// stops and starts the drives and the apps itself, and may change the settings, so a
 /// drive mounted, an app started or a job's recovery service run in its middle would
 /// write where it copies or checks. An upgrade holds the lock outside setup too (its
 /// download, its check, its way back). The lock's other holder, a copy on the Media
 /// folders page that can take hours, never touches the drives: no wait for it.
 fn changes_at_work() -> bool {
-    common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
-        && (drives_job().is_some() || upgrade_at_work() || common::setup_running())
+    let changing = common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
+        && (drives_job().is_some() || upgrade_at_work() || common::setup_running());
+    changing || crate::switch_off::pausing()
 }
 
 /// Whether an upgrade or its resume is at work, told by its services: its record stays
@@ -823,7 +827,7 @@ fn start_services(who: &str, systemctl: &dyn Fn(&[&str], u64) -> Result<i32>) ->
 }
 /// How long the apps' services wait for a job holding the jobs' lock before they start
 /// anyway. Bounded: a job stuck on the dead mount the drive left behind may never let go.
-const JOBS_WAIT: Duration = Duration::from_secs(30 * 60);
+pub(crate) const JOBS_WAIT: Duration = Duration::from_secs(30 * 60);
 
 /// The jobs' shared lock (installer/recovery.lock on the SSD), waited for at most `max`.
 /// None when it was not taken in time (or could not be made): said, and the apps start
@@ -1209,7 +1213,8 @@ mod tests {
                 "nekoserver-app-resume.service",
                 "nekoserver-host-resume.service",
                 "nekoserver-immich-resume.service",
-                "nekoserver-upgrade-resume.service"
+                "nekoserver-upgrade-resume.service",
+                "nekoserver-switch-off-resume.service"
             ]
         );
         started.borrow_mut().clear();

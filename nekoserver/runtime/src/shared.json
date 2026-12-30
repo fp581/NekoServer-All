@@ -104,6 +104,48 @@
     "service": "nekoserver-download-vpn.service"
   },
   "writers": ["docker.socket", "docker.service", "smbd.service", "smb.service", "nekoserver-gateway-lan.service"],
+  "quiet_services": {
+    "_about": "NekoServer's services that write none of its data: one of them at work (a gateway waiting for its address, the dashboard's collector) never holds up a drive move (migrate.py) or Prepare to switch off (switch_off/waits.rs). Any other service of NekoServer's at work does, one not named here too (a backup, an update, a card, a Drives job, a unit added later). streaming-sync only asks Jellyfin to scan its streaming libraries; subtitles-guard runs nothing, it only stops Bazarr when an older release is put back; remove-resume only waits, then starts the add service (stopped, the next start does it).",
+    "units": [
+      "nekoserver-dashboard.service",
+      "nekoserver-dashboard-collect.service",
+      "nekoserver-control.service",
+      "nekoserver-gateway-lan.service",
+      "nekoserver-openrgb.service",
+      "nekoserver-openrgb-proxy.service",
+      "nekoserver-notifications.service",
+      "nekoserver-notifications-test.service",
+      "nekoserver-heartbeat.service",
+      "nekoserver-nas-watch.service",
+      "nekoserver-hdd-policy.service",
+      "nekoserver-name-lookup.service",
+      "nekoserver-name-lookup-check.service",
+      "nekoserver-media-health.service",
+      "nekoserver-update-check.service",
+      "nekoserver-system-check.service",
+      "nekoserver-streaming-sync.service",
+      "nekoserver-subtitles-guard.service",
+      "nekoserver-remove-resume.service"
+    ]
+  },
+  "switch_off": {
+    "_about": "Prepare to switch off (DASHBOARD.md, \"Switch your server off\"). The control service (switch_off/page.rs) starts `unit`, which runs switch_off.rs as root: it waits for what is running, closes the apps, stops Docker and writes the drives out. `note` is written before each step and says what must start again; `resume` finishes it after a restart (switch_off/after.rs). `ask` is what a person pressed meanwhile. `last` is how the last one ended, for the page and for the alerts it explains; it stays, so that the hours switched off never make a backup late. `keeps_going`: the timers that go on meanwhile (the readings, the phone alerts, the outage check-ins). `asks_the_apps`: quiet services that are waited for here all the same, because they would call an app that is being closed broken. `leaves_downloads`: the tasks that never start or stop qBittorrent, so it may be closed while they run.",
+    "unit": "nekoserver-switch-off.service",
+    "resume": "nekoserver-switch-off-resume.service",
+    "note": "/etc/nekoserver-backups/switch-off.json",
+    "last": "/etc/nekoserver-backups/switch-off-last.json",
+    "ask": "/run/nekoserver-control/switch-off/ask.json",
+    "format": "neko-switch-off-v1",
+    "keeps_going": ["nekoserver-dashboard-collect.timer", "nekoserver-heartbeat.timer", "nekoserver-notifications.timer"],
+    "asks_the_apps": ["nekoserver-update-check.service", "nekoserver-media-health.service", "nekoserver-streaming-sync.service"],
+    "leaves_downloads": [
+      "nekoserver-photo-backup.service",
+      "nekoserver-photo-preservation.service",
+      "nekoserver-immich-db-backup.service",
+      "nekoserver-music-backup.service",
+      "nekoserver-cards.service"
+    ]
+  },
   "usb_keeps": {
     "_about": "How many of each the weekly copy keeps on the USB drive, the newest ones (backup.rs); the photos and files themselves are never counted or removed. Setup's backups page says these numbers (backup_plan.py offline_row).",
     "password_lists": 3,

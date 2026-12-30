@@ -617,6 +617,9 @@ pub fn control_request(op: &str, body: &Value, who: &Who, token: Option<&str>) -
     if op == crate::restore::START {
         copy_fields(&mut request, body, &crate::restore::FIELDS);
     }
+    if crate::switch_off::page::is_op(op) {
+        copy_fields(&mut request, body, &crate::switch_off::page::FIELDS);
+    }
     if let Some(t) = token {
         request["token"] = json!(t);
     }
@@ -642,7 +645,7 @@ pub struct Who {
 pub const CONNECTION_TABLES: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
 /// An address as the connection tables write it: "0100007F:1F90" (IPv4) or 32 hex
 /// digits and a port (IPv6). Each group of 8 digits is 4 bytes in this computer's order.
-fn table_address(field: &str) -> Option<SocketAddr> {
+pub(crate) fn table_address(field: &str) -> Option<SocketAddr> {
     let (host, port) = field.split_once(':')?;
     let port = u16::from_str_radix(port, 16).ok()?;
     let word = |i: usize| -> Option<[u8; 4]> {
@@ -1147,6 +1150,13 @@ const CONTROL_OPS: &[(&str, &str)] = &[
     // The Restore page (restore.rs): what is there now, and one job.
     ("restore-state", crate::restore::STATE),
     ("restore-start", crate::restore::START),
+    // "Prepare to switch off" (switch_off/page.rs).
+    ("switch-off-look", crate::switch_off::page::LOOK),
+    ("switch-off-prepare", crate::switch_off::page::PREPARE),
+    ("switch-off-cancel", crate::switch_off::page::START),
+    ("switch-off-longer", crate::switch_off::page::LONGER),
+    ("switch-off-now", crate::switch_off::page::SWITCH_OFF_NOW),
+    ("restart-now", crate::switch_off::page::RESTART_NOW),
     ("cards-list", "cards_list"),
     ("cards-enrol", "cards_enrol"),
     ("cards-write", "cards_write"),

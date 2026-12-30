@@ -672,36 +672,8 @@ STARTERS = ('.timer', '.path')
 SHORT_JOBS_WAIT = 200
 
 
-# NekoServer's services that write none of its data: one of them at work (a gateway
-# waiting for its address, the dashboard's collector) never holds a move up. Any other
-# service of NekoServer's at work does, one not named here too (a backup, an update, a
-# card, the media folders, a Drives job of someone else's, a unit added later).
-QUIET = frozenset(
-    {
-        'nekoserver-dashboard.service',
-        'nekoserver-dashboard-collect.service',
-        'nekoserver-control.service',
-        'nekoserver-gateway-lan.service',
-        'nekoserver-openrgb.service',
-        'nekoserver-openrgb-proxy.service',
-        'nekoserver-notifications.service',
-        'nekoserver-notifications-test.service',
-        'nekoserver-heartbeat.service',
-        'nekoserver-nas-watch.service',
-        'nekoserver-hdd-policy.service',
-        'nekoserver-name-lookup.service',
-        'nekoserver-name-lookup-check.service',
-        'nekoserver-media-health.service',
-        'nekoserver-update-check.service',
-        'nekoserver-system-check.service',
-        # It only asks Jellyfin to scan its streaming libraries.
-        'nekoserver-streaming-sync.service',
-        # It runs nothing: it only stops Bazarr when an older release is put back.
-        'nekoserver-subtitles-guard.service',
-        # It only waits, then starts the add service; stopped, the next start does it.
-        'nekoserver-remove-resume.service',
-    }
-)
+# NekoServer's services that write none of its data (shared.json says why each one is here).
+QUIET = frozenset(SHARED['quiet_services']['units'])
 
 
 def at_work_now(own=()):

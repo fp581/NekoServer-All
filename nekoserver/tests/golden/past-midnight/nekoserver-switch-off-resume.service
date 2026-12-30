@@ -1,0 +1,12 @@
+[Unit]
+Description=NekoServer start the apps and check the drives after a switch-off
+After=local-fs.target
+Before=nekoserver-app-backup.service nekoserver-host-backup.service nekoserver-immich-db-backup.service nekoserver-maintenance.service nekoserver-music-backup.service nekoserver-photo-backup.service nekoserver-photo-preservation.service nekoserver-update-check.service nekoserver-updates.service
+ConditionPathExists=/etc/nekoserver-backups/switch-off.json
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=90min
+ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.17/nekoserver-runtime switch-off-resume --config /etc/nekoserver-dashboard/config.json
+[Install]
+WantedBy=multi-user.target

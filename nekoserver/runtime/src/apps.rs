@@ -148,6 +148,10 @@ pub fn installed(cfg: &Value) -> Vec<&'static str> {
         })
         .collect()
 }
+/// Whether `app` is one of the apps NekoServer can install.
+pub(crate) fn known(app: &str) -> bool {
+    APPS.iter().any(|a| a.0 == app)
+}
 pub(crate) fn app_name(app: &str) -> &'static str {
     APPS.iter().find(|a| a.0 == app).map_or("The app", |a| a.1)
 }

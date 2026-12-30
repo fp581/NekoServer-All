@@ -1261,6 +1261,8 @@ pub struct Service {
     storage: storage::Storage,
     /// The Restore page (restore.rs): one job at a time.
     restores: restore::Restores,
+    /// "Prepare to switch off" (switch_off/page.rs).
+    switch_off: switch_off::page::Page,
 }
 /// What setup switched on besides lighting.
 pub struct Options {
@@ -1270,6 +1272,7 @@ pub struct Options {
     pub media: media_folders::Folders,
     pub storage: storage::Storage,
     pub restores: restore::Restores,
+    pub switch_off: switch_off::page::Page,
     /// The other programs that control a Mac's fans.
     pub programs: FanPrograms,
 }
@@ -1284,6 +1287,11 @@ impl Default for Options {
             media: media_folders::Folders::default(),
             storage: storage::Storage::default(),
             restores: restore::Restores::default(),
+            switch_off: switch_off::page::Page::new(
+                switch_off::page::files_in(Path::new("/nonexistent")),
+                Arc::new(|_| (-1, String::new())),
+                Arc::new(|| (String::new(), 0.0)),
+            ),
             programs: FanPrograms::new(
                 Path::new("/nonexistent"),
                 Arc::new(|_| (-1, String::new())),
@@ -1320,6 +1328,7 @@ impl Service {
             owners: crate::owners::Owners::default(),
             storage: options.storage,
             restores: options.restores,
+            switch_off: options.switch_off,
         })
     }
     fn lights_status(&self) -> Value {
@@ -1472,7 +1481,8 @@ fn set_fans(service: &Service, op: &str, request: &Value) -> Value {
     answer
 }
 const FAN_NOT_FOUND: &str = "That fan output was not found. Reload the page and try again.";
-const NOT_SUPPORTED: &str = "This request is not supported. Reload the page and try again.";
+pub(crate) const NOT_SUPPORTED: &str =
+    "This request is not supported. Reload the page and try again.";
 /// The command that switches a program off by hand.
 fn stop_command(unit: &str) -> Technical<String> {
     Technical(format!("sudo systemctl disable --now {unit}"))
@@ -1576,6 +1586,7 @@ pub fn answer(service: &Arc<Service>, request: &Value) -> Value {
             fans["enabled"] = json!(service.fans_on);
             return json!({"ok": true, "format": "neko-control-v1", "fans": fans,
                 "lights": service.lights_status(), "access": access,
+                "switch_off": service.switch_off.state(),
                 "apps": {"available": service.config.is_some(), "actions": service.actions.list()}});
         }
         _ => {}
@@ -1720,8 +1731,19 @@ fn apps_held(op: &str, request: &Value, operation_lock: &Path) -> Option<Value> 
     let changes =
         CHANGES_APPS.contains(&op) || NEST_JOBS.contains(&op) || NEST_LIBRARY.contains(&op);
     let looks = op == "app_media_change" && request["change"] == "look";
-    (changes && !looks && assist::held(operation_lock))
+    (changes && !looks && busy(operation_lock))
         .then(|| refuse("E47", &held_words(&assist::operation_units())))
+}
+
+/// Whether another job is changing the server, or it is getting ready to be switched off
+/// (which holds the lock only once the tasks at work have ended).
+fn busy(operation_lock: &Path) -> bool {
+    assist::held(operation_lock) || switch_off::pausing()
+}
+/// The refusal of a page whose tasks take no part in the operation lock, or look at it only
+/// once they run, while the server is getting ready to be switched off.
+fn paused() -> Option<Value> {
+    switch_off::pausing().then(|| refuse("E47", &held_words(&assist::operation_units())))
 }
 
 /// The Family Nest page's requests that write into Jellyfin, Navidrome and Seerr.
@@ -1930,6 +1952,9 @@ fn app_control(service: &Arc<Service>, op: &str, request: &Value) -> Value {
         // The Restore page (restore.rs): its jobs run as root in a service of their own.
         restore::STATE => service.restores.state(),
         restore::START => restore_request(service, config, request),
+        // "Prepare to switch off" on the Server health page, and the page that covers the
+        // dashboard meanwhile (switch_off/page.rs).
+        _ if switch_off::page::is_op(op) => service.switch_off.answer(config, op, request),
         _ => refuse(
             "E42",
             "This request is not supported. Reload the page and try again.",
@@ -1978,6 +2003,9 @@ fn media_change_waits(request: &Value, journals: &[&Path; 7]) -> Option<Value> {
 fn storage_request(service: &Arc<Service>, config: &Path, op: &str, request: &Value) -> Value {
     let cfg = common::json(config, 64000);
     if op != "app_storage_state" {
+        if let Some(refused) = paused() {
+            return refused;
+        }
         let connected = guarded_ssd(config, &cfg);
         if connected.is_err() {
             return refuse("E47", "Your apps drive is not connected, so your drives can't be changed now. Nothing was changed. Connect the drive, or restart your server, then try again.");
@@ -3217,6 +3245,7 @@ pub fn run(a: &Args) -> Result<()> {
         media: media_folders::Folders::default(),
         storage: storage::Storage::default(),
         restores: restore::Restores::default(),
+        switch_off: switch_off::page::Page::default(),
         programs: FanPrograms::new(&config, Arc::new(|a| common::probe(a, 30))),
     };
     // An app restart cut off part-way (the service stopped by force, or the computer

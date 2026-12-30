@@ -1,0 +1,9 @@
+[Unit]
+Description=NekoServer prepare to switch off (from the dashboard)
+StartLimitIntervalSec=0
+[Service]
+Type=exec
+UMask=0077
+Restart=on-failure
+RestartSec=5
+ExecStart=/usr/local/lib/nekoserver-dashboard/v2.0.0-rc.17/nekoserver-runtime switch-off --config /etc/nekoserver-dashboard/config.json

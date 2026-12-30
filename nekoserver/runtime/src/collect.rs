@@ -5,6 +5,7 @@ use crate::{
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
     name_lookup,
     origin::RESTORED_BY_HAND,
+    switch_off::after::{self, Pause},
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
     Args, VERSION,
 };
@@ -1422,6 +1423,10 @@ pub(crate) static STARTUP: std::sync::LazyLock<Vec<(&str, &str)>> =
                 "Finish a server settings backup that stopped half way",
             ),
             (
+                "nekoserver-switch-off-resume.service",
+                "Start your apps and check your drives after Prepare to switch off",
+            ),
+            (
                 "nekoserver-maintenance-resume.service",
                 "Finish an app update or monthly check that stopped half way",
             ),
@@ -1764,6 +1769,16 @@ fn set_up_but_off(timer: &Value) -> bool {
 /// What a backup that worked says while its schedule is paused (JobSeen::paused).
 const PAUSED_BY_A_CHANGE: &str =
     "Its schedule is paused until the change to your drives is finished. Then it runs at its usual times again.";
+const PAUSED_FOR_SWITCH_OFF: &str =
+    "Its schedule is paused while your server is ready to be switched off. It runs at its usual times once your apps run again.";
+/// Why NekoServer itself stopped the schedules, if it did.
+fn paused_by(pause: &Pause) -> Option<&'static str> {
+    if crate::storage::JOURNAL.exists() {
+        Some(PAUSED_BY_A_CHANGE)
+    } else {
+        pause.paused().then_some(PAUSED_FOR_SWITCH_OFF)
+    }
+}
 /// A schedule that stopped while its job is still wanted: switched off, or gone after it
 /// had run. None while it is in place (or systemd could not be asked).
 fn schedule_stopped(timer: &Value, known: bool, ever_ran: bool) -> Option<String> {
@@ -1787,9 +1802,10 @@ fn schedule_stopped(timer: &Value, known: bool, ever_ran: bool) -> Option<String
 /// while one of them is missing (`away`, its name) none can run: each job says so rather
 /// than "Passed", and gets no alert of its own (the drive's alert is the one to act on).
 fn backups(cfg: &Value, now: f64, ok: bool, away: Option<&str>) -> Value {
+    let pause = Pause::now();
     let out: Vec<Value> = jobs_of(cfg)
         .into_iter()
-        .map(|job| job_row(cfg, now, ok, away, job))
+        .map(|job| job_row(cfg, (now, ok, &pause), away, job))
         .collect();
     json!(out)
 }
@@ -1911,12 +1927,11 @@ fn old_backups_stay(count: u64, kinds: &serde_json::Map<String, Value>) -> Strin
 /// The dashboard's row for one job of `jobs_of`.
 fn job_row(
     cfg: &Value,
-    now: f64,
-    ok: bool,
+    (now, ok, pause): (f64, bool, &Pause),
     away: Option<&str>,
     (key, name, unit, base_max): (&'static str, &'static str, &'static str, f64),
 ) -> Value {
-    let job = JobSeen::read(cfg, (now, ok, away.is_none()), (key, unit, base_max));
+    let job = JobSeen::read(cfg, (now, ok, away.is_none()), (key, unit, base_max), pause);
     if let Some(why) = retired(cfg, key) {
         return json!({"id":key,"name":name,"status":"disabled","last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":why,"restore":[]});
     }
@@ -1996,9 +2011,10 @@ struct JobSeen {
     success: Value,
     start: Value,
     timer: Value,
-    /// Its schedule is stopped by NekoServer itself: a change to the drives is at work or
-    /// waits to be finished, which stops every schedule until its end.
-    paused: bool,
+    /// Its schedule is stopped by NekoServer itself, and what is said then: a change to the
+    /// drives is at work or waits to be finished, or the server is getting ready to be
+    /// switched off, which stops every schedule until its end.
+    paused: Option<&'static str>,
     stale: bool,
     /// From when on a restore test of it counts (backup_here::tests_count_from).
     tests_from: Option<f64>,
@@ -2014,6 +2030,7 @@ impl JobSeen {
         cfg: &Value,
         (now, ok, look): (f64, bool, bool),
         (key, unit, base_max): (&'static str, &'static str, f64),
+        pause: &Pause,
     ) -> JobSeen {
         let weekly =
             cfg["photos"]["backup_schedule"] == "weekly" && ["archive", "database"].contains(&key);
@@ -2077,11 +2094,13 @@ impl JobSeen {
                 .into_iter()
                 .flatten()
                 .reduce(f64::max);
+            // The hours the server was switched off on purpose make no backup late.
+            let ran = pause.excused(ran, max);
             // The drive's one alert speaks for these until their first run on it.
             !(earlier.is_some() && SAID_BY_THE_DRIVE.contains(&key))
                 && job_overdue(weekly, ran, installed, &timer, now, max)
         };
-        let paused = crate::storage::JOURNAL.exists() && scheduled(key) && set_up_but_off(&timer);
+        let paused = paused_by(pause).filter(|_| scheduled(key) && set_up_but_off(&timer));
         JobSeen {
             key,
             unit,
@@ -2091,7 +2110,7 @@ impl JobSeen {
             start,
             timer,
             paused,
-            stale: stale && !paused,
+            stale: stale && paused.is_none(),
             tests_from,
             earlier: earlier.map(|earlier| {
                 let drive = match key {
@@ -2115,7 +2134,7 @@ impl JobSeen {
             now,
         );
         let state = if unrun.is_some() { "fail" } else { state };
-        let stopped = if self.paused || ["fail", "running"].contains(&state) {
+        let stopped = if self.paused.is_some() || ["fail", "running"].contains(&state) {
             None
         } else {
             schedule_stopped(
@@ -2125,7 +2144,8 @@ impl JobSeen {
             )
         };
         let state = if stopped.is_some() { "stale" } else { state };
-        let waits = (self.paused && status == "pass").then(|| PAUSED_BY_A_CHANGE.to_string());
+        let waits = self.paused.filter(|_| status == "pass");
+        let waits = waits.map(str::to_string);
         let reason = unrun.or(stopped).or(waits).or_else(|| {
             if let (Some((_, drive)), "unknown" | "running") = (&self.earlier, status) {
                 return Some(no_backup_here(self.key, drive, self.stale));
@@ -2175,7 +2195,7 @@ impl JobSeen {
         if !scheduled(key) {
             row["scheduled"] = json!(false);
         }
-        if self.paused {
+        if self.paused.is_some() {
             row["paused"] = json!(true);
         }
         if let Some(drive) = away {
@@ -3370,8 +3390,9 @@ fn nas_held(s: &Value) -> bool {
         .any(|d| d["held_by_nas_watch"] == true)
 }
 /// The apps that are stopped (exited, never started or dead) while the app SSD or the
-/// media HDD is missing, or while the NAS check holds them: they are stopped on purpose,
-/// and start again by themselves once the drive is back (or takes writes again).
+/// media HDD is missing, while the NAS check holds them, or while the server is ready to be
+/// switched off: they are stopped on purpose, and start again by themselves once the drive is
+/// back (or takes writes again), or the pause is over.
 fn held_apps(s: &Value) -> Vec<&Value> {
     let away = s["storage"]
         .as_array()
@@ -3385,7 +3406,7 @@ fn held_apps(s: &Value) -> Vec<&Value> {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let any_stopped = away || nas_held(s);
+    let any_stopped = away || nas_held(s) || s["switch_off"]["paused"] == true;
     s["applications"]
         .as_array()
         .into_iter()
@@ -3803,7 +3824,18 @@ pub(crate) fn alerts(s: &Value) -> Value {
     change_alerts(&mut out, s);
     nest_alerts(&mut out, s);
     nest_backup_alerts(&mut out, s);
+    switch_off_alerts(&mut out, s);
     json!(out.0)
+}
+/// What "Prepare to switch off" has to say (switch_off/after.rs), and the alerts it explains
+/// left out: apps that are closed on purpose, or are still starting, are no problem yet.
+fn switch_off_alerts(out: &mut Alerts, s: &Value) {
+    let pause = &s["switch_off"];
+    out.0
+        .retain(|alert| !after::explains(pause, text(&alert["id"])));
+    for (id, level, title, detail) in after::alerts(pause) {
+        out.add(id.into(), level, title, &detail);
+    }
 }
 /// This home's backups to each nest it is paired with, one row each (nest_backup); a nest
 /// that was removed, or the first one when it is not paired, has none.
@@ -5948,6 +5980,7 @@ pub fn run(a: &Args) -> Result<()> {
     let media = crate::media_folders::Folders::default().last_change();
     result["media_change"] =
         json!({"state": media["state"], "message": media["message"], "at": media["at"]});
+    result["switch_off"] = Pause::now().value().clone();
     mark_held(&mut result);
     result["alerts"] = alerts(&result);
     // The readings are published even when the SSD can't keep the collector's own state
@@ -8860,7 +8893,7 @@ mod os_tests {
             let report = data.join("reports/jobs/applications.json");
             fs::write(report, saved.to_string()).unwrap();
             let of = ("applications", "nekoserver-app-backup", 172800.0);
-            let mut job = JobSeen::read(&cfg, (now, true, true), of);
+            let mut job = JobSeen::read(&cfg, (now, true, true), of, &Pause::none());
             job.timer = timer;
             job.verdict(now).1.unwrap()
         };
@@ -8900,6 +8933,7 @@ mod os_tests {
             &cfg,
             (now, true, true),
             ("host", "nekoserver-host-backup", 172800.0),
+            &Pause::none(),
         );
         assert!(!job.stale);
         // Its schedule on, whatever this computer's systemd has (none on CI: "gone").
@@ -8924,9 +8958,9 @@ mod os_tests {
         )
         .unwrap();
         let of = ("applications", "nekoserver-app-backup", 172800.0);
-        let mut job = JobSeen::read(&cfg, (now, true, true), of);
+        let mut job = JobSeen::read(&cfg, (now, true, true), of, &Pause::none());
         job.timer = json!({"known": true, "installed": true, "active": false});
-        job.paused = true;
+        job.paused = Some(PAUSED_BY_A_CHANGE);
         assert_eq!(
             job.verdict(now),
             ("pass", Some(PAUSED_BY_A_CHANGE.to_string()))
@@ -8934,7 +8968,7 @@ mod os_tests {
         let mut row = json!({});
         job.mark(&mut row, "pass", None);
         assert_eq!(row["paused"], true);
-        job.paused = false;
+        job.paused = None;
         let (state, reason) = job.verdict(now);
         assert_eq!(state, "stale");
         assert!(reason.unwrap().starts_with("Its schedule is off."));
@@ -11829,7 +11863,7 @@ mod replaced_drive_tests {
     /// A job's row while its schedule runs (a test's server has no timers).
     fn scheduled_row(cfg: &Value, now: f64, job: &str) -> (String, String) {
         let of = JOBS.iter().find(|(id, ..)| *id == job).unwrap();
-        let mut seen = JobSeen::read(cfg, (now, true, true), (of.0, of.2, of.3));
+        let mut seen = JobSeen::read(cfg, (now, true, true), (of.0, of.2, of.3), &Pause::none());
         seen.timer = json!({"known": true, "installed": true, "active": true});
         let (state, reason) = seen.verdict(now);
         (state.to_string(), reason.unwrap_or_default())

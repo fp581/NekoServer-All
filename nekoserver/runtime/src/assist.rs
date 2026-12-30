@@ -1138,12 +1138,23 @@ pub(crate) enum Operation {
     Drives,
     Owners,
     Restore,
+    /// "Prepare to switch off" (switch_off.rs).
+    SwitchOff,
+    /// The check after the start that follows it (switch_off/after.rs).
+    AfterStart,
 }
 impl Operation {
-    /// The one at work, from the units systemd lists (operation_units). The Restore page's
-    /// looks run in the unit of its restores, also during another job, so it is asked last.
+    /// The one at work, from the units systemd lists (operation_units).
     pub(crate) fn of(units: &str) -> Operation {
+        Operation::named(units).unwrap_or(Operation::Drives)
+    }
+    /// The same, or None when none of the units is known. The switch-off waits for the others
+    /// while it is at work, so it is asked first. The Restore page's looks run in the unit of
+    /// its restores, also during another job, so it is asked last.
+    pub(crate) fn named(units: &str) -> Option<Operation> {
         let known = [
+            ("nekoserver-switch-off.", Operation::SwitchOff),
+            ("nekoserver-switch-off-resume", Operation::AfterStart),
             (":remove", Operation::Remove),
             ("nekoserver-add@", Operation::Add),
             ("nekoserver-media-", Operation::MediaFolders),
@@ -1155,7 +1166,7 @@ impl Operation {
         known
             .iter()
             .find(|(unit, _)| units.contains(unit))
-            .map_or(Operation::Drives, |(_, job)| *job)
+            .map(|(_, job)| *job)
     }
     /// What is said while it runs.
     pub(crate) fn said(self) -> &'static str {
@@ -1167,6 +1178,10 @@ impl Operation {
             Operation::Drives => "A change to your drives, or another NekoServer task, is running right now.",
             Operation::Owners => "A change of who can see the dashboard is being saved right now.",
             Operation::Restore => "A restore from a backup is running right now.",
+            Operation::SwitchOff => "Your server is getting ready to be switched off.",
+            Operation::AfterStart => {
+                "Your server has just started and is still checking everything."
+            }
         }
     }
     /// The page that shows how far it is, for a job that has one and takes a while.
@@ -1178,7 +1193,8 @@ impl Operation {
                 Some("The NekoServer upgrade section of the Updates page shows its progress.")
             }
             Operation::Restore => Some("The Restore page shows its progress."),
-            Operation::Drives | Operation::Owners => None,
+            Operation::SwitchOff => Some("To use your apps again, press Start everything again."),
+            Operation::Drives | Operation::Owners | Operation::AfterStart => None,
         }
     }
 }
@@ -1198,6 +1214,8 @@ pub(crate) fn operation_units() -> String {
             "nekoserver-storage.service",
             "nekoserver-dashboard-owners.service",
             "nekoserver-restore.service",
+            "nekoserver-switch-off.service",
+            "nekoserver-switch-off-resume.service",
         ],
         10,
     );
@@ -1210,12 +1228,14 @@ pub(crate) fn operation_units() -> String {
 /// Why a backup cannot start while setup runs (`job_blocked`); the page's refusal adds
 /// when to try again (control.rs).
 pub(crate) const SETUP_RUNNING: &str = "Setup is running.";
-/// Why a backup cannot be started now, or None: a job that holds the operation lock
+/// Why a backup cannot be started now, or None: the server is getting ready to be switched
+/// off, a job that holds the operation lock
 /// (Operation) or setup is running, a job is at work or waits to be finished, or another
 /// NekoServer job is running (each job holds its own lock while it runs).
 pub fn job_blocked(operation_lock: &Path, active: &dyn Fn(&str) -> bool) -> Option<String> {
-    // Before setup: an add, a removal and an upgrade run setup themselves.
-    if held(operation_lock) {
+    // Before setup: an add, a removal and an upgrade run setup themselves. A server getting
+    // ready to be switched off starts nothing, also while it still waits for other tasks.
+    if crate::switch_off::pausing() || held(operation_lock) {
         return Some(Operation::of(&operation_units()).said().into());
     }
     if common::setup_running() {
