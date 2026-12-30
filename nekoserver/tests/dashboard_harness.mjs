@@ -140,7 +140,12 @@ const CALLS = new Set([
   'overall',
   'heroStatus',
   'processCount',
-  'noProcessesMessage'
+  'noProcessesMessage',
+  // Prepare to switch off: what the page that covers the dashboard says, the question before
+  // it, and the message on Home after it.
+  'switchOffSays',
+  'afterStartSays',
+  'prepareLines'
 ]);
 /* Calls answered from another function's result, with more of it; the ask* and media*
    ones run a piece of the page on a page that keeps what is put on it (ASK_PAGE below). */
@@ -216,6 +221,8 @@ const DETAILED = new Set([
   'takeFanOver',
   // The report for a helper, from the button to what is saved.
   'reportFlow',
+  // Prepare to switch off: its page drawn, and its buttons pressed (switchFlow below).
+  'switchFlow',
   // The Media folders page's backup question: what it says for a share, then a new folder.
   'mediaBackupSaid',
   // Another call's keys and parts, in place of its words.
@@ -318,7 +325,10 @@ const ASK_PAGE = [
   'makeReport',
   'lockAgain',
   // Who can see this dashboard (ownersFlow below).
-  'showOwners'
+  'showOwners',
+  // Prepare to switch off (switchFlow below).
+  'renderSwitchOff',
+  'askToPrepare'
 ];
 const calls = JSON.parse(process.argv[2]);
 
@@ -440,6 +450,7 @@ const SPECIAL = {
   // The same list with what each item says and which guide it opens.
   issueDetails: argument =>
     app.collectIssues(app.validStatus(argument)).map(i => ({ ...summary(i), detail: i.detail, guide: i.guide })),
+  switchOffSays: ([now, status, seconds]) => app.switchOffSays(now, status, seconds),
   backupSummary: argument => app.backupSummary(app.validStatus(argument)),
   jobLine: ([label, job]) => app.jobLine(label, job),
   restoreNumber: ([path, name]) => app.restoreNumber(path, name),
@@ -604,6 +615,7 @@ function keptPage() {
       clicked: null,
       dataset: {}, // keyed() names a control here
       style: {}, // a meter's width
+      classList: { toggle() {} },
       prepend(given) {
         given.parentElement = node;
         node.children.unshift(given);
@@ -2103,6 +2115,44 @@ SPECIAL.ownersFlow = async ({ state, press = null, typed = null, answer = null }
   delete app.loading.status;
   delete app.loadingNext.status;
   return { first, question, after: shown(content), sent, said: byId('toast').textContent };
+};
+
+/* The page that covers the dashboard, drawn from the server's `switch_off`, then each control
+   in `press` pressed by its key, there or in the dialog it opened. `answers`: what the server
+   says to a request, by its path's last part. */
+SPECIAL.switchFlow = async ({ now = null, access = {}, status = null, press = [], answers = {}, prepare = false }) => {
+  const byId = keptPage();
+  app.loading.control = new Promise(() => {}); // a reading that never answers: nothing is drawn by it
+  app.loadingNext.control = Promise.resolve();
+  app.state.control = {
+    access: { signed_in: true, pin_set: true, local: true, ...access },
+    switch_off: { now, last: null }
+  };
+  app.state.status = status;
+  const sent = server(path => answers[path.split('/').at(-1)] ?? { ok: true });
+  app.renderSwitchOff();
+  const covered = !byId('switch-off').hidden;
+  const words = covered ? [byId('switch-off-title').textContent, shown(byId('switch-off-body'))] : null;
+  if (prepare) await app.askToPrepare();
+  const dialogs = [];
+  for (const key of press) {
+    const node = keyedIn(byId('dialog-content'), key) ?? keyedIn(byId('switch-off-body'), key);
+    if (!node) throw new Error('nothing on the page has the key ' + key);
+    node.clicked();
+    await settle();
+    dialogs.push([byId('dialog-title').textContent, shown(byId('dialog-content'))]);
+  }
+  delete app.loading.control;
+  delete app.loadingNext.control;
+  app.state.status = null;
+  return {
+    covered,
+    words,
+    dialogs,
+    dialog: [byId('dialog-title').textContent, shown(byId('dialog-content'))],
+    sent,
+    said: byId('toast').textContent
+  };
 };
 
 /* A reading the server refuses with this code: whether the page then loads itself again.

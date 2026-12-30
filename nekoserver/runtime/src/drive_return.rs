@@ -900,13 +900,20 @@ pub(crate) fn start_again(cfgpath: &Path, data: &Path, media: &Path, who: &str) 
 /// the journals shared.json names beside it is still there. Asked before the service
 /// runs, since finishing the work removes the journal.
 fn cut_off_job(unit: &str) -> bool {
-    common::SHARED["recovery"]
-        .as_object()
-        .into_iter()
-        .flat_map(|jobs| jobs.values())
-        .filter(|job| job["service"] == unit)
-        .filter_map(|job| job["journal"].as_str())
-        .any(|journal| Path::new(journal).exists())
+    journals_and_services()
+        .iter()
+        .any(|(journal, service)| *service == unit && Path::new(journal).exists())
+}
+/// Each journal a cut-off job leaves, with the service that finishes it: the jobs' own, and
+/// the note of "Prepare to switch off", which holds no other job up (so it is not one of
+/// apps::journals).
+fn journals_and_services() -> Vec<(&'static str, &'static str)> {
+    let jobs = common::SHARED["recovery"].as_object().into_iter().flatten();
+    let own =
+        jobs.filter_map(|(_, job)| Some((job["journal"].as_str()?, job["service"].as_str()?)));
+    let switch_off = |key| common::shared("switch_off", key);
+    own.chain([(switch_off("note"), switch_off("resume"))])
+        .collect()
 }
 
 /// A job a drive cut off part-way (the apps it stopped, its journal) is finished now that
@@ -1252,16 +1259,13 @@ mod tests {
         // Every recovery service has its journal in shared.json; with no journal on this
         // PC (the tests never write under /etc) none counts as cut off.
         for unit in RESUMES {
-            let known = common::SHARED["recovery"]
-                .as_object()
-                .unwrap()
-                .values()
-                .any(|job| job["service"] == unit && job["journal"].is_string());
+            let known = journals_and_services()
+                .iter()
+                .any(|(_, service)| *service == unit);
             assert!(known, "{unit} has no journal in shared.json");
         }
         // And every job shared.json can recover is finished once the drive is back.
-        for job in common::SHARED["recovery"].as_object().unwrap().values() {
-            let unit = job["service"].as_str().unwrap();
+        for (_, unit) in journals_and_services() {
             assert!(
                 RESUMES.contains(&unit),
                 "{unit} is not started when a drive returns"

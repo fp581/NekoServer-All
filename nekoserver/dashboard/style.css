@@ -3183,3 +3183,103 @@ body.tv {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Prepare to switch off: a page of its own over the dashboard, on every device. */
+body.switching-off .shell,
+body.switching-off .tabbar,
+body.switching-off .skip {
+  display: none;
+}
+.switch-off {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.switch-off[hidden] {
+  display: none;
+}
+.switch-off-card {
+  width: min(100%, 40rem);
+  padding: clamp(18px, 5vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.switch-off-card h1 {
+  margin: 0 0 14px;
+  font-size: clamp(1.4rem, 5vw, 2rem);
+}
+.switch-off-card h1:focus {
+  outline: none;
+}
+.switch-off-strong {
+  margin: 18px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--raised);
+  font-weight: 700;
+}
+.switch-off-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.switch-off-steps li {
+  display: flex;
+  gap: 10px;
+  padding: 7px 0;
+  color: var(--muted);
+}
+.switch-off-steps li.now {
+  color: var(--text);
+  font-weight: 700;
+}
+.switch-off-steps li.done .mark {
+  color: var(--mint);
+}
+.switch-off-steps .mark {
+  flex: 0 0 1.4em;
+  text-align: center;
+}
+.switch-off-steps small {
+  display: block;
+  font-weight: 400;
+}
+.switch-off-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* On Home after it: how the start, or the end without one, went. */
+#after-start:empty {
+  display: none;
+}
+.after-start {
+  margin-bottom: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--purple);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.after-start h2 {
+  margin: 0 0 8px;
+}
+.after-start.pass {
+  border-inline-start-color: var(--mint);
+}
+.after-start.warning {
+  border-inline-start-color: var(--amber);
+}
+.after-start.critical {
+  border-inline-start-color: var(--red);
+}
+@media (max-width: 700px) {
+  .switch-off-actions .button {
+    width: 100%;
+  }
+}

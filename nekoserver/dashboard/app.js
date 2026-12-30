@@ -402,7 +402,8 @@ const CONTROL_ROUTES = new Set([
   'drives',
   'cards',
   'nest',
-  'updates'
+  'updates',
+  'health'
 ]);
 /* Short, stable error codes. E10 to E49 come from the server; E01, E02 and E12 are
  * noticed by this page. Each says what happened (the title), then how it affects you and
@@ -15276,6 +15277,552 @@ function renderAddApps() {
   put('add-apps', nodes);
 }
 
+/* ---------- switch off ----------
+ * "Prepare to switch off" (DASHBOARD.md, "Switch your server off"). The server does the work
+ * and says how far it is with every reading of the controls (switch_off/page.rs `state`):
+ * `now`, the preparation at work, which covers every page on every device, and `last`, how
+ * the last one of this start ended, a message on Home until it is hidden. */
+const PREPARE = 'Prepare to switch off';
+const START_AGAIN = 'Start everything again';
+const SWITCH = { sending: false, following: false, drawn: '', hidden: readStore('after-start', '') };
+// Seconds a task is waited for until the page says that a long one can take hours.
+const LONG_WAIT = 900;
+
+function pauseNow(control = state.control) {
+  const now = object(object(object(control).switch_off).now);
+  return now.phase && now.phase !== 'left' ? now : null;
+}
+/* Every page follows the server while it is getting ready or checking itself, also one that
+ * does not read the controls otherwise. The readings tell such a page that it began. */
+function followSwitchOff() {
+  const checking = object(object(state.control?.switch_off).last).state === 'checking';
+  const wanted = pauseNow() !== null || checking || object(state.status?.switch_off).paused === true;
+  if (wanted !== SWITCH.following) {
+    SWITCH.following = wanted;
+    pollControl();
+  }
+}
+
+/* The steps of the preparation: [done, now or next, the words, a second line]. */
+function switchOffSteps(now) {
+  const waiting = now.phase === 'waiting',
+    task = object(now.waits),
+    at = done => (done ? 'done' : 'next');
+  const steps = [
+    [at(now.timers_stopped), 'No new tasks start'],
+    [at(now.downloads_closed || !waiting), 'Downloads are stopped'],
+    [at(!waiting), 'Running tasks are finished', waiting ? text(task.said) : ''],
+    [at(now.writing), 'Your apps are closed'],
+    ['next', 'Everything is written to the drives']
+  ];
+  // A task that is waited for is what happens now, also while the downloads still wait for it.
+  const current = steps.find(step => step[0] === 'next' && (!text(task.said) || step[2])) ?? steps.at(-1);
+  current[0] = 'now';
+  return steps;
+}
+function longWait(now, seconds) {
+  const since = object(now.waits).since;
+  return now.phase === 'waiting' && numeric(since) && seconds - since >= LONG_WAIT;
+}
+function preparingSays(now, seconds) {
+  const since = object(now.waits).since;
+  return {
+    title: 'Getting ready to switch off',
+    steps: switchOffSteps(now),
+    lines: longWait(now, seconds)
+      ? [
+          filled('NekoServer has waited for this task for {time}. A long copy can take hours.', {
+            time: duration(seconds - since)
+          }),
+          'You can start everything again and try another time. The Backups page shows when each task usually runs.'
+        ]
+      : [],
+    strong: 'Don’t switch off yet.',
+    buttons: ['start']
+  };
+}
+/* What did not go as it should, on a server that is safe to switch off all the same. */
+function readyNotes(now, s) {
+  const forced = words(now.forced),
+    unplugged = words(now.unplugged),
+    backup = list(s?.backups).find(job => job.id === 'applications');
+  return [
+    forced.length &&
+      counted(
+        forced.length,
+        {
+          one: '{apps} did not close by itself, so it was stopped. This is rarely a problem.',
+          other: '{apps} did not close by themselves, so they were stopped. This is rarely a problem.'
+        },
+        { apps: listed(forced) }
+      ),
+    forced.length &&
+      numeric(backup?.last_success) &&
+      filled('The last nightly app backup is from {time}.', { time: ago(backup.last_success) }),
+    unplugged.length &&
+      counted(
+        unplugged.length,
+        {
+          one: 'This drive was not connected when NekoServer wrote everything out: {drives}. Its last changes may be missing.',
+          other:
+            'These drives were not connected when NekoServer wrote everything out: {drives}. Their last changes may be missing.'
+        },
+        { drives: listed(unplugged) }
+      ),
+    text(now.family) &&
+      filled('{backup} If you switch off now, it goes on with their next one.', { backup: text(now.family) }),
+    list(s?.arrays).some(a => a.status === 'rebuilding') &&
+      'A mirror is still copying your files to its new drive. It goes on when your server is back. Until then these files have one copy fewer.'
+  ].filter(Boolean);
+}
+const BEFORE_THE_CASE =
+  'After you press Switch off, wait until the lights are off and the fans have stopped. Then unplug the power cable before you open the case. Take a photo of the cables first.';
+const AND_BACK = 'To start your server again, plug it in and press its power button. Everything starts by itself.';
+function readySays(now, s, seconds) {
+  const notes = readyNotes(now, s),
+    apps = words(now.apps).length;
+  const closed = apps
+    ? counted(apps, {
+        one: 'Your {count} app is closed, and everything is written to the drives.',
+        other: 'All {count} apps are closed, and everything is written to the drives.'
+      })
+    : 'Everything is written to the drives.';
+  return {
+    title: notes.length ? 'Safe to switch off, with a note' : 'It is safe to switch off now',
+    steps: [],
+    lines: [
+      closed,
+      ...notes,
+      BEFORE_THE_CASE,
+      AND_BACK,
+      ...(list(s?.storage).some(d => d.network === true)
+        ? ['If you switch off your network storage box too, start it first, then your server.']
+        : []),
+      ...(object(s?.heartbeat?.timer).installed === true
+        ? [
+            'Your outage warnings will tell you that your server is off. That is normal. You can pause the check on the website of the outside service.'
+          ]
+        : [])
+    ],
+    strong: filled('If you do nothing, your apps start again at {time}.', {
+      time: localTime(seconds + count(now.seconds_left))
+    }),
+    buttons: ['off', 'restart', 'start', 'longer']
+  };
+}
+function goingSays(now) {
+  const restarts = now.asked === 'reboot';
+  return {
+    title: restarts ? 'Your server is restarting' : 'Your server is switching off',
+    steps: [],
+    lines: restarts
+      ? ['This page can’t reach your server until it is back. That takes a few minutes.']
+      : [
+          'This page can’t reach your server while it is off.',
+          'Wait until the lights are off and the fans have stopped. Then unplug the power cable before you open the case.',
+          AND_BACK
+        ],
+    strong: '',
+    buttons: []
+  };
+}
+/* What the page that covers the dashboard says and offers. `seconds`: the server's time. */
+function switchOffSays(now, s, seconds) {
+  if (now.stopped && now.phase !== 'going') {
+    return {
+      title: 'Your server is not ready to switch off',
+      steps: [],
+      lines: ['NekoServer stopped before it was done. Some of your apps may be closed.'],
+      strong: 'Don’t switch off yet.',
+      buttons: ['start']
+    };
+  }
+  const says = {
+    ready: () => readySays(now, s, seconds),
+    going: () => goingSays(now),
+    starting: () => ({
+      title: 'Everything is starting again',
+      steps: [],
+      lines: ['Your apps are back in a few minutes. This page shows them again by itself.'],
+      strong: '',
+      buttons: []
+    })
+  };
+  return (says[now.phase] ?? (() => preparingSays(now, seconds)))();
+}
+
+/* One press at a time: the buttons rest until the server has answered. */
+async function pressSwitch(op, more, said) {
+  if (SWITCH.sending) {
+    return;
+  }
+  SWITCH.sending = true;
+  renderSwitchOff();
+  try {
+    await appAction(op, { id: text(object(object(state.control?.switch_off).now).id), ...more }, said);
+  } finally {
+    SWITCH.sending = false;
+    renderSwitchOff();
+  }
+}
+/* From another device nobody can switch the server on again: asked once more, and the
+ * server wants that yes too (switch_off/page.rs). */
+const AWAY = {
+  'switch-off-now': [
+    'Switch your server off?',
+    'You opened this page from another device. Nobody can switch your server on again from here. Someone has to go to it and press its power button.',
+    'Switch off'
+  ],
+  'restart-now': [
+    'Restart your server?',
+    'You opened this page from another device. If your server doesn’t come back, someone has to go to it and switch it on.',
+    'Restart'
+  ]
+};
+function switchPower(op, said) {
+  withPin(() => {
+    if (state.control?.access?.local === true) {
+      void pressSwitch(op, {}, said);
+      return;
+    }
+    const [title, warning, action] = AWAY[op];
+    confirmDialog('', title, warning, action, () => void pressSwitch(op, { away_ok: true }, said), true);
+  });
+}
+function startAgain() {
+  withPin(() => void pressSwitch('switch-off-cancel', {}, 'Starting everything again…'));
+}
+const SWITCH_BUTTONS = {
+  off: () => button('Switch off', () => switchPower('switch-off-now', 'Switching off…'), 'button danger'),
+  restart: () => button('Restart', () => switchPower('restart-now', 'Restarting…'), 'button secondary'),
+  start: () => button(START_AGAIN, startAgain, 'button secondary'),
+  longer: () =>
+    button(
+      'Give me 2 more hours',
+      () => withPin(() => void pressSwitch('switch-off-longer', { ends: pauseNow()?.ends }, 'You have 2 more hours.')),
+      'button secondary'
+    )
+};
+function switchButtons(kinds) {
+  const row = el('div', 'switch-off-actions');
+  row.append(
+    ...kinds.map(kind => {
+      const made = keyed(SWITCH_BUTTONS[kind](), 'switch-' + kind);
+      made.disabled = SWITCH.sending || !!state.controlError;
+      return made;
+    })
+  );
+  return row;
+}
+const STEP_MARKS = { done: ['✓', 'Done:'], now: ['…', 'Now:'], next: ['○', 'Next:'] };
+function stepList(steps) {
+  const all = el('ol', 'switch-off-steps');
+  for (const [at, said, more] of steps) {
+    const row = el('li', at),
+      mark = el('span', 'mark', STEP_MARKS[at][0]),
+      body = el('span');
+    mark.setAttribute('aria-hidden', 'true');
+    body.append(el('span', 'sr-only', STEP_MARKS[at][1] + ' '), el('span', '', said));
+    if (more) {
+      body.append(el('small', '', more));
+    }
+    row.append(mark, body);
+    all.append(row);
+  }
+  return all;
+}
+/* Covers the dashboard while it is at work. Drawn only when something changed, so a screen
+ * reader does not read it again every few seconds. */
+function renderSwitchOff() {
+  followSwitchOff();
+  const now = pauseNow();
+  document.body.classList.toggle('switching-off', now !== null);
+  $('switch-off').hidden = now === null;
+  $('switch-off-prepare').disabled = SWITCH.sending || !state.control || !!state.controlError;
+  if (!now) {
+    SWITCH.drawn = '';
+    return;
+  }
+  const says = switchOffSays(now, state.status, nowSeconds());
+  const lost =
+    state.controlError && now.phase !== 'going'
+      ? 'This page can’t reach your server right now. What it shows may be out of date.'
+      : '';
+  const drawn = JSON.stringify([says, lost, SWITCH.sending]);
+  if (drawn === SWITCH.drawn) {
+    return;
+  }
+  const first = !SWITCH.drawn;
+  SWITCH.drawn = drawn;
+  $('switch-off-title').textContent = says.title;
+  put('switch-off-body', [
+    ...(lost ? [el('p', 'reason', lost)] : []),
+    ...(says.steps.length ? [stepList(says.steps)] : []),
+    ...says.lines.map(line => el('p', '', line)),
+    ...(says.strong ? [el('p', 'switch-off-strong', says.strong)] : []),
+    switchButtons(says.buttons)
+  ]);
+  if (first) {
+    $('switch-off-title').focus();
+  }
+}
+
+/* The question before anything happens, with what the server is doing right now. */
+function prepareLines(look) {
+  return [
+    'NekoServer finishes what is running, then closes your apps. Films stop playing, and nobody can open photos or files until your apps run again.',
+    ...(text(look.busy)
+      ? [
+          filled('Right now: {task} NekoServer waits until it is finished, which can take hours.', {
+            task: text(look.busy)
+          })
+        ]
+      : []),
+    ...(look.shares_in_use === true
+      ? ['Another computer is connected to your shared folders. Save and close the files you opened from there first.']
+      : []),
+    'Nothing is deleted. If you change your mind, one press starts everything again.'
+  ];
+}
+async function askToPrepare() {
+  const look = await postControl('switch-off-look');
+  if (!look.ok) {
+    if (look.error === 'E43') {
+      unlockDialog(() => void askToPrepare(), 'APP CONTROLS', APP_PIN);
+      return;
+    }
+    toast(controlMessage(look));
+    return;
+  }
+  if (text(look.refused)) {
+    openDialog('', 'You can’t switch off right now', [el('p', '', text(look.refused))]);
+    return;
+  }
+  confirmDialog(
+    '',
+    'Prepare to switch off?',
+    prepareLines(look),
+    PREPARE,
+    () => void pressSwitch('switch-off-prepare', {}, 'Getting ready to switch off…')
+  );
+}
+
+/* "WD Red Plus, 4.0 TB, serial number ending 7K2L": what a person finds on the drive. */
+function diskSeen(disk) {
+  const d = object(disk),
+    serial = text(d.serial);
+  return listed(
+    [
+      text(d.model) && asGiven(text(d.model)),
+      numeric(d.size_bytes) && bytes(d.size_bytes),
+      serial && filled('serial number ending {end}', { end: technical(serial.slice(-4)) })
+    ].filter(Boolean),
+    'plain'
+  );
+}
+function driveSaid(drive) {
+  const seen = diskSeen(drive.disk),
+    name = text(drive.words, 'A drive');
+  return seen ? filled('{name} ({disk})', { name, disk: seen }) : name;
+}
+const CABLE_STEPS =
+  'Your server was just switched off, so a cable may have come loose. Switch it off again, push in both cables of that drive, and start it.';
+const NO_FILES_CHANGED = 'NekoServer has not changed any files on it.';
+/* The drives after the start: what is missing, what is new, and which cable is loose. */
+function driveNews(last) {
+  const missing = list(last.drives).filter(d => d.there !== true);
+  const away = missing.filter(d => d.connected !== true),
+    closed = missing.filter(d => d.connected === true);
+  const named = rows => listed(rows.map(driveSaid));
+  const disks = key => listed(list(last[key]).map(diskSeen));
+  const news = [];
+  if (away.length) {
+    news.push(
+      counted(
+        away.length,
+        { one: 'One drive is missing: {drives}.', other: '{count} drives are missing: {drives}.' },
+        { drives: named(away) }
+      ),
+      CABLE_STEPS,
+      NO_FILES_CHANGED
+    );
+  }
+  if (closed.length) {
+    news.push(
+      filled('Your server sees this drive but can’t open it: {drives}. The Alerts page says what to do.', {
+        drives: named(closed)
+      })
+    );
+  }
+  if (list(last.lost_disks).length) {
+    news.push(filled('A drive of a mirror is missing: {disks}.', { disks: disks('lost_disks') }), CABLE_STEPS);
+  }
+  if (list(last.cables).length) {
+    news.push(
+      filled('The cable of this drive made errors since the start: {disks}. Push it in again, or use another cable.', {
+        disks: disks('cables')
+      })
+    );
+  }
+  if (list(last.new_disks).length) {
+    news.push(
+      missing.length
+        ? filled('A new drive is connected: {disks}. If it replaces the missing one, open the Drives page.', {
+            disks: disks('new_disks')
+          })
+        : filled('There is a new drive in your server: {disks}. Open the Drives page to use it.', {
+            disks: disks('new_disks')
+          })
+    );
+  }
+  return news;
+}
+function startingLine(last) {
+  const starting = words(last.starting);
+  return starting.length
+    ? [
+        counted(
+          starting.length,
+          { one: '{apps} is starting.', other: '{apps} are starting.' },
+          { apps: listed(starting) }
+        )
+      ]
+    : [];
+}
+function checkingSays(last) {
+  const there = list(last.drives).filter(d => d.there === true).length,
+    all = list(last.drives).length,
+    apps = object(last.apps);
+  return {
+    title: 'Welcome back. Your server is checking everything.',
+    lines: [
+      filled('Drives connected: {there} of {all}.', { there, all }),
+      ...driveNews(last),
+      ...(numeric(apps.total) ? [filled('Apps running: {running} of {total}.', apps)] : []),
+      ...startingLine(last)
+    ]
+  };
+}
+function plannedSays(last) {
+  const news = driveNews(last),
+    apps = object(last.apps),
+    silent = words(last.starting);
+  return {
+    title: 'Everything is running again',
+    level: news.length || silent.length ? 'warning' : 'pass',
+    lines: [
+      filled('Drives connected: {there} of {all}. Apps running: {running} of {total}.', {
+        there: list(last.drives).filter(d => d.there === true).length,
+        all: list(last.drives).length,
+        running: count(apps.running),
+        total: count(apps.total)
+      }),
+      ...(numeric(last.off_seconds)
+        ? [filled('Your server was off for {time}.', { time: duration(last.off_seconds) })]
+        : []),
+      ...news,
+      ...(silent.length
+        ? [filled('Not responding yet: {apps}. The Alerts page says what to do.', { apps: listed(silent) })]
+        : []),
+      'Backups run at their usual times.'
+    ]
+  };
+}
+/* How a preparation ended without a restart, by why (switch_off.rs Why). */
+const ENDED = {
+  asked: () => ({ title: 'Everything is running again', level: 'pass', lines: [] }),
+  time_up: () => ({
+    title: 'Your apps are running again',
+    lines: ['Nobody switched your server off in time. When you are ready, press Prepare to switch off again.']
+  }),
+  too_long: last => ({
+    title: 'Your server isn’t ready to switch off',
+    level: 'warning',
+    lines: [
+      filled('NekoServer waited 12 hours for a task to finish: {task}.', {
+        task: withoutStop(text(last.reason, 'a task'))
+      }),
+      'Your apps are running again. Try another time.'
+    ]
+  }),
+  failed: last => ({
+    title: 'Your server isn’t ready to switch off',
+    level: 'warning',
+    lines: [
+      filled('This got in the way: {reason}.', { reason: withoutStop(text(last.reason, 'something went wrong')) }),
+      'Your apps are running again. Try again. If it keeps failing, restart your server.'
+    ]
+  }),
+  still_on: () => ({
+    title: 'Your server did not switch off',
+    level: 'warning',
+    lines: ['Your apps are running again. Try again, or press the power button on your server.']
+  }),
+  note_damaged: () => ({
+    title: 'Every app was started',
+    lines: ['NekoServer couldn’t tell which apps were running before, so it started all of them.']
+  })
+};
+/* The message on Home after it: {title, level, lines, start}, or null when there is none. */
+function afterStartSays(last) {
+  if (!text(last?.state)) {
+    return null;
+  }
+  const byState = {
+    checking: () => checkingSays(last),
+    drive_missing: () => ({
+      title: 'A drive is missing',
+      level: 'critical',
+      lines: [...driveNews(last), 'Your apps start by themselves once it is connected.']
+    }),
+    left: () => ({
+      title: 'Some apps did not start again',
+      level: 'critical',
+      lines: [
+        filled('Not started: {apps}.', { apps: listed(words(last.left)) }),
+        ...(last.planned === true && text(last.reason) ? [text(last.reason)] : []),
+        ...driveNews(last)
+      ],
+      start: true
+    })
+  };
+  const says = byState[last.state] ?? (last.planned === true ? () => plannedSays(last) : ENDED[last.why]);
+  return says ? { level: 'neutral', start: false, ...says(last) } : null;
+}
+/* Hidden in this browser until there is something new to say. */
+function afterStartKey(last) {
+  return [text(last.boot), text(last.id), text(last.state)].join(':');
+}
+function renderAfterStart() {
+  const last = object(object(state.control?.switch_off).last),
+    says = afterStartSays(last);
+  if (!says || pauseNow() || SWITCH.hidden === afterStartKey(last)) {
+    put('after-start', []);
+    return;
+  }
+  const box = el('div', 'after-start ' + says.level),
+    row = el('div', 'update-actions');
+  if (says.start) {
+    row.append(...switchButtons(['start']).children);
+  }
+  row.append(
+    keyed(
+      button(
+        'Hide this message',
+        () => {
+          SWITCH.hidden = afterStartKey(last);
+          saveStore('after-start', SWITCH.hidden);
+          render();
+        },
+        'button small secondary'
+      ),
+      'after-start-hide'
+    )
+  );
+  box.append(el('h2', '', says.title), ...says.lines.map(line => el('p', '', line)), row);
+  put('after-start', [box]);
+}
+
 /* ---------- routing & rendering ---------- */
 function markActive() {
   for (const a of document.querySelectorAll('[data-route]')) {
@@ -15332,6 +15879,7 @@ function route() {
 }
 const PAGES = {
   home: () => {
+    renderAfterStart();
     renderHome();
     renderAttention();
     renderApps();
@@ -15362,6 +15910,7 @@ function render() {
   noteFinished(state.status);
   withFocus(() => {
     renderChrome();
+    renderSwitchOff();
     PAGES[state.route]();
     renderCats();
   });
@@ -15390,7 +15939,10 @@ function poll(routeChanged = false) {
   every('status', 15000, true);
   every('live', 4000, LIVE_ROUTES.has(state.route));
   every('processes', 5000, state.route === 'processes');
-  every('control', 3000, CONTROL_ROUTES.has(state.route));
+  pollControl();
+}
+function pollControl() {
+  every('control', 3000, SWITCH.following || CONTROL_ROUTES.has(state.route));
 }
 function refreshNow() {
   void load('status');
@@ -15439,6 +15991,7 @@ $('ask-form').addEventListener('submit', e => {
   sendQuestion();
 });
 $('ask-input').addEventListener('input', askNote);
+$('switch-off-prepare').addEventListener('click', () => withPin(() => void askToPrepare()));
 $('report-make').addEventListener('click', makeReport);
 $('close-dialog').addEventListener('click', () => $('dialog').close());
 $('dialog').addEventListener('close', () => {

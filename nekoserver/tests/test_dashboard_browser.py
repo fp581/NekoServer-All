@@ -355,6 +355,30 @@ class DashboardInBrowserTests(unittest.TestCase):
         (keys,) = self.browse(('pageKeys', {'route': 'media', 'id': 'media-folders'}))
         self.assertNotIn('media-unlock', keys)
 
+    def test_prepare_to_switch_off_covers_every_page_and_fits_a_phone(self):
+        for look, width in (('neko', 390), ('professional', 390), ('professional', 320), ('neko', 1280)):
+            with self.subTest(look=look, width=width):
+                (seen,) = self.browse(('switchOff', {'width': width, 'look': look}))
+                self.assertEqual(seen['errors'], [])
+                before, waiting, other_page, ready, going, back = seen['steps']
+                self.assertEqual([step['out'] for step in seen['steps']], [[]] * 6)
+                self.assertEqual([before['covered'], back['covered']], [False, False])
+                self.assertTrue(all(step['covered'] for step in (waiting, other_page, ready, going)))
+                self.assertEqual(waiting['focused'], 'switch-off-title')
+                self.assertEqual((waiting['buttons'], going['buttons']), (['switch-start'], []))
+                self.assertEqual(ready['buttons'], ['switch-off', 'switch-restart', 'switch-start', 'switch-longer'])
+                self.assertEqual(
+                    seen['sent'],
+                    [
+                        ['switch-off-look', {}],
+                        ['switch-off-prepare', {'id': ''}],
+                        ['switch-off-now', {'id': 'ab', 'away_ok': True}],
+                    ],
+                )
+                self.assertIn('WD Red Plus', seen['after'])
+                self.assertIn('7K2L', seen['after'])
+                self.assertEqual(seen['hidden'], '')
+
     def test_the_menu_never_hides_alerts_and_help(self):
         # With every extra's page in it: all of it in a window 900 pixels high; in a lower one,
         # or on a tablet's narrow menu, the last two stay at its foot.

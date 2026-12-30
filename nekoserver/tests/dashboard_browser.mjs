@@ -313,6 +313,95 @@ const CHECKS = {
     await page.waitForTimeout(500);
     return { shown, ways, errors: page.errorsSeen };
   },
+  /* Prepare to switch off at `width`, from the button on Server health to the switch, against
+     a stand-in for the control service: each phase as the server says it, on another page
+     too. What each showed, what was sent, and what sticks out past the window's edge. */
+  async switchOff(browser, { width, look }) {
+    const sent = [];
+    const phase = { now: null, last: null };
+    const page = await open(browser, 'health', width, [], look);
+    await page.route('**/api/control**', route => {
+      const op = new URL(route.request().url()).pathname.split('/').at(-1);
+      if (op === 'control') {
+        return route.fulfill({
+          json: {
+            ok: true,
+            fans: { enabled: false, outputs: [] },
+            lights: { status: 'disabled', devices: [] },
+            access: { local: false, pin_set: true, unlocked: true, signed_in: true },
+            apps: { available: true, actions: [] },
+            switch_off: phase
+          }
+        });
+      }
+      sent.push([op, route.request().postDataJSON()]);
+      return route.fulfill({
+        json: op === 'switch-off-look' ? { ok: true, busy: null, shares_in_use: true, refused: null } : { ok: true }
+      });
+    });
+    await page.evaluate(() => load('control'));
+    const seen = () =>
+      page.evaluate(() => {
+        const edge = document.documentElement.clientWidth + 1;
+        const shown = n => n.getClientRects().length > 0;
+        return {
+          title: document.getElementById('switch-off-title').textContent,
+          covered: shown(document.getElementById('switch-off')) && !shown(document.querySelector('.shell')),
+          buttons: [...document.querySelectorAll('#switch-off button')].map(b => b.dataset.focus),
+          focused: document.activeElement?.id,
+          out: [...document.querySelectorAll('body *')]
+            .filter(n => shown(n) && n.getBoundingClientRect().right > edge)
+            .map(n => n.tagName.toLowerCase() + '.' + n.className)
+            .slice(-6)
+        };
+      });
+    const moveTo = async now => {
+      phase.now = now;
+      await page.evaluate(() => load('control'));
+      await page.waitForTimeout(100);
+      return seen();
+    };
+    const steps = [await seen()];
+    await page.click('#switch-off-prepare');
+    await page.waitForSelector('#dialog[open]');
+    await page.click('#dialog [data-focus="dialog-go"]');
+    await page.waitForTimeout(200);
+    const base = { id: 'ab', stopped: false, timers_stopped: true, apps: ['Jellyfin', 'Immich'] };
+    const task = 'The weekly USB copy is running now.';
+    steps.push(await moveTo({ ...base, phase: 'waiting', waits: { said: task, since: Date.now() / 1000 - 4000 } }));
+    // Another page of the dashboard is covered too, and stays so.
+    await page.evaluate(() => {
+      location.hash = 'backups';
+    });
+    await page.waitForTimeout(200);
+    steps.push(await seen());
+    steps.push(await moveTo({ ...base, phase: 'ready', forced: ['Jellyfin'], ends: 9000.5, seconds_left: 7200 }));
+    await page.click('#switch-off [data-focus="switch-off"]');
+    await page.waitForSelector('#dialog[open]');
+    await page.click('#dialog [data-focus="dialog-go"]');
+    await page.waitForTimeout(200);
+    steps.push(await moveTo({ ...base, phase: 'going', asked: 'poweroff' }));
+    // The server is back: nothing covers the page, and Home says how the start went.
+    phase.last = {
+      id: 'ab',
+      boot: 'b',
+      state: 'running',
+      planned: true,
+      drives: [
+        { words: 'Apps drive', there: true },
+        { words: 'Extra drive d3', there: false, disk: { model: 'WD Red Plus', serial: 'WX42D7K2L' } }
+      ],
+      apps: { running: 2, total: 2 }
+    };
+    await page.evaluate(() => {
+      location.hash = 'home';
+    });
+    steps.push(await moveTo(null));
+    const home = () => page.evaluate(() => document.getElementById('after-start').textContent);
+    const after = await home();
+    await page.click('[data-focus="after-start-hide"]');
+    return { steps, sent, after, hidden: await home(), errors: page.errorsSeen };
+  },
   /* How wide the page is at `width`: [its scroll width, the window's, whether the page's
      title and the buttons beside it overlap]. */
   async pageWidth(browser, { route, width }) {
