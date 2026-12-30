@@ -35,6 +35,9 @@ Changes for 2.1, the release after 2.0.0, go here, one plain line each, until it
 - **The dashboard has a Restore page**: get photos, Nextcloud's files, the list of app passwords, an app's settings, or one file or folder back from a backup, by date and without a terminal. It shows what comes back and checks the free room first. It always restores into a new folder and replaces nothing. The recovery menu in a terminal stays, for the day the dashboard does not open.
 - **Only the owner sees the dashboard.** It opens on the server itself and on devices signed in to Tailscale with the account your server uses, with no extra step. A friend or relative you shared the server or an app with gets a short page instead, which says nothing about your server's status, drives or backups. If your server can't check who is asking, it shows that page too.
 - **You choose who else can see the dashboard**, in its Settings, with your PIN. It lists the people in your Tailscale network, so you don't have to type a login. Until you add them, they can no longer open the dashboard, also when they used it before. An alert tells you so, and goes away once you have chosen. If you gave the server itself a Tailscale tag, add yourself there, on the server. DASHBOARD.md explains it ("Who can see the dashboard").
+- **A healthy SSD is no longer called failing**: some makers use the number that usually counts unreadable places for something else, such as how much was read. NekoServer now also checks the name of each value.
+- **An SSD that is only too hot gets an alert of its own**, "Apps drive is too hot", which says what to do. Before, NekoServer said that the drive was failing.
+- **NekoServer warns when a drive says that it could not read some of its data**, now or in the past. Before, it did not look at that counter.
 
 ## v2.0.0-rc.17
 

@@ -30,7 +30,7 @@ fn label(id: &str) -> Option<String> {
         "share" => share_label(key),
         "startup" => startup_label(key),
         "array-lost" | "array-rebuild" | "array-errors" => array_label(kind, key),
-        "mount" | "space" | "smart" if crate::drives::extra(key) => {
+        "mount" | "space" | "smart" | "heat" if crate::drives::extra(key) => {
             // An extra drive (d3 to d99): one gone, full or failing reaches the phone too.
             Some(filled(
                 drive_words(kind),
@@ -128,7 +128,7 @@ fn array_label(kind: &str, key: &str) -> Option<String> {
 /// The phone line of a drive, backup, app, file check or major update alert.
 fn named_label(kind: &str, key: &str) -> Option<String> {
     let name = match kind {
-        "mount" | "space" | "smart" => match key {
+        "mount" | "space" | "smart" | "heat" => match key {
             "data_ssd" => "Apps drive",
             "media_hdd" => "Media drive",
             "os" => "System drive",
@@ -161,7 +161,7 @@ fn named_label(kind: &str, key: &str) -> Option<String> {
         _ => return None,
     };
     let said = match kind {
-        "mount" | "space" | "smart" => drive_words(kind),
+        "mount" | "space" | "smart" | "heat" => drive_words(kind),
         "backup" => "{name}: the latest run didn't fully complete, a run is overdue, or its schedule is off.",
         "major-update" => "A new major version of {name} is available.",
         "integrity" => "{name}: some files failed the file check or are missing.",
@@ -234,6 +234,7 @@ fn drive_words(kind: &str) -> &'static str {
     match kind {
         "mount" => "{drive} needs attention.",
         "space" => "{drive} is filling up.",
+        "heat" => "{drive} is too hot.",
         _ => "{drive} may fail.",
     }
 }
@@ -280,6 +281,8 @@ fn fresh_snapshot(s: &Value, now: f64) -> bool {
         && s["storage"].is_array()
         && s["backups"].is_array()
 }
+/// The kinds of alert each drive has: it is away, it is full, its health and its heat.
+const DRIVE_ALERTS: [&str; 4] = ["mount", "space", "smart", "heat"];
 /// Everything that can alert, as unknown until evidence clears it. The ids come from the
 /// same lists the dashboard uses, so a newly monitored app or job is covered automatically.
 fn watched_ids() -> BTreeSet<String> {
@@ -292,7 +295,7 @@ fn watched_ids() -> BTreeSet<String> {
         .map(|(id, ..)| format!("backup:{id}"));
     let drives = ["data_ssd", "media_hdd", "os"]
         .iter()
-        .flat_map(|d| ["mount", "space", "smart"].map(|kind| format!("{kind}:{d}")));
+        .flat_map(|d| DRIVE_ALERTS.map(|kind| format!("{kind}:{d}")));
     let checks = crate::collect::CHECKS
         .iter()
         .map(|(id, _)| format!("integrity:{id}"));
@@ -343,7 +346,7 @@ fn observations(s: &Value, now: f64) -> (BTreeMap<String, String>, BTreeSet<Stri
     for row in s["storage"].as_array().into_iter().flatten() {
         let id = row["id"].as_str().unwrap_or("");
         if crate::drives::extra(id) {
-            unknown.extend(["mount", "space", "smart"].map(|kind| format!("{kind}:{id}")));
+            unknown.extend(DRIVE_ALERTS.map(|kind| format!("{kind}:{id}")));
         }
     }
     recovered_apps_and_jobs(s, &mut unknown);
@@ -404,7 +407,7 @@ fn recovered_services_and_checks(s: &Value, unknown: &mut BTreeSet<String>) {
     }
 }
 /// Drives mounted, writable and without errors (and their space read, their SMART
-/// passed): recovered.
+/// passed, their health read without heat): recovered.
 fn recovered_drives(s: &Value, unknown: &mut BTreeSet<String>) {
     for row in s["storage"].as_array().into_iter().flatten() {
         let id = row["id"].as_str().unwrap_or("");
@@ -420,6 +423,12 @@ fn recovered_drives(s: &Value, unknown: &mut BTreeSet<String>) {
         }
         if row["status"] == "mounted" && row["smart"]["status"] == "pass" {
             unknown.remove(&format!("smart:{id}"));
+        }
+        let health_read = ["pass", "warning", "fail"]
+            .iter()
+            .any(|s| row["smart"]["status"] == *s);
+        if row["status"] == "mounted" && health_read && row["smart"]["too_hot"] == false {
+            unknown.remove(&format!("heat:{id}"));
         }
     }
 }
@@ -908,7 +917,7 @@ fn go_to(id: &str) -> &'static str {
     }
     let (kind, key) = id.split_once(':').unwrap_or((id, ""));
     match kind {
-        "mount" | "space" | "smart" | "array-lost" | "array-rebuild" | "array-errors" => {
+        "mount" | "space" | "smart" | "heat" | "array-lost" | "array-rebuild" | "array-errors" => {
             "Open Drives."
         }
         "nest" => "Open Family Nest.",
@@ -1232,6 +1241,7 @@ mod tests {
             "mount:d3",
             "space:d3",
             "smart:d42",
+            "heat:d42",
             "timezone:changed",
             "backup:same-drive",
             "setup:apps",
@@ -1722,7 +1732,7 @@ mod review_tests {
                 .flat_map(|id| {
                     [
                         json!({"id": id, "name": id, "status": "missing", "smart": {"status": "fail"}}),
-                        json!({"id": id, "name": id, "status": "mounted", "used_percent": 99.0, "smart": {"status": "warning"}}),
+                        json!({"id": id, "name": id, "status": "mounted", "used_percent": 99.0, "smart": {"status": "warning", "too_hot": true}}),
                     ]
                 })
                 .collect();
@@ -1754,6 +1764,7 @@ mod review_tests {
             "backup-key",
             "heartbeat:delivery",
             "name-lookup",
+            "heat:data_ssd",
         ] {
             assert!(ids.contains(id), "{id} not raised: {ids:?}");
         }
@@ -2047,6 +2058,24 @@ mod split_tests {
         .map(|id| id.to_string())
         .collect();
         assert_eq!(unknown, left);
+    }
+    /// A drive has cooled down once its health was read and says so; a sleeping drive says
+    /// nothing of its heat.
+    #[test]
+    fn a_drive_has_cooled_down_only_when_its_health_was_read() {
+        let mut unknown: BTreeSet<String> = ["cool", "hot", "asleep"]
+            .map(|d| format!("heat:{d}"))
+            .into();
+        let s = json!({"storage":[
+            {"id":"cool","status":"mounted","smart":{"status":"pass","too_hot":false}},
+            {"id":"hot","status":"mounted","smart":{"status":"pass","too_hot":true}},
+            {"id":"asleep","status":"mounted","smart":{"status":"unknown","too_hot":false}}
+        ]});
+        recovered_drives(&s, &mut unknown);
+        assert_eq!(
+            unknown,
+            ["heat:asleep", "heat:hot"].map(String::from).into()
+        );
     }
 
     /// Each line of the message: "still" only for a reminder of a problem, never for a

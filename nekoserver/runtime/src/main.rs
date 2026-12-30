@@ -11,6 +11,7 @@ mod collect;
 mod common;
 mod control;
 mod download_vpn;
+mod drive_health;
 mod drive_return;
 mod drives;
 mod fan_programs;

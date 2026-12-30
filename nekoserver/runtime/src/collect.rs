@@ -3,6 +3,9 @@ pub(crate) use crate::common::APPS;
 use crate::{
     backup_here::{self, Earlier},
     common::{self, num, probe, round, turned_read_only, Error, ErrorKind, Result},
+    drive_health::{
+        health_advice, smart_code, smart_command, smart_said, smart_summary, HOT_ADVICE,
+    },
     name_lookup,
     origin::RESTORED_BY_HAND,
     words::{counted, filled, listed, sentences, Forms, Given, How, Technical},
@@ -413,125 +416,6 @@ fn disk_under(lsblk: &str) -> Option<String> {
 }
 /// Why a drive's health can't be read, when no one disk is found under it.
 const NO_ONE_DISK: &str = "Its health (SMART) can't be read, because it is not on one single disk. It may span several disks, or sit on a device your server does not see as a disk";
-/// Said of a SATA SSD whose rated writes are nearly used up.
-const SSD_WORN: &str = "This SSD has used 90% or more of the writes it is made for. Plan to replace it, and keep the backups going";
-/// What a drive's own health check (SMART) said, as the dashboard shows it.
-const SMART_PASSED: &str = "Its own health check (SMART) passed";
-const SMART_FAILED: &str = "Its own health check (SMART) says it is failing";
-const NVME_CRITICAL: &str = "Its own health check (SMART) gives a critical warning";
-const NVME_WORN: &str = "It has used 90% or more of the writes it is made for";
-const BAD_SECTORS: &str =
-    "Its own health check (SMART) found places on it that can no longer be read";
-const SPARE_SECTORS: &str =
-    "Its own health check (SMART) found worn places on it, which it has replaced with spare ones";
-const SMART_ERRORS: &str =
-    "Its own health check (SMART) reports errors, now or in the past. Check the drive";
-const SMART_ASLEEP: &str =
-    "Its health is not known yet. The drive is asleep or does not report it, and NekoServer does not wake it to ask";
-/// Each SMART finding: its id (saved beside the words as "reason_code", a format) and its
-/// words.
-const SMART_REASONS: [(&str, &str); 9] = [
-    ("passed", SMART_PASSED),
-    ("failed", SMART_FAILED),
-    ("nvme_critical", NVME_CRITICAL),
-    ("nvme_worn", NVME_WORN),
-    ("ssd_worn", SSD_WORN),
-    ("bad_sectors", BAD_SECTORS),
-    ("spare_sectors", SPARE_SECTORS),
-    ("smart_errors", SMART_ERRORS),
-    ("asleep", SMART_ASLEEP),
-];
-/// `r` says the SMART finding `code` (SMART_REASONS): its id and its words.
-fn smart_said(r: &mut Value, code: &str) {
-    let words = SMART_REASONS
-        .iter()
-        .find(|(id, _)| *id == code)
-        .map_or("", |(_, words)| words);
-    r["reason_code"] = json!(code);
-    r["reason"] = json!(words);
-}
-/// The SMART finding a reading names: its "reason_code"; for one saved by 2.0.0-rc.13 or
-/// earlier, which has none, its words as those releases wrote them (the same words then).
-fn smart_code(reading: &Value) -> Option<&'static str> {
-    let found = |hit: &dyn Fn(&(&str, &str)) -> bool| {
-        SMART_REASONS.iter().find(|row| hit(row)).map(|row| row.0)
-    };
-    match reading["reason_code"].as_str() {
-        Some(code) => found(&|row| row.0 == code),
-        None => found(&|row| reading["reason"] == row.1),
-    }
-}
-/// How much of a SATA SSD's rated writes are used, in percent (the standard "Percentage
-/// Used Endurance Indicator" of its device statistics, page 7), or Null. NVMe drives
-/// report wear in their own health log; this covers SATA SSDs (a common app SSD).
-fn sata_wear(v: &Value) -> Value {
-    let pages = v["ata_device_statistics"]["pages"].as_array();
-    let row = pages
-        .into_iter()
-        .flatten()
-        .filter(|page| page["number"] == 7)
-        .filter_map(|page| page["table"].as_array())
-        .flatten()
-        .find(|row| row["offset"] == 8 && row["flags"]["valid"] != false);
-    let used = row.map_or(&v["endurance_used"]["current_percent"], |row| &row["value"]);
-    num(used, 0.0, 255.0)
-}
-fn smart_summary(v: &Value, code: i32) -> Value {
-    let mut r = json!({"status":"unknown","temperature":null,"wear_percent":null});
-    smart_said(&mut r, "asleep");
-    if let Some(pass) = v["smart_status"]["passed"].as_bool() {
-        r["status"] = json!(if pass { "pass" } else { "fail" });
-        smart_said(&mut r, if pass { "passed" } else { "failed" });
-    } else {
-        return r;
-    }
-    // A drive with no sensor (a virtual disk, some USB and SAS drives) says 0: that is no
-    // reading, not "0 °C".
-    r["temperature"] = num(&v["temperature"]["current"], 1.0, 150.0);
-    r["wear_percent"] = num(
-        &v["nvme_smart_health_information_log"]["percentage_used"],
-        0.0,
-        1000.0,
-    );
-    if r["wear_percent"].is_null() {
-        r["wear_percent"] = sata_wear(v);
-    }
-    let critical = num(
-        &v["nvme_smart_health_information_log"]["critical_warning"],
-        0.0,
-        255.0,
-    );
-    if critical.as_f64().map(|n| n != 0.0).unwrap_or(false) {
-        r["status"] = json!("fail");
-        smart_said(&mut r, "nvme_critical");
-    } else if r["status"] == "pass" && r["wear_percent"].as_f64().unwrap_or(0.0) >= 90.0 {
-        r["status"] = json!("warning");
-        let worn = if v["nvme_smart_health_information_log"]["percentage_used"].is_null() {
-            "ssd_worn"
-        } else {
-            "nvme_worn"
-        };
-        smart_said(&mut r, worn);
-    }
-    if let Some(table) = v["ata_smart_attributes"]["table"].as_array() {
-        for row in table {
-            if num(&row["raw"]["value"], 0.0, 1e18).as_f64().unwrap_or(0.0) > 0.0 {
-                if row["id"] == 197 || row["id"] == 198 {
-                    r["status"] = json!("fail");
-                    smart_said(&mut r, "bad_sectors");
-                } else if row["id"] == 5 && r["status"] == "pass" {
-                    r["status"] = json!("warning");
-                    smart_said(&mut r, "spare_sectors");
-                }
-            }
-        }
-    }
-    if code >= 0 && code & 0b11111000 != 0 && r["status"] == "pass" {
-        r["status"] = json!("warning");
-        smart_said(&mut r, "smart_errors");
-    }
-    r
-}
 /// SMART readings kept from the last collection, one per drive.
 const SMART_KEPT: usize = 20;
 /// The `keep` newest SMART readings (by when each drive was checked). Keeping by name
@@ -546,17 +430,6 @@ fn smart_kept(saved: &Value, keep: usize) -> Value {
         .take(keep)
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect::<serde_json::Map<_, _>>())
-}
-/// The smartctl command for disk `dev`. A SATA disk (/dev/sdX) is also asked for its
-/// device statistics, where a SATA SSD says how worn it is (sata_wear); an NVMe disk says
-/// so in its own health log, and is not asked for an ATA log.
-fn smart_command(dev: &str) -> Vec<&str> {
-    let mut args = vec!["smartctl", "--json", "--health", "--attributes"];
-    if dev.starts_with("/dev/sd") {
-        args.push("--log=devstat");
-    }
-    args.extend(["--nocheck=standby", dev]);
-    args
 }
 fn smart(source: &str, identity: &str, cache: &mut Value, now: f64, interval: f64) -> Value {
     let Some(dev) = device(source) else {
@@ -573,7 +446,7 @@ fn smart(source: &str, identity: &str, cache: &mut Value, now: f64, interval: f6
         ["pass", "warning", "fail", "unknown"].contains(&text(&old["status"])),
         stamp.is_some_and(|s| now - s < interval),
     ) {
-        let mut kept = json!({"status":old["status"],"temperature":num(&old["temperature"],1.0,150.0),"wear_percent":num(&old["wear_percent"],0.0,1000.0),"checked_at":old["checked_at"]});
+        let mut kept = json!({"status":old["status"],"temperature":num(&old["temperature"],1.0,150.0),"wear_percent":num(&old["wear_percent"],0.0,1000.0),"too_hot":old["too_hot"] == true,"checked_at":old["checked_at"]});
         smart_said(&mut kept, code);
         return kept;
     }
@@ -979,7 +852,7 @@ fn member_smart(row: &mut Value, cache: &mut Value, now: f64, interval: f64) {
                 text(&health["reason"])
             ));
         }
-        member["smart"] = json!({"status": health["status"], "reason": health["reason"]});
+        member["smart"] = json!({"status": health["status"], "reason": health["reason"], "too_hot": health["too_hot"]});
     }
     if let Some(reason) = failing {
         if ["healthy", "warning", "rebuilding"].contains(&text(&row["status"])) {
@@ -3256,24 +3129,6 @@ fn space_advice(id: &str, full: bool) -> &'static str {
         _ => "It is 90% or more full. Backups and uploads stop once it is full. Free up space there before then.",
     }
 }
-/// What a drive's health alert says: what its own health check (SMART) found, in plain
-/// words, and what to do: the drive may fail and should be replaced while it still works.
-fn health_advice(id: &str, code: Option<&str>, failing: bool) -> String {
-    let found = match code {
-        Some("bad_sectors") => BAD_SECTORS,
-        Some("spare_sectors") => SPARE_SECTORS,
-        Some("failed" | "nvme_critical") => SMART_FAILED,
-        Some("nvme_worn" | "ssd_worn") => NVME_WORN,
-        _ => "Its own health check (SMART) reports errors",
-    };
-    let what = match (id, failing) {
-        ("os", true) => "It may stop working at any time. Your apps and files are on the other drives. Check that the Backups page shows recent completed backups, and move Linux to a new drive soon. RECOVERY.md explains how, under \"Replace the OS and reattach the existing store\".",
-        (_, true) => "It may stop working at any time, and what is on it with it. Check that the Backups page shows recent completed backups. Then move its files to a new drive while it still works: connect the new drive and, in the NekoServer folder, run sudo python3 migrate.py list. STORAGE.md explains how, under \"Moving to a bigger drive\".",
-        ("os", false) => "It still works, but plan to replace it, and keep the backups running.",
-        (_, false) => "It still works, but plan to replace it, and keep the backups running. To move its files to a new drive, run this command in the NekoServer folder: sudo python3 migrate.py. STORAGE.md explains how, under \"Moving to a bigger drive\".",
-    };
-    filled("{found}. {what}", &[("found", &found), ("what", &what)])
-}
 /// backup_secrets.py's key: without it every monthly snapshot holds the app password
 /// files in plain text (the monthly job says so in its log each run; the dashboard
 /// says so all the time, so it can't go unnoticed).
@@ -4723,10 +4578,19 @@ fn drive_state_alert(
         );
     }
 }
-/// A drive whose health (SMART) fails or warns.
+/// A drive whose health (SMART) fails or warns, and one that is too hot: two alerts, because
+/// heat does not mean that the drive is failing.
 fn drive_health_alert(out: &mut Alerts, d: &Value) {
     let id = text(&d["id"]);
     let name = text(&d["name"]);
+    if d["smart"]["too_hot"] == true {
+        out.add(
+            format!("heat:{id}"),
+            "warning",
+            filled("{name} is too hot", &[("name", &name)]),
+            HOT_ADVICE,
+        );
+    }
     let state = text(&d["smart"]["status"]);
     if state == "fail" || state == "warning" {
         let failing = state == "fail";
@@ -9561,6 +9425,7 @@ mod acceptance_tests {
 #[cfg(test)]
 mod user_panel_tests {
     use super::*;
+    use crate::drive_health::{BAD_SECTORS, SMART_FAILED, SPARE_SECTORS};
     /// Ask Neko's page is shown only when the assistant was chosen and its model is set up.
     #[test]
     fn the_assistant_is_shown_only_when_set_up() {
@@ -9924,6 +9789,17 @@ mod user_panel_tests {
             "{said}"
         );
     }
+    #[test]
+    fn a_drive_that_is_too_hot_is_not_called_failing() {
+        let hot = json!({"status": "pass", "too_hot": true, "temperature": 84});
+        let raised = alerts(&json!({"storage": [
+            {"id": "data_ssd", "name": "Apps drive", "status": "mounted", "smart": hot}]}));
+        assert_eq!(raised.as_array().unwrap().len(), 1, "{raised}");
+        assert_eq!(raised[0]["id"], "heat:data_ssd");
+        assert_eq!(raised[0]["level"], "warning");
+        assert_eq!(raised[0]["title"], "Apps drive is too hot");
+        assert_eq!(raised[0]["detail"], HOT_ADVICE);
+    }
     /// Samba stopped by the settings backup at work is that backup's plan, not an alert;
     /// stopped while it is not at work, or failed, it is.
     #[test]
@@ -10160,6 +10036,7 @@ mod user_panel_tests {
 mod round_two_tests {
     use super::*;
     use crate::common::filesystem_read_only;
+    use crate::drive_health::{BAD_SECTORS, SPARE_SECTORS};
     /// A whole sentence keeps its full stop (common::sanitize takes the last one off, and a
     /// cut after a sentence reads "sentence.…"); a reason cut mid-sentence keeps "…", and a
     /// command or file name at the end gets nothing added.
@@ -10196,58 +10073,6 @@ mod round_two_tests {
         assert!(!shown.contains(".…") && !shown.ends_with(".."), "{shown}");
         assert!(shown.ends_with('.') || shown.ends_with('…'), "{shown}");
     }
-    /// Virtual disks have no temperature sensor and say 0, which is no reading, not "0 °C".
-    #[test]
-    fn a_drive_with_no_temperature_sensor_shows_no_temperature() {
-        let read = |current: i64| {
-            smart_summary(
-                &json!({"smart_status": {"passed": true}, "temperature": {"current": current, "drive_trip": 0}}),
-                0,
-            )
-        };
-        assert!(read(0)["temperature"].is_null());
-        assert_eq!(read(0)["status"], "pass");
-        assert_eq!(read(34)["temperature"], 34);
-    }
-    /// A SATA SSD at 95% of its rated writes is said to be worn. smartctl gives a SATA SSD's
-    /// wear in its device statistics (page 7, "Percentage Used Endurance Indicator"), asked
-    /// for SATA disks only; an NVMe SSD says it in its own health log.
-    #[test]
-    fn a_worn_sata_ssd_is_said_worn() {
-        let sata = |used: i64, valid: bool| {
-            json!({"smart_status": {"passed": true}, "ata_device_statistics": {"pages": [
-                {"number": 1, "name": "General Statistics", "table": [{"offset": 8, "name": "Lifetime Power-On Resets", "value": 95}]},
-                {"number": 7, "name": "Solid State Device Statistics", "table": [{"offset": 8,
-                    "name": "Percentage Used Endurance Indicator", "size": 1, "value": used,
-                    "flags": {"value": 192, "string": "N--- ", "valid": valid, "normalized": true}}]}]}})
-        };
-        let worn = smart_summary(&sata(95, true), 0);
-        assert_eq!(worn["status"], "warning");
-        assert_eq!(worn["wear_percent"], 95);
-        assert!(worn["reason"]
-            .as_str()
-            .unwrap()
-            .starts_with("This SSD has used 90% or more"));
-        assert_eq!(smart_summary(&sata(12, true), 0)["status"], "pass");
-        assert_eq!(smart_summary(&sata(12, true), 0)["wear_percent"], 12);
-        // A figure the drive marks as not valid is no reading.
-        assert!(smart_summary(&sata(95, false), 0)["wear_percent"].is_null());
-        // smartctl 7.4's own summary of it, when the table is not there.
-        let summary =
-            json!({"smart_status": {"passed": true}, "endurance_used": {"current_percent": 91}});
-        assert_eq!(smart_summary(&summary, 0)["status"], "warning");
-        // An NVMe SSD keeps its own words; a disk without the figure has none.
-        let nvme = json!({"smart_status": {"passed": true}, "nvme_smart_health_information_log": {"percentage_used": 96, "critical_warning": 0}});
-        assert_eq!(smart_summary(&nvme, 0)["reason"], NVME_WORN);
-        assert!(
-            smart_summary(&json!({"smart_status": {"passed": true}}), 0)["wear_percent"].is_null()
-        );
-        assert_eq!(smart_summary(&nvme, 0)["reason_code"], "nvme_worn");
-        // Asked of SATA disks only.
-        assert!(smart_command("/dev/sda").contains(&"--log=devstat"));
-        assert!(!smart_command("/dev/nvme0n1").contains(&"--log=devstat"));
-        assert_eq!(smart_command("/dev/sda").last(), Some(&"/dev/sda"));
-    }
     /// A SMART reading kept from the last collection is known by its finding's id, and
     /// said in this release's words; one an earlier release kept, with no id, by its words.
     /// The advice follows the id too.
@@ -10265,6 +10090,12 @@ mod round_two_tests {
             (&json!(SPARE_SECTORS), &json!("spare_sectors"))
         );
         let old = kept(json!({"status": "fail", "checked_at": 900.0, "reason": BAD_SECTORS}));
+        assert_eq!(old["too_hot"], false);
+        let hot = kept(
+            json!({"status": "pass", "checked_at": 900.0, "reason_code": "passed",
+            "too_hot": true}),
+        );
+        assert_eq!(hot["too_hot"], true);
         assert_eq!(old["reason_code"], "bad_sectors");
         let advice = health_advice("media_hdd", smart_code(&reworded), false);
         assert!(advice.starts_with(SPARE_SECTORS), "{advice}");

@@ -867,7 +867,7 @@ function serverApps(s) {
 }
 const severity = urgent => (urgent ? 'critical' : 'warning');
 /* Alerts about a drive: its guide, and the drives panel's cat. */
-const STORAGE_ISSUE = /^(mount|space|smart|nas|array-[a-z]+):/;
+const STORAGE_ISSUE = /^(mount|space|smart|heat|nas|array-[a-z]+):/;
 /* The jobs that update (the monthly run: backup, then updates; the update night, the
  * daily check, a NekoServer upgrade, the system updates): their guide is about updates,
  * not backups. */
@@ -890,6 +890,7 @@ const ALERT_GUIDES = [
   [id => id.startsWith('tailscale:') || id === OWNER_CHOICE, 'remote'],
   [id => id.startsWith('integrity:'), 'integrity'],
   [id => id.startsWith('smart:'), 'health'],
+  [id => id.startsWith('heat:'), 'drive_heat'],
   [id => STORAGE_ISSUE.test(id) || id.startsWith('share:'), 'storage'],
   [id => id === 'backups:old-kept', 'old_backups'],
   [id => id.startsWith('job:') || ['backup-key', 'backups:not-on-drive'].includes(id), 'backup'],
@@ -1087,6 +1088,9 @@ function awayIssue(disk, name) {
   const [title, detail] = DRIVE_AWAY_ALERTS[disk.status] || DRIVE_AWAY_ALERTS.missing;
   return [filled(title, { name }), detail];
 }
+/* Said of a drive that is too hot (drive_health.rs HOT_ADVICE). */
+const HOT_DRIVE =
+  'The drive slows itself down to protect itself. Heat alone does not mean that it is failing. Check that your server’s fans turn and that air can reach the drive.';
 function driveIssues(s, add) {
   arrayIssues(s, add);
   for (const disk of s.storage) {
@@ -1128,6 +1132,15 @@ function driveIssues(s, add) {
         text(smart.reason, 'Its health check found a problem. Select View guide for what to do.'),
         'health',
         severity(smart.status === 'fail')
+      );
+    }
+    if (smart.too_hot === true) {
+      add(
+        'heat:' + disk.id,
+        filled('{drive} is too hot', { drive: asGiven(name) }),
+        HOT_DRIVE,
+        'drive_heat',
+        'warning'
       );
     }
   }
@@ -9443,6 +9456,7 @@ function fullness(percent) {
 }
 // A drive's own health check (SMART) in the words of its alert (driveIssues).
 const SMART_WORDS = { pass: 'Passed', fail: 'Failing', warning: 'May fail' };
+const TOO_HOT = 'too hot';
 function smartLine(smart) {
   if (smart.status === 'nas') {
     return el('p', '', 'Health: watched by your NAS. Keep its own alerts on.');
@@ -9454,6 +9468,7 @@ function smartLine(smart) {
     joined([
       filled('Health: {state}', { state: SMART_WORDS[smart.status] || LABELS.unknown }),
       numeric(smart.temperature) ? degrees(smart.temperature) : '',
+      smart.too_hot === true ? TOO_HOT : '',
       smart.checked_at ? filled('checked {time}', { time: ago(smart.checked_at) }) : ''
     ])
   );
@@ -9491,7 +9506,7 @@ function memberRow(m) {
     : '';
   const row = el('div', 'row');
   row.append(
-    el('span', 'mono', joined([text(m.device, 'drive'), errors, health])),
+    el('span', 'mono', joined([text(m.device, 'drive'), errors, health, smart.too_hot === true ? TOO_HOT : ''])),
     badge(smart.status === 'fail' || memberFaulty(m) ? 'fail' : 'pass', text(m.state, 'state unknown'))
   );
   return row;
@@ -9531,6 +9546,9 @@ function driveCard(disk, old, arrays) {
   );
   if (smart.reason && !['pass', 'nas'].includes(smart.status)) {
     card.append(hint(text(smart.reason)));
+  }
+  if (smart.too_hot === true) {
+    card.append(hint(HOT_DRIVE));
   }
   if (disk.network === true) {
     const nas = nasLine();
@@ -10827,6 +10845,17 @@ const GUIDES = {
       'For the system drive, follow RECOVERY.md, “Replace the OS and reattach the existing store”.'
     ],
     extra: 'sudo python3 migrate.py list\nsudo python3 migrate.py move --drive media_hdd --to <UUID>'
+  },
+  /* A drive that is too hot, and not failing (drive_health.rs). */
+  drive_heat: {
+    title: 'A drive is too hot',
+    intro: 'A hot drive slows itself down to protect itself. Heat alone does not mean that the drive is failing.',
+    steps: [
+      'Check that your server’s fans turn and that nothing covers its air openings. Fans & lights shows the fans.',
+      'Switch your server off and remove the dust inside.',
+      'Give the drive more air: move your server out of a closed cupboard, or fit a small heat sink on the SSD.',
+      'Wait 30 minutes. NekoServer then reads the temperature again, and the alert goes away once the drive has cooled down.'
+    ]
   },
   acceptance: {
     title: 'Check that everything really works',

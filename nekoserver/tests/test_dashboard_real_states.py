@@ -37,6 +37,17 @@ class RealStatesTests(unittest.TestCase):
         for words in ('migrate.py list', 'Replace the OS and reattach the existing store', 'Backups'):
             self.assertIn(words, guide)
 
+    def test_a_hot_drive_is_not_called_failing(self):
+        # Heat has its own alert and its own guide, beside a health check that passed.
+        smart = {'status': 'pass', 'reason': 'passed', 'too_hot': True, 'temperature': 84}
+        drive = {'id': 'data_ssd', 'name': 'Apps drive', 'status': 'mounted', 'smart': smart}
+        alert = {'id': 'heat:data_ssd', 'level': 'warning', 'title': 'Apps drive is too hot', 'detail': 'x'}
+        for alerts in ([alert], []):  # the collector's alert, and the page's own
+            with self.subTest(alerts=bool(alerts)):
+                issues = page(('issueDetails', status(storage=[drive], alerts=alerts)))[0]
+                self.assertEqual([(i['id'], i['guide']) for i in issues], [('heat:data_ssd', 'drive_heat')])
+                self.assertEqual(issues[0]['title'], 'Apps drive is too hot')
+
     def test_an_app_stopped_by_a_job_says_this_may_be_expected(self):
         # While a job that stops or restarts the apps runs (the update night, the backups, the
         # monthly check, an upgrade), an app's alert says this may be expected, not only

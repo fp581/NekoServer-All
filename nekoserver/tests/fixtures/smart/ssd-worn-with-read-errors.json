@@ -1,0 +1,101 @@
+{
+  "json_format_version": [
+    1,
+    0
+  ],
+  "smartctl": {
+    "version": [
+      7,
+      5
+    ],
+    "exit_status": 64
+  },
+  "device": {
+    "name": "/dev/sdb",
+    "type": "sat",
+    "protocol": "ATA"
+  },
+  "model_name": "Samsung SSD 850 EVO 500GB",
+  "serial_number": "INVENTED-0005",
+  "smart_status": {
+    "passed": true
+  },
+  "temperature": {
+    "current": 36
+  },
+  "ata_smart_attributes": {
+    "revision": 16,
+    "table": [
+      {
+        "id": 5,
+        "name": "Reallocated_Sector_Ct",
+        "value": 98,
+        "worst": 98,
+        "thresh": 10,
+        "when_failed": "",
+        "raw": {
+          "value": 0,
+          "string": "0"
+        }
+      },
+      {
+        "id": 177,
+        "name": "Wear_Leveling_Count",
+        "value": 1,
+        "worst": 1,
+        "thresh": 0,
+        "when_failed": "",
+        "raw": {
+          "value": 2950,
+          "string": "2950"
+        }
+      },
+      {
+        "id": 187,
+        "name": "Uncorrectable_Error_Cnt",
+        "value": 96,
+        "worst": 96,
+        "thresh": 0,
+        "when_failed": "",
+        "raw": {
+          "value": 2174,
+          "string": "2174"
+        }
+      },
+      {
+        "id": 199,
+        "name": "CRC_Error_Count",
+        "value": 100,
+        "worst": 100,
+        "thresh": 0,
+        "when_failed": "",
+        "raw": {
+          "value": 0,
+          "string": "0"
+        }
+      }
+    ]
+  },
+  "ata_device_statistics": {
+    "pages": [
+      {
+        "number": 7,
+        "name": "Solid State Device Statistics",
+        "table": [
+          {
+            "offset": 8,
+            "name": "Percentage Used Endurance Indicator",
+            "size": 1,
+            "value": 99,
+            "flags": {
+              "value": 192,
+              "string": "N--- ",
+              "valid": true,
+              "normalized": true
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
