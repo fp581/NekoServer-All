@@ -133,6 +133,30 @@ map names the findings row of each run instead.
 **Lab (before a release, when the code it covers changed).** `lab/nas_lab.py`: the iSCSI
 interruption tests, which need a kernel with iSCSI and a VM; run by hand as root.
 
+**How long the space will last (by a person on a test machine).** The arithmetic is held by unit
+tests (`space_forecast.rs`), and `cargo test replay -- --ignored --nocapture` prints a year of
+made-up households to read. What needs a machine, never one with a family's files:
+
+1. *Weeks without waiting.* Stop `nekoserver-dashboard-collect.timer` and write
+   `/srv/nekoserver/dashboard-state/space.json` by hand: the drive's UUID (`findmnt -no UUID
+   /mnt/nekoserver-media`), and eight weeks of `[day, total, used, own]`, `day` counted from
+   1970-01-01 (`echo $(( $(date +%s) / 86400 ))`) and `total` the drive's own
+   (`df -B1 --output=used,avail`, the two added). Start the timer again. Within a minute **Server
+   health** must say the time that `total`, `used` and the reserve give. Try steady weeks, one big
+   copy, shrinking weeks, four weeks only, and a week left out.
+2. *The clock moved forward* day by day for six weeks (NTP off) while files are added: the sentence
+   changes from "Not enough history yet" to a time on the day it named. Then the clock put back:
+   no reading from the future stays.
+3. *The measurement.* `sudo systemctl start nekoserver-space-measure.service` with real apps: the rows
+   and "Everything else" add up to what `df` says is used, and the log has no error. Started again at
+   once, it says that this week is measured. With `space-sizes.json` moved away, start it, then an app
+   backup: it must end within 15 seconds and leave no file.
+4. *No room.* Fill the media drive until less is free than **Room for the next backups and updates**
+   says the monthly check needs, less than a week before the 1st: the alert comes on the page and once
+   on the phone. The monthly check, started by hand, must refuse for the same reason.
+5. *Real hardware.* How long the measurement takes over a full photo library on a hard drive, and
+   whether a film that plays meanwhile stutters.
+
 ## Sealed off from the real computer
 
 The Python tests never touch the computer they run on. They pass the same way on CI's

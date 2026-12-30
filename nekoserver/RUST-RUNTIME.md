@@ -29,6 +29,7 @@ This page is the technical reference for the compiled program that runs NekoServ
 | weekly | Scheduled mounted external add-only photo copy |
 | hdd-policy | Guarded media SATA standby setup at installation/boot |
 | system-check | Daily (`nekoserver-system-check.timer`), installs nothing: the Linux package updates waiting (after refreshing the package lists on Debian, Ubuntu and openSUSE) and whether a restart is needed, for the Updates page's **Linux updates** tab (`backups/updates/system.json`) |
+| space-measure | Started at 05:30, 06:00 and 06:30 (`nekoserver-space-measure.timer`), it measures once a week, on Sunday or the first morning after: the size of each kind of files, each app, the backups and Docker's folder, and the room the next monthly check and app updates need. It only reads, starts only when no other task is at work, and ends within 15 seconds when one starts. The dashboard shows the result (`dashboard-state/space-sizes.json`) |
 | home-address | Every five minutes (`nekoserver-home-address.timer`): whether the server's home-network address changed; only when a new one is still there a minute later does it start `home_address.py move`, which runs setup again (setup is Python) |
 | notify | Phone alerts through ntfy, and durable deduplication/retry tracking |
 | app-snapshot | Nightly private media app state snapshots on the separate media drive |

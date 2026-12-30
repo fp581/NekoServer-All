@@ -8,6 +8,8 @@ NekoServer updates the apps once a week, at night, and checks all the backups on
 | **Weekly app updates** (`nekoserver-updates.timer`) | Wednesday nights (or the day in `maintenance.update_day`) at the monthly time setup asked for (`backup_times.monthly`, 02:30 unless you said otherwise), never on the 1st | Installs each version that has waited long enough, one app at a time (see below). | Only the app being updated, for a few minutes |
 | **Monthly check** (`nekoserver-maintenance.timer`) | The 1st of each month at the monthly time (`backup_times.monthly`) | Compares every backup copy with its checksum, takes a snapshot of every app and tests that it can be restored. An app that is down is left out and named, so the others still get theirs. It updates nothing. | Every app, while the snapshot is written |
 
+**Server health** → **Room for the next backups and updates** says days ahead whether the monthly check and the update night have the room they need ([DASHBOARD.md](DASHBOARD.md#how-long-the-space-will-last)).
+
 All three use your `timezone` setting (the server's own unless you set one: `"auto"`), daylight saving included. The update nights and the monthly check never catch up a missed night in the daytime. They check the night window (`maintenance.night_end_hour`) before they stop anything, and again before they install. They share one lock with the backups and setup, so no two of them ever run at once. If one is cut off (a power cut), `nekoserver-maintenance-resume.service` finishes or undoes it, from the same note.
 
 These are timers on the server. They run without the dashboard or a chat session.
