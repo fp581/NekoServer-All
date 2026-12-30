@@ -343,7 +343,7 @@ pub fn run(a: &Args) -> Result<()> {
 fn changes_at_work() -> bool {
     let changing = common::operation_elsewhere(Path::new(*common::OPERATION_LOCK))
         && (drives_job().is_some() || upgrade_at_work() || common::setup_running());
-    changing || crate::switch_off::pausing()
+    changing || crate::switch_off::apps_closed()
 }
 
 /// Whether an upgrade or its resume is at work, told by its services: its record stays

@@ -14,7 +14,7 @@ It describes 2.0, with who can see the dashboard as it is from 2.1 on. Every sta
 
 ## Who is trusted with what
 
-NekoServer has **one role**: the person who knows the dashboard PIN. **The PIN is meant to give full control of the server.** It can add and remove apps, move data between drives, and start backups and restores that run with the server's highest rights. Treat it like the server's admin password. Accounts for each family member, with less than full control, are planned for a later release.
+NekoServer has **one role**: the person who knows the dashboard PIN. **The PIN is meant to give full control of the server.** It can add and remove apps, move data between drives, switch the server off, and start backups and restores that run with the server's highest rights. Treat it like the server's admin password. Accounts for each family member, with less than full control, are planned for a later release.
 
 | Who | What they can do | What they cannot do |
 | --- | --- | --- |

@@ -105,7 +105,9 @@ pub(super) fn after_start(machine: &dyn Machine, files: &Files, mut note: Note) 
         // Docker waits for that drive too. Once it is connected, or at the next start, this
         // runs again (drive_return.rs).
         look.end(DRIVE_MISSING);
-        return Ok(());
+        // From now on the time since the switch-off is not all time off.
+        note.set("asked_at", Value::Null);
+        return note.save(&files.note);
     }
     look.compare_disks(&note);
     let rows = note.rows("containers").to_vec();
@@ -237,10 +239,10 @@ impl Look<'_> {
         let runs = |row: &&Value| !left.iter().any(|one| one["id"] == row["id"]);
         loop {
             let waiting: Vec<Value> = rows.iter().filter(runs).filter(silent).cloned().collect();
-            let starting = close::apps_of(&waiting);
-            let ready = total - starting.len() - close::apps_of(left).len();
-            self.last["apps"] = json!({"total": total, "running": ready});
-            self.last["starting"] = json!(starting);
+            // An app can be both: its database did not start, and so it does not answer.
+            let not_ready = close::apps_of(&[&waiting[..], left].concat()).len();
+            self.last["apps"] = json!({"total": total, "running": total - not_ready});
+            self.last["starting"] = json!(close::apps_of(&waiting));
             self.tell();
             if waiting.is_empty() || self.passed() >= APPS_SECS {
                 return;

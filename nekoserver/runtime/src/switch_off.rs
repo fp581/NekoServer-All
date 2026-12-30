@@ -346,6 +346,12 @@ impl Run<'_> {
         let units = self.machine.units(waits::AT_WORK)?;
         Ok(waits::task_among(&units).or_else(|| self.machine.beside_services()))
     }
+    /// Nothing that a switch-off would cut off is at work, now that the apps are closed.
+    fn nothing_in_the_way(&self) -> Result<bool> {
+        let units = self.machine.units(waits::AT_WORK)?;
+        let task = waits::task_in_the_way(&units);
+        Ok(task.is_none() && self.machine.beside_services().is_none())
+    }
     fn task_at_work(&self) -> Result<Option<String>> {
         Ok(self.services_at_work()?.or_else(|| self.machine.holder()))
     }
@@ -501,7 +507,7 @@ impl Run<'_> {
                     self.note.set("ends", ends + self.pause);
                     self.save()?;
                 }
-                Some(Ask::Power(how)) if self.services_at_work()?.is_none() => {
+                Some(Ask::Power(how)) if self.nothing_in_the_way()? => {
                     self.note.set("asked", how.word());
                     self.note.set("asked_at", self.machine.now());
                     self.note.set("going_since", self.machine.uptime());
@@ -629,6 +635,17 @@ fn remove(path: &Path) -> Result<()> {
 /// so a note can never hold the server for good.
 pub(crate) fn pausing() -> bool {
     at_work(&Files::default(), &machine::at_work)
+}
+/// The same, once it has begun to close the apps: a drive that comes back now is mounted
+/// afterwards. While tasks are still waited for, the drive's return is one of them; it must
+/// not wait for this in turn.
+pub(crate) fn apps_closed() -> bool {
+    closed(&Files::default(), &machine::at_work)
+}
+fn closed(files: &Files, program_runs: &dyn Fn() -> bool) -> bool {
+    let waiting =
+        matches!(Note::read(&files.note), Saved::Whole(note) if note.phase() == Phase::Waiting);
+    !waiting && at_work(files, program_runs)
 }
 fn at_work(files: &Files, program_runs: &dyn Fn() -> bool) -> bool {
     match Note::read(&files.note) {

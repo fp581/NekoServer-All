@@ -76,6 +76,7 @@ fn a_missing_drive_is_said_at_once_after_a_planned_start() {
     seen(&server.last());
     assert_eq!(server.last()["state"], "drive_missing");
     assert!(!server.did("run jellyfin-jellyfin"));
+    assert!(server.note().number("asked_at").is_none());
     // Its cable pushed in again: drive_return.rs runs the service once more.
     server.away.borrow_mut().clear();
     server.disks.borrow_mut().push(disk("HDD", "h1"));
@@ -128,6 +129,18 @@ fn an_app_that_needs_long_is_waited_for_and_then_left_to_its_own_alert() {
         json!(["qBittorrent", "Immich", "Jellyfin"])
     );
     assert!((900.0..1000.0).contains(&server.up.get()));
+}
+/// Its database did not start, so the app does not answer either: counted once.
+#[test]
+fn an_app_with_two_troubles_is_counted_once() {
+    let server = off("two-troubles");
+    server.starts_again(600.0);
+    server.silent_until.set(1e9);
+    server.broken.borrow_mut().push("immich-database".into());
+    starts(&server);
+    let last = server.last();
+    assert_eq!(last["apps"], json!({"total": 3, "running": 0}));
+    assert_eq!(last["left"], json!(["Immich"]));
 }
 /// A change to the drives that stopped half way keeps the apps where they are.
 #[test]

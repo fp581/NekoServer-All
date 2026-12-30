@@ -244,7 +244,7 @@ impl Page {
             .split_whitespace()
             .map(str::to_string)
             .collect();
-        if let Some(task) = waits::task_among(&units).or_else(waits::beside_services) {
+        if let Some(task) = waits::task_in_the_way(&units).or_else(waits::beside_services) {
             return refuse("E47", &filled(JUST_STARTED, &[("task", &task)]));
         }
         self.pass_on(note, Ask::Power(how))

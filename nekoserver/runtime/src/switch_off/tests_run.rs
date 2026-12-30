@@ -373,6 +373,9 @@ fn the_server_is_held_only_while_the_program_is_there() {
         note.save(&server.files.note).unwrap();
         assert_eq!(at_work(&server.files, &|| true), held, "{phase:?}");
         assert!(!at_work(&server.files, &|| false), "{phase:?}");
+        // The return of a drive is itself waited for at first, so it does not wait then.
+        let drive_waits = held && phase != Phase::Waiting;
+        assert_eq!(closed(&server.files, &|| true), drive_waits, "{phase:?}");
     }
 }
 /// The operation lock is not held while tasks are waited for: a backup in line for its own

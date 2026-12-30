@@ -37,6 +37,13 @@ fn tasks(units: &[String]) -> impl Iterator<Item = &str> {
 pub(super) fn task_among(units: &[String]) -> Option<String> {
     tasks(units).next().map(task_words)
 }
+/// The same once the apps are closed: the service of a drive that came back meanwhile waits
+/// for this one to end (switch_off::apps_closed), so it is not in its way.
+pub(super) fn task_in_the_way(units: &[String]) -> Option<String> {
+    const WAITS_FOR_THIS: &str = "nekoserver-drive-return.service";
+    let mut others = tasks(units).filter(|unit| *unit != WAITS_FOR_THIS);
+    others.next().map(task_words)
+}
 fn task_words(unit: &str) -> String {
     let name = unit.trim_end_matches(SERVICE);
     let running = |job: &str| filled("{job} is running now.", &[("job", &job)]);
@@ -201,6 +208,19 @@ mod tests {
             "nekoserver-app-backup.timer",
         ]);
         assert_eq!(task_among(&quiet), None);
+    }
+    /// A drive that comes back while the apps are closed waits for the pause to end: it must
+    /// not keep the server from being switched off.
+    #[test]
+    fn a_drive_that_came_back_is_waited_for_only_while_the_apps_run() {
+        let back = units(&["nekoserver-drive-return.service"]);
+        assert!(task_among(&back).is_some());
+        assert_eq!(task_in_the_way(&back), None);
+        let backup = units(&[
+            "nekoserver-drive-return.service",
+            "nekoserver-app-backup.service",
+        ]);
+        assert!(task_in_the_way(&backup).is_some());
     }
     /// The monthly check starts an app and judges it: qBittorrent closed under it would
     /// look like an update that failed.
