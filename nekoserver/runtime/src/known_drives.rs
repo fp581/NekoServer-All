@@ -757,6 +757,19 @@ fn name_row(
         row["reason"] = json!(reason);
     }
 }
+/// The disks of `noted`, one of the note's `drives`, as the page about a lost drive names
+/// them, each with whether it is connected now.
+pub fn disks_under(noted: &Value, disks: &[Value], smart: &Value) -> Vec<Value> {
+    let connected = Connected::of(disks, smart, &|_| None);
+    known_in(&noted["disks"])
+        .iter()
+        .map(|known| {
+            let mut disk = shown(&known.drive);
+            disk["answers"] = json!(connected.find(&known.drive).is_some());
+            disk
+        })
+        .collect()
+}
 fn shown(drive: &Drive) -> Value {
     json!({"model": drive.model, "serial": drive.serial, "size_bytes": drive.size_bytes,
         "by_id": drive.by_id, "case": drive.case})
@@ -1306,6 +1319,15 @@ mod tests {
         assert_eq!(look(&all[..2], &cfg)["d3"], noted["d3"], "d3 is away");
         let fewer = look(&all[..2], &json!({"storage": {"data_ssd": {}}}));
         assert!(fewer["d3"].is_null(), "d3 is not NekoServer's any more");
+    }
+    #[test]
+    fn a_lost_drives_disks_are_named_with_whether_they_are_connected() {
+        let noted = json!({"disks": [drive("A").to_note(), drive("B").to_note()]});
+        let named = disks_under(&noted, &[disk("sdb", "B")], &Value::Null);
+        assert_eq!(named[0]["serial"], "A");
+        assert_eq!(named[0]["answers"], false);
+        assert_eq!(named[1]["answers"], true);
+        assert!(disks_under(&Value::Null, &[], &Value::Null).is_empty());
     }
     #[test]
     fn a_damaged_note_is_no_note_and_only_the_newest_mirrors_are_kept() {

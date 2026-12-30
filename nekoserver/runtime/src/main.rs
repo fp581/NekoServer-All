@@ -5,6 +5,7 @@ mod assist;
 mod backup;
 mod backup_here;
 mod bays;
+mod broken_drive;
 mod cards;
 mod cardset;
 mod clean_stop;

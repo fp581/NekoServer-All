@@ -199,7 +199,7 @@ fn media_named(cfg: &Value) -> bool {
 /// When a copy was made, by its name; None for a name that is no copy's.
 type Made = fn(&str) -> Option<f64>;
 /// When the newest copy of `job` on the backups' drive was made; None when there is none.
-fn newest_copy(cfg: &Value, job: &str) -> Option<f64> {
+pub(crate) fn newest_copy(cfg: &Value, job: &str) -> Option<f64> {
     let media = Path::new(cfg["media_mount"].as_str().unwrap_or(""));
     if job == "archive" {
         return archive_copied(&archive_folder(cfg, media));

@@ -5898,6 +5898,8 @@ pub fn run(a: &Args) -> Result<()> {
     let storage = crate::storage::Storage::default();
     result["data_kinds"] = json!(crate::storage::data_kinds(&cfg, &storage.look()));
     result["storage_job"] = storage.job_with(&cfg);
+    // The page about a broken or missing drive.
+    result["lost_drives"] = json!(crate::broken_drive::reading(&cfg, &result, &cache, now));
     // The Media folders page's last change (media_locations.py).
     let media = crate::media_folders::Folders::default().last_change();
     result["media_change"] =
