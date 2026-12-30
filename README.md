@@ -32,7 +32,7 @@ Optional extras: Steam on your TV, phone alerts, outage warnings when your serve
 - **A 64-bit Intel or AMD PC** (x86_64). ARM boards such as the Raspberry Pi are not supported.
 - **Linux**, one of: Debian 12+, Ubuntu 24.04+ (and Linux Mint and others built on them), Arch Linux, Fedora 42+, RHEL 10+ (and Rocky Linux, AlmaLinux, CentOS Stream 10), openSUSE Leap 16+ or Tumbleweed; SELinux can stay switched on. 2.0 has been installed and run for real on Ubuntu, Debian, Fedora and CachyOS; on openSUSE and RHEL it is written and unit-tested but not yet run end to end. [SUPPORT.md](nekoserver/SUPPORT.md) says what is tested on each.
 - **Memory**: 8 GB or more.
-- **Storage**: one drive is enough, already formatted. The system drive (the drive Linux runs from) also works if it has about 70 GB free. More drives let you keep the apps, the media and the backups apart. Setup never formats a drive.
+- **Storage**: one drive is enough, new and empty or already formatted. The system drive (the drive Linux runs from) also works if it has about 70 GB free. More drives let you keep the apps, the media and the backups apart. Setup never formats a drive that has anything on it. It prepares a new, empty drive only when you choose it.
 
 Try it on a spare computer or a virtual machine first.
 
@@ -94,7 +94,7 @@ To remove NekoServer, first look at the choices with `bash uninstall.sh --dry-ru
 
 ## Promises
 
-- **No drive is erased unless you say so.** Setup never formats a drive, and leaves what is on your drives in place. The dashboard erases a disk only when you press a button that says so, type the words it shows and enter your PIN.
+- **No drive is erased unless you say so.** Setup never formats a drive that has anything on it. It prepares a new, empty drive only when you choose it. It leaves what is on your other drives in place. The dashboard erases a disk only when you press a button that says so, type the words it shows and enter your PIN.
 - **Your server is not opened to the internet.** No port forwarding, no public address. (One exception is yours to switch on: a port for qBittorrent. [SECURITY.md](SECURITY.md) explains it.)
 - **It checks that each drive is the right one.** If a drive is not connected, the apps that need it stay stopped, so nothing is written in its place.
 - **It says "not tested yet"** when nobody has checked, instead of "passed".

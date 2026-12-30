@@ -592,6 +592,42 @@ never against anyone's only data.
 | F12 | A NAS that shares the media folder (NFS) is off when the server starts | The server starts; the apps stay stopped, never writing to the empty folder; once the NAS answers, the folder is mounted and the apps start | `a_mounted_shared_folder_is_never_released_and_an_automount_is_no_mount` (runtime/src/drive_return.rs:547), `a_folder_the_nas_shares_is_checked_by_its_address` (runtime/src/backup.rs:4800: only the automount there is "not mounted"), `test_the_line_in_fstab_never_holds_up_the_start` (tests/test_nfs_storage.py:79), `test_a_nas_that_is_off_is_said_when_the_folder_is_opened` (tests/test_nfs_storage.py:634); on the gate machine, J11 (d) |
 | F13 | A setup step fails (a blocked download, Docker stopped) | The reason is shown with the fix setup knows; "Retry this step" runs that step and the steps that waited for it, nothing that is done; three tries at most; the dashboard gives the fix and the command and never runs setup | `test_every_entry_is_found_by_the_words_of_its_failure`, `test_a_retry_that_works_lets_the_run_go_on_as_if_nothing_failed`, `test_a_retry_that_fails_again_is_asked_again_up_to_three_times`, `test_a_retry_run_does_only_those_steps`, `test_a_step_is_retried_three_times_at_most_then_left_for_later`, `test_the_dashboard_never_runs_setup` (tests/test_known_fixes.py), `a_setup_step_that_failed_is_said_with_its_fix_and_the_command` (runtime/src/collect.rs), `test_a_step_that_failed_has_its_reason_its_fix_and_retry` (tests/test_setup_flow.py); on the gate machine: one step broken on purpose, fixed, and retried from the window |
 
+## A new, empty drive prepared by setup
+
+The one place where setup itself writes a filesystem (`empty_drive.py`, `new_drives.py`), so it
+is tried on disks whose loss costs nothing, never on a person's. CI proves the rule and the
+writes on loop devices (`tests/storage-loop-tests.sh`): blank disks, every filesystem and set
+of drives it has a tool for, the same with their signs wiped, and a stop after each write. It
+cannot prove the cases below: a runner has no disk to pull out, no serial number on a label and
+no drive straight from the shop. For every disk that must not be touched, take
+`sudo sha256sum /dev/disk/by-id/<disk>` before and after: the two must be the same.
+
+- **UI-SETUP-008 New drives, in the terminal.** The VM with two bare disks (one SATA, one NVMe
+  or virtio, each with a serial number set in the VM). Choose one for each role. Expected: the
+  list says `new and empty: NekoServer prepares it`; Enter takes neither; each is confirmed with
+  its serial number and a typed `yes`; the review names both; after the approval both are
+  prepared, all apps run, and both open after a restart.
+- **UI-SETUP-009 The same in the setup window**, once with one bare disk for both roles.
+  Expected: no new drive is chosen when the page opens; **Choose another drive** shows the page
+  again; **Back** on the review and stopping setup there leave the disks bare (same checksum).
+- **UI-SETUP-010 A disk with files beside a bare one.** Four more disks: exFAT with files; ext4
+  whose signature was taken away with `wipefs --all`; a disk with an empty partition table; one
+  member of a mirror that is not assembled. Expected: only the bare disk is offered, each other
+  one says why not, and after the whole installation their checksums are the same.
+- **UI-SETUP-011 The disk changes after it was chosen.** On the review, write a few bytes into the
+  chosen disk from a second terminal, then approve. Again with the disk detached, and with
+  another bare disk attached in its place. Expected: setup stops before it prepares the drive,
+  says why, and wrote nothing.
+- **REC-010 Power off while the drive is prepared.** Switch the VM off right after
+  `Preparing your new drive`, at several moments. Expected: setup run again offers
+  **Finish preparing this drive**, or uses the drive when it was ready, and never offers another
+  disk's partition to finish.
+- **REC-011 The media drive is lost, and the new one is bare** (RECOVERY.md, "The apps drive or
+  the media drive broke"). Expected: no format command is needed at any point.
+- **REC-012 Drives straight from the shop** (real hardware): one hard drive, one SSD and one USB
+  drive, plugged in as sold. Look only, write nothing. Expected: note for each whether it reads
+  as empty, how long the look took, and that the USB drive's row says that it is formatted.
+
 ## Compatibility fixtures
 
 Every release must show that it still reads its supported historical formats. What

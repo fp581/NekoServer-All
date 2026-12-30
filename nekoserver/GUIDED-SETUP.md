@@ -8,7 +8,7 @@ The technical details (how the setup window works inside, every guided step, run
 
 Have these ready:
 
-- **Your drives, plugged in and formatted** (ext4 is the safe choice). Setup never formats a drive.
+- **Your drives, plugged in.** Each can be new and empty, or already formatted (ext4 is the safe choice). Setup never formats a drive that has anything on it. It prepares a new, empty drive only when you choose it.
   - A fast one for the apps, best an SSD. Setup calls it the apps drive. It needs at least **20 GB** free. **100 GB** or more is recommended.
   - A big one for your films and the backups, often a hard drive (HDD). Setup calls it the media drive. It needs at least **50 GB** free. **500 GB** or more is recommended.
   - If you have one, a USB drive for the weekly USB copy: the USB backup drive. It must be a drive of its own, formatted ext4 or exFAT, with at least 18 GB.
@@ -158,7 +158,8 @@ Everything connected to this server:
 Three things to know about this list:
 
 - **You never type a drive's name.** The names in the details (`sda1`, `sdb1`) are Linux's own and can change at the next start. NekoServer remembers a drive by its ID (the UUID in the details).
-- **Setup never formats a drive.** For a new drive the list gives the command to run yourself.
+- **Setup never formats a drive that has anything on it.** It prepares a new, empty drive only when you choose it. Before the list, setup looks closely at each drive that seems empty. That can take a minute for each. A drive with nothing at all on it says `new and empty: NekoServer prepares it`. For any other drive that can't be used, the list says why, and how to format it yourself.
+- **A new USB drive is usually formatted already** (exFAT or NTFS), so it does not count as empty. With exFAT it can be your USB backup drive as it is. To use it for your apps or your media, format it as ext4 first, which erases everything on it.
 - **Formatted or plugged in a drive just now?** Type `r` instead of a drive's number (in the window: **Scan for drives**), and setup looks at the drives again. When no drive can have a role yet, setup waits for one instead of stopping.
 
 **In the terminal** the questions come one after another. For each, type the drive's **number** and press Enter, or just press Enter to take the recommended one.
@@ -170,6 +171,8 @@ Three things to know about this list:
 5. **Films, shows or music you already have:** the folder of each, whether it is used where it is or copied into the library, and whether new ones are saved there too. You can name more folders of each kind (up to 8; in the window, **Done adding folders** ends the list).
 
 **In the setup window** all of this is one page, **Where should NekoServer store your apps and files?** Every line has a list to choose from, with the recommended drive already chosen. Press **Use these drives** when you are done. If you go **Back** from the review, the drives you chose are still chosen when the page comes again.
+
+**When you choose a new, empty drive**, setup shows its make, its size and its serial number, and asks `Prepare this new drive?`. Compare the serial number with the drive's label. Type `yes` (in the window: **Prepare this drive**) to go on. Press Enter alone (in the window: **Choose another drive**) to see the list again. Nothing is written to the drive before you approve the installation on the review. Then setup looks at the drive once more. If anything is on it by then, setup leaves it alone and stops. If the server switches off while setup prepares the drive, run `sudo bash install.sh` again: the list says that setup had begun with it, and offers to finish.
 
 What setup tells you as you choose:
 

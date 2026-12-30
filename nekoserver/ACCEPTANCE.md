@@ -4,7 +4,7 @@ The **server check** (`acceptance.py`) looks at the whole installation and says 
 
 ## Prepare before installation
 
-Check that your hardware works with NekoServer, and check the prices, before you order. Setup is made for x86_64 Arch Linux / Nyarch, Debian / Ubuntu, Fedora, RHEL / Rocky Linux / AlmaLinux and openSUSE (see README.md for the versions), Docker's classic overlay2 storage, one or more drives that stay connected, and a USB backup drive if you like. The apps drive and the media drive must already have a filesystem you can use. Setup finds their UUIDs, asks you to confirm them, and opens the drives. It never formats them.
+Check that your hardware works with NekoServer, and check the prices, before you order. Setup is made for x86_64 Arch Linux / Nyarch, Debian / Ubuntu, Fedora, RHEL / Rocky Linux / AlmaLinux and openSUSE (see README.md for the versions), Docker's classic overlay2 storage, one or more drives that stay connected, and a USB backup drive if you like. The apps drive and the media drive can be new and empty, or have a filesystem you can use. Setup finds them, asks you to choose, and opens the drives. Setup never formats a drive that has anything on it. It prepares a new, empty drive only when you choose it.
 
 Keep your own copies of important files. For tests of deleting and cutting things off, use photos and videos you don't need. A USB backup drive may be too small for a full snapshot of a bigger library, so check how much free space it really has. A recovery snapshot on the media drive does not protect you if that same media drive fails. Set up backup space on another drive before you delete the originals on your phone or test losing a drive.
 
