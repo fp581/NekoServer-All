@@ -24,9 +24,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mirror_add  # noqa: E402
 import mirror_make  # noqa: E402
 import storage_jobs  # noqa: E402
-from tests.loop_mirror_add import MD_SKIP, ROOT, WSL, run, sh  # noqa: E402
+from tests.loop_mirror_add import MD_SKIP, ROOT, WSL, sh  # noqa: E402
 from tests.loop_storage_jobs import MIB  # noqa: E402
 
+run = storage_jobs.ran  # a program that is not installed answers too, as on a server
 UUID = '5d6e7f80-1111-4222-8333-944445555666'
 MD_MIB = 700  # 128 of them are the unused end
 BTRFS_MIB = 1536
@@ -34,6 +35,10 @@ FILES = 24
 # md's own brake (KiB a second), so a copy can be cut in its middle.
 MD_SPEED = Path('/proc/sys/dev/raid')
 BRAKE = 40000
+
+
+# More than the job has steps: a job that never ends well fails the test, and does not run for ever.
+MOST_CUTS = 80
 
 
 class PowerCut(BaseException):
@@ -149,6 +154,15 @@ class ProtectCase(unittest.TestCase):
         run(['udevadm', 'settle'])
         run(['btrfs', 'device', 'scan'])
         run(['mount', f'UUID={UUID}', str(self.mount)])
+
+    def fresh_drives(self):
+        """A new pair of drives, the media drive prepared and filled again."""
+        self.all_away()
+        for name in ('old.img', 'new.img'):
+            (self.work / name).unlink()
+            self.connect(name, self.size)
+        self.new_run()
+        self.prepare()
 
     def is_open(self):
         return run(['mountpoint', '-q', str(self.mount)])[0] == 0
@@ -289,24 +303,19 @@ class ProtectCase(unittest.TestCase):
 
     def cut_before_each_step(self, after_cut):
         """The job run again and again, the power failing one step later each time."""
-        cut = 0
-        while True:
-            with self.subTest(cut=cut):
-                self.all_away()
-                for name in ('old.img', 'new.img'):
-                    (self.work / name).unlink()
-                    self.connect(name, self.size)
-                self.new_run()
-                self.prepare()
-                self.new_run(cut)
-                journal = {}
-                done = self.protect_until_cut(journal)
-                if done:
-                    self.assertEqual(done['state'], 'done', done)
-                    self.assertGreater(cut, 5, 'the cuts reached no step of the job')
-                    return
-                after_cut(journal, f'power failed before step {cut} (after: {(self.steps or ["-"])[-1]})')
-            cut += 1
+        for cut in range(MOST_CUTS):
+            self.fresh_drives()
+            self.new_run(cut)
+            journal = {}
+            done = self.protect_until_cut(journal)
+            if done:
+                self.assertEqual(done['state'], 'done', done)
+                self.assertGreater(cut, 5, 'the cuts reached no step of the job')
+                return
+            why = f'power failed before step {cut} (after: {(self.steps or ["-"])[-1]})'
+            print(why, flush=True)
+            after_cut(journal, why)
+        self.fail(f'the job has more than {MOST_CUTS} steps: {self.steps}')
 
     def ended_well(self, ended, why):
         """Undone (one drive, as before) or protected; never anything between."""
@@ -364,12 +373,7 @@ class EndOfTheDriveTests(ProtectCase):
     def test_the_power_fails_in_the_middle_of_the_copy(self):
         for share in (0.1, 0.5, 0.9):
             with self.subTest(share=share):
-                self.all_away()
-                for name in ('old.img', 'new.img'):
-                    (self.work / name).unlink()
-                    self.connect(name, self.size)
-                self.new_run()
-                self.prepare()
+                self.fresh_drives()
                 self.brake(BRAKE)
                 self.stop_at = share
                 journal = {}
@@ -449,12 +453,7 @@ class EndOfTheDriveTests(ProtectCase):
     def test_a_mirror_of_one_drive_an_earlier_try_left_is_joined(self):
         self.protect({})
         cut = next(n for n, step in enumerate(self.steps) if '--add' in step)
-        self.all_away()
-        for name in ('old.img', 'new.img'):
-            (self.work / name).unlink()
-            self.connect(name, self.size)
-        self.new_run()
-        self.prepare()
+        self.fresh_drives()
         self.new_run(cut)
         self.assertIsNone(self.protect_until_cut({}))
         self.started('old.img', 'new.img')  # its note is lost: the page offers the rest again
@@ -536,12 +535,7 @@ class BtrfsTests(ProtectCase):
         opened for the apps to write to."""
         self.protect({})
         cut = next(n for n, step in enumerate(self.steps) if 'balance start' in step)
-        self.all_away()
-        for name in ('old.img', 'new.img'):
-            (self.work / name).unlink()
-            self.connect(name, self.size)
-        self.new_run()
-        self.prepare()
+        self.fresh_drives()
         self.new_run(cut)
         journal = {}
         self.assertIsNone(self.protect_until_cut(journal))
