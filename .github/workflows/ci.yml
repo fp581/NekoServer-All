@@ -131,12 +131,13 @@ jobs:
         run: bash ../.github/browser-tests/run.sh
 
   drives:
-    # The code that writes to a disk, on loop devices: the one erase, and the new, empty drive
-    # setup looks at and prepares (tests/storage-loop-tests.sh says what it needs). Only here
+    # The code that writes to a disk, on loop devices: the one erase, the new, empty drive
+    # setup looks at and prepares (tests/storage-loop-tests.sh says what it needs), and the
+    # mirrors the Drives page mends and makes (tests/mirror-loop-tests.sh). Only here
     # the real blkid, wipefs, sfdisk and mkfs answer; the Python job fakes them.
     name: Drives (loop devices)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: ${{ env.RELEASE_DIR }}
@@ -151,6 +152,10 @@ jobs:
             btrfs-progs cryptsetup-bin dosfstools exfatprogs lvm2 mdadm ntfs-3g xfsprogs
       - name: Loop device tests
         run: sudo bash tests/storage-loop-tests.sh
+      - name: Linux's own mirrors (the runner's kernel keeps md's module in a package of its own)
+        run: sudo modprobe raid1 || sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+      - name: Mirror tests, with the power failing before every step
+        run: sudo bash tests/mirror-loop-tests.sh
 
   restore-tool:
     # neko_restore.py is copied onto every card to be run on whatever PC the card ends up

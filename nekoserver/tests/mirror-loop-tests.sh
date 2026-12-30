@@ -1,8 +1,9 @@
 #!/bin/bash
-# Storage from the dashboard (1.0.1), job D on loop devices: a mirror's lost drive replaced
-# (tests/loop_mirror_add.py), a Btrfs pool and an mdadm mirror. Loop devices are the only
+# Storage from the dashboard on loop devices: a mirror's lost drive replaced
+# (tests/loop_mirror_add.py), a Btrfs pool and an mdadm mirror; and the media drive given a
+# second drive (tests/loop_mirror_make.py), with the power failing before every step. Loop devices are the only
 # disks the tool sees and may write to while NEKOSERVER_STORAGE_TEST=1. Needs root,
-# losetup, sfdisk, wipefs, mkfs.ext4, mdadm and btrfs-progs (a test whose tools are missing
+# losetup, sfdisk, wipefs, mkfs.ext4, mkfs.xfs, mdadm and btrfs-progs (a test whose tools are missing
 # is skipped), the btrfs and raid1 kernel modules, and about 1 GB of free space (sparse files):
 #   sudo bash tests/mirror-loop-tests.sh
 # Never in WSL: its shared kernel panics in md and restarts every distro (the mdadm tests
@@ -19,4 +20,4 @@ fi
 }
 modprobe btrfs 2>/dev/null
 modprobe raid1 2>/dev/null
-NEKOSERVER_STORAGE_TEST=1 exec python3 -m unittest -v tests.loop_mirror_add
+NEKOSERVER_STORAGE_TEST=1 exec python3 -m unittest -v tests.loop_mirror_add tests.loop_mirror_make
