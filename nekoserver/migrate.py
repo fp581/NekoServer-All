@@ -1303,10 +1303,17 @@ def mount_inside_again(mountpoint, inside):
             run(['mount', target], 120, check=False)
 
 
-def unmounted_and_switched(mountpoint, drive, old, new, fstab):
-    """The old drive unmounted (what is mounted inside it first, see mounted_inside) and
-    /etc/fstab naming the new one. Returns what was mounted inside, or raises when the
-    folder can't be unmounted, with everything mounted again as it was."""
+class StillOpen(RuntimeError):
+    """A drive that could not be unmounted; `stuck`: the folders inside it that could not be."""
+
+    def __init__(self, mountpoint, stuck):
+        super().__init__(f'{mountpoint} could not be closed')
+        self.stuck = stuck
+
+
+def closed(mountpoint):
+    """The drive at `mountpoint` unmounted, what is mounted inside it first (mounted_inside), which
+    is returned. StillOpen when it can't be, with everything mounted again as it was."""
     inside = mounted_inside(mountpoint)
     for target in inside:
         run(['umount', target], 600, check=False)
@@ -1314,6 +1321,17 @@ def unmounted_and_switched(mountpoint, drive, old, new, fstab):
     if os.path.ismount(mountpoint):
         stuck = [target for target in inside if os.path.ismount(target)]
         mount_inside_again(mountpoint, inside)
+        raise StillOpen(mountpoint, stuck)
+    return inside
+
+
+def unmounted_and_switched(mountpoint, drive, old, new, fstab):
+    """The old drive unmounted (closed) and /etc/fstab naming the new one. Returns what was
+    mounted inside, or raises when the folder can't be unmounted, with everything as it was."""
+    try:
+        inside = closed(mountpoint)
+    except StillOpen as still:
+        stuck = still.stuck
         raise RuntimeError(
             filled(
                 'your server could not close the drive at {mountpoint}, so nothing was switched ({folders} could not '
@@ -1327,7 +1345,7 @@ def unmounted_and_switched(mountpoint, drive, old, new, fstab):
                 'it). Try the move again once nothing else uses the drive',
                 mountpoint=mountpoint,
             )
-        )
+        ) from still
     if not fstab_names_new(mountpoint, new, fstab, drive):
         switch_fstab(mountpoint, drive, old, new, fstab)
     return inside

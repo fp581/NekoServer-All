@@ -298,35 +298,11 @@ def run_job(request, ctx):
     disk = request['disk']
     ctx.journal('erase', committed=False, undo={'disk': disk})
     ctx.progress('erase')
-    try:
-        target = ctx.erase(
-            disk['by_id'],
-            disk['serial'],
-            disk['size_bytes'],
-            layout='mirror_member',
-            like=array['like'],
-            minimum_bytes=array['min_bytes'],
-        )
-    except ctx.refused as e:
-        ctx.clear()
-        # storage_jobs' refusal: its words, and the code of what they promise (its result says it).
-        promise = getattr(e, 'promise', None)
-        return {
-            'state': 'failed',
-            'message': getattr(e, 'words', str(e)),
-            **({'promise': promise} if promise else {}),
-            'advice': None,
-        }
-    # The new member by its stable name: kernel names change across a restart.
-    member = member_name(disk['by_id'], target, ctx.dev)
-    if member is None:
-        # Without its stable name, a restart could not tell whether the add happened.
-        ctx.clear()
-        return {
-            'state': 'failed',
-            'message': 'The new drive was erased, but your server could not find it again by its name, so the mirror itself was not changed. Restart your server, then try again.',
-            'advice': None,
-        }
+    target, member, failed = erased_member(
+        disk, ctx, NOT_FOUND_AGAIN, layout='mirror_member', like=array['like'], minimum_bytes=array['min_bytes']
+    )
+    if failed:
+        return failed
     gone = drive_gone(array, ctx)
     if gone:
         ctx.clear()
@@ -338,6 +314,33 @@ def run_job(request, ctx):
     ctx.journal('add', committed=False, undo={'disk': disk, 'member': member})
     ctx.progress('add')
     return add(array, target, member, ctx)
+
+
+NOT_FOUND_AGAIN = (
+    'The new drive was erased, but your server could not find it again by its name, so the mirror itself was not '
+    'changed. Restart your server, then try again.'
+)
+
+
+def erased_member(disk, ctx, not_found_again, **layout):
+    """The new drive erased and laid out (`layout`: storage_jobs.erase's own arguments): (its
+    device, its stable name, None); or, when it was refused or not found again
+    (`not_found_again`: the words for that), (None, None, the result's fields), the journal gone."""
+    try:
+        target = ctx.erase(disk['by_id'], disk['serial'], disk['size_bytes'], **layout)
+    except ctx.refused as e:
+        ctx.clear()
+        # storage_jobs' refusal: its words, and the code of what they promise (its result says it).
+        promise = getattr(e, 'promise', None)
+        words = {'message': getattr(e, 'words', str(e)), **({'promise': promise} if promise else {})}
+        return None, None, {'state': 'failed', **words, 'advice': None}
+    # The new member by its stable name: kernel names change across a restart.
+    member = member_name(disk['by_id'], target, ctx.dev)
+    if member is None:
+        # Without its stable name, a restart could not tell whether the add happened.
+        ctx.clear()
+        return None, None, {'state': 'failed', 'message': not_found_again, 'advice': None}
+    return target, member, None
 
 
 def mirror_folder(array, ctx):
