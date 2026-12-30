@@ -265,6 +265,8 @@ When the apps drive or the media drive disappears while the server runs (unplugg
 
 A drive (the apps drive, the media drive or the USB backup drive) that drops out while a backup is copying stops that backup, with a message that names the drive. Every folder and file the backup makes is first checked to still be on the drive it started with. So it does not carry on writing into the empty folder left on the system drive. A drive that hangs instead of going away shows as **Drive not responding** on the dashboard after a few seconds, and the rest of the dashboard keeps updating.
 
+**Is the drive broken or lost?** Press **This drive is broken or lost…** on its alert or on its card on the Drives page. The page starts with the cable, then says what was on the drive, which copies NekoServer knows of, and how to bring the files back ([DASHBOARD.md](DASHBOARD.md#a-broken-or-missing-drive)). To still know this once a new drive is in place, NekoServer writes down what the drive held in `/var/lib/nekoserver-drives/lost.json`, on the system drive. Only root can read that file. It is emptied when the drive is connected again, or 30 days after another drive took its place.
+
 Connect the drive again. The *nekoserver-drive-return* service runs as soon as the drive appears. It closes what the drive left behind, opens it again, checks that both drives are the ones chosen at setup, and starts Docker, the shared folders and the home gateway again. Two things can make it wait:
 
 - While a change on the Drives page, a drive move or setup (a drive check, an Add or an upgrade) is at work, it waits for that to finish first.

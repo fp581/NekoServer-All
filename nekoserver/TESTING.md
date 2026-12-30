@@ -423,6 +423,35 @@ that the serial number shown is the one on the label, for each brand at hand. Ev
 phone's message, the page, the note before and after, `cat /proc/mdstat` or `btrfs filesystem show`.
 Cleanup: snapshot.
 
+## A drive that is broken or lost
+
+By hand, when the code of `broken_drive.rs`, the page about a broken or missing drive (`app.js` renderBroken) or setup's storage page changed. A virtual
+machine with an apps drive, a media drive, an Extra drive and a USB backup drive, each with a model
+and a serial number, with Immich, Nextcloud and planted files, after a weekly USB copy:
+
+1. The media drive detached while the server runs. Expected within a few minutes: the alert and the
+   Drives page have **This drive is broken or lost…**, also without the PIN. The page names the disk,
+   starts with the cable, lists the kinds that were on it with their size from before, and calls the
+   USB copy *last finished on* its date.
+2. The disk attached again and the server restarted: the page says that nothing has to be done, and
+   `/var/lib/nekoserver-drives/lost.json` names no drive.
+3. The media drive destroyed. **Check these backups** with the USB backup drive attached, then
+   detached: the page says *Checked* only with it, and its date is the one the Restore page shows.
+4. A new disk put in with setup, by the page's steps alone. The page and the Drives page still offer
+   the way to the files. Photos and Nextcloud's files brought back by the page's steps, and every
+   planted file compared.
+5. The same for the Extra drive: with photos on it, with the backups on it (setup asks which drive
+   takes its place, and the next nightly backup is on the media drive), and with only a folder from the
+   Media folders page.
+6. The apps drive destroyed: the page opens, says that its records are away, and gives the date of the
+   newest nightly backup on the media drive.
+7. The same as 1 with a Family Nest: the date is the one of the newest backup that has the folder in it,
+   also after a night without the drive.
+8. A drive over two disks without a second copy, one of them detached: the page names that disk.
+
+Real hardware is needed for a USB disk that hangs instead of vanishing. Evidence: the alert, the page at each step, `lost.json`, setup's log, the
+comparison of the planted files. Cleanup: snapshot.
+
 ## The eight safety rules
 
 Each rule holds across many tests. The invariant is stated for NekoServer, with the
