@@ -15400,10 +15400,12 @@ function restoreStep(label, what) {
 }
 const RECOVERY_STEPS = {
   photos:
-    'Photos: run the command below and choose “Photos and videos (Immich)”. When the photos are copied, the menu shows the command that puts them into Immich’s library. Run it, then run setup again. Immich may not start before its photos are back.',
+    'Photos: run the command below. Choose “Restore something from a backup”, then “Photos and videos (Immich)”. When the photos are copied, the menu shows the command that puts them into Immich’s library. Run it, then run setup again. Immich may not start before its photos are back.',
   music:
-    'Music: run the command below and choose “Music files, from the nightly music backup”. The menu then shows the command that puts the music back into your library.',
-  cards: filled('Backup cards: run the command below and choose “{choice}”.', { choice: 'From backup cards' })
+    'Music: run the command below. Choose “Restore something from a backup”, then “Music files, from the nightly music backup”. The menu then shows the command that puts the music back into your library.',
+  cards: filled('Backup cards: run the command below. Choose “Restore something from a backup”, then “{choice}”.', {
+    choice: 'From backup cards'
+  })
 };
 /* With the apps drive gone, two apps come back in a way of their own. */
 const OWN_WAY_BACK = {

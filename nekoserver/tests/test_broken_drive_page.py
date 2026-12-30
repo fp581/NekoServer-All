@@ -146,7 +146,7 @@ class LostMediaDriveTests(unittest.TestCase):
             'The Family Nest of Mum has a backup of this folder from',
             'so it can take a day or more',
             'NekoServer cannot tell which of these files are on them.',
-            'choose “From backup cards”',
+            'then “From backup cards”',
         ):
             self.assertIn(words, said['page'])
         self.assertIn('broken-nest', keys(said))
