@@ -20,4 +20,4 @@ fi
 }
 modprobe btrfs 2>/dev/null
 modprobe raid1 2>/dev/null
-NEKOSERVER_STORAGE_TEST=1 exec python3 -m unittest -v tests.loop_mirror_add tests.loop_mirror_make
+NEKOSERVER_STORAGE_TEST=1 exec python3 -m unittest -v tests.loop_mirror_add tests.loop_mirror_make tests.loop_mirror_copy
