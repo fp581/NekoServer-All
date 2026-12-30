@@ -1750,23 +1750,50 @@ SPECIAL.drivesFlow = async ({
   };
 };
 /* The page about a broken or missing drive, drawn from `status`, with the Restore page's look
-   `found` when it was made; then `steps`, the keys of the buttons pressed. `signedIn`: with the
-   PIN. Returns the page, the look it asked for, and where the last button led. */
-SPECIAL.brokenFlow = async ({ status, found = null, signedIn = true, controlError = null, steps = [] }) => {
+   `found` when it was made and storage-state's answer `drives`; then `steps`: the key of a button
+   pressed, [key, value] for a choice made, or a list of drivesStep's steps in the window that
+   opened. `signedIn`: with the PIN. Returns the page and the window, the look it asked for, what
+   else was sent, and where the last button led. */
+SPECIAL.brokenFlow = async ({
+  status,
+  found = null,
+  drives = null,
+  signedIn = true,
+  controlError = null,
+  steps = []
+}) => {
   const byId = keptPage();
   Object.assign(app.state, { route: 'broken', status, controlError });
   app.state.control = { access: { signed_in: signedIn, pin_set: true } };
   const answer = { ok: true, working: false, found };
   Object.assign(app.RESTORE, { answer: found && answer, refused: '', waiting: null });
+  Object.assign(app.DRIVES, { answer: drives, asked: Date.now(), looking: 0, lookTried: true, refused: null });
   globalThis.location.hash = '#broken';
-  const sent = server(path => (path === '/api/control/restore-start' ? { ok: true, id: 'job-1' } : answer));
+  const dialog = byId('dialog'),
+    run = { looked: drives || { ok: false }, releases: [], held: false },
+    waiting = [];
+  const sent = server(path => {
+    if (path.startsWith('/api/control/restore-')) {
+      return path.endsWith('restore-start') ? { ok: true, id: 'job-1' } : answer;
+    }
+    return drivesAnswer(run, path, { ok: true, message: 'Started.' }, false);
+  });
   app.renderBroken();
-  for (const key of steps) {
-    press(keyedIn(byId('broken-page'), key));
+  for (const step of steps) {
+    if (typeof step === 'string') {
+      press(keyedIn(byId('broken-page'), step));
+    } else if (step.length === 2 && step[0].startsWith('broken-copy:')) {
+      const pick = keyedIn(byId('broken-page'), step[0]);
+      pick.value = step[1];
+      pick.clicked();
+    } else {
+      await drivesStep(run, waiting, () => showing(byId, dialog, 'broken-page'), step);
+    }
     await settle();
   }
   return {
-    ...seenAfter(byId, byId('dialog'), 'broken-page'),
+    ...seenAfter(byId, dialog, 'broken-page'),
+    sent: sent.filter(([path]) => !/restore-|storage-/.test(path)),
     asked: sent.filter(([path]) => path === '/api/control/restore-start').map(([, body]) => body),
     led: globalThis.location.hash,
     chosen: app.RESTORE.form.what

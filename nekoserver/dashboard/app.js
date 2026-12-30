@@ -2458,6 +2458,9 @@ function renderApps() {
 /* The page and card an alert is about, where its buttons are: [route, card id, words]. */
 function issuePlace(id) {
   const [kind, what, which = ''] = id.split(':');
+  if (kind === 'restoring') {
+    return ['broken', 'broken-restoring', 'See what is still missing'];
+  }
   if (id === 'backups:old-kept') {
     return ['backups', 'old-backups', 'Open the Backups page'];
   }
@@ -13559,8 +13562,9 @@ async function drivesState() {
   if (DRIVES.looking || jobWorking()) {
     DRIVES.timer = setTimeout(() => void drivesState(), DRIVES_POLL);
   }
-  if (state.route === 'drives') {
-    withFocus(renderDrives);
+  const draw = { drives: renderDrives, broken: renderBroken }[state.route];
+  if (draw) {
+    withFocus(draw);
   }
   return answer;
 }
@@ -13692,8 +13696,8 @@ function eraseDialog(row, title, action, send, said = [], tick = null) {
   );
 }
 /* A dialog that needs words typed and the PIN again before its button works. */
-/* With `wanted` null only the PIN is asked (Retry, Finish without that drive); with `tick` (its words)
- * the button also waits for that tick. `look` is the button's class, `unlock` the unlock dialog's
+/* With `wanted` null only the PIN is asked (Retry, Finish without that drive); with `tick` (its words,
+ * or a list of them) the button also waits for each tick. `look` is the button's class, `unlock` the unlock dialog's
  * eyebrow and PIN kind. */
 function typedDialog(
   eyebrow,
@@ -13718,19 +13722,22 @@ function typedDialog(
   go.type = 'submit';
   go.disabled = true;
   const asked = wanted !== null;
-  const ack = el('input');
-  ack.type = 'checkbox';
-  const ackField = el('label', 'field check', text(tick));
-  ackField.prepend(ack);
+  const acks = [tick ?? []].flat().map(words => {
+    const box = el('input'),
+      field = el('label', 'field check', text(words));
+    box.type = 'checkbox';
+    field.prepend(box);
+    return { box, field };
+  });
   const fit = () => {
     go.disabled =
       (asked && !confirmMatches(typed.value, wanted)) ||
       !/^\d{4,8}$/.test(pin.value) ||
-      (tick !== null && !ack.checked);
+      acks.some(ack => !ack.box.checked);
   };
   typed.addEventListener('input', fit);
   pin.addEventListener('input', fit);
-  ack.addEventListener('change', fit);
+  acks.forEach(ack => ack.box.addEventListener('change', fit));
   const said = el('p', 'dialog-error');
   said.setAttribute('role', 'alert');
   said.hidden = true;
@@ -13756,7 +13763,7 @@ function typedDialog(
   const cancel = button('Cancel', () => $('dialog').close(), 'button secondary');
   const actions = el('div', 'dialog-actions');
   actions.append(go, cancel);
-  form.append(...(tick === null ? [] : [ackField]), ...(asked ? [typedField] : []), pinField, actions);
+  form.append(...acks.map(ack => ack.field), ...(asked ? [typedField] : []), pinField, actions);
   openDialog(eyebrow, title, [...intro, form, said]);
   // Now, not a frame later: showModal has put the focus on the close button, and a confirm
   // read (or typed into) before the next frame would find it there.
@@ -13771,6 +13778,9 @@ async function drivesSent(op, body, starting) {
   }
   return answer;
 }
+/* The tick to erase a drive that was replaced on the page about a lost drive (storage_jobs.py
+ * replaced_drive_ticked). */
+const REPLACED_MAY_GO = 'This is a drive I replaced. I do not need the files that may still be on it.';
 function useDisk(row) {
   const body = { disk: row.by_id, serial: row.serial, size_bytes: row.size_bytes };
   if (row.offer === 'take_over') {
@@ -13798,7 +13808,14 @@ function useDisk(row) {
     (confirm, pin) =>
       drivesSent(
         'drive-use',
-        { ...body, how: 'erase', confirm, pin, ...(forMirror ? { extra_ok: true } : {}) },
+        {
+          ...body,
+          how: 'erase',
+          confirm,
+          pin,
+          ...(forMirror ? { extra_ok: true } : {}),
+          ...(row.replaced ? { replaced_ok: true } : {})
+        },
         'Erasing and preparing the drive…'
       ),
     forMirror
@@ -13806,7 +13823,10 @@ function useDisk(row) {
           'One of your mirrors has lost a drive, and this disk could replace it. To rebuild the mirror instead, press Erase and use as the replacement beside this disk, under Add the replacement drive on the mirror’s card.'
         ]
       : [],
-    forMirror ? 'I want this disk as an Extra drive, not for the mirror.' : null
+    [
+      ...(forMirror ? ['I want this disk as an Extra drive, not for the mirror.'] : []),
+      ...(row.replaced ? [REPLACED_MAY_GO] : [])
+    ]
   );
 }
 /* "Use for films, shows or music" on an Extra drive: the Media folders page, with "A new
@@ -13963,6 +13983,17 @@ function diskActions(d, row, busy) {
   if (!row) {
     nodes.push(hint('NekoServer has not scanned this disk yet. Press Scan for drives to see how you can use it.'));
     return nodes;
+  }
+  if (row.replaced) {
+    nodes.push(
+      el(
+        'p',
+        '',
+        filled('This is the drive you replaced on {date}. It may still hold older files.', {
+          date: madeOn(object(row.replaced).at)
+        })
+      )
+    );
   }
   if (row.offer === 'take_over' || row.offer === 'erase') {
     actions.append(diskOfferButton(d, row, busy));
@@ -15070,9 +15101,9 @@ function renderDrives() {
 /* ---------- a broken or missing drive ---------- */
 /* The page about a drive that is gone (broken_drive.rs gives `lost_drives`): what to check
  * first, what was on it and which copies are known, and the way to a new drive and back to the
- * files. It only explains and leads on: setup, the Restore page, the recovery menu, Family Nest
- * and the Drives page do the work, each with its own questions. Read without the PIN, as the
- * alert is; only the look at the backups asks for it. */
+ * files. For the media drive and the Extra drives it asks for the work itself (lost_drive.py,
+ * lost_files.py), with the PIN and the words typed; for the others it leads on to setup, the
+ * Restore page, the recovery menu and Family Nest. Read without the PIN, as the alert is. */
 const LOST_DRIVE_BUTTON = 'This drive is broken or lost…';
 /* No new drive is put in from here: a network storage box, and a drive replaced already. */
 const NO_NEW_DRIVE = ['nas', 'replaced'];
@@ -15301,12 +15332,42 @@ function lostKind(k, row) {
     ...(k.made && k.kind === 'music' ? [hint(MADE_MUSIC)] : [])
   );
 }
+const APPS_NEED_IT = 'Your apps cannot run without this drive.';
+const NAMES_ONLY =
+  'NekoServer knows these dates from the names of the backups. It has not looked into them: the programs that do that are on the Apps drive.';
+/* What comes back of each app when the apps drive is gone (broken_drive.rs apps_back). */
+function appsBackTable(row) {
+  const rows = el('ul', 'media-next');
+  rows.append(
+    ...list(row.apps_back).map(a =>
+      el(
+        'li',
+        '',
+        filled(
+          numeric(a.at)
+            ? '{app}: settings, logins and database from {date}, in the backup on {drive}.'
+            : '{app}: NekoServer finds no backup of it on {drive}.',
+          { app: text(a.app), date: madeOn(a.at), drive: text(a.drive) }
+        )
+      )
+    )
+  );
+  return lostPart(
+    'App settings and logins',
+    rows,
+    hint(ADDED_SINCE.other),
+    hint(NAMES_ONLY),
+    el('p', '', RECORDS_AWAY)
+  );
+}
 function lostContents(row) {
   const nodes = [el('h4', '', 'What was on it, and what can come back')],
     names = words(row.apps),
     safe = list(row.safe).map(k => filled('{kind} ({drive})', { kind: text(k.words), drive: text(k.drive) }));
   nodes.push(...list(row.kinds).map(k => lostKind(k, row)));
-  if (names.length) {
+  if (row.id === 'data_ssd') {
+    nodes.push(el('p', '', APPS_NEED_IT), appsBackTable(row));
+  } else if (names.length) {
     nodes.push(
       lostPart(
         'App settings and logins',
@@ -15353,6 +15414,25 @@ function setupReplaces(row) {
 function olderCopy(row) {
   return list(row.kinds).some(k => list(k.copies).some(c => c.on === 'old'));
 }
+/* An Extra drive's files may still be on another drive, from before a move. */
+function quickerWay(row) {
+  if (['data_ssd', 'media_hdd'].includes(row.id) || !olderCopy(row)) {
+    return [];
+  }
+  return [
+    el(
+      'p',
+      '',
+      'There may be a quicker way: your server still has an older copy, left by a move. On the Drives page, the card of these files offers to use it again.'
+    ),
+    goTo('Open Drives', 'drives', 'drives')
+  ];
+}
+/* Whether the new drive is put in from this page (lost_drive.py): never for the apps drive, which
+ * holds that program, nor for a drive with apps' settings on it. */
+function replacedHere(row) {
+  return row.id !== 'data_ssd' && !NO_NEW_DRIVE.includes(row.state) && !words(row.apps).length && setupReplaces(row);
+}
 function lostNewDrive(row) {
   const nodes = [el('h4', '', 'Put in a new drive'), el('p', '', KEEP_OLD_DRIVE)];
   if (!setupReplaces(row)) {
@@ -15360,19 +15440,13 @@ function lostNewDrive(row) {
     actions.append(goTo('Open Media folders', 'media', 'media'), goTo('Open Drives', 'drives', 'drives'));
     return [...nodes, numbered(ONLY_MADE_STEPS), actions];
   }
+  if (replacedHere(row)) {
+    return [...nodes, ...quickerWay(row), ...newDriveHere(row)];
+  }
   const names = words(row.apps),
     [connect, run, prepare] = NEW_DRIVE_STEPS,
     synced = names.includes('Nextcloud') || list(row.kinds).some(k => k.kind === 'cloud');
-  if (row.id !== 'data_ssd' && row.id !== 'media_hdd' && olderCopy(row)) {
-    nodes.push(
-      el(
-        'p',
-        '',
-        'There may be a quicker way: your server still has an older copy, left by a move. On the Drives page, the card of these files offers to use it again.'
-      ),
-      goTo('Open Drives', 'drives', 'drives')
-    );
-  }
+  nodes.push(...quickerWay(row));
   nodes.push(
     numbered([
       connect,
@@ -15384,6 +15458,404 @@ function lostNewDrive(row) {
     commandBox(SETUP_COMMAND)
   );
   return nodes;
+}
+
+/* ---- a new drive, put in from here ---- */
+/* What is chosen for each kind of files: the key of a backup (copyKey), or '' to bring them back
+ * later. A kind not in it takes the newest backup. */
+const LOST = { chosen: {} };
+const LATER = '';
+/* The kinds that come back by themselves: the backups start anew, and a folder of the Media
+ * folders page is only made again. */
+function lostFileKinds(row) {
+  return list(row.kinds).filter(k => !k.made && k.kind !== 'backups');
+}
+function copyKey(copy) {
+  return joined([copy.on, copy.id, copy.nest, copy.snapshot]);
+}
+/* The backups files of a kind can come back from now: those the last look read, the nightly music
+ * backup, and what a Family Nest lists. The newest first: [{copy, at, words}]. */
+function copyOptions(k) {
+  const looked = list(lookedAt(k.kind)?.places).flatMap(p =>
+    list(p.backups).map((b, i) => ({
+      copy: { on: 'backup', id: text(b.id) },
+      // The look gives dates as words, and only the newest of a place has one here.
+      at: i ? 0 : Date.parse(text(p.date).slice(0, 16).replace(' ', 'T')) / 1000 || 0,
+      words: filled(p.place === 'usb' ? 'USB backup drive: {backup}' : 'Media drive: {backup}', {
+        backup: text(b.words)
+      })
+    }))
+  );
+  const known = list(k.copies).flatMap(c => {
+    if (c.on === 'nest' && c.snapshot) {
+      const from = c.from ? filled('Family Nest of {from}', { from: asGiven(text(c.from)) }) : 'Family Nest';
+      return [
+        {
+          copy: { on: 'nest', nest: text(c.nest), snapshot: text(c.snapshot) },
+          at: Number(c.at) || 0,
+          words: filled('{nest}: backup from {date}', { nest: from, date: madeOn(c.at) })
+        }
+      ];
+    }
+    if (c.on === 'server' && k.kind === 'music') {
+      return [
+        {
+          copy: { on: 'backup', id: 'hdd:newest' },
+          at: Number(c.at) || 0,
+          words: filled('Nightly music backup from {date}', { date: madeOn(c.at) })
+        }
+      ];
+    }
+    return [];
+  });
+  return [...looked, ...known].sort((a, b) => b.at - a.at);
+}
+function chosenCopy(k) {
+  const options = copyOptions(k),
+    wanted = LOST.chosen[k.kind];
+  return wanted === LATER ? null : options.find(o => copyKey(o.copy) === wanted) || options[0] || null;
+}
+/* "Choose another backup" for one kind of files. `changed`: what to do once another one is chosen. */
+function copyChoice(k, changed) {
+  const options = copyOptions(k),
+    pick = keyed(el('select'), 'broken-copy:' + k.kind),
+    field = el('label', 'field', filled('{kind} come back from', { kind: text(k.words) }));
+  for (const [value, words] of [
+    ...options.map(o => [copyKey(o.copy), o.words]),
+    [LATER, 'No backup now. I will bring them back later.']
+  ]) {
+    const option = el('option', '', words);
+    option.value = value;
+    pick.append(option);
+  }
+  const now = chosenCopy(k);
+  pick.value = now ? copyKey(now.copy) : LATER;
+  pick.addEventListener('change', () => {
+    LOST.chosen[k.kind] = pick.value;
+    changed();
+  });
+  field.append(pick);
+  return field;
+}
+/* Which backup each kind comes back from, before the drive is erased. */
+function backupChoices(row) {
+  return lostFileKinds(row).flatMap(k => {
+    if (copyOptions(k).length) {
+      return [copyChoice(k, () => withFocus(renderBroken))];
+    }
+    const usb = list(k.copies).find(c => c.on === 'usb');
+    return usb && !lookedAt(k.kind)?.usb
+      ? [
+          el(
+            'p',
+            '',
+            filled(
+              '{kind}: the weekly copy to the USB backup drive last finished on {date}. Connect that drive and press Check these backups, so NekoServer can see what is on it. You can also bring these files back later: this page stays.',
+              { kind: text(k.words), date: madeOn(usb.at) }
+            )
+          )
+        ]
+      : [];
+  });
+}
+/* The room the new drive needs: what may come back, with 5% to spare, and what setup asks of a
+ * media drive (lost_drive.py works it out again from the backups themselves). */
+const ROOM_TO_SPARE = 1.05;
+const LEAST_MEDIA_DRIVE = 58e9;
+function roomNeeded(row) {
+  const back = lostFileKinds(row)
+    .filter(k => list(k.copies).length || copyOptions(k).length)
+    .reduce((sum, k) => sum + (Number(k.bytes) || 0), 0);
+  return Math.max(back * ROOM_TO_SPARE, row.id === 'media_hdd' ? LEAST_MEDIA_DRIVE : 0);
+}
+function newDriveHere(row) {
+  const room = roomNeeded(row),
+    signed = signedIn() && !state.controlError,
+    nodes = [
+      el(
+        'p',
+        '',
+        room
+          ? filled('Connect a new drive with at least {size} of room, then press Scan for drives.', {
+              size: bytes(room)
+            })
+          : 'Connect a new drive, then press Scan for drives.'
+      )
+    ];
+  if (!signed) {
+    return [...nodes, ...drivesLocked()];
+  }
+  const busy = jobWorking() || !!DRIVES.looking,
+    scan = keyed(
+      button('Scan for drives', () => void drivesLookNow(), 'button small secondary'),
+      'broken-scan:' + row.id
+    ),
+    free = list(state.status?.disks).filter(d => text(d.role, 'none') === 'none'),
+    looked = list(driveLook().disks);
+  scan.disabled = busy;
+  nodes.push(scan, ...backupChoices(row));
+  for (const d of free) {
+    nodes.push(
+      newDiskCard(
+        row,
+        d,
+        looked.find(l => l.by_id === d.by_id),
+        busy
+      )
+    );
+  }
+  if (!free.length) {
+    nodes.push(hint('Your server sees no disk that is not in use.'));
+  }
+  return nodes;
+}
+/* One disk that is not in use: what is on it, and the button that makes it the new drive. */
+function newDiskCard(row, d, looked, busy) {
+  const card = el('div', 'drive-old');
+  card.append(el('h5', '', diskLine(d)));
+  if (d.serial) {
+    const serial = el('p', 'drive-serial');
+    serial.append(...filledNodes('Serial number {serial}', { serial: technical(d.serial) }));
+    card.append(serial);
+  }
+  if (!looked) {
+    card.append(hint('NekoServer has not scanned this disk yet. Press Scan for drives to see how you can use it.'));
+    return card;
+  }
+  if (looked.refused) {
+    card.append(hint(text(object(looked.refused).words, 'You cannot use this disk right now.')));
+    return card;
+  }
+  card.append(
+    hint(
+      lookedBlank(looked)
+        ? 'This disk is blank.'
+        : filled('What is on it now: {on_it}.', { on_it: text(looked.on_it, 'nothing NekoServer can read') })
+    )
+  );
+  const back = lostFileKinds(row).filter(chosenCopy),
+    label = back.length ? 'Erase it and restore my files' : 'Erase it and use it without restoring yet',
+    go = keyed(
+      button(label, () => replaceLost(row, looked), 'button small danger'),
+      'broken-replace:' + d.by_id
+    );
+  go.setAttribute('aria-label', joined([label, diskLine(d)]));
+  go.disabled = busy;
+  const actions = el('div', 'update-actions');
+  actions.append(go);
+  card.append(actions);
+  return card;
+}
+const LOST_FOR_GOOD = 'The old drive is broken or lost for good.';
+const OLD_ONE_LEFT_ALONE =
+  'The old drive is not used any more, even if you connect it again. NekoServer changes nothing on it.';
+const NOT_ENCRYPTED = 'I understand that the new drive will not be encrypted.';
+/* The confirmation: what is erased, what comes back, and what becomes of the old drive. */
+function replaceLost(row, disk) {
+  const back = lostFileKinds(row).filter(chosenCopy),
+    copies = Object.fromEntries(back.map(k => [k.kind, chosenCopy(k).copy])),
+    from = [...new Set(back.map(k => chosenCopy(k).copy))],
+    said = [];
+  if (back.length) {
+    said.push(filled('Then NekoServer brings back {kinds}.', { kinds: listed(back.map(k => text(k.words))) }));
+  }
+  if (from.some(copy => text(copy.id).startsWith('usb:'))) {
+    said.push('Keep the USB backup drive connected until your files are back.');
+  }
+  if (from.some(copy => copy.on === 'nest')) {
+    said.push('Files from a Family Nest come over the internet, so that can take a day or more.');
+  }
+  said.push(OLD_ONE_LEFT_ALONE);
+  if (list(row.disks).length > 1) {
+    said.push('The new drive is one drive, not a mirror. You can add a second drive to it later.');
+  }
+  const body = {
+    place: row.id === 'media_hdd' ? 'media' : row.id,
+    uuid: row.uuid,
+    disk: disk.by_id,
+    serial: disk.serial,
+    size_bytes: disk.size_bytes,
+    copies,
+    gone_ok: true,
+    ...(row.encrypted ? { plain_ok: true } : {}),
+    ...(disk.replaced ? { replaced_ok: true } : {})
+  };
+  eraseDialog(
+    disk,
+    filled('Permanently erase {disk}, {size}, and use it as the new {drive}?', {
+      disk: text(disk.model) ? asGiven(disk.model) : 'this disk',
+      size: bytes(disk.size_bytes),
+      drive: text(row.name)
+    }),
+    back.length ? 'Erase and restore' : 'Erase and use it',
+    (confirm, pin) => drivesSent('drive-replace-lost', { ...body, confirm, pin }, 'Erasing and preparing the drive…'),
+    said,
+    [LOST_FOR_GOOD, ...(row.encrypted ? [NOT_ENCRYPTED] : []), ...(disk.replaced ? [REPLACED_MAY_GO] : [])]
+  );
+}
+
+/* ---- the files coming back ---- */
+/* The list of what comes back after a drive was replaced (restoring_list.py): the newer of
+ * storage-state's answer and /api/status's. */
+function restoringList() {
+  const answer = object(DRIVES.answer);
+  return object('restoring' in answer ? answer.restoring : state.status?.restoring);
+}
+const FILES_WAIT = {
+  photos: 'Immich cannot start before its photos are back. That is expected.',
+  cloud:
+    'Nextcloud stays closed until its files are back, so your family’s computers do not take the empty server for deleted files.'
+};
+const START_WITHOUT = 'Start Nextcloud without these files';
+/* How far one line is: [badge state, badge words]. */
+function restoringState(line, working) {
+  return {
+    waiting: line.copy ? ['neutral', working ? 'Next' : 'Waiting'] : ['warning', 'No backup chosen yet'],
+    copying: working ? ['starting', 'Restoring'] : ['neutral', 'Waiting'],
+    placed: working ? ['starting', 'Telling the app'] : ['warning', 'Setup not finished'],
+    done: ['pass', 'Back'],
+    failed: ['fail', 'Not back yet']
+  }[line.state];
+}
+function restoringLine(line, job) {
+  const working = job.working === true,
+    part = el('div', 'drive-old'),
+    back = line.state === 'done',
+    lost = lostDrives()
+      .flatMap(row => list(row.kinds))
+      .find(k => k.kind === line.kind && !k.made) || { kind: line.kind, words: line.words, copies: [] };
+  part.append(cardHeading(text(line.words), badge(...(restoringState(line, working) || []))));
+  if (line.state === 'copying' && working) {
+    part.append(...drivesProgress(object(job.progress)));
+  }
+  if (!back && FILES_WAIT[line.kind]) {
+    part.append(hint(FILES_WAIT[line.kind]));
+  }
+  if (line.message) {
+    part.append(longText('', text(line.message)));
+  }
+  if (line.advice) {
+    part.append(longText('hint', text(line.advice)));
+  }
+  part.append(...namesLeftOut(line));
+  if (!back && !working && signedIn()) {
+    part.append(...restoringActions(line, lost, job.unfinished === true));
+  }
+  return part;
+}
+/* The files that did not come back, by name: only the server's answer behind the PIN has them. */
+function namesLeftOut(line) {
+  const names = words(object(object(DRIVES.answer).not_restored)[line.kind]);
+  if (!names.length) {
+    return line.left_out ? [hint('Unlock with your PIN to see which files are missing.')] : [];
+  }
+  const box = el('details'),
+    rows = el('ul', 'media-next');
+  rows.append(...names.map(name => el('li', '', asGiven(name))));
+  box.append(el('summary', '', 'Show the files that are missing'), rows);
+  return [box];
+}
+function restoringActions(line, lost, busy) {
+  const actions = el('div', 'update-actions'),
+    nodes = [],
+    placed = line.state === 'placed',
+    options = placed ? [] : copyOptions(lost);
+  if (options.length) {
+    nodes.push(copyChoice(lost, () => withFocus(renderBroken)));
+  }
+  const chosen = options.length ? chosenCopy(lost) : null;
+  if (chosen || line.copy || placed) {
+    const go = keyed(
+      button(
+        line.state === 'failed' || placed ? 'Retry' : 'Restore these files',
+        () =>
+          void drivesChange(
+            'lost-files-restore',
+            { kind: line.kind, ...(chosen ? { copy: chosen.copy } : {}) },
+            'Restoring your files…'
+          )
+      ),
+      'broken-again:' + line.kind
+    );
+    go.disabled = busy;
+    actions.append(go);
+  } else {
+    nodes.push(hint('Connect the drive with the backup, then press Check these backups.'));
+  }
+  if (line.kind === 'cloud' && !placed) {
+    const without = keyed(button(START_WITHOUT, startCloudWithout, 'button small danger'), 'broken-without');
+    without.disabled = busy;
+    actions.append(without);
+  }
+  return [...nodes, actions];
+}
+function startCloudWithout() {
+  typedDialog(
+    'NEXTCLOUD',
+    'Start Nextcloud without its files?',
+    [
+      'Nextcloud then opens with no files. NekoServer does not bring back the files that were on the lost drive any more.',
+      'A computer that syncs with Nextcloud may delete its own copies when it sees that the server has none. NekoServer tells those computers to keep their files, but a computer’s copy may be the newest one you have.',
+      'So first pause the sync on each computer, in the Nextcloud app’s menu, and copy its Nextcloud folder to another place.'
+    ].map(line => el('p', '', line)),
+    null,
+    START_WITHOUT,
+    (_, pin) => drivesSent('cloud-without-files', { pin }, 'Starting Nextcloud…')
+  );
+}
+/* What comes back, line by line, after a drive was replaced from this page. */
+function restoringCard() {
+  const saved = restoringList(),
+    lines = list(saved.lines);
+  if (saved.unreadable === true) {
+    return [restoringUnreadable()];
+  }
+  if (!lines.length) {
+    return [];
+  }
+  const card = el('article', 'card drive-mirror'),
+    job = storageJob(),
+    all = lines.every(line => line.state === 'done');
+  card.id = 'broken-restoring';
+  card.append(
+    cardHeading(
+      all ? 'Your new drive is ready' : 'Your files are coming back',
+      badge(...(all ? ['pass', 'Done'] : [job.working ? 'starting' : 'warning', job.working ? 'Working' : 'Waiting']))
+    ),
+    ...lines.map(line => restoringLine(line, job))
+  );
+  if (!job.working) {
+    const kinds = lines.filter(line => ['waiting', 'failed'].includes(line.state));
+    card.append(...lookAtBackups({ id: 'restoring', reports: true, apps: [], kinds }));
+  }
+  if (all) {
+    card.append(
+      hint('There is no backup on the new drive yet. New backups start by themselves at their next scheduled time.'),
+      goTo('Open Backups', 'backups', 'backups')
+    );
+  } else {
+    card.append(
+      hint('You can close this page. The restore carries on, also after a restart, and this page shows how far it is.')
+    );
+  }
+  return [card];
+}
+/* The list is damaged: Nextcloud stays closed, and only this opens it again. */
+function restoringUnreadable() {
+  const card = el('article', 'card drive-mirror'),
+    actions = el('div', 'update-actions');
+  card.id = 'broken-restoring';
+  actions.append(keyed(button(START_WITHOUT, startCloudWithout, 'button small danger'), 'broken-without'));
+  card.append(
+    cardHeading('NekoServer cannot tell which files are back', badge('warning', 'Not known')),
+    el(
+      'p',
+      '',
+      'Its list of the files that come back after a lost drive is damaged. Nextcloud stays closed to be safe. If its files are back, or you do not need them, you can start it.'
+    ),
+    ...(signedIn() ? [actions] : drivesLocked())
+  );
+  return card;
 }
 
 /* ---- the files back ---- */
@@ -15412,6 +15884,12 @@ const OWN_WAY_BACK = {
   Immich: 'Immich: your photos show again once its database copy is loaded. The guide below has the steps.',
   Nextcloud: 'Nextcloud: when setup finds its backup, it asks whether to bring Nextcloud back. Answer yes.'
 };
+/* Backup cards are named here and restored by the recovery menu. */
+function cardsRestore(row) {
+  return list(row.kinds).some(k => list(k.copies).some(c => c.on === 'cards'))
+    ? [numbered([RECOVERY_STEPS.cards]), commandBox(installer(true) || RECOVER_COMMAND)]
+    : [];
+}
 function lostRestore(row) {
   const kinds = list(row.kinds),
     has = kind => kinds.some(k => k.kind === kind && (list(k.copies).length || lookedAt(kind)?.places.length)),
@@ -15496,7 +15974,7 @@ function lostDriveCard(row) {
   card.append(
     ...lostContents(row),
     ...(NO_NEW_DRIVE.includes(row.state) ? [] : lostNewDrive(row)),
-    ...lostRestore(row)
+    ...(replacedHere(row) ? cardsRestore(row) : lostRestore(row))
   );
   card.append(outsideLink(READ_GUIDE, LOST_GUIDE));
   return card;
@@ -15541,7 +16019,10 @@ function renderBroken() {
     put('broken-page', [empty('Waiting for your server’s status.')]);
     return;
   }
-  const rows = lostDrives(),
+  drivesFollow(drivesReach(signedIn(), state.controlError, !!DRIVES.answer && jobWorking()));
+  const restoring = restoringCard(),
+    // Once its files come back from here, the steps to do it by hand are not said beside them.
+    rows = lostDrives().filter(row => row.state !== 'replaced' || !restoring.length),
     gone = rows.filter(row => row.state !== 'replaced');
   const nodes = rows.map(lostDriveCard);
   if (gone.length > 1) {
@@ -15549,10 +16030,16 @@ function renderBroken() {
       hint('More than one drive is not connected. Check their cables first. Then begin with the first one below.')
     );
   }
-  if (!rows.length) {
+  if (!rows.length && !restoring.length) {
     nodes.push(empty('Every drive that holds your files is connected. There is nothing to do here.'));
   }
-  put('broken-page', [...nodes, ...otherBrokenDrives(state.status)]);
+  const job = signedIn() ? drivesOutcomeBox(storageJob()) : [];
+  put('broken-page', [
+    ...(rows.length || restoring.length ? job : []),
+    ...restoring,
+    ...nodes,
+    ...otherBrokenDrives(state.status)
+  ]);
 }
 
 /* ---------- add apps ---------- */

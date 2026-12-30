@@ -408,6 +408,7 @@ impl Storage {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let look = self.look();
         json!({"ok": true, "looked_at": look["at"], "look": look, "storage_job": self.job_with(cfg),
+            "restoring": crate::restoring::shown(),
             "not_restored": crate::restoring::names_left_out()})
     }
     /// The job as /api/status gives it, with `stuck`.

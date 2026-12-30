@@ -325,12 +325,32 @@ fn told(world: &World, gone: &[Value]) -> Vec<Value> {
         }
         let settings = Path::new(text(&world.cfg["media_mount"])).join(APP_NIGHTS);
         row["app_copies"] = json!(copies_of(world, APPS, &settings.to_string_lossy(), &away));
+        if row["id"] == "data_ssd" {
+            row["apps_back"] = json!(apps_back(world, &row["apps"]));
+        }
         row["safe"] = json!(safe);
         // The reports of the backups are on the apps drive.
         row["reports"] = json!(reports);
         row
     };
     gone.iter().map(shown).collect()
+}
+/// For the apps drive, which holds the programs that read a backup: when the newest nightly copy
+/// of each app was made, by its name on the backups' drive. No backup is opened. Null when there
+/// is none, or that drive is not connected.
+fn apps_back(world: &World, apps: &Value) -> Vec<Value> {
+    let drive = place_words(backup_here::backups_key(world.cfg));
+    let made = |app: &Value| {
+        let job = if text(app) == apps::app_name("immich") {
+            "database"
+        } else {
+            "applications"
+        };
+        (world.newest)(job).filter(|at| at.is_finite())
+    };
+    rows(apps)
+        .map(|app| json!({"app": app, "at": made(app), "drive": drive}))
+        .collect()
 }
 /// The copies of one kind of files NekoServer knows of: `on` says where, `at` when.
 fn copies_of(world: &World, kind: &str, folder: &str, away: &[&str]) -> Vec<Value> {
@@ -608,6 +628,10 @@ mod tests {
             row["app_copies"],
             json!([{"on": "server", "at": NOW, "drive": "Media drive"}])
         );
+        let back = |app: &str| rows(&row["apps_back"]).find(|a| a["app"] == app).unwrap();
+        assert_eq!(back("Jellyfin")["at"], NOW);
+        // Immich's albums and people are in its database, which has a nightly copy of its own.
+        assert_eq!(back("Immich")["at"], Value::Null);
     }
     #[test]
     fn a_folder_the_media_folders_page_made_is_said_apart() {

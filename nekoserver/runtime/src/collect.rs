@@ -5367,6 +5367,18 @@ fn change_alerts(out: &mut Alerts, s: &Value) {
     let job = Some(&s["storage_job"])
         .filter(|job| job["working"] != true && !finishing_change(job))
         .unwrap_or(&Value::Null);
+    let stopped = crate::restoring::stopped(&s["restoring"]);
+    if !stopped.is_empty() {
+        out.add(
+            FILES_NOT_BACK.into(),
+            "warning",
+            "Files of a lost drive are not back yet".into(),
+            &filled(
+                "NekoServer stopped bringing these back: {kinds}. The page Broken or missing drive says why, and has the button to go on.",
+                &[("kinds", &listed(&stopped, How::And))],
+            ),
+        );
+    }
     let r = &job["result"];
     if job["unfinished"] == true {
         out.add(
@@ -5456,6 +5468,8 @@ fn finishing_alert(out: &mut Alerts, s: &Value) {
 }
 /// The alert of a Drives page change the server is finishing by itself.
 const STORAGE_FINISHING: &str = "drives:finishing";
+/// The alert of files of a lost drive whose restore stopped (the page opens it by this id).
+pub(crate) const FILES_NOT_BACK: &str = "restoring:stopped";
 /// The alerts of a Drives page and a Media folders change that did not end well (notify.rs
 /// gives them their phone labels).
 pub(crate) const STORAGE_CHANGE: &str = "drives:change";
@@ -9975,6 +9989,15 @@ mod user_panel_tests {
             assert!(raised("jellyfin", state), "{state}");
         }
         assert!(raised("immich", "done"));
+        // A restore that stopped is an alert of its own, which names what is missing.
+        let s = json!({"restoring": {"lines": [{"kind": "photos", "state": "failed"}]}});
+        let said = alerts(&s);
+        let row = said
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == FILES_NOT_BACK);
+        assert!(text(&row.unwrap()["detail"]).contains("Photos"));
     }
     /// Samba stopped by the settings backup at work is that backup's plan, not an alert;
     /// stopped while it is not at work, or failed, it is.

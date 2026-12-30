@@ -50,6 +50,14 @@ fn any_awaited_in(list: &Value) -> bool {
 pub fn app_waits(list: &Value, kind: &str) -> bool {
     lines(list).any(|line| line["kind"] == kind && line["state"] != BACK)
 }
+/// The kinds whose restore stopped and waits for the person, by name.
+pub fn stopped(list: &Value) -> Vec<String> {
+    lines(list)
+        .filter(|line| line["state"] == "failed")
+        .filter_map(|line| line["kind"].as_str())
+        .map(crate::storage::kind_name)
+        .collect()
+}
 /// /api/status "restoring": the list without the names of the files that did not come back,
 /// which are the person's own (Storage::state gives them, behind the PIN).
 pub fn shown() -> Value {
@@ -114,6 +122,14 @@ mod tests {
         assert!(!app_waits(&list, "cloud"));
         assert!(!app_waits(&list, "music"));
         assert!(!app_waits(&Value::Null, "photos"));
+    }
+    #[test]
+    fn a_restore_that_stopped_is_named() {
+        let list = list(
+            json!([{"kind": "photos", "state": "failed"}, {"kind": "cloud", "state": "copying"}]),
+        );
+        assert_eq!(stopped(&list), ["Photos"]);
+        assert!(stopped(&Value::Null).is_empty());
     }
     #[test]
     fn a_list_that_cannot_be_read_counts_as_not_back() {

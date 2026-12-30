@@ -78,6 +78,7 @@ fn fixed_label(id: &str) -> Option<&'static str> {
         }
         crate::collect::STORAGE_CHANGE => "A change on the Drives page needs attention.",
         crate::collect::MEDIA_CHANGE => "A change to your media folders didn't go as planned.",
+        crate::collect::FILES_NOT_BACK => "Files of a lost drive are not back yet.",
         crate::collect::ADD_CHANGE => {
             "An app added or removed on the Add apps page needs attention."
         }
