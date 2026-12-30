@@ -51,6 +51,7 @@ OPTIONAL = (
     (('nfs-utils', 'open-iscsi'), '{packages}: to use a NAS.'),
     (('steam',), '{packages}: for Steam on your TV.'),
     (('restic',), '{packages}: for a Family Nest.'),
+    (('mdadm',), '{packages}: with a media drive that NekoServer prepares, so it can get a second one later.'),
 )
 VIDEO_DRIVERS = '{packages}: so that films are converted on the graphics chip.'
 NEVER_DONE = (
