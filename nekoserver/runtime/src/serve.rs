@@ -358,7 +358,7 @@ fn ask_control(socket: &Path, request: &Value) -> std::result::Result<Value, &'s
 }
 
 /// The Drives page's fields (storage.rs checks each one).
-const STORAGE_FIELDS: [&str; 13] = [
+const STORAGE_FIELDS: [&str; 14] = [
     "disk",
     "serial",
     "size_bytes",
@@ -376,6 +376,9 @@ const STORAGE_FIELDS: [&str; 13] = [
     "old_copy_ok",
     // "Erase and prepare" for a disk a mirror could take: the tick for an Extra drive.
     "extra_ok",
+    // Deleting an old copy or set-aside files that may hold the only copy of a file: the tick
+    // that it was saved. Left out here, the job never sees it and refuses every such delete.
+    "saved_ok",
 ];
 // The Media folders page's fields. "slot": the folder a remove names. "backup": the music
 // backup's answer. "drive": the Extra drive a folder is made on. "when_full": a folder made
@@ -1686,6 +1689,9 @@ pub(crate) mod tests {
         let tick = json!({"disk": "ata-X_1", "how": "erase", "extra_ok": true});
         let request = control_request("app_drive_use", &tick, &Who::default(), None);
         assert_eq!(request["extra_ok"], true, "{request}");
+        let tick = json!({"kind": "photos", "copy": "c", "saved_ok": true});
+        let request = control_request("app_data_delete_old", &tick, &Who::default(), None);
+        assert_eq!(request["saved_ok"], true, "{request}");
         let request = control_request("app_media_change", &drive, &Who::default(), None);
         assert!(request.get("disk").is_none() && request.get("confirm").is_none());
         let request = control_request("app_restart", &body, &Who::default(), None);
