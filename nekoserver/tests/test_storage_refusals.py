@@ -86,6 +86,15 @@ class RefusalTests(unittest.TestCase):
         luks = disk(children=[part('sdc1', fstype='crypto_LUKS')])
         self.assertEqual(code(world(luks, holders={'sdc1': ['dm-0']})), 'holders')
 
+    def test_the_drive_a_mirror_stopped_using_is_not_its_own_replacement(self):
+        """It still answers, and carries what the mirror wrote on it: an mdadm member, or a
+        device of a Btrfs mirror that is open on the drives left."""
+        member = disk(children=[part('sdc1', fstype='linux_raid_member')])
+        self.assertEqual(code(world(member)), 'signature')
+        dropped = disk('sdc', children=[part('sdc1', fstype='btrfs', uuid='pool')])
+        left = disk('sdd', serial='S-LEFT', children=[part('sdd1', fstype='btrfs', uuid='pool', mountpoints=['/x'])])
+        self.assertEqual(code(world(dropped, left)), 'mounted')
+
     def test_a_set_signature_not_assembled(self):
         for signature in ('linux_raid_member', 'LVM2_member', 'crypto_LUKS', 'zfs_member'):
             self.assertEqual(code(world(disk(fstype=signature))), 'signature', signature)

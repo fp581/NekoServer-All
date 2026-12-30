@@ -873,6 +873,40 @@ class MirrorTests(Jobs):
         self.assertEqual(last_result(self.root)['state'], 'done')
         self.assertIsNone(saved_journal(self.root))
 
+    def readings(self, *failed):
+        """The dashboard's readings, with a mirror that lost these drives."""
+        path = self.root / 'status.json'
+        path.write_text(json.dumps({'arrays': [{'id': 'md-md0', 'failed': list(failed)}]}))
+        patch = mock.patch.object(storage_jobs, 'READINGS', path)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_result_names_the_new_drive_and_the_one_it_replaces(self):
+        lost = {'model': 'WDC WD40EFRX', 'serial': 'S-LOST'}
+        new = {'model': 'ST4000VN008', 'serial': 'S-AAAA'}
+        self.assertEqual(
+            storage_jobs.swapped_words(new, lost), 'ST4000VN008 is in the mirror in place of WDC WD40EFRX.'
+        )
+        # Two drives of one make are told apart by their serial numbers.
+        self.assertEqual(
+            storage_jobs.swapped_words({**new, 'model': lost['model']}, lost),
+            'The drive with serial number S-AAAA is in the mirror in place of the one with serial number S-LOST.',
+        )
+        self.page_showed(self.disk)
+        self.readings(lost)
+        self.assertEqual(self.run_job('mirror_add', array='md-md0', disk=self.asked(), confirm='4 tb aaaa'), 0)
+        said = last_result(self.root)['message']
+        self.assertRegex(said, r'in the mirror in place of .*\. The new drive is in the mirror\.')
+
+    def test_a_mirror_whose_lost_drive_is_not_known_names_none(self):
+        self.readings()
+        self.assertIsNone(storage_jobs.lost_drive('md-md0'))
+        self.readings({'model': 'A', 'serial': '1'}, {'model': 'B', 'serial': '2'})
+        self.assertIsNone(storage_jobs.lost_drive('md-md0'))
+        self.assertIsNone(storage_jobs.lost_drive('md-md1'))
+        storage_jobs.READINGS.write_text('{')
+        self.assertIsNone(storage_jobs.lost_drive('md-md0'))
+
     def test_other_words_erase_nothing(self):
         self.assertEqual(self.run_job('mirror_add', array='md-md0', disk=self.asked(), confirm='4 TB'), 1)
         self.assertEqual(self.handed, [])

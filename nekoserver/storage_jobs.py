@@ -23,7 +23,7 @@ from pathlib import Path
 
 from neko_common import NEXTCLOUD_FILES, SHARED, without_stop
 from setup_progress import LOG_FINISHED, LOG_NEEDS_SETUP, LOG_PASS, LOG_UNAVAILABLE, STEP_MARKERS
-from translatable import counted, filled, listed as said_list, number, size_words
+from translatable import counted, filled, listed as said_list, number, size_words, technical
 
 # Disks are told apart by their names under /dev/disk/by-id, never by /dev/sdX alone.
 BY_ID = Path('/dev/disk/by-id')
@@ -4900,7 +4900,37 @@ def mirror_job(job):
             'The words you typed do not match the disk.' + AND_NOTHING_ERASED, f'Type exactly: {confirm_words(row)}'
         )
     as_shown(job, row)
-    return mirror_add.run_job(job.request, mirror_context(job))
+    # Read first: once the mirror is whole again, it names no failed drive.
+    lost = lost_drive(job.request.get('array'))
+    fields = mirror_add.run_job(job.request, mirror_context(job))
+    if fields['state'] == 'done' and lost:
+        fields = {**fields, 'message': f'{swapped_words(row, lost)} {fields["message"]}'}
+    return fields
+
+
+# The dashboard's readings, where a mirror that lost a drive says which (known_drives.rs).
+READINGS = Path('/run/nekoserver-dashboard/status.json')
+
+
+def lost_drive(array):
+    """The one drive the mirror `array` lost, as the dashboard names it, or None."""
+    try:
+        rows = json.loads(READINGS.read_text(encoding='utf-8'))['arrays']
+        failed = next(row.get('failed') or [] for row in rows if row['id'] == array)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        return None
+    return failed[0] if len(failed) == 1 and failed[0].get('model') and failed[0].get('serial') else None
+
+
+def swapped_words(new, lost):
+    """Which drive took which drive's place in the mirror; two of one make by their serial numbers."""
+    if new['model'] and new['model'] != lost['model']:
+        return filled('{new} is in the mirror in place of {lost}.', new=new['model'], lost=lost['model'])
+    return filled(
+        'The drive with serial number {new} is in the mirror in place of the one with serial number {lost}.',
+        new=technical(new['serial']),
+        lost=technical(lost['serial']),
+    )
 
 
 # ---- running a request, and the boot's resume ------------------------------------------------
