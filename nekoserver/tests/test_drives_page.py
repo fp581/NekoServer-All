@@ -997,6 +997,59 @@ class ProtectPageTests(unittest.TestCase):
             self.assertIn('protected only when the copy is done', window)
             self.assertIn('nothing on the Media drive is erased', window)
 
+    def test_a_move_to_the_new_drive_says_each_step_its_time_and_what_can_be_undone(self):
+        steps = [('press', 'drives-protect'), ('press', 'Choose this drive')]
+        hours = {'pause_seconds': 4 * 3600, 'join_seconds': 7 * 3600, 'bytes': 2.1e12, 'long': False}
+        window = drives(look=self.look(way='copy', copy=hours), steps=steps)['window']
+        for said in (
+            'while your apps keep running. That takes about 7 hours',
+            'your apps pause for about 4 hours',
+            'when you say so, the old drive is erased and becomes the second copy',
+            'protected only when this step is done',
+            'so you can go back to it',
+            'Backups and updates wait until your apps use the new drive',
+        ):
+            self.assertIn(said, window)
+        self.assertNotIn('nothing on the Media drive is erased', window)
+        window = drives(look=self.look(way='copy', copy={**hours, 'long': True}), steps=steps)['window']
+        self.assertIn('Backups pause for about 11 hours, and updates wait too', window)
+
+    def half(self, **more):
+        old = {'by_id': 'ata-OLD', 'serial': 'S-OLD', 'size_bytes': 4e12, 'model': 'Toshiba P300'}
+        shown = {**old, 'confirm_words': '4 TB -OLD', 'on_it': '1 partition: ext4', 'blank': False}
+        half = {**old, 'why_not': None, 'can_go_back': True, 'moved_at': 1.7e9, 'seconds': 7.4 * 3600, **more}
+        look = self.look(way='join', half=half)
+        return {**look, 'disks': [*look['disks'], shown]}
+
+    def test_between_the_steps_the_old_drive_joins_only_after_its_words_and_the_pin(self):
+        said = drives(look=self.half())
+        self.assertIn('Half done: your media drive has moved to the new drive', said['page'])
+        self.assertIn('Look around for a day', said['page'])
+        self.assertIn(['drives-join', False], said['controls'])
+        self.assertNotIn('drives-protect', [key for key, _ in said['controls']])
+        steps = [('press', 'drives-join')]
+        window = drives(look=self.half(), steps=steps)['window']
+        self.assertIn('You can no longer go back to the old drive', window)
+        self.assertIn('Until it is done, your files are on one drive only', window)
+        typed = [('type', 'drive-confirm', '4 TB -OLD'), ('type', 'drive-pin', '1234'), ('submit',)]
+        [[route, body]] = drives(look=self.half(), steps=[*steps, *typed])['sent']
+        self.assertEqual(route, '/api/control/mirror-join')
+        self.assertEqual((body['disk'], body['confirm'], body['pin']), ('ata-OLD', '4 TB -OLD', '1234'))
+
+    def test_going_back_says_what_stays_on_the_new_drive(self):
+        steps = [('press', 'drives-go-back')]
+        window = drives(look=self.half(), steps=steps)['window']
+        self.assertIn('stays on the new drive', window)
+        self.assertIn('Nothing is erased', window)
+        [[route, _body]] = drives(look=self.half(), steps=[*steps, ('press', 'dialog-go')])['sent']
+        self.assertEqual(route, '/api/control/mirror-back')
+
+    def test_an_old_drive_that_cannot_join_says_why_and_another_one_can(self):
+        said = drives(look=self.half(why_not='The old drive is not connected.', can_go_back=False))
+        self.assertIn('The old drive is not connected.', said['page'])
+        for control in (['drives-join', True], ['drives-go-back', True], ['drives-protect', False]):
+            self.assertIn(control, said['controls'])
+
     def test_without_a_drive_that_fits_the_button_is_off_and_says_what_to_connect(self):
         refused = [{'by_id': 'ata-WD_S1', 'ok': False, 'words': NOT_ENOUGH, 'notes': []}]
         for disks in ([], refused):

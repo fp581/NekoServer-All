@@ -14630,13 +14630,94 @@ function protectCard(offer, busy) {
 /* The offer's place: a card of its own, or the media drive's card once "Not now" was pressed. */
 function protectSection(look, busy) {
   const offer = protectOffer(look);
+  if (offer?.half) {
+    return [drivesGrid([offer], row => halfDoneCard(row, busy), 'Protect your media drive', '')];
+  }
   return offer && !protectLater()
     ? [drivesGrid([offer], row => protectCard(row, busy), 'Protect your media drive', '')]
     : [];
 }
 function protectOnCard(d, look, busy) {
   const offer = protectOffer(look);
-  return offer && d.drive === 'media_hdd' && protectLater() ? protectActions(offer, busy) : [];
+  return offer && !offer.half && d.drive === 'media_hdd' && protectLater() ? protectActions(offer, busy) : [];
+}
+/* Between the two steps (mirror_copy.py half_done): the files are on the new drive, and the old one
+ * can become the second copy or be used again. While it cannot, the reason is said, and another
+ * drive can become the second copy instead. */
+const JOIN = 'Use the old drive as the second copy';
+const GO_BACK = 'Go back to the old drive';
+function halfDoneCard(offer, busy) {
+  const half = object(offer.half);
+  const card = el('article', 'card drive-disk');
+  card.append(
+    cardHeading('Half done: your media drive has moved to the new drive', badge('warning', 'Not protected yet')),
+    el(
+      'p',
+      '',
+      'Look around for a day: play a film, open a photo, look at the Backups page. When all is well, let the old drive become the second copy.'
+    )
+  );
+  const join = keyed(
+    button(JOIN, () => joinConfirm(half), 'button small'),
+    'drives-join'
+  );
+  const back = keyed(
+    button(GO_BACK, () => goBackConfirm(half), 'button small secondary'),
+    'drives-go-back'
+  );
+  join.disabled = busy || Boolean(half.why_not);
+  back.disabled = busy || half.can_go_back !== true;
+  const actions = el('div', 'update-actions');
+  actions.append(join, back);
+  card.append(actions);
+  if (half.why_not) {
+    card.append(el('p', 'reason', text(half.why_not)));
+    if (offer.way) {
+      card.append(hint('You can also add another drive as the second copy.'), ...protectActions(offer, busy));
+    }
+  }
+  return card;
+}
+function movedDay(half) {
+  return { date: day(half.moved_at) };
+}
+function joinConfirm(half) {
+  const row = { ...half, ...list(driveLook().disks).find(d => d.by_id === half.by_id) };
+  eraseDialog(
+    row,
+    'Erase the old drive and use it as the second copy?',
+    'Erase and use as the second copy',
+    (confirm, pin) =>
+      drivesSent(
+        'mirror-join',
+        { disk: half.by_id, serial: half.serial, size_bytes: half.size_bytes, confirm, pin },
+        'Making the second copy…'
+      ),
+    [
+      filled('The old drive is erased. What was saved since {date} is only on the new drive.', movedDay(half)),
+      filled(
+        'Making the second copy takes {time}, with your apps running. Until it is done, your files are on one drive only, as they were before. If that drive fails meanwhile, you lose them. After that, one of the two drives can fail and you lose nothing.',
+        { time: aboutTime(half.seconds) }
+      ),
+      'You can no longer go back to the old drive.'
+    ]
+  );
+}
+function goBackConfirm(half) {
+  confirmDialog(
+    'DRIVES',
+    'Go back to the old drive?',
+    [
+      'Your apps pause for some minutes. Then they use the old drive again, with your files as they were at the move.',
+      filled(
+        'What was saved since {date} stays on the new drive, but your apps do not see it there. Copy what you need first.',
+        movedDay(half)
+      ),
+      'Nothing is erased.'
+    ],
+    GO_BACK,
+    () => void drivesChange('mirror-back', {}, 'Switching back to the old drive…')
+  );
 }
 /* Which drive holds the second copy: each disk the root tool looked at, with what is on it
  * and what to know, or why it cannot be used. */
@@ -14676,9 +14757,37 @@ function protectErases(row) {
         on_it: text(row.on_it, 'nothing NekoServer can read')
       });
 }
-/* What happens, by the way the look chose: with the apps paused for some minutes (md), or with
- * everything running (btrfs, and a mirror of one drive an earlier try left: join). */
+/* What happens when the files must move to the new drive first (way copy, mirror_copy.py times). */
+function copySaid(offer) {
+  const copy = object(offer.copy);
+  const waits = { time: aboutTime(offer.seconds + copy.pause_seconds) };
+  return [
+    filled(
+      'First, all your films, shows and backups ({size}) are copied to the new drive, while your apps keep running. That takes {time}.',
+      { size: bytes(copy.bytes), time: aboutTime(offer.seconds) }
+    ),
+    filled(
+      'Then your apps pause for {time}. NekoServer copies the last changes and compares every file on both drives. After that, your apps use the new drive.',
+      { time: aboutTime(copy.pause_seconds) }
+    ),
+    filled(
+      'Later, when you say so, the old drive is erased and becomes the second copy. That takes {time}, with your apps running. Your files are protected only when this step is done.',
+      { time: aboutTime(copy.join_seconds) }
+    ),
+    'Your films, your apps and your settings do not change. Until that last step the old drive keeps everything as it was, so you can go back to it.',
+    copy.long
+      ? filled('Backups pause for {time}, and updates wait too.', waits)
+      : 'Backups and updates wait until your apps use the new drive.',
+    'Leave your server on until then. If it stops before that, NekoServer undoes the change, and you can start again.'
+  ];
+}
+/* What happens, by the way the look chose: with the apps paused for some minutes (md), with
+ * everything running (btrfs, and a mirror of one drive an earlier try left: join), or by a move to
+ * the new drive first (copy). */
 function protectSaid(offer) {
+  if (offer.way === 'copy') {
+    return copySaid(offer);
+  }
   const named = { time: aboutTime(offer.seconds) };
   return [
     offer.way === 'md'
