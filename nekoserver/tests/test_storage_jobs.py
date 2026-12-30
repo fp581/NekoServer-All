@@ -803,7 +803,7 @@ class DriveTests(Jobs):
         self.config['locations']['music'] = 'd3'
         self.assertEqual(self.run_job('release', drive='d3'), 1)
         self.assertIn(
-            'Everything in Music is on this drive. First move it to another drive', last_result(self.root)['message']
+            'Everything in Music is on this drive. First press Replace this drive…', last_result(self.root)['message']
         )
 
     def test_a_drive_with_a_media_folder_of_the_person_on_it_is_never_given_up(self):
@@ -1128,6 +1128,8 @@ class UnitTests(unittest.TestCase):
     FACTS = {
         'unit': 'nekoserver-storage.service',
         'resume': 'nekoserver-storage-resume.service',
+        'deleted_unit': 'nekoserver-deleted-files.service',
+        'deleted_timer': 'nekoserver-deleted-files.timer',
         'folder': '/run/nekoserver-control/storage',
         'request': 'request.json',
         'state': '/etc/nekoserver-backups/storage',

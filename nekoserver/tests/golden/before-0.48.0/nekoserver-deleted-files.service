@@ -1,0 +1,10 @@
+[Unit]
+Description=NekoServer delete for good what was deleted on the Drives page
+RequiresMountsFor=/srv/nekoserver
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/python3 -Es /srv/nekoserver/installer/releases/v2.0.0-rc.17/storage_jobs.py expire --config /srv/nekoserver/installer/releases/v2.0.0-rc.17/config.json --config "/home/amy/NekoServer All/nekoserver/my-config.json"

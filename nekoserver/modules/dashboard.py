@@ -580,8 +580,9 @@ RESUME_BEFORE_SHARES = ('smb.service', 'smbd.service', 'nmb.service', 'nmbd.serv
 
 
 def storage_units(data, settings=None):
-    """The Drives page's two units: this release's storage_jobs.py, given the settings kept
-    with it and the file setup was run from (both written when a job changes them)."""
+    """The Drives page's units: this release's storage_jobs.py, given the settings kept with it
+    and the file setup was run from (both written when a job changes them), and the timer that
+    empties what was deleted there once its days are over (part_jobs.expire)."""
     bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
     facts = SHARED['storage_jobs']
     request = Path(facts['folder']) / facts['request']
@@ -605,6 +606,14 @@ def storage_units(data, settings=None):
         + '\n[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=30min\n'
         + f'{run} resume {configs}\n'
         + INSTALL_MULTI_USER,
+        facts['deleted_unit']: '[Unit]\nDescription=NekoServer delete for good what was deleted on the Drives page\n'
+        + f'RequiresMountsFor={data}\n'
+        # Many small files take as long as they take: never cut off.
+        + '[Service]\nType=oneshot\nUMask=0077\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=infinity\n'
+        + f'{run} expire {configs}\n',
+        facts['deleted_timer']: '[Unit]\nDescription=NekoServer look every hour for deleted files whose time has come\n'
+        + f'[Timer]\nOnBootSec=10min\nOnUnitInactiveSec=1h\nUnit={facts["deleted_unit"]}\n'
+        + '[Install]\nWantedBy=timers.target\n',
     }
 
 
@@ -1442,8 +1451,9 @@ def start_services(definitions, code, control, log, fans=True):
     systemctl('restart', SOCKET)
     for unit in ('nekoserver-dashboard-collect.timer', SERVICE):
         systemctl('enable', '--now', unit)
-    if MEDIA_OVERFLOW_TIMER in definitions:
-        systemctl('enable', '--now', MEDIA_OVERFLOW_TIMER)
+    for timer in (MEDIA_OVERFLOW_TIMER, SHARED.get('storage_jobs', {}).get('deleted_timer')):
+        if timer in definitions:
+            systemctl('enable', '--now', timer)
     if started:
         start_control(started, log)
     resume = SHARED.get('storage_jobs', {}).get('resume')

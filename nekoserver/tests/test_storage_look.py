@@ -153,7 +153,7 @@ class LookTests(unittest.TestCase):
             (away['can_release'], away['why_not']),
             (
                 False,
-                'Everything in Photos is on this drive. First move it to another drive with Move to… on the Photos card.',
+                'Everything in Photos is on this drive. First press Replace this drive… on the Photos card.',
             ),
         )
         page = (ROOT / 'dashboard/app.js').read_text()
@@ -176,7 +176,7 @@ class LookTests(unittest.TestCase):
             (shown['can_release'], shown['why_not']),
             (
                 False,
-                'Everything in Photos is on this drive. First move it to another drive with Move to… on the Photos card.',
+                'Everything in Photos is on this drive. First press Replace this drive… on the Photos card.',
             ),
         )
         self.config['locations'] = {}

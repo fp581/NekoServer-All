@@ -25,6 +25,8 @@ WRITE = {
     # Who can see the dashboard, changed in its Settings: it saves the settings, one copy of
     # them on the apps drive, which a drive change copies and saves too.
     'nekoserver-dashboard-owners.service',
+    # Deleted files whose days are over: it removes them from the drives.
+    'nekoserver-deleted-files.service',
     'nekoserver-drive-return.service',
     # The download VPN switched on or off on the dashboard: it sets qBittorrent up again.
     'nekoserver-download-vpn.service',

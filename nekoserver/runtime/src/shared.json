@@ -124,9 +124,12 @@
     "arguments": ["-i", "-t", "exfat"]
   },
   "storage_jobs": {
-    "_about": "The dashboard's Drives page: the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
+    "_about": "The dashboard's Drives page: the control service (control.rs) checks a request, writes `request` in `folder` and starts `unit`, which runs storage_jobs.py as root (jobs look, use, release, move, back, delete_old; mirror_add through mirror_add.py; move_part, delete_part, bring_back and delete_now through part_jobs.py). It writes `progress` in `folder`, and `result`, `journal` and `look` in `state`, which is never on a data drive (a move changes the drives). `resume` finishes or undoes an unfinished job at boot. One job at a time, under the operation lock.",
     "unit": "nekoserver-storage.service",
     "resume": "nekoserver-storage-resume.service",
+    "_deleted": "Files deleted on the Drives page wait 7 days before they are gone for good (part_jobs.py). This timer looks every hour whether the time of some has come, and finishes what a power cut left of putting files back or deleting them.",
+    "deleted_unit": "nekoserver-deleted-files.service",
+    "deleted_timer": "nekoserver-deleted-files.timer",
     "folder": "/run/nekoserver-control/storage",
     "state": "/etc/nekoserver-backups/storage",
     "request": "request.json",
@@ -135,7 +138,7 @@
     "journal": "journal.json",
     "look": "look.json",
     "format": "neko-storage-v1",
-    "jobs": ["look", "use", "release", "move", "back", "delete_old", "mirror_add", "retry", "give_up"],
+    "jobs": ["look", "use", "release", "move", "back", "delete_old", "mirror_add", "retry", "give_up", "move_part", "delete_part", "bring_back", "delete_now"],
     "kinds": ["backups", "photos", "movies", "music", "cloud"],
     "_min_bytes": "The smallest disk the Drives page offers (the plan's \"below the minimum size\"): 8 GB, so the small test mirrors of the VM drills still qualify.",
     "min_bytes": 8000000000,
@@ -156,7 +159,12 @@
       "mount": "Connecting the drive",
       "add": "Adding the drive to the mirror",
       "rebuild": "Copying your data onto the new drive",
-      "delete": "Deleting the old copy of {kind}"
+      "delete": "Deleting the old copy of {kind}",
+      "pause": "Pausing your apps",
+      "set_aside": "Setting the files aside",
+      "apps": "Starting your apps again",
+      "put_back": "Putting the files back",
+      "delete_files": "Deleting the files for good. You can close this page."
     },
     "kind_words": {
       "backups": "your backups",

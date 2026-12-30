@@ -1,0 +1,8 @@
+[Unit]
+Description=NekoServer look every hour for deleted files whose time has come
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=1h
+Unit=nekoserver-deleted-files.service
+[Install]
+WantedBy=timers.target

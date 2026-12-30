@@ -197,7 +197,7 @@ class MoveBackToACopyThatMayBeNewer(AfterCommit):
         message = last_result(self.root)['message']
         self.assertIn('Switching back to this old copy is not offered', message)
         self.assertIn('what your apps saved on this drive before the drive was disconnected', message)
-        self.assertIn('press Move to… and choose Extra drive d3', message)
+        self.assertIn('press Replace this drive… and choose Extra drive d3', message)
         self.assertIn('Nothing was changed', message)
         self.assertTrue(promises_nothing_changed(last_result(self.root)), 'by its code too')
         self.assertEqual(sorted(p.relative_to(found['path']) for p in Path(found['path']).rglob('*')), before)

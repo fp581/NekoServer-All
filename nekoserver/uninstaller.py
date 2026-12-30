@@ -245,8 +245,10 @@ PHOTOS_NUMBER = next(number for number, (key, *_) in enumerate(CHOICES, 1) if ke
 OLD_NUMBER = next(number for number, (key, *_) in enumerate(CHOICES, 1) if key == 'old')
 # A move on the Drives page (storage_jobs.OLD_NAME) keeps the kind's files as they
 # were in nekoserver-old-<kind>-<id> on the drive they left; one being deleted from the
-# dashboard is renamed nekoserver-deleting-... first.
-OLD_COPY = re.compile(r'nekoserver-(old|deleting)-(backups|photos|movies|music|cloud)-[0-9a-f]{16}')
+# dashboard is renamed nekoserver-deleting-... first. Files deleted there wait in
+# nekoserver-deleted-..., and a folder moved from one Extra drive to another leaves
+# nekoserver-oldpart-... (storage_jobs.py).
+OLD_COPY = re.compile(r'nekoserver-(old|oldpart|deleting|deleted)-(backups|photos|movies|music|cloud)-[0-9a-f]{16}')
 # The plan's line for each kind of old copy (Plan.old_lines), whole.
 OLD_WORDS = {
     'backups': (
@@ -270,6 +272,10 @@ OLD_WORDS = {
         'you choose {number}'
     ),
 }
+DELETED_WORDS = (
+    '       {path} ({size}): files you deleted on the Drives page, which wait there before they are gone for good. They '
+    'stay unless you choose {number}'
+)
 # The checklist's number of the apps' data.
 DATA_NUMBER = next(number for number, (key, *_) in enumerate(CHOICES, 1) if key == 'data')
 # The files kept by choice whose app knows them only through its database, which is in
@@ -1639,11 +1645,16 @@ class Plan:
             lines.append(filled(OWN_SHARE, share=technical(share), folder=technical(mount)))
         return lines
 
+    @staticmethod
+    def old_words(found):
+        """The plan's line for a folder of the Drives page (`found`, OLD_COPY's match of its name)."""
+        return DELETED_WORDS if found.group(1) == 'deleted' else OLD_WORDS[found.group(2)]
+
     def old_lines(self, drive):
         """The old copies on a drive, each with its size: kept unless they are chosen."""
         return [
             filled(
-                OLD_WORDS[OLD_COPY.fullmatch(p.name).group(2)],
+                self.old_words(OLD_COPY.fullmatch(p.name)),
                 path=technical(str(p)),
                 size=self.size(p),
                 number=OLD_NUMBER,

@@ -194,12 +194,19 @@ def own_folders(config):
 
 
 def drives_copies(path):
-    """The Drives page's copies a path is in (an old copy kept after a move, one at work or
-    one being deleted: storage_jobs.py). Never a folder of the person's."""
+    """The Drives page's copies a path is in (an old copy kept after a move, one at work, one
+    being deleted, or deleted files that wait: storage_jobs.py). Never a folder of the person's."""
     import storage_jobs
 
     names = tuple(
-        name.split('{', 1)[0] for name in (storage_jobs.OLD_NAME, storage_jobs.NEW_COPY, storage_jobs.DELETING)
+        name.split('{', 1)[0]
+        for name in (
+            storage_jobs.OLD_NAME,
+            storage_jobs.NEW_COPY,
+            storage_jobs.DELETING,
+            storage_jobs.DELETED,
+            storage_jobs.OLD_PART,
+        )
     )
     parts = Path(path).parts
     return [str(Path(*parts[: i + 1])) for i, part in enumerate(parts) if part.startswith(names)]
@@ -225,6 +232,8 @@ def own_on_drives(config):
         storage_jobs.OLD_NAME: 'an old copy the Drives page keeps after a move',
         storage_jobs.NEW_COPY: 'a copy a move on the Drives page is making',
         storage_jobs.DELETING: 'an old copy the Drives page is deleting',
+        storage_jobs.DELETED: 'files deleted on the Drives page, which wait there before they are gone for good',
+        storage_jobs.OLD_PART: 'an old copy the Drives page keeps after a move',
     }
     for name in sorted(extra_drives(config)):
         try:
