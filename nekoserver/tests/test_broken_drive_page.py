@@ -69,7 +69,7 @@ def keys(said):
 
 def looked(*kinds, usb=True):
     """What the Restore page's own look found."""
-    return {'state': 'done', 'at': NOW - 120, 'usb': usb, 'kinds': list(kinds)}
+    return {'state': 'done', 'at': time.time() - 120, 'usb': usb, 'kinds': list(kinds)}
 
 
 @unittest.skipUnless(NODE, 'node is not installed')
