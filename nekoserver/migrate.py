@@ -694,6 +694,8 @@ QUIET = frozenset(
         'nekoserver-media-health.service',
         'nekoserver-update-check.service',
         'nekoserver-system-check.service',
+        # It only measures folders, and gives way by itself.
+        'nekoserver-space-measure.service',
         # It only asks Jellyfin to scan its streaming libraries.
         'nekoserver-streaming-sync.service',
         # It runs nothing: it only stops Bazarr when an older release is put back.
