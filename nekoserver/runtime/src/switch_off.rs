@@ -192,7 +192,7 @@ fn carry_on(machine: &dyn Machine, files: &Files, pause: f64) -> Result<()> {
         pause,
     };
     run.pick_up();
-    run.to_the_end();
+    run.carry_through();
     Ok(())
 }
 /// Starts again what the note of a program that is not there any more names.
@@ -249,7 +249,7 @@ impl Run<'_> {
     }
 
     /// Each phase in turn. A step that fails starts everything again.
-    fn to_the_end(&mut self) {
+    fn carry_through(&mut self) {
         if let Err(e) = self.save() {
             self.start_because(Why::Failed, &e.to_string());
         }
