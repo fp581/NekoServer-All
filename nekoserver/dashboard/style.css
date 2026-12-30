@@ -2350,6 +2350,9 @@ body.tv {
 .drive-mirror p {
   overflow-wrap: anywhere; /* long models and serials */
 }
+.drive-failed-serial bdi {
+  font-weight: 700;
+}
 .drive-serial {
   color: var(--muted);
   font-size: 13px;

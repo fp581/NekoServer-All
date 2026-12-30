@@ -559,11 +559,13 @@ NEWER_BUILTINS = [
 class DrivesInBrowserTests(unittest.TestCase):
     """The Drives page, signed in (a stand-in control service answers it)."""
 
+    snapshot = staticmethod(drives_snapshot)
+
     @classmethod
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
         status = Path(cls.folder.name) / 'status.json'
-        status.write_text(json.dumps(drives_snapshot()))
+        status.write_text(json.dumps(cls.snapshot()))
         cls.control = StandInControl(Path(cls.folder.name) / 'control.sock')
         cls.control.start()
         cls.server, cls.address = serve(status, Path(cls.folder.name) / 'control.sock')
@@ -694,6 +696,37 @@ class DrivesButtonsInBrowserTests(DrivesInBrowserTests):
                 # The Extra drive's own button lands on the form for that drive.
                 self.assertEqual(answer['media']['route'], '#media')
                 self.assertEqual((answer['media']['how'], answer['media']['drive']), (True, 'd4'))
+
+
+def failed_drive_snapshot():
+    """The snapshot of a mirror that lost a drive, with names longer than most."""
+    drive = lambda model, serial: {'model': model, 'serial': serial, 'size_bytes': 4e12, 'by_id': 'ata-' + serial}  # fmt: skip
+    mirror = {
+        'id': 'md-md0', 'name': 'RAID1 array md0', 'holds': ['media_hdd'], 'holds_names': ['Media drive'],
+        'status': 'degraded', 'layout': 'raid1', 'reason': 'Media drive lost a drive.',
+        'failed': [{**drive('Samsung_SSD_870_EVO_4TB_WITH_A_LONG_NAME', 'S6PJNL0W123456789012345678901234'), 'answers': True}],
+        'working': [{**drive('ST4000VN008-2DR166', 'ZDH0ABCDEFGHIJKLMNOPQRSTUVWXYZ012345'), 'failing': True}],
+        'blink': {'number': 3, 'on': True, 'ask': True},
+    }  # fmt: skip
+    return {**drives_snapshot(), 'arrays': [mirror]}
+
+
+@unittest.skipUnless(BROWSER_WORKS, 'no browser here (Node, Playwright, Chromium or a built runtime missing)')
+class FailedDriveInBrowserTests(DrivesInBrowserTests):
+    """The Drives page of a mirror that lost a drive."""
+
+    snapshot = staticmethod(failed_drive_snapshot)
+
+    def test_a_move_beside_the_backups_is_ticked_first_in_both_looks_at_phone_width(self):
+        """Not here: this page is about the mirror."""
+
+    def test_the_failed_drive_and_its_light_fit_a_phone(self):
+        for width in (390, 320):
+            with self.subTest(width=width):
+                ((scroll, window, _),) = self.browse(('pageWidth', {'route': 'drives', 'width': width}))
+                self.assertLessEqual(scroll, window)
+        (keys,) = self.browse(('pageKeys', {'route': 'drives', 'id': 'drives-page'}))
+        self.assertIn('drive-blink-stop-off', keys)
 
 
 class DrivesStuckInBrowserTests(DrivesInBrowserTests):

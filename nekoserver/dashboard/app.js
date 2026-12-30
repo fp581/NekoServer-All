@@ -14495,11 +14495,180 @@ function kindCard(k, busy, signed, outcome) {
   }
   return card;
 }
+/* A drive of a mirror as the server names it: "WDC WD40EFRX, 4.0 TB, serial number …", or
+ * by where it is connected when its serial number does not tell it apart. */
+function namedDrive(d) {
+  const named = {
+    model: asGiven(text(d.model, 'Drive')),
+    size: bytes(d.size_bytes),
+    serial: technical(text(d.serial)),
+    port: technical(text(d.port))
+  };
+  return firstOf(
+    [
+      [d.port, filled('{model}, {size}, connected at {port}', named)],
+      [d.serial, filled('{model}, {size}, serial number {serial}', named)]
+    ],
+    filled('{model}, {size}', named)
+  );
+}
+/* Why the server names no failed drive (known_drives.rs Unsure). */
+const NOT_NAMED = {
+  no_note: 'NekoServer did not note this mirror’s drives before one failed, so it cannot name the failed one.',
+  changed: 'This mirror’s drives changed after NekoServer noted them, so it cannot name the failed one.',
+  serials: 'NekoServer cannot tell these drives apart by their serial numbers.',
+  not_running: 'The mirror is not running, so you cannot reach the files on it.'
+};
+/* What the list of the drives that still work is for then. */
+const STILL_WORK = {
+  one: 'This drive still works, so leave it in. The failed drive is another one.',
+  other: 'These drives still work, so leave them in. The failed drive is the one that is not in this list.'
+};
+const STILL_WORK_BY_PORT = {
+  one: 'This one still works, by where it is connected:',
+  other: 'These still work, by where they are connected:'
+};
+const LEAVE_IN = {
+  one: 'Leave this one in. It holds your files.',
+  other: 'Leave these in. They hold your files.'
+};
+const TAKE_OUT = { one: 'The drive to take out', other: 'The drives to take out' };
+const HAS_FAILED = { one: 'The drive that failed', other: 'The drives that failed' };
+const ALSO_FAILING = {
+  one: 'The other drive also shows signs of failing. Copy what you cannot lose to another drive first.',
+  other: 'Another drive in the mirror also shows signs of failing. Copy what you cannot lose to another drive first.'
+};
+const CASE_SERIAL = 'The serial number NekoServer sees may belong to the USB case, not to the drive inside it.';
+const STILL_SEEN =
+  'Your server still sees this drive, but the mirror stopped using it after errors. A loose cable can cause that too.';
+const BEFORE_TAKING_OUT =
+  'Before you take a drive out: shut your server down, then compare the serial number on the drive’s label with the one above. Taking out the wrong drive can make your files unreachable.';
+/* Which drive of a mirror failed and which to leave in, or why that is not known. */
+function mirrorDrives(a) {
+  const failed = list(a.failed),
+    working = list(a.working),
+    why = NOT_NAMED[a.unsure],
+    // While a new drive is filled every drive stays connected, and files kept without a
+    // second copy need the drive back: nothing is taken out then.
+    takeOut = a.status !== 'rebuilding' && a.no_copies !== true,
+    nodes = [];
+  if (!failed.length && !why) {
+    return [];
+  }
+  if (failed.length) {
+    nodes.push(el('h4', '', counted(failed.length, takeOut ? TAKE_OUT : HAS_FAILED)), ...failed.flatMap(failedDrive));
+  } else {
+    nodes.push(el('p', 'reason', why));
+  }
+  if (a.no_copies === true) {
+    nodes.push(el('p', 'reason', text(a.reason)));
+    return nodes;
+  }
+  const unnamed = a.unsure === 'serials' ? STILL_WORK_BY_PORT : STILL_WORK;
+  if (working.length) {
+    nodes.push(el('h4', '', counted(working.length, failed.length ? LEAVE_IN : unnamed)));
+    nodes.push(...working.map(d => el('p', '', namedDrive(d))));
+  }
+  if ([...failed, ...working].some(d => d.case === true)) {
+    nodes.push(hint(CASE_SERIAL));
+  }
+  if (working.some(d => d.failing === true)) {
+    nodes.push(el('p', 'reason', counted(working.length, ALSO_FAILING)));
+  }
+  if (failed.length && takeOut) {
+    nodes.push(hint(BEFORE_TAKING_OUT));
+  }
+  return nodes;
+}
+function failedDrive(d) {
+  const serial = el('p', 'drive-failed-serial');
+  serial.append(
+    ...(d.serial ? filledNodes('Serial number {serial}', { serial: technical(d.serial) }) : ['No serial number'])
+  );
+  const named = { model: asGiven(text(d.model, 'Drive')), size: bytes(d.size_bytes) };
+  return [el('p', '', filled('{model}, {size}', named)), serial, ...(d.answers === true ? [hint(STILL_SEEN)] : [])];
+}
+/* The light of the failed drive's bay (bays.rs): there only while the server is sure of the
+ * bay. What the last press did (on, seen, off or unseen) counts until the readings are newer. */
+const BLINK = { array: '', now: '', at: 0 };
+function blinkNow(a) {
+  const blink = object(a.blink);
+  if (BLINK.array === a.id && BLINK.at > count(state.status?.generated_at)) {
+    return BLINK.now;
+  }
+  if (blink.on !== true) {
+    return 'off';
+  }
+  return blink.ask === true ? 'on' : 'seen';
+}
+function blinkButton(label, op, a, then, more = {}) {
+  return keyed(
+    button(label, () => void blinkSent(op, a.id, then, more)),
+    [op, then].join('-')
+  );
+}
+function mirrorBlink(a) {
+  const now = blinkNow(a),
+    number = object(a.blink).number,
+    nodes = numeric(number) ? [el('p', '', filled('Bay {number}', { number }))] : [];
+  if (!a.blink || now === 'unseen') {
+    return [];
+  }
+  if (now === 'off') {
+    nodes.push(blinkButton('Blink this drive’s bay', 'drive-blink', a, blinkAsks(a)));
+    return nodes;
+  }
+  nodes.push(
+    el(
+      'p',
+      '',
+      numeric(number)
+        ? filled('The light of bay {number} is blinking. It stops by itself after 30 minutes.', { number })
+        : 'The light of this drive’s bay is blinking. It stops by itself after 30 minutes.'
+    )
+  );
+  if (now === 'on') {
+    const answers = el('div', 'update-actions');
+    answers.append(
+      el('span', '', 'Do you see it blinking?'),
+      blinkButton('Yes', 'drive-blink-seen', a, 'seen', { seen: true }),
+      blinkButton('No', 'drive-blink-seen', a, 'unseen', { seen: false })
+    );
+    nodes.push(answers);
+  }
+  nodes.push(blinkButton('Stop blinking', 'drive-blink-stop', a, 'off'));
+  return nodes;
+}
+/* What a light that is switched on is shown as: only the first use asks whether it is seen. */
+function blinkAsks(a) {
+  return a.blink.ask === true ? 'on' : 'seen';
+}
+async function blinkSent(op, array, now, more) {
+  const answer = await postControl(op, { array, ...more });
+  if (answer.ok) {
+    Object.assign(BLINK, { array, now, at: nowSeconds() });
+  }
+  toast(answer.ok ? text(answer.message) : controlMessage(answer));
+  withFocus(renderDrives);
+}
+/* A mirror with all its drives: which they are, so a person can write them down. */
+function wholeMirrorCard(a) {
+  const card = el('article', 'card drive-mirror'),
+    [kind, label] = ARRAY_BADGES[a.status] || ARRAY_BADGES.unknown;
+  card.append(cardHeading(arrayShown(a), badge(kind, label)), ...list(a.working).map(d => el('p', '', namedDrive(d))));
+  if (a.status === 'failing') {
+    card.append(el('p', 'reason', text(a.reason)));
+  }
+  if (list(a.working).some(d => d.case === true)) {
+    card.append(hint(CASE_SERIAL));
+  }
+  return card;
+}
 /* A mirror that lost a drive: the disks the root tool would take as its replacement. */
 function mirrorCard(a, look, busy) {
   const card = el('article', 'card drive-mirror'),
     [kind, label] = ARRAY_BADGES[a.status] || ARRAY_BADGES.unknown;
-  card.append(cardHeading(arrayShown(a), badge(kind, label)));
+  card.append(cardHeading(arrayShown(a), badge(kind, label)), ...mirrorDrives(a));
   if (a.status === 'rebuilding') {
     card.append(
       numeric(a.progress) ? meter(a.progress) : el('span'),
@@ -14513,6 +14682,10 @@ function mirrorCard(a, look, busy) {
     );
     return card;
   }
+  if (a.no_copies === true || !drivesReach(signedIn(), state.controlError, busy).draw) {
+    return card; // which drive it is needs no PIN; a change does
+  }
+  card.append(...mirrorBlink(a));
   card.append(el('h4', '', 'Add the replacement drive'));
   const offers = list(object(look.mirror_offers)[a.id]);
   const usable = offers.filter(o => o.ok);
@@ -14526,11 +14699,14 @@ function mirrorCard(a, look, busy) {
     const line = el('div', 'row');
     const info = el('div');
     info.append(el('h3', '', diskLine(row)));
-    if (!o.ok) {
+    const itself = list(a.failed).some(d => d.by_id && d.by_id === o.by_id);
+    if (itself) {
+      info.append(el('p', 'reason', 'This is the drive that failed.'));
+    } else if (!o.ok) {
       info.append(el('p', 'reason', text(o.words, 'This disk cannot replace the lost drive.')));
     }
     line.append(info);
-    if (o.ok) {
+    if (o.ok && !itself) {
       const go = button(
         'Erase and use as the replacement',
         () =>
@@ -14807,8 +14983,12 @@ function renderDrives() {
     nodes.push(drivesGrid(missing, mainDriveAwayCard, 'Drives your server needs', ''));
   }
   const mirrors = list(s.arrays).filter(a => ['degraded', 'rebuilding'].includes(a.status));
-  if (signed && mirrors.length) {
+  if (mirrors.length) {
     nodes.push(drivesGrid(mirrors, a => mirrorCard(a, look || {}, busy), 'A mirror lost a drive', ''));
+  }
+  const whole = list(s.arrays).filter(a => !mirrors.includes(a) && list(a.working).length > 1);
+  if (whole.length) {
+    nodes.push(drivesGrid(whole, wholeMirrorCard, 'Mirrors', ''));
   }
   nodes.push(drivesGrid(list(s.disks), d => driveDiskCard(d, look, busy, signed), 'Disks', 'No disks found yet.'));
   const away = list(look?.away).filter(row => typeof object(row).drive === 'string');
