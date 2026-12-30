@@ -135,7 +135,7 @@ WHY_NOT = {
         'how, under "Add protection to the media drive".'
     ),
     'errors': (
-        'The Media drive has counted errors. Check it first: open the recovery menu with sudo neko-recover and choose '
+        'The Media drive has counted errors, so check it first. Run  sudo bash install.sh --recover  and choose '
         '"Check or repair a drive".'
     ),
     'no_room': (
@@ -212,6 +212,7 @@ class Survey(NamedTuple):
     filesystem: int = 0  # ext4, XFS: its size in bytes
     disk_size: int = 0
     need: int = 0  # bytes the new drive must have
+    part_size: int = 0  # the size of its partition: no bigger, so any drive that fits can replace it
     seconds: int = 0  # how long the copy takes, about
 
 
@@ -299,7 +300,7 @@ def survey(ctx, tree, disks):
     way, why = way_of(layout)
     if way is None:
         return Survey(None, why)
-    size, need = sizes(ctx, way, row, filesystem, used)
+    size, part_size, need = sizes(ctx, way, row, filesystem, used)
     half = half_of(ctx, row['path'])
     member = mirror_add.member_name(disk['by_id'], half, ctx.dev)
     if member is None or not size:
@@ -312,6 +313,7 @@ def survey(ctx, tree, disks):
         filesystem=filesystem or 0,
         disk_size=disk['size_bytes'],
         need=need,
+        part_size=part_size,
         seconds=int(size * (BALANCE_PASSES if way == BTRFS else 1) / SPEED),
     )
 
@@ -355,16 +357,17 @@ def component(filesystem):
 
 
 def sizes(ctx, way, row, filesystem, used):
-    """(the bytes the copy goes through, the bytes the new drive must have)."""
+    """(the bytes the copy goes through, the size of the new drive's partition, the bytes the new
+    drive must have). A Btrfs filesystem takes a smaller partition too: all the drive has."""
     if way == BTRFS:
-        return used, int((used or 0) * BTRFS_ROOM) + PARTITION_START
+        return used, device_size(ctx.run, row['path']) or 0, int((used or 0) * BTRFS_ROOM) + PARTITION_START
     if way == JOIN:
         kib = mirror_add.number(Path(ctx.sys_block) / Path(row['path']).name / 'md' / 'component_size')
         size = (kib or 0) * 1024
     else:
         size = component(filesystem)
-    # The start of the partition, md's notes after the data, and GPT's second table.
-    return size, PARTITION_START + size + mirror_add.END_ROOM + MIB
+    part_size = size + mirror_add.END_ROOM  # md's notes come after the data
+    return size, part_size, PARTITION_START + part_size + MIB  # and after it GPT's second table
 
 
 def half_of(ctx, path):
@@ -535,7 +538,12 @@ def run_job(disk, ctx, tree, disks):
     ctx.journal('erase', False, {'way': seen.way, 'old': seen.member, 'disk': ctx.identity(disk)})
     ctx.progress('erase')
     target, member, refused = mirror_add.erased_member(
-        ctx.identity(disk), ctx, NOT_FOUND_AGAIN, layout='mirror_second', minimum_bytes=seen.need
+        ctx.identity(disk),
+        ctx,
+        NOT_FOUND_AGAIN,
+        layout='mirror_second',
+        part_size=seen.part_size,
+        minimum_bytes=seen.need,
     )
     if refused:
         return refused

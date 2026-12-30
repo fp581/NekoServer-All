@@ -669,6 +669,8 @@ def member_table(like_disk):
     return '\n'.join(kept) + '\n'
 
 
+# What a partition table takes at both ends of a disk: sfdisk starts the first partition 1 MiB in.
+TABLE_ROOM = 2 * 2**20
 # Left unused at the end of each drive NekoServer prepares, after the filesystem: a second
 # drive of the "same" size may be a little smaller, and could not mirror this one otherwise.
 SPARE_END = 128 * 2**20
@@ -697,13 +699,15 @@ def erase(
     proof=None,
     uuid=None,
     partuuid=None,
+    part_size=None,
 ):
     """Erase the disk named by `by_id` (its `serial` and `size_bytes` as the person saw
     them) and lay it out; returns the device to use: the new ext4 partition (`data`; the
     filesystem ends SPARE_END before it does), or
     for a mirror (`mirror_member`, `like` a present member's /dev path) a partition like
     that member's or, when the members are whole disks, the disk itself; or for the second drive
-    of a mirror not made yet (`mirror_second`, mirror_make.py) one empty partition. `journal(fields)`
+    of a mirror not made yet (`mirror_second`, mirror_make.py) one empty partition, `part_size` bytes
+    or, on a disk without that much, all of it. `journal(fields)`
     is told each step's new ids before the step writes, so a cut-off erase is recognised
     and never run again. Raises Refused before anything is written to a disk that may not be.
 
@@ -739,9 +743,10 @@ def erase(
         wipe_all(row, checked, write)
     tell({'phase': 'partition', 'partuuid': partuuid, 'uuid': fsuuid})
     checked()
+    fits = part_size and part_size + TABLE_ROOM <= row['size_bytes']
     write(
         ['sfdisk', '--wipe', 'always', '--wipe-partitions', 'always', disk],
-        stdin=f'label: gpt\ntype={LINUX_DATA}, uuid={partuuid}\n',
+        stdin=f'label: gpt\ntype={LINUX_DATA}, uuid={partuuid}' + (f', size={part_size // 512}\n' if fits else '\n'),
     )
     part = partition_path(by_id, 1, folder)
     if layout == 'mirror_second':

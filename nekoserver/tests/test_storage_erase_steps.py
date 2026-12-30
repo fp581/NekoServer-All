@@ -188,6 +188,19 @@ class DataLayoutTests(Erase):
 
         self.assertEqual(self.refused(proof=proof), ('not_empty', 'It is not empty.'))
 
+    def test_the_second_drive_of_a_new_mirror_gets_one_partition_and_no_filesystem(self):
+        self.assertEqual(self.erase(layout='mirror_second'), self.part1)
+        programs = [argv[0] for argv, _stdin in self.writes()]
+        self.assertEqual([p for p in programs if p in ('wipefs', 'sfdisk', 'mkfs.ext4')], ['wipefs', 'sfdisk'])
+
+    def test_its_partition_is_no_bigger_than_asked_and_all_of_a_smaller_disk(self):
+        for asked, said in ((SIZE // 2, f'size={SIZE // 2 // 512}\n'), (SIZE, '\n'), (2 * SIZE, '\n')):
+            self.events = []
+            self.erase(layout='mirror_second', part_size=asked)
+            (table,) = [stdin for argv, stdin in self.writes() if argv[0] == 'sfdisk']
+            self.assertTrue(table.endswith(said), table)
+            self.assertEqual('size=' in table, said != '\n')
+
     def test_an_unknown_layout_writes_nothing(self):
         with self.assertRaises(ValueError):
             self.erase(layout='raid0')

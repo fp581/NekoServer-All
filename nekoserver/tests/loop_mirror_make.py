@@ -418,6 +418,16 @@ class EndOfTheDriveTests(ProtectCase):
         self.assertEqual(ended['state'], 'done', ended)
         self.each_drive_alone()
 
+    def test_after_a_bigger_second_drive_one_as_big_as_the_first_can_replace_either(self):
+        run(['losetup', '-d', self.device('new.img')])
+        (self.work / 'new.img').unlink()
+        self.connect('new.img', self.size * 2)
+        self.assertEqual(self.protect({})['state'], 'done')
+        self.started('new.img')
+        self.every_file('only the bigger drive is left')
+        array = mirror_add.md_array('/sys/block', Path(self.arrays()[0]).name)
+        self.assertLessEqual(array['min_bytes'], self.size * MIB)
+
     def test_a_drive_too_small_is_refused_before_anything_is_written(self):
         run(['losetup', '-d', self.device('new.img')])
         (self.work / 'new.img').unlink()
