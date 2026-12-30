@@ -179,6 +179,12 @@ class ProtectCase(unittest.TestCase):
     def prepare(self):
         """The media drive as NekoServer prepared it: by the one erase, with its unused end."""
         part = self.erase(*self.old_disk(), uuid=UUID)
+        self.open_and_fill(part)
+
+    def open_and_fill(self, part):
+        # Asked to look again: udev may not have noticed yet what mkfs just made.
+        sh('udevadm', 'trigger', '--action=change', f'--name-match={part}')
+        sh('udevadm', 'settle')
         run(['mount', part, str(self.mount)])
         self.fill()
 
@@ -476,9 +482,7 @@ class XfsEndTests(ProtectCase):
     def prepare(self):
         part = self.erase(*self.old_disk())
         sh('mkfs.xfs', '-q', '-f', '-m', f'uuid={UUID}', '-d', f'size={self.size - 200}m', part)
-        sh('udevadm', 'settle')
-        run(['mount', part, str(self.mount)])
-        self.fill()
+        self.open_and_fill(part)
 
     @unittest.skipIf(WSL, MD_SKIP)
     def test_the_drive_becomes_a_mirror_with_every_file_the_same(self):
@@ -504,9 +508,7 @@ class BtrfsTests(ProtectCase):
     def prepare(self):
         part = self.erase(*self.old_disk(), layout='mirror_second')
         sh('mkfs.btrfs', '-q', '-f', '-U', UUID, part)
-        sh('udevadm', 'settle')
-        run(['mount', part, str(self.mount)])
-        self.fill()
+        self.open_and_fill(part)
 
     def test_what_the_installed_btrfs_says_is_read(self):
         usage = ['btrfs', 'filesystem', 'usage', '--raw', str(self.mount)]
