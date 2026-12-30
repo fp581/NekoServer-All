@@ -275,7 +275,17 @@ def why_not(row, need):
     return None
 
 
-def nothing_at_work(lock=SETUP_LOCK, recovery=None):
+class ForThePage:
+    """What a move that a job of the Drives page runs (mirror_copy.py) does otherwise than one from
+    the terminal. The job holds the operation lock and keeps a note of its own, which is no reason
+    to wait. `own`: the units it needs, never waited for, stopped or counted. `stopped_by`: what
+    stopped the move before its switch, so the page can say it in its own words."""
+
+    def __init__(self, own=()):
+        self.own, self.stopped_by = own, None
+
+
+def nothing_at_work(lock=SETUP_LOCK, recovery=None, page=None):
     """Why a move (either way) cannot start now, or None: setup running, an unfinished app
     update, monthly check, upgrade or move, or a backup or app update at work (the
     backups' shared lock, `recovery`). A change from the Drives page that is not finished
@@ -285,7 +295,7 @@ def nothing_at_work(lock=SETUP_LOCK, recovery=None):
     one back or not be kept on the SSD at all."""
     import upgrade
 
-    unfinished = unfinished_job()
+    unfinished = unfinished_job(page)
     if unfinished:
         return unfinished
     behind = upgrade.services_behind(VERSION)
@@ -310,20 +320,23 @@ UNFINISHED_MOVE = (
 )
 
 
-def unfinished_job():
+def unfinished_job(page=None):
     """The words of an app update, upgrade, drive move or Drives page change at work or left
     unfinished, or None: the jobs a change that writes into the apps, or moves a drive, waits
-    for (the runtime's apps::waits_for, row Settings)."""
+    for (the runtime's apps::waits_for, row Settings). The Drives page's note comes before the
+    move's: a move with both is the page's own, and is finished there. A move for the page
+    (`page`, a ForThePage) does not wait for the page's note."""
     import storage_jobs
 
+    drives_page = (
+        storage_jobs.STATE / storage_jobs.JOURNAL,
+        'A change on the Drives page is not finished yet (if it stopped half way, restart your server)',
+    )
     for path, what in (
         (MAINTENANCE_JOURNAL, 'An app update or the monthly check is not finished yet'),
         (UPGRADE_JOURNAL, 'A NekoServer upgrade is not finished yet'),
+        *(() if page else (drives_page,)),
         (JOURNAL, UNFINISHED_MOVE),
-        (
-            storage_jobs.STATE / storage_jobs.JOURNAL,
-            'A change on the Drives page is not finished yet (if it stopped half way, restart your server)',
-        ),
     ):
         if Path(path).exists():
             return what
@@ -480,6 +493,10 @@ def excluded(skip):
 
 # The one line differences gives when its comparison fails, for people to read: never an empty
 # list, which would mean "the same". Code knows that answer by its `stopped`, never by these words.
+class NotTheSame(RuntimeError):
+    """The new drive, read back, does not hold the same as the old one."""
+
+
 COMPARISON_STOPPED = 'the comparison of every file did not finish'
 
 
@@ -1018,12 +1035,13 @@ def other_subvolume(old, mounted, label):
     )
 
 
-def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
+def move_held(settings, drive, new_uuid, out, journal, staging, fstab, page=None):
+    """move's work, under the operation lock (`page`: a ForThePage, for a job of the Drives page)."""
     path, config = load_settings(settings)
     if drive not in DRIVES:
         out(WHICH_DRIVE)
         return 2
-    busy = nothing_at_work(recovery=recovery_lock(config))
+    busy = nothing_at_work(recovery=recovery_lock(config), page=page)
     if busy:
         out(busy + TRY_LATER)
         return 2
@@ -1076,8 +1094,10 @@ def move_held(settings, drive, new_uuid, out, journal, staging, fstab):
     )
     new = {'uuid': new_uuid, 'fstype': fstype}
     try:
-        copy_to_new(journal, drive, old, new, (mountpoint, staging, name), out)
+        copy_to_new(journal, drive, old, new, (mountpoint, staging, name), out, page.own if page else ())
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        if page:
+            page.stopped_by = exc
         return stopped_safely(exc, label, journal, staging, out)
     except KeyboardInterrupt:
         return stopped_safely(CTRL_C, label, journal, staging, out)
@@ -1102,11 +1122,11 @@ def move_target(config, drive, new_uuid, label, out):
     return target
 
 
-def copy_to_new(journal, drive, old, new, places, out):
+def copy_to_new(journal, drive, old, new, places, out, own=()):
     """The copy of move_held, before its switch: the new drive mounted at the staging
     folder, everything copied twice (the second time with the writers stopped), then every
     file compared. `places`: (the drive's mount folder, the staging folder, the new drive's
-    name). Raises when the move must stop."""
+    name); `own`: stop_writers' own. Raises when the move must stop."""
     mountpoint, staging, name = places
     mount_staging(new['uuid'], new['fstype'], staging)
     again = not empty(staging)
@@ -1125,7 +1145,7 @@ def copy_to_new(journal, drive, old, new, places, out):
     record(journal, phase='copying')
     same_drives(mountpoint, old, staging, new)
     copy(mountpoint, staging, out=out, again=again)
-    stop_writers(journal)
+    stop_writers(journal, own=own)
     same_drives(mountpoint, old, staging, new)
     copy(mountpoint, staging, final=True, out=out)
     record(journal, phase='verifying')
@@ -1139,7 +1159,7 @@ def copy_to_new(journal, drive, old, new, places, out):
     if comparison_stopped(differ):
         raise RuntimeError(f'{differ[0]}, so the copy on the new drive could not be checked')
     if differ:
-        raise RuntimeError(
+        raise NotTheSame(
             counted(
                 len(differ),
                 {
@@ -1526,11 +1546,11 @@ def connected_uuids(folder='/dev/disk/by-uuid'):
         return set()
 
 
-def back_problem(config, path, drive, previous, current, fstab=FSTAB):
+def back_problem(config, path, drive, previous, current, fstab=FSTAB, page=None):
     """Why `back` can't take `drive` back now, or None: another job at work, the settings'
     records not valid, run from the drive it moves, the old drive not connected."""
     mount_key, label = DRIVES[drive]
-    busy = nothing_at_work(recovery=recovery_lock(config))
+    busy = nothing_at_work(recovery=recovery_lock(config), page=page)
     if busy:
         return busy + TRY_LATER
     if (
@@ -1546,7 +1566,8 @@ def back_problem(config, path, drive, previous, current, fstab=FSTAB):
     return fstab_problem(mount_path(config[mount_key]), drive, current, fstab)
 
 
-def back_held(settings, out, journal, staging, fstab, wanted=None):
+def back_held(settings, out, journal, staging, fstab, wanted=None, page=None):
+    """back's work, under the operation lock (`page`: as move_held's)."""
     path, config = load_settings(settings)
     drive, why = which_back(config, wanted)
     if drive is None:
@@ -1555,7 +1576,7 @@ def back_held(settings, out, journal, staging, fstab, wanted=None):
     mount_key, label = DRIVES[drive]
     previous = config['storage'][drive]['previous_drive']
     current = {k: v for k, v in config['storage'][drive].items() if k != 'previous_drive'}
-    problem = back_problem(config, path, drive, previous, current, fstab)
+    problem = back_problem(config, path, drive, previous, current, fstab, page)
     if problem:
         out(problem)
         return 2
@@ -1570,8 +1591,10 @@ def back_held(settings, out, journal, staging, fstab, wanted=None):
         before=steps_working(config),
     )
     try:
-        stop_writers(journal)
+        stop_writers(journal, own=page.own if page else ())
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        if page:
+            page.stopped_by = exc
         return stopped_safely(exc, label, journal, staging, out)
     except KeyboardInterrupt:
         return stopped_safely(CTRL_C, label, journal, staging, out)

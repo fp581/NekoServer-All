@@ -544,7 +544,7 @@ class MoveTests(unittest.TestCase):
         self.calls.append(('start', tuple(stopped or [])))
         return [u for u in stopped or [] if u in self.start_fails]
 
-    def stop(self, journal):
+    def stop(self, journal, own=()):
         migrate.record(journal, phase='stopped', stopped=['docker.service', 'nekoserver-app-backup.timer'])
         self.calls.append(('stop',))
         return ['docker.service', 'nekoserver-app-backup.timer']
@@ -701,7 +701,7 @@ class MoveTests(unittest.TestCase):
         # Unplugged while the apps were being stopped: its folder is an empty one on the
         # system disk now. The last copy would delete everything copied so far, and an
         # empty-to-empty comparison would pass.
-        def stop(journal):
+        def stop(journal, own=()):
             migrate.record(journal, phase='stopped', stopped=['docker.service'])
             self.mounted.pop('/mnt/nekoserver-media')
             return ['docker.service']
@@ -737,7 +737,7 @@ class MoveTests(unittest.TestCase):
             # move stops before the last copy, like a drive that dropped out.
             disks['/mnt/nekoserver-media'] = '0x6001405aaaa'
 
-            def stop(journal):
+            def stop(journal, own=()):
                 migrate.record(journal, phase='stopped', stopped=['docker.service'])
                 disks['/mnt/nekoserver-media'] = '0x6001405bbbb'
                 return ['docker.service']
@@ -776,7 +776,7 @@ class MoveTests(unittest.TestCase):
             self.assertIsNone(migrate.other_nas_disk('/mnt/plain', {'uuid': 'x', 'fstype': 'ext4'}))  # not on a NAS
 
     def test_stopping_that_fails_part_way_starts_again_what_it_stopped(self):
-        def stop(journal):
+        def stop(journal, own=()):
             migrate.record(journal, phase='stopped', stopped=['nekoserver-dashboard.service', 'docker.service'])
             raise RuntimeError('These did not stop: docker.service')
 
