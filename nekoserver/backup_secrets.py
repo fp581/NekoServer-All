@@ -209,25 +209,24 @@ def seal_password_list(config, log, guard=None):
     try:
         if not configured():
             return
-        # Before the program is put on the apps drive: never into the empty folder left on
-        # the system drive while the apps drive is away.
+        # The list is read from the apps drive: never from the empty folder left on the
+        # system drive while that drive is away.
         verify_storage(config, keys=('data_ssd',))
-        binary = native_runtime.deploy_on_ssd(config)
-        done = subprocess.run(
-            [str(binary), 'seal-passwords', '--config', str(guard or native_runtime.backup_guard(config))],
-            capture_output=True,
-            text=True,
+        # This release's own verified program, from its folder: its place does not depend on
+        # the settings file.
+        code, said = native_runtime.ask_runtime(
+            Path(__file__).resolve().parent,
+            config,
+            ['seal-passwords', '--config', str(guard or native_runtime.backup_guard(config))],
             timeout=SEAL_SECONDS,
-            check=False,
         )
     except (KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         log(filled(NO_PASSWORD_LIST, why=technical(exc)))
         return
-    said = done.stdout.strip().splitlines()
-    if done.returncode == 0 and said:
-        log(said[-1])
+    if code == 0 and said:
+        log(said.splitlines()[-1])
     else:
-        log(filled(NO_PASSWORD_LIST, why=technical(native_runtime.reason_of(done.stderr, done.stdout.strip()))))
+        log(filled(NO_PASSWORD_LIST, why=technical(native_runtime.reason_of(said, said))))
 
 
 # Said after a new backup password.

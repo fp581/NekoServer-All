@@ -18,7 +18,6 @@ import backup_secrets  # noqa: E402
 import installer  # noqa: E402
 import recovery_wizard  # noqa: E402
 
-BIN = Path('/srv/nekoserver/installer/runtime/v2/nekoserver-runtime')
 GUARD = Path('/etc/nekoserver-backups/storage.json')
 UP_TO_DATE = 'The password list on the media drive is up to date.'
 
@@ -32,40 +31,41 @@ class SealTests(unittest.TestCase):
         self.key = mock.patch.object(backup_secrets, 'configured', return_value=True).start()
         self.drives = mock.patch.object(backup_secrets, 'verify_storage').start()
         native = backup_secrets.native_runtime
-        self.deploy = mock.patch.object(native, 'deploy_on_ssd', return_value=BIN).start()
         self.guard = mock.patch.object(native, 'backup_guard', return_value=GUARD).start()
-        self.run_ = mock.patch.object(backup_secrets.subprocess, 'run').start()
-        self.run_.return_value = mock.Mock(returncode=0, stdout=f'Backups: 2 kept\n{UP_TO_DATE}\n', stderr='')
+        # The release's own program is asked (ask_runtime), never one found through the settings.
+        self.run_ = mock.patch.object(native, 'ask_runtime').start()
+        self.run_.return_value = (0, f'Backups: 2 kept\n{UP_TO_DATE}')
 
     def seal(self, **given):
         backup_secrets.seal_password_list(self.config, self.logged.append, **given)
 
     def test_it_is_made_without_a_usb_backup_drive(self):
         self.seal()
-        self.assertEqual(self.run_.call_args.args[0], [str(BIN), 'seal-passwords', '--config', str(GUARD)])
+        project, config, asked = self.run_.call_args.args
+        self.assertEqual((project, config), (ROOT, self.config))
+        self.assertEqual(asked, ['seal-passwords', '--config', str(GUARD)])
         self.assertEqual(self.logged, [UP_TO_DATE])
 
     def test_a_drives_file_given_is_used_as_it_is(self):
         self.seal(guard=Path('/saved.json'))
-        self.assertEqual(self.run_.call_args.args[0][-1], '/saved.json')
+        self.assertEqual(self.run_.call_args.args[2][-1], '/saved.json')
         self.guard.assert_not_called()
 
     def test_without_a_backup_password_nothing_is_made(self):
         self.key.return_value = False
         self.seal()
-        self.deploy.assert_not_called()
         self.run_.assert_not_called()
         self.assertEqual(self.logged, [])
 
     def test_with_the_apps_drive_away_nothing_is_written_in_its_place(self):
         self.drives.side_effect = RuntimeError('The apps drive is not connected')
         self.seal()
-        self.deploy.assert_not_called()
+        self.run_.assert_not_called()
         self.assertIn('The apps drive is not connected', self.logged[0])
 
     def test_a_failure_is_said_and_stops_nothing(self):
         refused = 'NekoServer runtime failed: The drive is full. No success recorded.'
-        self.run_.return_value = mock.Mock(returncode=1, stdout='', stderr=refused)
+        self.run_.return_value = (1, refused)
         self.seal()
         self.run_.side_effect = subprocess.TimeoutExpired('seal', backup_secrets.SEAL_SECONDS)
         self.seal()
