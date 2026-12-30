@@ -199,6 +199,8 @@ const DETAILED = new Set([
   'appsTabWords',
   // The window about Immich's next major version.
   'immichUpgrade',
+  // The drives on Server health, and an alert about one: the test, the cable, the details.
+  'healthFlow',
   // The rc.13 controls: old backups, a nest's held backups and its kit, the nest's slots.
   'backupsFlow',
   'nestFlow',
@@ -294,6 +296,8 @@ const ASK_PAGE = [
   'appsTab',
   'confirmImmichUpgrade',
   'renderBackups',
+  'renderHealth',
+  'DRIVE_PRESSED',
   'OLD_BACKUPS',
   'nestBackupCard',
   'nestKitCard',
@@ -1875,6 +1879,25 @@ SPECIAL.cardsPageOff = status => {
   Object.assign(app.state, { route: 'cards', status });
   app.renderCards();
   return helpShown(byId('cards-set'));
+};
+/* The drives' cards on Server health (or the alerts, with `alerts`) from `status`, then
+   `steps` (flow above). */
+SPECIAL.healthFlow = ({ status, steps = [], reply = { ok: true, message: 'Done.' }, alerts = false }) => {
+  app.DRIVE_PRESSED.clear();
+  app.state.route = 'health';
+  const draw = () => {
+    app.state.issues = app.collectIssues(app.state.status);
+    app.renderHealth();
+    app.renderAttention();
+  };
+  return flow({
+    draw,
+    id: alerts ? 'attention-list' : 'drives',
+    status,
+    steps,
+    reply,
+    routes: ['drive-test', 'drive-test-stop', 'drive-cable-checked'].map(op => '/api/control/' + op)
+  });
 };
 /* The Backups page (its old backups) from `status`, then `steps` (flow above). */
 SPECIAL.backupsFlow = ({ status, steps = [], reply = { ok: true, message: 'They may go.' }, held = false }) => {
