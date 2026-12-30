@@ -31,7 +31,8 @@ The fresh install also runs `lab/real_remove.py media_music` before it (and `rea
 `lab/real_remove.py media_photos`): the app is removed as the Add apps page does it, its service
 killed half way and carried on by `nekoserver-remove-resume.service`; the other apps, their logins
 and the nightly backup must work without it, no file of it may be gone, and added again it must
-take the login it had.
+take the login it had. The media profile has no step for Tailscale, so the removal must not run one;
+the add runs the full profile, and only its Tailscale addresses may wait for a sign-in.
 Two of these jobs, from v1.2.10 and v2.0.0-rc.13, first try the upgrade with a release whose
 last step fails (`lab/dashboard_upgrade.py --fail-late`), with a settings backup cut off before
 it: `lab/real_setup.py way_back` then wants the older release back by its own setup, every saved

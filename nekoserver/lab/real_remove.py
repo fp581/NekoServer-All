@@ -152,10 +152,18 @@ def check_removed(gone, stay, data):
     check(ran.returncode == 0, 'the nightly app backup passes without it', ran.stderr)
 
 
+def added_again(row, records):
+    """Whether the add of this report did all it can on a runner, which has no Tailscale
+    account. An add to a server set up with a smaller profile runs the full one, so its
+    Tailscale addresses then wait for the sign-in, and the page says so."""
+    left = [step for step in row.get('steps', []) if records.get(step, {}).get('status') != 'success']
+    return row.get('status') == ('needs_you' if left else 'pass') and set(left) <= {WAITS_FOR_TAILSCALE}
+
+
 def check_added_again(item, choice, gone, data):
     systemctl('start', f'nekoserver-add@{add_apps.instance_of(item, choice)}.service')
     row = report(data)
-    check(row.get('status') == 'pass', f'{item} is added again', row)
+    check(added_again(row, json_under(data, STEP_RECORDS)), f'{item} is added again', row)
     missing = [app for app in gone if not containers(app)]
     check(not missing, 'its apps run again', missing)
     linked = linked_in_prowlarr(data)

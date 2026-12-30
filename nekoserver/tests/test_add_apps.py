@@ -336,6 +336,12 @@ class StepsTests(unittest.TestCase):
         with mock.patch.object(upgrade, 'setup_profile', return_value=None):
             self.assertEqual(add_apps.profile_for(config, 'tv', self.modules)[0], 'full')
 
+    def test_the_servers_own_profile_is_never_made_larger(self):
+        for recorded, runs in (('media', 'media'), ('full', 'full'), (None, 'full')):
+            with mock.patch.object(upgrade, 'setup_profile', return_value=recorded):
+                profile, plan = add_apps.server_profile(shipped(), self.modules)
+            self.assertEqual((profile, 'gateway_tailnet' in plan), (runs, runs == 'full'))
+
     def test_every_item_is_set_up_by_steps_of_the_full_profile(self):
         _, plan = add_apps.profile_for(shipped(), 'tv', self.modules)
         for item in add_apps.ITEMS:

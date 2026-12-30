@@ -209,7 +209,9 @@ def remove(item, together, settings, also=None, out=print, setup=add_apps.run_se
 def removed(item, files, config, row, out, setup, docker):
     """The removal itself, once nothing else is at work. The journal goes once the outcome is
     known, whichever it is: from then on the page's Retry is the way."""
-    profile, plan = add_apps.profile_for(config, item)
+    # The steps the server has, never more: a step that never ran here has nothing of the item
+    # to take away, and a removal must not set up what the person left out.
+    profile, plan = add_apps.server_profile(config, add_apps.every_step())
     steps = steps_of(config, item, plan)
     # Every step that waits or failed before the removal is as it was: none of its doing.
     add_apps.planned(row, plan, steps, steps, config)

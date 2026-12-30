@@ -33,6 +33,9 @@ FINISHED = '[2026-12-04T10:00:00+00:00] Finished: 2 of 2 steps done\n'
 EVERY_MEDIA_APP = ['jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent']
 
 
+SERVER_PROFILE = add_apps.server_profile  # OnAServer stands in for it
+
+
 def shipped():
     return json.loads((ROOT / 'config.json').read_text())
 
@@ -206,7 +209,7 @@ class OnAServer(unittest.TestCase):
             mock.patch.object(add_apps, 'busy', return_value=None),
             mock.patch.object(add_apps, 'hold_operation', side_effect=lambda _: open(self.root / 'lock', 'a')),
             mock.patch.object(
-                add_apps, 'profile_for', return_value=('full', ['media', 'photos', 'nextcloud', 'dashboard'])
+                add_apps, 'server_profile', return_value=('full', ['media', 'photos', 'nextcloud', 'dashboard'])
             ),
         ):
             patch.start()
@@ -294,6 +297,23 @@ class RemovalTests(OnAServer):
         # Retry, with the settings switched off already, finishes it.
         self.running = {}
         self.assertEqual(self.remove('media_photos')['status'], 'pass')
+
+    def test_a_server_with_a_smaller_profile_gets_no_new_steps(self):
+        """Music plays with the media steps alone. A removal that ran the full profile set up
+        the shared folders and the addresses too, and failed on the Tailscale ones."""
+        ran = []
+
+        def setup(project, settings, account, log_file, profile):
+            ran.append(profile)
+            return self.setup_leaving(media={'status': 'success'})(project, settings, account, log_file, profile)
+
+        with (
+            mock.patch.object(add_apps, 'server_profile', SERVER_PROFILE),
+            mock.patch.object(upgrade, 'setup_profile', return_value='media'),
+        ):
+            row = self.remove('media_music', together=True, setup=setup)
+        self.assertEqual((row['status'], ran), ('pass', ['media']))
+        self.assertEqual(row['steps'], ['media', 'accounts', 'onboarding', 'app_backup'])
 
     def test_an_app_docker_still_has_is_never_said_to_be_removed(self):
         self.running = {'nextcloud': ['abc']}
@@ -589,6 +609,22 @@ class RealRemoveTests(OnAServer):
         self.assertEqual(self.lab.files_of(config, 'media_music', ['navidrome']), {str(p) for p in kept})
         marks = self.lab.mark_files(config, 'media_music', ['navidrome'])
         self.assertTrue(all(mark.is_file() for mark in marks))
+
+    def test_added_again_may_wait_for_tailscale_alone(self):
+        """A runner has no Tailscale account, so its addresses wait for the sign-in."""
+        done, blocked = {'status': 'success'}, {'status': 'blocked'}
+        steps = ['media', 'gateway_tailnet']
+        for status, media, tailnet, fine in (
+            ('pass', done, done, True),
+            ('needs_you', done, blocked, True),
+            ('pass', done, blocked, False),
+            ('needs_you', blocked, done, False),
+            ('fail', done, blocked, False),
+            ('fail', done, done, False),
+        ):
+            with self.subTest(status=status, media=media, tailnet=tailnet):
+                row = {'status': status, 'steps': steps}
+                self.assertIs(self.lab.added_again(row, {'media': media, 'gateway_tailnet': tailnet}), fine)
 
     def test_only_an_app_is_taken(self):
         with self.assertRaisesRegex(SystemExit, 'Give one of'):

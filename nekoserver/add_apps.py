@@ -375,23 +375,39 @@ def change_settings(paths, change, said, out=print):
         out(filled(said, file=technical(str(path))))
 
 
-def profile_for(config, item, modules=None):
-    """The profile setup runs: the one this server is set up with (upgrade.setup_profile),
-    or "full" when that one leaves the item's step out (a server set up with a smaller
-    profile by hand). Its steps then connect the new app to everything else. A narrower run
-    (the item's step and the ones it needs) would leave out the steps that connect it:
-    the gateways, the backups and the dashboard need nothing of an app, so no app's step
-    pulls them in."""
+def server_profile(config, modules):
+    """The profile this server is set up with (upgrade.setup_profile) and its steps, in
+    order; "full" when none of the settings' profiles is recorded."""
     import installer
     import upgrade
 
-    modules = modules or installer.load_modules(ROOT / 'modules')
     profiles = merged_profiles(config)
     chosen = upgrade.setup_profile({**config, 'profiles': profiles}, modules)
-    step = explanations.EXTRA_BY_ID[item]['step']
-    if chosen is None or chosen not in profiles or step not in installer.ordered(modules, profiles[chosen]):
+    if chosen not in profiles:
         chosen = 'full'
     return chosen, installer.ordered(modules, profiles[chosen])
+
+
+def profile_for(config, item, modules):
+    """The profile an add runs, and its steps: the server's own (server_profile), or "full"
+    when that one leaves the item's step out (a server set up with a smaller profile by
+    hand). Its steps then connect the new app to everything else. A narrower run (the
+    item's step and the ones it needs) would leave out the steps that connect it: the
+    gateways, the backups and the dashboard need nothing of an app, so no app's step pulls
+    them in."""
+    import installer
+
+    profile, plan = server_profile(config, modules)
+    if explanations.EXTRA_BY_ID[item]['step'] in plan:
+        return profile, plan
+    return 'full', installer.ordered(modules, merged_profiles(config)['full'])
+
+
+def every_step():
+    """Every step this release's setup has."""
+    import installer
+
+    return installer.load_modules(ROOT / 'modules')
 
 
 def merged_profiles(config):
@@ -784,7 +800,7 @@ def added(item, choice, files, config, row, out, setup):
     outcome put in `row`. `files`: (the kept settings, the file setup was run from)."""
     import remove_apps
 
-    profile, plan = profile_for(config, item)
+    profile, plan = profile_for(config, item, every_step())
     # Only the steps outcome() forgives when they are as they were: the connecting ones and
     # the logins. The collector's last_add forgives the same ones by this.
     steps = own_steps(item, plan)
