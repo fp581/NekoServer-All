@@ -3595,19 +3595,25 @@ class NextcloudReinstalledLinuxTests(unittest.TestCase):
             mock.patch.object(nextcloud, 'account_folders_missing') as missing,
             mock.patch.object(nextcloud.nextcloud_restore, 'computers_keep_their_files') as told,
             mock.patch.object(nextcloud, 'cloud_files', return_value='/nonexistent/cloud/files'),
+            tempfile.TemporaryDirectory() as d,
         ):
-            nextcloud.account_folders(['compose'], {}, Path('/x'), True, False, print)
-            self.assertEqual((given.call_count, missing.call_count, told.call_count), (0, 0, 1))
+            folder, note = Path(d), Path(d) / nextcloud.NEW_NOTE
+            note.touch()
+            # Telling them failed: said, and the note stays, so the next run tells them.
             told.side_effect, said = RuntimeError('error 1'), []
-            nextcloud.account_folders(['compose'], {}, Path('/x'), True, False, said.append)
-            self.assertEqual(said, [nextcloud.NEW_NOT_TOLD])
+            nextcloud.account_folders(['compose'], {}, folder, False, said.append)
+            self.assertEqual((said, note.exists()), ([nextcloud.NEW_NOT_TOLD], True))
             told.reset_mock(side_effect=True)
-            nextcloud.account_folders(['compose'], {}, Path('/x'), False, True, print)
-            self.assertEqual((given.call_count, missing.call_count), (1, 0))
-            nextcloud.account_folders(['compose'], {}, Path('/x'), False, False, print)
-            self.assertEqual((given.call_count, missing.call_count, told.call_count), (1, 1, 0))
+            nextcloud.account_folders(['compose'], {}, folder, False, print)
+            self.assertEqual((given.call_count, missing.call_count, told.call_count), (0, 0, 1))
+            self.assertFalse(note.exists())
+            note.touch()
+            nextcloud.account_folders(['compose'], {}, folder, True, print)
+            self.assertEqual((given.call_count, missing.call_count, note.exists()), (1, 0, False))
+            nextcloud.account_folders(['compose'], {}, folder, False, print)
+            self.assertEqual((given.call_count, missing.call_count, told.call_count), (1, 1, 1))
         source = Path(nextcloud.__file__).read_text()
-        self.assertIn('account_folders(base, config, folder, fresh, given_back, ctx.log)', source)
+        self.assertIn('account_folders(base, config, folder, given_back, ctx.log)', source)
 
     def test_an_interrupted_recovery_finishes_at_the_next_setup_run(self):
         # Setup stopped between giving the folder back and making the accounts' folders (occ

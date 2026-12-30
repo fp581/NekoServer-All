@@ -4,6 +4,8 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag (2.0.0).
 
+- **Your computers keep their Nextcloud files also when Nextcloud's installation needed a second try**: the setup run that finishes the installation now tells the computers that sync with it. Before, only the first run did, so a slow drive could leave them untold.
+
 ## v2.0.0-rc.17
 
 Two fixes on top of rc.16, found by a test with Nextcloud's own sync program and by the disaster tests.
