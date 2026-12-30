@@ -959,7 +959,7 @@ pub(crate) fn wait_for_lock(lock: &Path, max: std::time::Duration) {
 /// Whether the weekly USB copy is at work, or a Family Nest job by its `settings`: this
 /// home's own backup or restore, or a relative's backup into one of this server's slots
 /// (none when Family Nest is off).
-fn backup_elsewhere(settings: &Value) -> bool {
+pub(crate) fn backup_elsewhere(settings: &Value) -> bool {
     use crate::nest::{client, host};
     common::operation_elsewhere(Path::new(crate::backup::USB_LOCK))
         || crate::nest::Place::from_settings(settings).is_ok_and(|place| {
