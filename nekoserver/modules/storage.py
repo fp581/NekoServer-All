@@ -23,6 +23,7 @@ from neko_common import (
     without_stop,
     in_english,
     nextcloud_enabled,
+    taken_back,
     atomic_json,
     atomic_write,
     drives_in_use,
@@ -640,6 +641,7 @@ def role_drive(config, key, label, found, asking):
     device = whole(unlocked(row['device']))
     local_ssd(key, device)
     new_drive(record, device)
+    taken_back(config, device['uuid'])
     return device['uuid']
 
 

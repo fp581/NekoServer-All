@@ -1581,11 +1581,50 @@ def places_of(config):
     connected or made on the dashboard's Media folders page must survive setup being run
     from a settings file that lacks it (an older copy, or one a job could not write)."""
     locations = config.get('locations')
-    return {
+    places = {
         'storage': json.loads(json.dumps(extra_drives(config))),
         'locations': json.loads(json.dumps(locations)) if isinstance(locations, dict) else {},
         'folders': folders_of(config),
     }
+    if replaced_drives(config):
+        places[REPLACED_DRIVES] = json.loads(json.dumps(replaced_drives(config)))
+    return places
+
+
+# The drives that were lost for good and replaced on the dashboard (lost_drive.py): {filesystem
+# UUID: {"place", "disks" (model and serial number), "at", "by" (the new drive's record)}}.
+REPLACED_DRIVES = 'replaced_drives'
+
+
+def replaced_drives(config):
+    found = config.get(REPLACED_DRIVES)
+    return found if isinstance(found, dict) else {}
+
+
+def with_replaced_drives(config, replaced):
+    """`config` with the drives of `replaced` (the record's) known as replaced: a role that still names
+    one of them gets the drive that took its place, so an older settings file never brings a replaced
+    drive back into use. The same config when it knows them all."""
+    if replaced_drives(config) == replaced:
+        return config
+    new = json.loads(json.dumps(config))
+    new[REPLACED_DRIVES] = json.loads(json.dumps(replaced))
+    for place, key in STORAGE_KEYS.items():
+        record = (new.get('storage') or {}).get(key) or {}
+        # One after another: a replaced drive's own replacement may have been lost too.
+        for _ in replaced:
+            entry = replaced.get(record.get('uuid')) or {}
+            if entry.get('place') != place:
+                break
+            record = entry['by']
+        if record:
+            new['storage'][key] = json.loads(json.dumps(record))
+    return new
+
+
+def taken_back(config, uuid):
+    """A person chose this drive again in setup: it is no replaced drive any more."""
+    replaced_drives(config).pop(uuid, None)
 
 
 def write_places(config, record=None, keep_drives=False, given_up=()):
@@ -1633,12 +1672,15 @@ def current_places(config, record=None):
     saved = read_places(record)
     if saved is None:
         return config, None
+    given, replaced = config, saved.get(REPLACED_DRIVES)
+    if isinstance(replaced, dict):
+        config = with_replaced_drives(config, replaced)
     now = places_of(config)
     folders = saved.get('folders') if isinstance(saved.get('folders'), dict) else None
     same_places = (now['storage'], now['locations']) == (saved['storage'], saved['locations'])
     same_folders = folders is None or now['folders'] == folders
     if same_places and same_folders:
-        return config, None
+        return config, None if config is given else filled(REPLACED_NOTED, record=technical(str(record)))
     new = json.loads(json.dumps(config))
     if not same_folders:
         with_folders(new, folders)
@@ -1685,6 +1727,10 @@ MOVED_PLACES = (
 MOVED_EVERYTHING = (
     'Your files were moved on the dashboard, so NekoServer uses them where they are now: everything is on the apps drive and '
     'the media drive. (Noted in {record}.)'
+)
+REPLACED_NOTED = (
+    'A drive was replaced on the dashboard, so NekoServer uses the new one and leaves the old one alone. (Noted in '
+    '{record}.)'
 )
 EXTRA_DRIVES_NAMED = {
     'one': 'The note names Extra drive {names}.',

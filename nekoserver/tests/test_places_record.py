@@ -299,6 +299,10 @@ WRITERS = {
         "storage = config.setdefault('storage', {})",
     ): 'setup: saved by persist_config, which records',
     ('native_runtime.py', "found['locations'] = config['locations']"): "the runtime's copy (drives.json)",
+    (
+        'neko_common.py',
+        "new['storage'][key] = json.loads(json.dumps(record))",
+    ): 'with_replaced_drives, from the record itself',
     ('neko_common.py', "new['locations'] = json.loads(json.dumps(saved['locations']))"): 'current_places itself',
 }
 
