@@ -152,8 +152,8 @@ made-up households to read. What needs a machine, never one with a family's file
    once, it says that this week is measured. With `space-sizes.json` moved away, start it, then an app
    backup: it must end within 15 seconds and leave no file.
 4. *No room.* Fill the media drive until less is free than **Room for the next backups and updates**
-   says the monthly check needs, less than a week before the 1st: the alert comes on the page and once
-   on the phone. The monthly check, started by hand, must refuse for the same reason.
+   says the monthly check needs, less than a week before the 1st: the alert comes on the page and on
+   the phone. The monthly check, started by hand, must refuse for the same reason.
 5. *Real hardware.* How long the measurement takes over a full photo library on a hard drive, and
    whether a film that plays meanwhile stutters.
 
