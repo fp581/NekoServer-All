@@ -169,12 +169,9 @@ def md_need(sys_block, md, kname, offset, component):
     return offset * 512 + component * 1024 + (END_ROOM if version in END_METADATA else 0)
 
 
-def btrfs_pool(run, uuid):
-    """A Btrfs pool by its UUID: the missing device's number and size, a device still there,
-    and where the pool is mounted (it must be, degraded, to be repaired)."""
-    rc, said = run(['btrfs', 'filesystem', 'show', '--raw', uuid])
-    if rc != 0:
-        return None
+def pool_devices(said):
+    """From what `btrfs filesystem show --raw` said of a pool: the missing device's number
+    and size, and the path of a device still there (each None when there is none)."""
     missing, present = None, None
     for found in re.finditer(r'devid\s+(\d+)\s+size\s+(\d+)\s+used\s+\d+\s+path\s+(.*)', said):
         devid, size, path = int(found[1]), int(found[2]), found[3].strip()
@@ -182,6 +179,16 @@ def btrfs_pool(run, uuid):
             missing = missing or (devid, size)
         elif path.startswith('/dev/'):
             present = present or path
+    return missing, present
+
+
+def btrfs_pool(run, uuid):
+    """A Btrfs pool by its UUID: the missing device's number and size, a device still there,
+    and where the pool is mounted (it must be, degraded, to be repaired)."""
+    rc, said = run(['btrfs', 'filesystem', 'show', '--raw', uuid])
+    if rc != 0:
+        return None
+    missing, present = pool_devices(said)
     # Mounted degraded (as a replace needs it), btrfs-progs gives the missing device as
     # "size 0". btrfs replace refuses a new drive smaller than the lost one, so its real
     # size is read from the pool's own record of its devices (the chunk tree).

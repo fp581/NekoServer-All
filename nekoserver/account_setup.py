@@ -829,6 +829,20 @@ def running_containers(project, service):
     ).split()
 
 
+def given_port(value, port):
+    """The port Docker picked for a held-back container's page (`value`: its `docker
+    inspect`; `port`: the page's port inside it), checked to be on 127.0.0.1 only."""
+    given = (value.get('NetworkSettings', {}).get('Ports') or {}).get(str(port) + '/tcp')
+    check(
+        isinstance(given, list)
+        and len(given) == 1
+        and given[0].get('HostIp') == '127.0.0.1'
+        and re.fullmatch(r'[1-9]\d{3,4}', str(given[0].get('HostPort', '')))
+        and 1024 <= int(given[0]['HostPort']) <= 65535
+    )
+    return int(given[0]['HostPort'])
+
+
 def verify_project(config, app, quarantined=False):
     """Prove the local port belongs to this managed app before sending a secret; returns
     that port. Normally the app's own fixed port. With `quarantined` (the weekly update's
@@ -872,15 +886,7 @@ def verify_project(config, app, quarantined=False):
         return store.APPS[project][1]
     # Held back: asked for any port ("0" or none), and the one Docker gave it.
     check(quarantined and project in QUARANTINED and ports[0].get('HostPort') in ('0', '', None))
-    given = (value.get('NetworkSettings', {}).get('Ports') or {}).get(str(port) + '/tcp')
-    check(
-        isinstance(given, list)
-        and len(given) == 1
-        and given[0].get('HostIp') == '127.0.0.1'
-        and re.fullmatch(r'[1-9]\d{3,4}', str(given[0].get('HostPort', '')))
-        and 1024 <= int(given[0]['HostPort']) <= 65535
-    )
-    return int(given[0]['HostPort'])
+    return given_port(value, port)
 
 
 def signs_in(config, app, client_factory=Client, seconds=60):

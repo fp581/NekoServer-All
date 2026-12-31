@@ -118,14 +118,7 @@ impl Restic {
             }
             String::from_utf8_lossy(&kept).into_owned()
         });
-        let reader = thread::spawn(move || {
-            for read in BufReader::new(stdout).lines() {
-                let Ok(text) = read else { break };
-                if send.send(text).is_err() {
-                    break;
-                }
-            }
-        });
+        let reader = thread::spawn(move || pass_on_lines(stdout, &send));
         let started = Instant::now();
         let mut out = String::new();
         let mut timed_out = false;
@@ -166,6 +159,16 @@ impl Restic {
     /// Run restic and wait for it.
     pub fn run(&self, args: &[String], limit: Duration) -> Result<Finished> {
         self.stream(args, limit, &mut |_| {})
+    }
+}
+
+/// Hand on each line of restic's output as it comes, until it ends or nobody listens.
+fn pass_on_lines(stdout: impl Read, send: &mpsc::Sender<String>) {
+    for read in BufReader::new(stdout).lines() {
+        let Ok(text) = read else { break };
+        if send.send(text).is_err() {
+            break;
+        }
     }
 }
 

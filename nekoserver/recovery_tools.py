@@ -297,6 +297,16 @@ class Busy(RuntimeError):
     """The shared lock is held by a backup or monthly update (said in BUSY's words)."""
 
 
+def say_waiting(limit):
+    """Tell the person the run waits for the lock, and for how long at most (`limit` seconds,
+    None: as long as it takes)."""
+    print(
+        'Waiting for a NekoServer backup, update or monthly check that is running right now to finish '
+        + (f'(up to {limit // 60} minutes)...' if limit is not None else '(your answers are kept)...'),
+        flush=True,
+    )
+
+
 def wait_for(stream, patient, limit=1800, sleep=None):
     """Take the shared lock. Night-time backups hold it too: an interactive run waits
     for them (up to `limit` seconds, or with None as long as they take, saying so)
@@ -313,11 +323,7 @@ def wait_for(stream, patient, limit=1800, sleep=None):
             if not patient or (limit is not None and waited >= limit):
                 raise Busy(BUSY) from None
             if waited == 0:
-                print(
-                    'Waiting for a NekoServer backup, update or monthly check that is running right now to finish '
-                    + (f'(up to {limit // 60} minutes)...' if limit is not None else '(your answers are kept)...'),
-                    flush=True,
-                )
+                say_waiting(limit)
             sleep(5)
             waited += 5
 

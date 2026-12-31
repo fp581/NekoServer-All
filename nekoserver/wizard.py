@@ -643,6 +643,36 @@ def remember_drives_for_back(answer, chosen):
     storage_step.chosen_before(None if answer in (APPROVED, STOPPED) else chosen)
 
 
+def dashboard_vpn_choice(settings):
+    """The dashboard's VPN choice as it stands before setup's pages: the apps drive's folder,
+    the choice's file and what it holds (None, None and {} without an apps drive)."""
+    data = settings.get('data_mount') if settings else None
+    choice = download_vpn.folder(data) / download_vpn.FACTS['choice'] if data else None
+    return data, choice, read_json(choice) if choice else {}
+
+
+def put_back(path, before, vpn_choice):
+    """Setup stopped before the approval: the switches saved meanwhile are put back
+    (`before`: the settings as they were), and the dashboard's VPN choice too
+    (`vpn_choice`: dashboard_vpn_choice's answer), even when the presses left the file as
+    it was."""
+    if read_json(path) != before:
+        setup_gui.save_choices(path, before, {})
+    # Pressing the VPN switch takes the dashboard's choice away (setup_gui.save_choices):
+    # it is put back unchanged: a newer time would make the dashboard's VPN card say
+    # "Changing" until setup next applies the VPN.
+    data, choice, kept_choice = vpn_choice
+    if kept_choice and download_vpn.dashboard_choice(data) is None:
+        atomic_json(choice, kept_choice)
+
+
+def storage_page(path, output, window, storage):
+    """The storage page (`storage`: choose_storage): the drives chosen on it, or None when
+    setup cannot go on. Without `storage` nothing is asked, so nothing is chosen ahead."""
+    show_stage(window, 'storage', output=output if storage else None)
+    return storage(path, output) if storage else NOTHING_AHEAD
+
+
 def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     """Setup's pages before anything is installed: the first page, the storage page
     (`storage`: choose_storage; nothing is asked without it), then the review and the
@@ -653,18 +683,12 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
     window reads them from the file), and nothing is to change until the approval."""
     asking = (prompt, output, window, stdin)
     before, approved = read_json(path), False
-    # Pressing the VPN switch takes the dashboard's choice away (setup_gui.save_choices):
-    # stopped, it is put back with the settings, unchanged: a newer time would make the
-    # dashboard's VPN card say "Changing" until setup next applies the VPN.
-    data = before.get('data_mount') if before else None
-    choice = download_vpn.folder(data) / download_vpn.FACTS['choice'] if data else None
-    kept_choice = read_json(choice) if choice else {}
+    vpn_choice = dashboard_vpn_choice(before)
     try:
         while True:
             if not first_page(path, asking):
                 return False
-            show_stage(window, 'storage', output=output if storage else None)
-            chosen = storage(path, output) if storage else NOTHING_AHEAD
+            chosen = storage_page(path, output, window, storage)
             if chosen is None:
                 return False
             answer = review_page(path, chosen, asking)
@@ -677,13 +701,8 @@ def wait_to_start(path, prompt, output, window, stdin=None, storage=None):
             if answer == STOPPED:
                 return False
     finally:
-        # Stopped (Ctrl+C too): the switches saved meanwhile are put back, and the
-        # dashboard's VPN choice too, even when the presses left the file as it was.
-        if not approved and before:
-            if read_json(path) != before:
-                setup_gui.save_choices(path, before, {})
-            if kept_choice and download_vpn.dashboard_choice(data) is None:
-                atomic_json(choice, kept_choice)
+        if not approved and before:  # stopped (Ctrl+C too)
+            put_back(path, before, vpn_choice)
 
 
 def checked_path(value):
