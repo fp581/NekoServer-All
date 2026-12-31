@@ -7,6 +7,7 @@ devices are the only disks). Never part of the ordinary unit run: it makes loop 
 
 import contextlib
 import functools
+import gc
 import gzip
 import hashlib
 import json
@@ -58,6 +59,9 @@ class OnLoops(unittest.TestCase):
         self.by_id.mkdir()
 
     def loop(self, name, mib=512):
+        # A name of its own: it is the disk's serial number here, and Linux may hold a loop device of an
+        # earlier test a moment longer.
+        name = f'{os.urandom(4).hex()}-{name}'
         image = self.work / name
         sh('truncate', '-s', f'{mib}M', str(image))
         device = sh('losetup', '-f', '-P', '--show', str(image))
@@ -131,7 +135,7 @@ class LostMediaDrive(OnLoops):
             self.work / 'notes',
         ):
             folder.mkdir()
-        self.addCleanup(lambda: subprocess.run(['umount', str(self.media)], capture_output=True, check=False))
+        self.addCleanup(self.closed)
         self.usb = self.loop('usb.img')
         uuid = self.filled(self.usb, 'ext4', self.photo_backup())
         self.linked(uuid, self.usb)
@@ -166,6 +170,12 @@ class LostMediaDrive(OnLoops):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def closed(self):
+        """The new drive let go. A copy that was "cut off" here left its folder open, as this process
+        goes on: so it is closed for good only once nothing holds it."""
+        gc.collect()
+        subprocess.run(['umount', '--lazy', str(self.media)], capture_output=True, check=False)
 
     def photo_backup(self):
         def sha(body):

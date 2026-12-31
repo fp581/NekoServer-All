@@ -42,7 +42,7 @@ from translatable import counted, filled, technical
 
 RESTORING_NAME = re.compile(r'nekoserver-restoring-(photos|cloud|music|movies)-[0-9a-f]{16}')
 INTO = 'files'  # the folder in it that becomes the kind's own
-HDD, USB = restore_page.HDD, restore_page.USB
+USB = restore_page.USB
 NEWEST = 'newest'  # a copy's id for the newest backup of its place, whatever its date is
 # Copies on this server's own drives and the USB backup drive, and in a Family Nest.
 ON_BACKUP, ON_NEST = 'backup', 'nest'
