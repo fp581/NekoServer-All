@@ -4,6 +4,7 @@ when, and what did not, each with its reason and the one thing to do about it.""
 from pathlib import Path
 
 import account_store
+import app_replace
 import bring_back
 import download_vpn
 import files_restore
@@ -58,9 +59,14 @@ OLDER_KEPT = {
     ),
 }
 OLDER_NEXT = (
-    'To use the older settings instead, follow "Putting one app\'s settings back" in APP-BACKUPS.md. If you do not need '
-    "them, press Delete old backups on the dashboard's Backups page."
+    'To put the older ones back, run  sudo bash install.sh  in a terminal on the server: setup asks about them. If you do '
+    "not need them, press Delete old backups on the dashboard's Backups page."
 )
+SET_ASIDE = {
+    'one': 'What the replaced apps had on this server is set aside in this folder: {folders} .',
+    'other': 'What the replaced apps had on this server is set aside in these folders: {folders} .',
+}
+DELETE_ASIDE = 'When everything works and you miss nothing, you can delete them.'
 
 
 def said(config):
@@ -77,6 +83,9 @@ def said(config):
     if LOGINS not in parts:
         missing.append(row_of(LOGINS, LOGINS_NOT_HELD, LOGINS_BY_HAND))
     missing += names_lost(config, parts)
+    aside = [technical(str(folder)) for folder in app_replace.set_aside_folders(config)]
+    if aside:
+        missing.append((counted(len(aside), SET_ASIDE, folders=listed(aside)), DELETE_ASIDE))
     missing += [row_of(app, APP_NOT_CHOSEN, ADD_IT_FIRST) for app in journal.fact('not_chosen') or ()]
     return filled(BACK_FROM, date=date, parts=listed(back)) if back else '', missing
 
@@ -134,7 +143,10 @@ def vpn_row(config, journal, state):
 
 
 def older_kept(config):
-    """The row of the apps with data here whose settings are also in an older drive's night."""
+    """The row of the apps with data here whose settings are also in an older drive's night. Not
+    once the person chose to keep what the apps have (app_replace.offer)."""
+    if Journal(config).fact(app_replace.ASKED):
+        return []
     night = bring_back.older_night(config)
     if night is None:
         return []

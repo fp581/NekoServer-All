@@ -345,6 +345,12 @@ def listed_versions(sources, root, files, sums=None):
     return chosen, missing, uncertain
 
 
+def list_time(path):
+    """When a list of the files there were was made, from its name (seconds)."""
+    stamp = INVENTORY_NAME.match(path.name)[1]
+    return dt.datetime.strptime(stamp, '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc).timestamp()
+
+
 def newest_with_files(listed):
     """The newest list that names any file, when the newest of all names none (the files
     folder was empty at that backup: a new HDD, say, before anything was put back);

@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 
 import account_store
+import app_replace
 import app_restore
 import bring_back
 import files_restore
@@ -76,18 +77,19 @@ def wanted(config):
 def dumps_in(folder, on_usb):
     """The weekly database copies in `folder`, as newest_copy gives one."""
     return [
-        copy_row(path.parent, path.name, note['created_at'], note.get('sha256'), note.get('nextcloud_version'), on_usb)
+        copy_row(path.parent, path.name, note, note.get('sha256'), on_usb)
         for path, note in nextcloud.dump_notes(Path(folder))
     ]
 
 
-def copy_row(folder, name, made, sha256, version, on_usb):
+def copy_row(folder, name, note, sha256, on_usb):
     return {
         'folder': str(folder),
         'name': name,
-        'made': made,
+        'made': note['created_at'],
         'sha256': sha256,
-        'version': str(version or ''),
+        'origin': note.get('origin'),
+        'version': str(note.get('nextcloud_version') or ''),
         'on_usb': on_usb,
     }
 
@@ -95,24 +97,18 @@ def copy_row(folder, name, made, sha256, version, on_usb):
 def nights_in(media):
     """The database copies of Nextcloud's nightly backups."""
     return [
-        copy_row(
-            path,
-            nextcloud.SQL,
-            manifest['created_at'],
-            manifest['sha256'].get('database'),
-            manifest.get('nextcloud_version'),
-            False,
-        )
+        copy_row(path, nextcloud.SQL, manifest, manifest['sha256'].get('database'), False)
         for path, manifest in nextcloud.monthly_snapshots(media / nextcloud.NIGHTLY_DIR, nightly=True)
     ]
 
 
-def newest_copy(config):
+def newest_copy(config, accepted=None):
     """The newest copy of Nextcloud's database that names its version and matches its checksum, on
-    the media drive or the USB backup drive; None without one."""
+    the media drive or the USB backup drive; None without one. `accepted(origin, made)`: which
+    ones count."""
     media = Path(config['media_mount'])
     here = [*dumps_in(media / nextcloud.DUMPS_DIR, False), *nights_in(media)]
-    found = newest_good(here, media)
+    found = newest_good(here, media, accepted)
     if found:
         return found
     return bring_back.on_usb(
@@ -120,12 +116,15 @@ def newest_copy(config):
         lambda root: newest_good(
             [{**row, 'folder': USB_DUMPS} for row in dumps_in(root / USB_DUMPS, True)],
             root,
+            accepted,
         ),
     )
 
 
-def newest_good(rows, root):
+def newest_good(rows, root, accepted):
     for row in sorted(rows, key=lambda row: row['made'], reverse=True):
+        if accepted and not accepted(row['origin'], row['made']):
+            continue
         path = root / row['folder'] / row['name']
         if major(row) and nextcloud.read_checked(path, row['sha256'], lambda stream: True):
             return row
@@ -149,15 +148,17 @@ def coming_back(config):
 
 def image(config, asked):
     """The image to install: the major version the copy was made by, as it goes back only into
-    that one. An image the person named in the settings stays."""
+    that one. An image the person named in the settings stays; the one setup wrote there for a
+    Nextcloud set aside since does not."""
     copy = coming_back(config)
-    return f'nextcloud:{major(copy)}-apache' if copy and asked == 'auto' else asked
+    free = asked == 'auto' or bring_back.replaced_nextcloud(config)
+    return f'nextcloud:{major(copy)}-apache' if copy and free else asked
 
 
 def bring_back_into(ctx, base, status, run=subprocess.run):
     """Called with a Nextcloud just installed and running (`base`: its docker compose command;
-    `status`: its own status). Returns the step's result when it must wait, else None, with
-    Nextcloud running."""
+    `status`: its own status). Returns the step's result when it must wait, else None. The
+    caller starts Nextcloud again then."""
     copy = coming_back(ctx.config)
     if not copy:
         return None
@@ -168,9 +169,10 @@ def bring_back_into(ctx, base, status, run=subprocess.run):
         restore(ctx, journal, copy, (base, status, run))
     except app_restore.FAILURES as exc:
         why = snapshot_restore.failure_reason(exc)
-        bring_back.go_on_without(ctx, {NEXTCLOUD: why})
-        journal.set(NEXTCLOUD, WITHOUT, why)
-        compose_up(base, app_named(NEXTCLOUD), ctx.log, nextcloud.READY_WAIT)
+        replaced = app_replace.replaces(journal, NEXTCLOUD)
+        bring_back.go_on_without(ctx, {NEXTCLOUD: why}, replaced)
+        if not app_replace.put_back(ctx, NEXTCLOUD, why):
+            journal.set(NEXTCLOUD, WITHOUT, why)
     return None
 
 
@@ -185,7 +187,7 @@ def restore(ctx, journal, copy, app):
     postgres = Postgres(base, DATABASE, DATABASE, run)
     postgres.start(app_named(NEXTCLOUD))
     if journal.state(NEXTCLOUD) == WAITING:
-        restore_files(config, ctx.log)
+        restore_files(config, copy['made'], ctx.log)
         ctx.log(filled(LOADING, date=date))
         with said_while(ctx.log, lambda: STILL_LOADING):
             loaded_beside(config, postgres, copy)
@@ -246,8 +248,9 @@ def upgraded(base, run):
 # ---- The files ----------------------------------------------------------------------------
 
 
-def restore_files(config, log):
-    """Everyone's files put back from the USB backup drive, the only backup that holds them."""
+def restore_files(config, made, log):
+    """Everyone's files put back from the USB backup drive, the only backup that holds them:
+    the ones there were when the database copy was `made`."""
     target = cloud_files(config)
 
     def from_usb(root):
@@ -255,7 +258,7 @@ def restore_files(config, log):
         if not people:
             return None
         sources = [(f'{person}/files', root / USB_FILES / person / 'files') for person in people]
-        work = files_restore.bring_from(root / USB_FILES, sources, target, FILES, log)
+        work = files_restore.bring_from(root / USB_FILES, sources, target, FILES, log, made)
         return people, work.lost
 
     found = bring_back.on_usb(config, from_usb)

@@ -40,23 +40,23 @@ def sources(config, on_usb):
     return [*found, USB] if on_usb(saved_files.holds_photos) else found
 
 
-def photos_from(root, library, log, place):
+def photos_from(root, library, log, place, made):
     """What the photo backup at `root` can give the library (files_restore.bring_from)."""
     words = Words(NO_ROOM_FOR, filled(STARTED, place=place), STILL)
-    return bring_from(root, [(name, root / name) for name in FOLDERS], library, words, log)
+    return bring_from(root, [(name, root / name) for name in FOLDERS], library, words, log, made)
 
 
-def restore(config, log, on_usb):
+def restore(config, log, on_usb, made=None):
     """The photos brought back into Immich's library from the backups that are here: the media
-    drive's copy first, the USB backup drive's for what is still missing then."""
+    drive's copy first, the USB backup drive's for what is still missing then. `made`: when Immich's database copy was made."""
     library = photo_library(config)
     library.mkdir(mode=0o755, parents=True, exist_ok=True)
     here = sources(config, on_usb)
     done = []
     if MEDIA in here:
-        done.append(photos_from(media_copy(config), library, log, PLACES[MEDIA]))
+        done.append(photos_from(media_copy(config), library, log, PLACES[MEDIA], made))
     if USB in here and (not done or done[0].lost):
-        done.append(on_usb(lambda root: photos_from(root, library, log, PLACES[USB])))
+        done.append(on_usb(lambda root: photos_from(root, library, log, PLACES[USB], made)))
     say_what_is_lost(config, library, done, log)
 
 

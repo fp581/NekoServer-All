@@ -1,5 +1,6 @@
 """Immich upstream Compose deployment and additive photo archive configuration."""
 
+import app_replace
 import immich_copies
 import immich_restore
 from translatable import counted, filled, listed, technical
@@ -300,6 +301,12 @@ def usable_additions(compose, log=print, gpu=None):
     return kept
 
 
+def compose_base(compose, env, log=lambda line: None):
+    """Docker Compose for Immich's project, with its settings files."""
+    files = ['-f', str(compose), '--env-file', str(env), *usable_additions(compose, log)]
+    return ['docker', 'compose', '-p', 'neko-immich', *files]
+
+
 ASKS_TOO_MUCH = (
     'This Immich release asks for more access to the server than NekoServer gives Immich, so setup did not start it. Upgrade '
     'NekoServer if a newer release is out, then run setup again. What it asks for: {why}'
@@ -444,6 +451,9 @@ def version_of_copy(ctx, wanted):
     None. A version in the settings is the person's own (setup never writes one), and wins."""
     if wanted != 'auto':
         return None
+    needed = immich_restore.version_to_install(ctx.config)
+    if needed:
+        return needed
     found = immich_copies.newest(ctx.config, version_supported)
     if found is None:
         return None
@@ -552,6 +562,7 @@ def _run(ctx):
     inbox = media / relative_path(opts.get('inbox_dir', 'photos/inbox'))
     for target in (compose_dir, db, upload, archive, inbox):
         safe_path(target)
+    app_replace.make_room(ctx, 'immich')
     compose = safe_path(compose_dir / 'compose.yaml')
     env = safe_path(compose_dir / '.env')
     follow_drives_move(env, upload, cfg, ctx.log)
@@ -567,22 +578,13 @@ def _run(ctx):
         ensure_directory(target, 0o755)
     verify_storage(cfg)
     atomic_write(compose_dir / HARDENING, hardening(), 0o600)
-    base = [
-        'docker',
-        'compose',
-        '-p',
-        'neko-immich',
-        '-f',
-        str(compose),
-        '--env-file',
-        str(env),
-        *usable_additions(compose, ctx.log),
-    ]
+    base = compose_base(compose, env, ctx.log)
     shown = checked_run([*base, 'config', '--format', 'json'], 60, 'Immich (docker compose config)')
     checked_model(json.loads(shown.stdout), upload, db, cfg)
     waiting = immich_restore.before_first_start(ctx, base, upload, env_value(env.read_text(), 'IMMICH_VERSION'))
     if waiting:
         return waiting
+    base = compose_base(compose, env)  # again: the Immich set aside may be back, with its own files
     immich_folders_back(upload, db, ctx.log)
     compose_up(base, 'Immich', ctx.log, 1200)
     ctx.log(

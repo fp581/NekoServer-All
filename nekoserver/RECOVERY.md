@@ -78,14 +78,16 @@ After a new apps drive, setup finds the backups of your old server before it sta
 
 Setup says how far it is while it works. The last screen says what came back, and what did not, with the reason and what to do.
 
-- **The backup is only read.** Setup never puts old settings over an app that already has data on this server.
+- **The backup is only read.** Setup never puts old settings over an app that already has data on this server, unless you say so ([below](#setup-brings-your-apps-back), "The apps here have data already").
 - **If the power goes out**, run `sudo bash install.sh` again. Setup goes on where it stopped and does not ask the question again.
 - **Without the backup password**, choose **Go on without the logins**. The apps' settings still come back from the media drive or a Family Nest. Setup then asks for the login each app had before. The app settings on the USB backup drive open only with that password.
 - **An app that can't be brought back** (its part of the backup is damaged, say) is named with the reason. Setup asks before it goes on, and starts that app empty only if you say so.
 - **Immich needs its photos first.** A big library can take hours to come back. If setup finds no backup of the photos, it does not start Immich: connect your USB backup drive and run setup again. To load an older database copy by hand, see [Rebuild Immich from the USB drive](#rebuild-immich-from-the-usb-drive).
 - **A photo that no backup has a good copy of** is counted at the end, and its name is in a list that setup names.
-- **Start with empty apps** is remembered. The backup stays, and you can still use it by hand with the recovery menu.
+- **Start with empty apps** is remembered, and the backup stays. If it was a mistake, run `sudo bash install.sh` again: once the apps have data, setup asks *Put your old apps in the place of the ones here?*
 - Setup asks this only when you run it yourself, never in an update from the dashboard.
+
+**The apps here have data already.** This happens when the family nest answered only after setup had started the apps, or when you started with empty apps by mistake. Setup then asks once: *Put your old apps in the place of the ones here?* The main answer is **Keep the apps as they are**. With **Put the old apps back**, setup first checks each app's old settings, then stops the app, sets aside what it has now in a folder beside its own (its name ends in `.before-DATE`), and puts the old settings in. Nothing is deleted. What you added to these apps on this server is then no longer in them. An app that can't be brought back keeps what it has. The last screen names the folders: delete them when everything works and you miss nothing.
 
 **Then get the rest back:**
 
@@ -124,7 +126,7 @@ For the day the server is gone with every drive in the house, and its backups we
 
 **The nest did not answer** (asleep, offline, its drive not connected): the apps start without the restore, and the next `sudo bash install.sh` asks again. Do not let the nest's owner make your space again. No new backup goes to the nest while it holds your old backups.
 
-By then, the apps have started empty, and setup does not put the old settings over them. It names those apps at the end and says what to do. Setup may also have made a new, empty Nextcloud. The restore still brings back Nextcloud's files and its nightly backup, but setup does not put that backup in place of the new Nextcloud. The accounts, calendars, contacts and shares from before are missing until you bring them back by hand. Setup says so at the end of its Nextcloud step and names the copy to use. Follow [Nextcloud's database](#nextclouds-database) with that copy.
+By then, the apps have started empty. Once the restore is done, setup asks *Put your old apps in the place of the ones here?* ([Setup brings your apps back](#setup-brings-your-apps-back)). If you keep the apps as they are, there is a new, empty Nextcloud too. The restore still brings back Nextcloud's files and its nightly backup, but setup does not put that backup in place of the new Nextcloud. The accounts, calendars, contacts and shares from before are missing until you bring them back by hand. Setup says so at the end of its Nextcloud step and names the copy to use. Follow [Nextcloud's database](#nextclouds-database) with that copy.
 
 **Several nests.** Setup restores from one kit (the first nest's). For each other nest, paste its kit on the Family Nest page under **Back up to one more nest**: its backups wait the same way, and you can restore its backups from there into a folder you choose.
 

@@ -27,7 +27,11 @@ class CopiesTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.top = Path(folder.name)
         self.media, self.usb = self.top / 'media/backups/immich-database', self.top / 'usb/immich-database'
-        self.config = {'media_mount': str(self.top / 'media'), 'photos': {'external_backup_uuid': 'usb-1234'}}
+        self.config = {
+            'data_mount': str(self.top / 'ssd'),
+            'media_mount': str(self.top / 'media'),
+            'photos': {'external_backup_uuid': 'usb-1234'},
+        }
         self.said = []
         self.plugged_in = None  # the USB drive's folder, when it can be opened
         for target, name, value in (

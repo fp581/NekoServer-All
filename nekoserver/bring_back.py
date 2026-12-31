@@ -71,6 +71,7 @@ UNREADABLE_USB = (
 OWN_STEP = (PHOTOS, IMMICH, NEXTCLOUD)  # brought back by their own steps, later in the run
 NOT_APPS = (LOGINS, VPN, *OWN_STEP)
 DONE = 'done'  # in the journal: this step has nothing left to do
+TAKEN = 'logins_taken'  # in the journal: the apps that were given their old logins
 SETTLED = 'settled'  # in the journal: every login works, and the old backups may go
 SETTLED_NOW = set()  # the journals settled in this run: its last screen still says what came back
 PASSWORD_TRIES = 3
@@ -352,16 +353,20 @@ def run(ctx):
     if not ctx.apply:
         ctx.log('This run only looked: nothing was brought back from a backup.')
         return None
+    import app_replace
+
     journal = Journal(ctx.config)
     if journal.answer is None:
         waiting = begin(ctx, journal)
         if waiting:
             return waiting
-    if not journal.answer:
-        return None
-    if not journal.fact(DONE):
+    if journal.answer and not journal.fact(DONE):
         if not guided_setup.interactive(ctx):
             return {'status': 'needs_setup', 'reason': WITH_YOU}
+        bring_all(ctx, journal)
+    # Then the apps that have data here, when an older backup holds them too.
+    app_replace.offer(ctx, journal)
+    if journal.answer and not journal.fact(DONE):
         bring_all(ctx, journal)
     return None
 
@@ -450,18 +455,23 @@ def source_run(journal, name):
 def bring_all(ctx, journal):
     """Every part of this step brought back. RuntimeError when setup stops for one that could not
     be, with the rest in place and the journal saying what is left."""
+    import app_replace
+
     config = ctx.config
     verify_storage(config)
     bring_logins(ctx, journal)
     old_logins.restore_vpn(config, journal, ctx.log)
     failed = bring_apps(ctx, journal)
     if failed:
-        go_on_without(ctx, failed)
+        go_on_without(ctx, failed, all(app_replace.replaces(journal, app) for app in failed))
         for app, why in failed.items():
             journal.set(app, WITHOUT, why)
     app_restore.tidied(opened_folder(config))
     if account_store.enabled(config):
-        old_logins.take_logins(config, *back_and_empty(config, journal))
+        back, empty = back_and_empty(config, journal)
+        taken = journal.fact(TAKEN) or []  # by an earlier run: a password changed since stays
+        old_logins.take_logins(config, [app for app in back if app not in taken], empty)
+        journal.note(**{TAKEN: sorted({*taken, *back})})
     journal.note(**{DONE: True})
 
 
@@ -470,7 +480,7 @@ def bring_apps(ctx, journal):
     from recovery_tools import lock  # which loads the installer, which loads this file
 
     apps = [part for part in journal.parts() if part not in NOT_APPS]
-    left = [app for app in apps if journal.state(app) in UNFINISHED]
+    left = [app for app in apps if app in journal.unfinished()]
     night = opened_night(ctx, journal) if left else None
     if left and night is None:
         return dict.fromkeys(left, NO_PASSWORD)
@@ -620,22 +630,55 @@ def still_told(journal):
     return not journal.fact(SETTLED) or journal.path in SETTLED_NOW
 
 
-def older_night(config):
-    """The newest night of an earlier apps drive that nobody let go, on a drive with backups of
-    its own; None without one."""
-    if backup_origin.apps_now(config) is None:
+def older_night(config, unmarked=False):
+    """The newest night of an earlier apps drive that nobody let go; None without one. `unmarked`:
+    also while no backup job has written this drive's own id yet."""
+    if backup_origin.apps_now(config) is None and not unmarked:
         return None
     nights = runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
-    return next(iter(from_the_old_drive(config, APPS_KIND, nights)), None)
+    older = from_the_old_drive(config, APPS_KIND, nights)
+    return with_origin(older[0]) if older else None
 
 
-def go_on_without(ctx, failed):
+def older_list(config):
+    """The newest encrypted list of app passwords of an earlier apps drive, or None."""
+    media = Path(config['media_mount'])
+    lists = password_lists_in(*(media / folder for folder in account_store.PASSWORD_LIST_FOLDERS))
+    older = from_the_old_drive(config, LISTS_KIND, lists)
+    return with_origin(older[0]) if older else newest_on_usb(config)[1]
+
+
+def is_older(config, kind):
+    """Whether a backup of `kind` is of an earlier apps drive, asked with the drive it says it was
+    made from and when it was made. Not one the person let go."""
+    now = backup_origin.apps_now(config)
+    let_go = backup_origin.released(config, kind)[1] if now else set()
+
+    def older(recorded, made):
+        if now is None:
+            return True
+        origin = backup_origin.origin_of(recorded, made, now)
+        return origin is not None and origin != now[0] and origin not in let_go
+
+    return older
+
+
+def replaced_nextcloud(config):
+    """The instance id of the Nextcloud set aside for the old one, or None."""
+    import app_replace
+
+    journal = Journal(config)
+    return journal.fact(app_replace.NEW_ID) if app_replace.replaces(journal, NEXTCLOUD) else None
+
+
+def go_on_without(ctx, failed, keeps_its_data=False):
     """What could not be brought back ({part: why}), said, and the one question before an app
-    starts empty: go on without it, or stop here and try again. RuntimeError when setup stops."""
+    starts empty: go on without it, or stop here and try again. RuntimeError when setup stops.
+    `keeps_its_data`: the app has data here, which it then goes on with."""
     names = [part_name(part) for part in failed]
     for name, why in zip(names, failed.values()):
         ctx.log(filled(NOT_BACK, part=name, why=why.rstrip('.')))
-    if not questions.yes_no('bring_back_without', parts=listed(names)):
+    if not questions.yes_no('bring_back_without', parts=listed(names), variant='kept' if keeps_its_data else 'empty'):
         raise RuntimeError(filled(STOPPED_HERE, parts=listed(names)))
 
 

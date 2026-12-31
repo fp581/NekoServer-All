@@ -16,6 +16,8 @@ from still_working import said_while
 from translatable import filled, size_words
 
 PART_FILE = '.nekoserver-part'  # the file being copied, in its folder, until it is whole
+# The files' list and the database copy of one weekly backup are made within this many seconds.
+SAME_RUN = 86400
 CHECK_EVERY = 200  # files between two looks at whether the drive they go to is still the same one
 
 
@@ -50,15 +52,18 @@ def checksums(root):
         return {}
 
 
-def files_at_last_backup(root, sources):
+def files_at_last_backup(root, sources, made=None):
     """([(saved copy, its path where it goes, checksum or None)], [paths no saved copy holds]) of
     the backup at `root`: the files its newest list names. When the last backup has no list that
     can be read, the newest version of everything it ever saved, as that one may hold files no
-    list names. `sources`: [(the folder's name where it goes, the folder in the backup)]."""
+    list names. `sources`: [(the folder's name where it goes, the folder in the backup)].
+    `made`: when the app's database copy was made: a list from long after it is of another
+    server's files, and is not the one."""
     sums = checksums(root)
     listed = saved_files.inventories(root)
-    if listed and saved_files.list_gap(root, listed) is None:
-        chosen = saved_files.newest_with_files(listed) or listed[0]
+    fitting = [row for row in listed if made is None or saved_files.list_time(row[0]) <= made + SAME_RUN]
+    if fitting and (len(fitting) < len(listed) or saved_files.list_gap(root, listed) is None):
+        chosen = saved_files.newest_with_files(fitting) or fitting[0]
         files = saved_files.read_inventory(chosen[0])
         if files:
             found, missing, _ = saved_files.listed_versions(sources, root, files, sums)
@@ -67,10 +72,10 @@ def files_at_last_backup(root, sources):
     return [(copy, target, sums.get(copy.relative_to(root).as_posix())) for copy, target, _, _ in newest], []
 
 
-def bring_from(root, sources, folder, words, log):
-    """Every file of the backup at `root` that `folder` lacks, copied into it (`sources`: as for
-    files_at_last_backup). Returns the Copying, with what this backup could not give."""
-    found, missing = files_at_last_backup(root, sources)
+def bring_from(root, sources, folder, words, log, made=None):
+    """Every file of the backup at `root` that `folder` lacks, copied into it (`sources`, `made`:
+    as for files_at_last_backup). Returns the Copying, with what this backup could not give."""
+    found, missing = files_at_last_backup(root, sources, made)
     clear_parts(folder, {path.parent for _, path, _ in found})
     left = [row for row in found if not os.path.lexists(folder / row[1])]
     sizes = [copy.stat().st_size for copy, _, _ in left]

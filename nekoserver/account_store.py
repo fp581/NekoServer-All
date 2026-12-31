@@ -405,7 +405,7 @@ def mark_restored(config, app):
     login the app had before is taken from an opened list of app passwords (restored_login);
     without one it is asked for (correct_unverified)."""
     if get(config, app):
-        update(config, app, allow_create=False, restored=True, **login_from_list(app))
+        update(config, app, **{'allow_create': False, 'restored': True, 'state': 'planned', **login_from_list(app)})
 
 
 def login_from_list(app):

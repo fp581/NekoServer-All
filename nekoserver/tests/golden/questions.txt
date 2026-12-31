@@ -15,6 +15,8 @@ account_store.py
     {secret} (it is not shown while you type):
     Confirm PIN: | Confirm password:
     Backup password (at least {least} characters; it is not shown while you type):
+app_replace.py
+    Put your old apps in the place of the ones here? — Setup found a backup of your old server, from {date}, with apps that already have data on this server: {apps}. Yes puts the old ones back. What you added to these apps on this server is then no longer in them: setup sets it aside in a folder of its own and deletes nothing. The backup is not changed.
 backup_origin.py
     Type yes to allow deleting them:
 backup_secrets.py
@@ -24,7 +26,7 @@ backup_secrets.py
 bring_back.py
     Bring your apps back as they were on {date}? — Setup found a backup of your old server on {place}. It holds {held}. Setup puts everything in place before the apps start. The backup is not changed. If you start with empty apps, setup does not ask again.
     What is the backup password of your old server? — You chose it when you set that server up. It opens your app logins. It is not the dashboard PIN or an app's password. | What is the backup password of your old server? — You chose it when you set that server up. The app settings on the USB backup drive open only with it. It is not the dashboard PIN or an app's password.
-    Go on without {parts}? — Setup could not bring this back; the reason is above. Going on starts it empty, and setup does not offer to bring it back again. The backup stays, and RECOVERY.md says how to use it by hand.
+    Go on without {parts}? — Setup could not bring this back; the reason is above. Going on starts it empty, and setup does not offer to bring it back again. The backup stays, and RECOVERY.md says how to use it by hand. | Go on without {parts}? — Setup could not bring this back; the reason is above. Going on keeps what it has on this server now, and setup does not offer to bring the old one back again. The backup stays, and RECOVERY.md says how to use it by hand.
 download_vpn.py
     What is the password for this VPN file? — Setup saves it with the VPN file, where only the system can read it.
     What is the username for this VPN file? — Your OpenVPN file asks for a username and password. Many providers give special ones for this (called "service credentials" or "manual setup"), not the ones you sign in to their website with.

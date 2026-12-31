@@ -15,7 +15,7 @@ import subprocess
 
 import account_store
 import snapshot_restore
-from bring_back_journal import BACK, HAS_DATA, NOT_HELD, PLACING, UNFINISHED, WAITING
+from bring_back_journal import ASIDE, BACK, HAS_DATA, NOT_HELD, PLACING, WAITING
 from neko_common import app_named, ensure_directory, safe_path
 from still_working import Progress, said_while
 from translatable import filled, technical
@@ -98,9 +98,12 @@ def placed(source, target):
 
 def bring(config, journal, app, night, log):
     """One app brought back, from where an earlier run left it."""
+    import app_replace
+
+    replacing = app_replace.replaces(journal, app)
     target, stage = folders(config, app)
     if journal.state(app) == WAITING:
-        if not account_store.fresh(config, app):
+        if not replacing and not account_store.fresh(config, app):
             journal.set(app, HAS_DATA)
             return
         log(filled(STARTED, app=app_named(app)))
@@ -109,6 +112,9 @@ def bring(config, journal, app, night, log):
         if staged(night, app, stage, account, log) is None:
             journal.set(app, NOT_HELD)
             return
+        journal.set(app, ASIDE if replacing else PLACING)
+    if journal.state(app) == ASIDE:
+        app_replace.set_aside(app, target, journal, log)
         journal.set(app, PLACING)
     placed(stage / APP_FOLDER.format(app=app), target)
     journal.set(app, BACK)  # first: with its staging folder gone, a run cut off here couldn't go on
@@ -129,7 +135,7 @@ def restore_apps(config, journal, apps, night, log):
     the journal, with nothing of theirs in the app's folder unless it was complete."""
     failed = {}
     for app in apps:
-        if journal.state(app) not in UNFINISHED:
+        if app not in journal.unfinished():
             tidied(folders(config, app)[1])  # what a run cut off right at its end left there
             continue
         try:

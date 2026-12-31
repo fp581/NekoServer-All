@@ -1,0 +1,285 @@
+"""The old server's apps put in the place of apps that have data here (app_replace.py): asked
+once with no as the main answer, everything set aside and nothing deleted, and an app that can't
+be brought back keeps what it has."""
+
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import app_replace  # noqa: E402
+import bring_back  # noqa: E402
+import bring_back_journal as steps  # noqa: E402
+import bring_back_summary  # noqa: E402
+import nextcloud_restore  # noqa: E402
+import questions  # noqa: E402
+import recovery_tools  # noqa: E402
+import snapshot_restore  # noqa: E402
+from fake_postgres import PowerCut  # noqa: E402
+from neko_common import cloud_files  # noqa: E402
+from rebuilt_server import DAY, LAST_NIGHT, NEW, OLD, RebuiltServer  # noqa: E402
+from roomy import roomy_drive  # noqa: E402
+
+HELD = {'sonarr/sonarr.db': b'shows', 'sonarr/config.xml': b'<x/>', 'radarr/radarr.db': b'films'}
+HERE = {'sonarr.db': b'empty', 'logs/new.txt': b'log'}
+
+
+class ReplaceTests(unittest.TestCase):
+    def setUp(self):
+        roomy_drive(self)
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.interactive = True
+        self.answers = {}
+        self.asked, self.stopped = [], []
+        for target, name, stand_in in (
+            (snapshot_restore.os, 'geteuid', lambda: 0),
+            (bring_back, 'verify_storage', lambda config: None),
+            (recovery_tools, 'lock', lambda config: contextlib.nullcontext()),
+            (bring_back.guided_setup, 'interactive', lambda ctx: self.interactive),
+            (bring_back.account_store, 'enabled', lambda config: False),
+            (questions, 'yes_no', self.yes_no),
+            (app_replace, 'stopped', lambda app, run=None: self.stopped.append(app)),
+        ):
+            patch = mock.patch.object(target, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.new_server()
+
+    def new_server(self, name='server'):
+        self.server = RebuiltServer(Path(self.folder.name) / name, services=('sonarr', 'radarr'))
+        self.config = self.server.config
+        self.server.night(HELD)
+        self.server.night({'sonarr/sonarr.db': b'empty'}, made=LAST_NIGHT + 2 * DAY, origin=NEW)
+        self.server.drive_id()
+        for app in ('sonarr', 'radarr', 'bazarr'):
+            for name, body in HERE.items():
+                path = self.server.data / 'appdata' / app / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+
+    def yes_no(self, key, *args, **values):
+        questions.words(key, **values)
+        self.asked.append((key, values.get('apps')))
+        return self.answers.get(key)
+
+    def run_step(self):
+        self.asked.clear()
+        with self.server.in_place():
+            return bring_back.run(self.server.ctx)
+
+    def aside(self, app):
+        found = list((self.server.data / 'appdata').glob(f'{app}.before-*'))
+        self.assertLessEqual(len(found), 1)
+        return (
+            {str(p.relative_to(found[0])): p.read_bytes() for p in found[0].rglob('*') if p.is_file()} if found else {}
+        )
+
+    def assert_replaced(self):
+        self.assertEqual(self.server.settings('sonarr'), {'sonarr.db': b'shows', 'config.xml': b'<x/>'})
+        self.assertEqual(self.server.settings('radarr'), {'radarr.db': b'films'})
+        self.assertEqual((self.aside('sonarr'), self.aside('radarr')), (HERE, HERE))
+        self.assertEqual(self.server.settings('bazarr'), HERE)  # the backup does not hold it
+        self.assertFalse((self.server.data / bring_back.app_restore.STAGING).exists())
+
+    def test_a_nest_that_answered_late_brings_the_old_apps_back_after_one_question(self):
+        self.answers['bring_back_replace'] = True
+        self.assertIsNone(self.run_step())
+        self.assertEqual(self.asked, [('bring_back_replace', 'Sonarr and Radarr')])
+        self.assertEqual(self.stopped, ['sonarr', 'radarr'])
+        self.assert_replaced()
+        said = ' '.join(bring_back_summary.lines(self.config))
+        self.assertIn('Brought back from', said)
+        self.assertIn('sonarr.before-', said)
+        self.assertIsNone(self.run_step())
+        self.assertEqual(self.asked, [])
+
+    def test_no_is_the_main_answer_and_is_remembered(self):
+        self.assertEqual(questions.window('bring_back_replace', date='d', apps='a')['main'], 'no')
+        self.answers['bring_back_replace'] = False
+        self.run_step()
+        self.run_step()
+        self.assertEqual(self.asked, [])
+        self.assertEqual((self.server.settings('sonarr'), self.stopped), (HERE, []))
+        self.assertEqual(bring_back_summary.lines(self.config), [])
+
+    def test_with_nobody_there_nothing_is_asked_or_changed_and_the_end_says_how(self):
+        self.interactive = False
+        self.assertIsNone(self.run_step())
+        self.assertEqual((self.asked, self.server.settings('sonarr')), ([], HERE))
+        self.assertIn('setup asks about them', ' '.join(bring_back_summary.lines(self.config)))
+
+    def test_empty_apps_chosen_by_mistake_can_be_put_right_at_the_next_run(self):
+        steps.Journal(self.config).begin(False)
+        self.answers['bring_back_replace'] = True
+        self.run_step()
+        self.assert_replaced()
+
+    def test_cut_off_after_any_step_the_next_run_finishes_and_loses_nothing(self):
+        self.answers['bring_back_replace'] = True
+        for target, name in ((app_replace.os, 'rename'), (steps.Journal, 'save')):
+            for cut in range(1, 100):
+                self.new_server(f'{name}-{cut}')
+                whole = not self.cut_off(target, name, cut)
+                self.assertIsNone(self.run_step())
+                self.assert_replaced()
+                if whole:
+                    break
+            self.assertGreater(cut, 6)
+
+    def cut_off(self, target, name, count):
+        real, left = getattr(target, name), [count]
+
+        def counted(*args, **kwargs):
+            done = real(*args, **kwargs)
+            left[0] -= 1
+            if left[0] == 0:
+                raise PowerCut
+            return done
+
+        with mock.patch.object(target, name, counted):
+            try:
+                self.run_step()
+            except PowerCut:
+                return True
+        return False
+
+    def test_a_damaged_backup_leaves_the_app_with_what_it_has(self):
+        damaged = next(self.server.media.glob(f'backups/media-applications/*{LAST_NIGHT}*/payload/appdata/radarr/*.db'))
+        damaged.write_bytes(b'filmz')
+        self.answers.update(bring_back_replace=True, bring_back_without=True)
+        self.run_step()
+        self.assertEqual((self.server.settings('radarr'), self.aside('radarr')), (HERE, {}))
+        self.assertEqual(self.stopped, ['sonarr'])
+        self.assertEqual(self.server.settings('sonarr')['sonarr.db'], b'shows')
+
+    def test_a_server_that_never_changed_drives_is_asked_nothing(self):
+        self.server.drive_id(OLD, since=0.0)
+        newer = next(self.server.media.glob(f'backups/media-applications/*{LAST_NIGHT + 2 * DAY}*/manifest.json'))
+        newer.write_text(json.dumps({**json.loads(newer.read_text()), 'origin': OLD}))
+        self.run_step()
+        self.assertEqual(self.asked, [])
+
+
+class WholeAppTests(unittest.TestCase):
+    """Immich and Nextcloud, set aside with their Compose files by their own steps."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.server = RebuiltServer(folder.name)
+        self.server.with_photos()
+        self.server.config['nextcloud']['enabled'] = True
+        self.config = self.server.config
+        self.server.drive_id()
+        for target, name, stand_in in (
+            (app_replace, 'stopped', mock.Mock()),
+            (app_replace.guided_setup, 'interactive', lambda ctx: True),
+        ):
+            patch = mock.patch.object(target, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.live = {}
+        for path in ('appdata/immich/postgres/PG_VERSION', 'compose/immich/compose.yaml', 'compose/immich/.env'):
+            self.put(path, f'new {path}')
+        for path in (nextcloud_restore.VERSION_PHP, 'compose/nextcloud/compose.yaml'):
+            self.put(path, f'new {path}')
+        self.put(nextcloud_restore.CONFIG_PHP, "'instanceid' => 'newone',")
+
+    def put(self, path, text):
+        (self.server.data / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.server.data / path).write_text(text)
+        self.live[path] = text
+
+    def here(self, part):
+        return {
+            path: text
+            for path, text in self.live.items()
+            if f'/{part}/' in path and (self.server.data / path).is_file()
+            if (self.server.data / path).read_text() == text
+        }
+
+    def replacing(self, part, **facts):
+        journal = steps.Journal(self.config)
+        journal.extend(
+            {part: steps.ASIDE}, answer=True, **{app_replace.REPLACING: [part], app_replace.STAMP: 'S', **facts}
+        )
+        return journal
+
+    def test_only_a_copy_of_the_earlier_immich_counts(self):
+        self.server.immich_copy(b'new', stamp='20270110T020000Z')
+        copy = self.server.media / 'backups/immich-database/immich-20270110T020000Z.sql.json'
+        copy.write_text(json.dumps({**json.loads(copy.read_text()), 'origin': NEW}))
+        with self.server.in_place():
+            self.assertIsNone(app_replace.older_immich(self.config))
+            old = self.server.immich_copy(b'old', stamp='20261220T020000Z')
+            note = old.with_name(old.name + '.json')
+            note.write_text(json.dumps({**json.loads(note.read_text()), 'origin': OLD}))
+            self.assertEqual(app_replace.older_immich(self.config).path, old)
+
+    def test_the_backup_of_the_nextcloud_here_is_not_an_older_one(self):
+        files = cloud_files(self.config)
+        (files / 'appdata_newone').mkdir(parents=True)
+        self.assertEqual(app_replace.current_id(self.config), 'newone')
+        with self.server.in_place(), mock.patch.object(nextcloud_restore, 'newest_made', return_value=5.0) as made:
+            self.assertEqual(app_replace.older_nextcloud(self.config), (None, None))
+            (files / 'appdata_oldone').mkdir()
+            self.assertEqual(app_replace.older_nextcloud(self.config), (5.0, None))
+        accepted = made.call_args.args[1]
+        self.assertEqual((accepted(OLD, 1.0), accepted(NEW, 1.0)), (True, False))
+
+    def test_immich_is_set_aside_whole_and_put_back_when_the_old_one_cannot_come(self):
+        self.replacing(steps.IMMICH)
+        app_replace.make_room(self.server.ctx, steps.IMMICH)
+        self.assertEqual(self.here('immich'), {})
+        self.assertEqual(steps.Journal(self.config).state(steps.IMMICH), steps.WAITING)
+        self.assertEqual(len(app_replace.set_aside_folders(self.config)), 2)
+        meanwhile = self.server.data / 'compose/immich/compose.yaml'
+        meanwhile.write_text('made meanwhile')
+        self.assertTrue(app_replace.put_back(self.server.ctx, steps.IMMICH, 'it is damaged'))
+        self.assertEqual(self.here('immich'), {p: t for p, t in self.live.items() if '/immich/' in p})
+        failed = self.server.data / 'compose/immich.failed-S/compose.yaml'
+        self.assertEqual(failed.read_text(), 'made meanwhile')  # nothing is deleted
+        self.assertEqual(steps.Journal(self.config).state(steps.IMMICH), steps.WITHOUT)
+
+    def test_nextclouds_files_are_set_aside_only_when_the_old_ones_come_from_the_usb_drive(self):
+        files = cloud_files(self.config)
+        files.mkdir(parents=True)
+        (files / 'someone.txt').write_text('new')
+        self.replacing(steps.NEXTCLOUD)
+        app_replace.make_room(self.server.ctx, steps.NEXTCLOUD)
+        self.assertTrue(nextcloud_restore.untouched(self.server.data))
+        self.assertTrue((files / 'someone.txt').is_file())
+        self.replacing(steps.NEXTCLOUD, **{app_replace.FILES_TOO: True, app_replace.STAMP: 'T'})
+        app_replace.make_room(self.server.ctx, steps.NEXTCLOUD)
+        self.assertEqual(list(files.iterdir()), [])
+        self.assertTrue((files.with_name('files.before-T') / 'someone.txt').is_file())
+
+    def test_an_app_that_was_not_here_is_not_put_back(self):
+        steps.Journal(self.config).begin(True, [steps.IMMICH])
+        self.assertFalse(app_replace.put_back(self.server.ctx, steps.IMMICH, 'why'))
+
+
+class StoppedTests(unittest.TestCase):
+    def test_an_app_that_does_not_stop_is_not_touched(self):
+        for still, raises in (('', False), ('abc\n', True)):
+            shown = iter(['abc\n', still])
+
+            def run(argv, **how):
+                return SimpleNamespace(stdout=next(shown) if argv[1] == 'ps' else '', returncode=0)
+
+            with self.assertRaisesRegex(RuntimeError, 'did not stop') if raises else contextlib.nullcontext():
+                app_replace.stopped('sonarr', run)
+
+
+if __name__ == '__main__':
+    unittest.main()

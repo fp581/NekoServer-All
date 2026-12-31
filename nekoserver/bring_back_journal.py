@@ -11,6 +11,7 @@ FORMAT = 'neko-bring-back-v1'
 
 # How far one part (an app, the logins, the download VPN, Immich's database) is.
 WAITING = 'waiting'  # to be brought back; nothing of it is in its place yet
+ASIDE = 'aside'  # to be brought back; what the app has here is to be set aside first (app_replace.py)
 PLACING = 'placing'  # checked and complete in the staging folder, being put in its place
 BACK = 'back'  # in its place
 HAS_DATA = 'has-data'  # the app has data on this server already, so it was left as it is
@@ -45,6 +46,11 @@ class Journal:
         }
         self.save()
 
+    def extend(self, states, **facts):
+        """More parts to bring back, with what they come from, in one line of the record."""
+        self.saved.setdefault('parts', {}).update({part: {'state': state} for part, state in states.items()})
+        self.note(**facts)
+
     def fact(self, name):
         return self.saved.get(name)
 
@@ -69,7 +75,7 @@ class Journal:
         self.save()
 
     def unfinished(self):
-        return [part for part, state in self.parts().items() if state in UNFINISHED]
+        return [part for part, state in self.parts().items() if state in UNFINISHED or state == ASIDE]
 
     def save(self):
         atomic_json(self.path, self.saved)

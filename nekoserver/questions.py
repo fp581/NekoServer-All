@@ -647,6 +647,27 @@ Q = {
         'yes': 'Go on without it',
         'no': 'Stop here, to try again',
         'example': {'parts': 'Sonarr'},
+        'variants': {
+            'empty': {},
+            'kept': {
+                'hint': 'Setup could not bring this back; the reason is above. Going on keeps what it has on this server now, '
+                'and setup does not offer to bring the old one back again. The backup stays, and RECOVERY.md says how to '
+                'use it by hand.',
+            },
+        },
+    },
+    'bring_back_replace': {
+        'screen': BRING_BACK,
+        'title': 'Put your old apps in the place of the ones here?',
+        'hint': 'Setup found a backup of your old server, from {date}, with apps that already have data on this server: '
+        '{apps}. Yes puts the old ones back. What you added to these apps on this server is then no longer in them: '
+        'setup sets it aside in a folder of its own and deletes nothing. The backup is not changed.',
+        # The safe answer stands out: what the apps have now goes on.
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Put the old apps back',
+        'no': 'Keep the apps as they are',
+        'example': {'date': '2026-12-30 04:15 CET', 'apps': 'Sonarr and Immich'},
     },
     'immich_without_photos': {
         'screen': BRING_BACK,

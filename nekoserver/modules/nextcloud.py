@@ -2,6 +2,7 @@
 
 import json
 import account_store
+import app_replace
 import bring_back
 from translatable import as_given, counted, filled, technical
 from translatable import listed as listing  # a local "listed" (occ's answer) is in listed_accounts
@@ -1024,6 +1025,7 @@ def run(ctx):
     with lock(config):
         data = Path(config['data_mount'])
         folder = safe_path(data / DEFINITION)
+        app_replace.make_room(ctx, 'nextcloud')
         manifest, env = folder / COMPOSE_FILE, folder / '.env'
         managed = folder / 'managed.json'
         partial = [f for f in (env, managed, manifest) if f.exists()]
@@ -1045,8 +1047,10 @@ def run(ctx):
                 restore_pieces(ctx, opts),
                 given=bring_back.nextcloud_given(config),
                 ask_password=lambda run_, into: bring_back.open_for_nextcloud(ctx, run_, into),
+                replaced=bring_back.replaced_nextcloud(config),
             )
-            fresh = not restored
+            # Not brought back in the place of a Nextcloud set aside for it: that one goes on.
+            fresh = not restored and not (found and app_replace.put_back(ctx, 'nextcloud', found))
             if fresh:
                 first_install(ctx, opts, chosen, image, (folder, manifest, env, managed), found)
         # An install already made whose files folder is gone (a new HDD): given back, and
@@ -1063,9 +1067,13 @@ def run(ctx):
         command(base + ['config', '-q'])
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         finish_install(base, ctx.log)
-        waiting = nextcloud_anew.bring_back_into(ctx, base, status)
-        if waiting:
-            return waiting
+        if nextcloud_anew.coming_back(config):
+            waiting = nextcloud_anew.bring_back_into(ctx, base, status)
+            if waiting:
+                return waiting
+            # Again: the Nextcloud set aside for the old one may be back, with its own files.
+            base = compose_base(manifest, env)
+            compose_up(base, 'Nextcloud', ctx.log, 1800)
         account_folders(base, config, folder, given_back, ctx.log)
         if opts.get('image', 'auto') == 'auto':
             config['nextcloud']['image'] = image

@@ -14,6 +14,7 @@ from pathlib import Path
 import subprocess
 
 import account_store
+import app_replace
 import app_restore
 import bring_back
 import guided_setup
@@ -81,8 +82,9 @@ def before_first_start(ctx, base, upload, installed):
         load(ctx, journal, base, installed)
     except app_restore.FAILURES as exc:
         why = snapshot_restore.failure_reason(exc)
-        bring_back.go_on_without(ctx, {IMMICH: why})
-        go_on_empty(journal, why)
+        bring_back.go_on_without(ctx, {IMMICH: why}, app_replace.replaces(journal, IMMICH))
+        if not app_replace.put_back(ctx, IMMICH, why):
+            go_on_empty(journal, why)
     return None
 
 
@@ -98,13 +100,16 @@ def photos_back(ctx, journal, upload):
     were not. A library that is only partly back is finished before anything else."""
     if journal.state(PHOTOS) not in UNFINISHED:
         return photos_there(upload)
-    if journal.state(PHOTOS) == WAITING and photos_there(upload):
+    # The photos of the Immich that was here say nothing of the old ones.
+    replacing = app_replace.replaces(journal, IMMICH)
+    if journal.state(PHOTOS) == WAITING and photos_there(upload) and not replacing:
         journal.set(PHOTOS, BACK)  # put back by hand meanwhile
         return True
     if not photo_restore.sources(ctx.config, lambda look: bring_back.on_usb(ctx.config, look)):
-        return False
+        return replacing and photos_there(upload)
     journal.set(PHOTOS, PLACING)
-    photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look))
+    made = immich_copies.made_at(journal.fact(COPY)['name']).timestamp()
+    photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), made)
     journal.set(PHOTOS, BACK)
     return True
 
@@ -181,6 +186,12 @@ def to_load(copy):
         'version': copy.version,
         'on_usb': copy.on_usb,
     }
+
+
+def version_to_install(config):
+    """The Immich version the copy to load needs, while Immich is still to be brought back."""
+    journal = Journal(config)
+    return (journal.fact(COPY) or {}).get('version') if journal.state(IMMICH) in UNFINISHED else None
 
 
 def waits_for_photos(config):

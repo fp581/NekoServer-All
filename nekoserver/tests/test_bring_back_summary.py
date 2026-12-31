@@ -112,7 +112,7 @@ class SummaryTests(unittest.TestCase):
         rows = bring_back_summary.said(self.config)[1]
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0][0].startswith('Sonarr already has data on this server'), rows)
-        self.assertIn('APP-BACKUPS.md', rows[0][1])
+        self.assertIn('sudo bash install.sh', rows[0][1])
         self.assertEqual(self.server.settings('sonarr'), {'app.db': b'new'})
 
     def settled(self, state='verified'):

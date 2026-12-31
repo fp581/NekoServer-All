@@ -435,23 +435,29 @@ def ids_to_restore(config):
     return own_ids(files)
 
 
-def newest_made(config):
+def newest_made(config, accepted=None):
     """When the newest nightly backup or monthly snapshot of a Nextcloud on the media drive was
-    made (seconds), or None without one."""
+    made (seconds), or None without one. `accepted(origin, made)`: which ones count."""
     media = Path(config['media_mount'])
     runs = monthly_snapshots(media / NIGHTLY_DIR, nightly=True) + monthly_snapshots(media / MONTHLY_DIR)
-    return max((manifest['created_at'] for _, manifest in runs), default=None)
+    made = [
+        manifest['created_at']
+        for _, manifest in runs
+        if accepted is None or accepted(manifest.get('origin'), manifest['created_at'])
+    ]
+    return max(made, default=None)
 
 
-def offered(ctx, app, ask=None, interactive=None, run=None, given=False, ask_password=None):
+def offered(ctx, app, ask=None, interactive=None, run=None, given=False, ask_password=None, replaced=None):
     """Setup's offer for the state above: (True, None) when Nextcloud was brought back, or
     (False, the line the refusal adds: what was found), (False, None) when that state is
     not this one. `app`: the Nextcloud step's own pieces (compose_base, status,
     settings_problem). `given`: the person said yes already, when setup asked about every app
-    (bring_back.py); `ask_password`: as for restore."""
+    (bring_back.py); `ask_password`: as for restore; `replaced`: the instance id
+    of a Nextcloud set aside for this one (app_replace.py), whose own backups are not it."""
     config = ctx.config
     files = cloud_files(config)
-    ids = ids_to_restore(config)
+    ids = ids_to_restore(config) - {replaced}
     if not ids:
         return False, None
     backup, said = found_backup(config, ids, ctx.log)

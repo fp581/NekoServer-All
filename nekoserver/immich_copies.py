@@ -36,46 +36,50 @@ def made_at(name):
         return None
 
 
-def version_noted(copy, usable):
+def version_noted(copy, usable, accepted=None):
     """The Immich version in a copy's note, when the copy still matches the checksum there
-    and `usable` accepts the version; else None."""
+    and `usable` accepts the version; else None. `accepted(origin, made)`, when given, must
+    take the apps drive the note names, and the time the copy was made, too."""
     note = read(copy.with_name(copy.name + '.json'), NOTE_LIMIT)
     version = note.get('immich_version')
     if note.get('format') != NOTE_FORMAT or not isinstance(version, str) or not usable(version):
         return None
+    if accepted and not accepted(note.get('origin'), made_at(copy.name).timestamp()):
+        return None
     return version if own_path(copy) and sha256_file(copy) == note.get('sha256') else None
 
 
-def newest_in(folder, usable):
-    """The newest copy in `folder` that can be trusted (Copy), or None."""
+def newest_in(folder, usable, accepted=None):
+    """The newest copy in `folder` that can be trusted (Copy), or None. `accepted`: as for
+    version_noted."""
     if not folder.is_dir():
         return None
     latest = dt.datetime.now(dt.timezone.utc) + CLOCK_WRONG
     dated = [(made_at(copy.name), copy) for copy in folder.iterdir()]
     for made, copy in sorted(((made, copy) for made, copy in dated if made and made <= latest), reverse=True):
-        version = version_noted(copy, usable)
+        version = version_noted(copy, usable, accepted)
         if version:
             return Copy(version, made, copy)
     return None
 
 
-def newest_on_usb(config, usable):
+def newest_on_usb(config, usable, accepted=None):
     """newest_in the USB backup drive the settings name, which is only read."""
     from modules.capacity import look_on_usb
 
     def look(root):
-        found = newest_in(root / FOLDER, usable)
+        found = newest_in(root / FOLDER, usable, accepted)
         return found and found._replace(path=found.path.relative_to(root), on_usb=True)
 
     photos = config.get('photos') or {}
     return look_on_usb(photos.get('external_backup_uuid', ''), photos.get('external_backup_fstype', 'ext4'), look)
 
 
-def newest(config, usable):
+def newest(config, usable, accepted=None):
     """The newest copy on the media drive, else on the USB backup drive (Copy); None without
-    one, or when a drive can't be read."""
+    one, or when a drive can't be read. `accepted`: as for version_noted."""
     try:
-        found = newest_in(Path(config['media_mount']) / 'backups' / FOLDER, usable)
+        found = newest_in(Path(config['media_mount']) / 'backups' / FOLDER, usable, accepted)
     except OSError:
         found = None
-    return found or newest_on_usb(config, usable)
+    return found or newest_on_usb(config, usable, accepted)

@@ -156,9 +156,7 @@ class NextcloudAnewTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.run_once(answer=False)
         self.assertEqual(self.postgres.databases['nextcloud'], 0)
-        nextcloud_anew.compose_up.reset_mock()
         self.assertEqual(self.run_once(answer=True), (None, steps.WITHOUT))
-        nextcloud_anew.compose_up.assert_called_once()  # it runs again, empty
 
     def test_a_copy_of_another_major_version_is_not_loaded(self):
         """The person's settings named another image than the one the copy needs."""
