@@ -1523,11 +1523,11 @@ class CatCompanionTests(unittest.TestCase):
         self.assertFalse(unticked['ticked'])
         self.assertEqual(unticked['sent'], [['/api/control/app-add', {'item': 'media_movies', 'option': False}]])
         self.assertTrue(ticked['ticked'])
-        self.assertEqual(ticked['sent'][0][1]['option'], True)
+        self.assertTrue(ticked['sent'][0][1]['option'])
         # Another item's add, or a first Add, starts with the tick's own default.
         self.assertTrue(other['ticked'])
         self.assertTrue(fresh['ticked'])
-        self.assertEqual(fresh['sent'][0][1]['option'], True)
+        self.assertTrue(fresh['sent'][0][1]['option'])
 
     def test_a_part_the_page_does_not_add_shows_its_own_way_when_not_finished(self):
         terminal, vpn = page(

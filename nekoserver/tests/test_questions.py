@@ -146,12 +146,10 @@ class WordsTests(unittest.TestCase):
         ):
             Path(data, 'installer').mkdir()
             with recovery_tools.lock({'data_mount': data}, patient=False, asking=True):
+                # Not a RuntimeError, which every step's error handling would catch.
                 with self.assertRaises(SystemExit) as stopped:
-                    try:
-                        with setup_progress.page('confirm_step', {'answer': ''}):
-                            pass
-                    except RuntimeError:
-                        self.fail('caught like any step error')
+                    with setup_progress.page('confirm_step', {'answer': ''}):
+                        pass
         self.assertEqual(str(stopped.exception), unfinished)
 
     def test_a_page_leaves_input_as_it_was(self):

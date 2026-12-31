@@ -22,6 +22,8 @@ from neko_common import (
 TARGET = 'x86_64-unknown-linux-musl'  # the static release build
 TARGETS = (TARGET, 'x86_64-unknown-linux-gnu')  # ... or this PC's own, as install.sh builds it
 NAME = 'nekoserver-runtime'
+# On the apps drive: one folder per release for the runtime the backup and maintenance services run.
+RUNTIME_HOME = 'installer/runtime'
 SOURCES = ('Cargo.toml', 'Cargo.lock', 'build.py', 'src/shared.json')
 
 
@@ -282,9 +284,7 @@ def recorded_copy(target):
 def deploy_on_ssd(config):
     """This release's runtime put in the app SSD's folder for this version
     (installer/runtime/v<version>), where the backup and maintenance services run it."""
-    return deploy(
-        Path(__file__).resolve().parent, config, Path(config['data_mount']) / 'installer/runtime' / ('v' + VERSION)
-    )
+    return deploy(Path(__file__).resolve().parent, config, Path(config['data_mount']) / RUNTIME_HOME / ('v' + VERSION))
 
 
 def deploy(project, config, destination, any_user=False):
@@ -440,7 +440,7 @@ def retire_old(data, log=print, lib=Path('/usr/local/lib'), units=SYSTEMD_UNITS,
         return []
     old = []
     # Docker's start guard (modules/docker.py) has its own per-release folder on the SSD.
-    for home in [Path(lib) / name for name in SYSTEM_HOMES] + [data / 'installer/runtime', data / 'installer/guards']:
+    for home in [Path(lib) / name for name in SYSTEM_HOMES] + [data / RUNTIME_HOME, data / 'installer/guards']:
         old += [p for p in release_folders(home) if p.name != current and not in_use(p, units)]
     old += retired_bundles(data / 'installer/releases', current, units, proven_release(current, journal))
     old = [p for p in old if p.name.split('.replaced-')[0] not in needed]
@@ -692,7 +692,7 @@ def installed_jobs(config, modules):
 def ssd_jobs(config, modules):
     """The services whose program is kept on the app SSD, as installed_jobs gives them."""
     jobs = []
-    code = Path(config['data_mount']) / 'installer/runtime' / ('v' + VERSION) / NAME
+    code = Path(config['data_mount']) / RUNTIME_HOME / ('v' + VERSION) / NAME
     if 'media_monitor' in modules and config.get('monitoring', {}).get('enabled', True):
         jobs += [('nekoserver-media-health.service', code, 'media-health', False)]
     if 'photo_preservation' in modules:

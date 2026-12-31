@@ -76,6 +76,10 @@ DESKTOP_ENTRY = Path('/usr/share/applications/nekoserver-dashboard.desktop')
 # translated (tests/test_ownership_marks.py pins it).
 MANAGED = 'X-NekoServer-Managed=true'
 SERVICE = 'nekoserver-dashboard.service'
+# On the apps drive: one folder per release, with that release's setup and the settings it ran with.
+RELEASES = 'installer/releases'
+# A service that runs once for a press on the dashboard and ends when its work ends, never by a time limit.
+ONE_RUN_NO_LIMIT = '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
 # Its port, opened by systemd at the start of the computer and handed to it, so no other
 # program can take the port first (serve.rs listener).
 SOCKET = 'nekoserver-dashboard.socket'
@@ -406,12 +410,12 @@ def add_unit(data, settings=None):
     this release's add_apps.py, kept on the SSD with the settings, given the file setup was
     run from too, which it switches the item on in and runs setup with. Never cut off by a
     time limit: it ends when setup ends."""
-    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    bundle = Path(data) / RELEASES / ('v' + VERSION)
     also = settings_word(bundle, settings)
     return (
         '[Unit]\nDescription=NekoServer add %i (from the dashboard)\n'
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+        + ONE_RUN_NO_LIMIT
         + f'ExecStart=/usr/bin/python3 -Es {bundle}/add_apps.py run %i --config {bundle}/config.json{also}\n'
     )
 
@@ -460,7 +464,7 @@ def media_folders_command(data, settings=None):
     the same choice. `settings`: the settings file setup was run from, saved too, so the
     next setup run has the same folders (left out when its name can't be one word of a
     unit: a quote, a backslash or a control character in it)."""
-    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    bundle = Path(data) / RELEASES / ('v' + VERSION)
     also = settings_word(bundle, settings)
     return f'/usr/bin/python3 -Es {bundle}/media_locations.py', f'--config {bundle}/config.json', also
 
@@ -475,7 +479,7 @@ def media_folders_unit(data, settings=None):
         '[Unit]\nDescription=NekoServer change your media folders (from the dashboard)\n'
         + f'RequiresMountsFor={data}\nAfter=docker.service\n'
         # A copy into the library takes as long as the files are big: never cut off.
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+        + ONE_RUN_NO_LIMIT
         + f'ExecStart={program} run {config} --request {request}{also}\n'
     )
 
@@ -511,7 +515,7 @@ RESUME_BEFORE_SHARES = ('smb.service', 'smbd.service', 'nmb.service', 'nmbd.serv
 def storage_units(data, settings=None):
     """The Drives page's two units: this release's storage_jobs.py, given the settings kept
     with it and the file setup was run from (both written when a job changes them)."""
-    bundle = Path(data) / 'installer/releases' / ('v' + VERSION)
+    bundle = Path(data) / RELEASES / ('v' + VERSION)
     facts = SHARED['storage_jobs']
     request = Path(facts['folder']) / facts['request']
     configs = f'--config {bundle}/config.json' + settings_word(bundle, settings, CONFIG_FLAG)
@@ -522,7 +526,7 @@ def storage_units(data, settings=None):
         facts['unit']: '[Unit]\nDescription=NekoServer change your drives (from the dashboard)\n'
         + f'RequiresMountsFor={data}\n'
         # A copy onto another drive takes as long as the files are big: never cut off.
-        + '[Service]\nType=oneshot\nUMask=0077\nTimeoutStartSec=infinity\n'
+        + ONE_RUN_NO_LIMIT
         + f'{run} run {configs} --request {request}\n',
         facts['resume']: '[Unit]\nDescription=NekoServer finish or undo a drives change a power cut stopped\n'
         + f'RequiresMountsFor={data}\nAfter=local-fs.target nekoserver-mirror-start.service\n'
