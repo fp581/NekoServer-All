@@ -30,11 +30,11 @@ struct Opener {
     secret: Secret,
 }
 
-/// The locks found on a drive: each whole one, from the repository or the drive's spare copy.
+/// The locks found for a repository: each whole one, from it or from a spare copy.
 struct FoundKeys {
     configs: Vec<Vec<u8>>,
     locks: Vec<(String, Vec<u8>)>,
-    /// A key file is damaged and the spare copy has no good one.
+    /// A key file is damaged, and no spare copy has a good one.
     some_damaged: bool,
 }
 
@@ -148,7 +148,11 @@ impl Keeper {
             return Ok(id); // it has a key that works
         }
         let repository = KeyFolder::at(drive.encrypted.join(name));
-        let found = FoundKeys::on_drive(&repository, &Self::drive_spare(drive, name))?;
+        let found = FoundKeys::gather(
+            &repository,
+            &Self::drive_spare(drive, name),
+            &self.spares_elsewhere(&id, drive.place.word(), &drive.identity),
+        )?;
         let opener = self.opener(&found, typed)?;
         let mut entry = Entry {
             place: drive.place.word().into(),
@@ -242,31 +246,38 @@ impl Keeper {
 }
 
 impl FoundKeys {
-    fn on_drive(repository: &KeyFolder, spare: &KeyFolder) -> Result<FoundKeys> {
+    /// `beside` is the spare copy on the repository's own drive, `elsewhere` the ones on this
+    /// server and on the other drives. Those may be older than the last change of the locks,
+    /// so they give good copies of the locks that belong here, and give others only when no
+    /// lock is left here: a password that was taken away may then open the backups again,
+    /// which is better than nothing opening them.
+    fn gather(
+        repository: &KeyFolder,
+        beside: &KeyFolder,
+        elsewhere: &[KeyFolder],
+    ) -> Result<FoundKeys> {
+        let places: Vec<&KeyFolder> = [repository, beside].into_iter().chain(elsewhere).collect();
         let mut configs = vec![];
-        for config in [repository.any_config(), spare.any_config()]
-            .into_iter()
-            .flatten()
-        {
+        for config in places.iter().filter_map(|place| place.any_config()) {
             if !configs.contains(&config) {
                 configs.push(config);
             }
         }
-        let names: BTreeSet<String> = repository
-            .names()?
-            .into_iter()
-            .chain(spare.names()?)
-            .collect();
-        let named = names.len();
-        let whole = |name: String| {
-            let bytes = repository.key(&name).or_else(|| spare.key(&name))?;
-            Some((name, bytes))
+        let whole = |names: &BTreeSet<String>| -> Vec<(String, Vec<u8>)> {
+            let copy_of = |name: &String| places.iter().find_map(|place| place.key(name));
+            let found = |name: &String| Some((name.clone(), copy_of(name)?));
+            names.iter().filter_map(found).collect()
         };
-        let locks: Vec<_> = names.into_iter().filter_map(whole).collect();
+        let here = names_in(&places[..2])?;
+        let mut locks = whole(&here);
+        let some_damaged = locks.len() < here.len();
+        if locks.is_empty() {
+            locks = whole(&names_in(&places[2..])?);
+        }
         Ok(FoundKeys {
             configs,
-            some_damaged: locks.len() < named,
             locks,
+            some_damaged,
         })
     }
 
@@ -305,6 +316,14 @@ impl FoundKeys {
         }
         locks
     }
+}
+
+fn names_in(places: &[&KeyFolder]) -> Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
+    for place in places {
+        names.extend(place.names()?);
+    }
+    Ok(names)
 }
 
 fn label_of(key_file: &[u8]) -> Option<(Kind, u64)> {

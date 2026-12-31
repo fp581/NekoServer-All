@@ -219,6 +219,10 @@ fn opens(repository: &Path, password: &str) -> bool {
 fn lock_opens(folder: &Path, password: &str) -> bool {
     restic(folder, password, &["cat", "config", "--no-lock"]) == 0
 }
+fn damage(file: &Path) {
+    std::fs::remove_file(file).unwrap();
+    std::fs::write(file, "damaged").unwrap();
+}
 fn copy(from: &Path, to: &Path) {
     let _ = std::fs::remove_dir_all(to);
     assert!(Command::new("cp")
@@ -498,38 +502,51 @@ fn a_rebuilt_server_opens_the_drives_with_the_password_or_the_sheet() {
     home.nothing_leaked();
 }
 
-/// Section 4: "wrong" is never said for damage.
+/// "Wrong" is never said for damage, and the other backup drive has a copy that helps.
 #[test]
 #[ignore = "needs restic: tests/backup-keys-real-tests.sh"]
 fn a_damaged_drive_is_never_called_a_wrong_password() {
-    let home = Home::new("wrong");
+    let mut home = Home::new("wrong");
     let request = |typed: &str| json!({"place": "media", "name": "photos", "person": "", "takes_over": true, "secret": typed});
     std::fs::remove_dir_all(&home.keeper.home).unwrap();
+    let usb = home.keeper.drives.pop().unwrap();
     let wrong = home.refused("open", &request("not the password"));
     let photos = home.base.join("media/photos");
-    let spare = home.base.join("media/spare-keys/photos");
+    let beside = home.base.join("media/spare-keys/photos");
     for name in KeyFolder::at(&photos).names().unwrap() {
-        for folder in [&photos, &spare] {
-            let file = folder.join("keys").join(&name);
-            std::fs::remove_file(&file).unwrap();
-            std::fs::write(&file, "damaged").unwrap();
+        for folder in [&photos, &beside] {
+            damage(&folder.join("keys").join(&name));
         }
     }
     let no_locks = home.refused("open", &request(OLD));
-    for folder in [&photos, &spare] {
+    for folder in [&photos, &beside] {
+        damage(&folder.join("config"));
+    }
+    let no_config = home.refused("open", &request(OLD));
+    for folder in [&photos, &beside] {
         std::fs::remove_dir_all(folder.join("keys")).unwrap();
     }
     let no_folder = home.refused("open", &request(OLD));
-    assert!(wrong != no_locks && no_locks == no_folder);
+    assert!(wrong != no_locks && no_locks == no_config && no_locks == no_folder);
 
-    let usb =
-        json!({"place": "usb", "name": "files", "person": "", "takes_over": true, "secret": OLD});
+    // Only `config` is damaged: said for the right password as well.
+    home.keeper.drives = vec![usb];
     for folder in ["usb/files", "usb/spare-keys/files"] {
-        let config = home.base.join(folder).join("config");
-        std::fs::remove_file(&config).unwrap();
-        std::fs::write(&config, "damaged").unwrap();
+        damage(&home.base.join(folder).join("config"));
     }
-    assert_eq!(home.refused("open", &usb), no_locks);
+    let files =
+        json!({"place": "usb", "name": "files", "person": "", "takes_over": true, "secret": OLD});
+    assert_eq!(home.refused("open", &files), no_locks);
+
+    // With both drives connected, each has the other's keys.
+    home.keeper.drives = keeper_at(&home.base).drives;
+    home.ask("open", &request(OLD));
+    home.ask("open", &files);
+    home.all_good();
+    assert!(home
+        .folders()
+        .iter()
+        .all(|folder| opens(folder, OLD) && opens(folder, &home.sheet)));
 }
 
 #[test]

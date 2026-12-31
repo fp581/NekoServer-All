@@ -130,17 +130,27 @@ impl Keeper {
     pub fn drive_spare(drive: &Drive, name: &str) -> KeyFolder {
         KeyFolder::at(drive.encrypted.join(SPARE_KEYS).join(name))
     }
+    /// The spare copies of repository `id` that can be reached now, but for the one beside it:
+    /// this server's own first, then those on the other drives.
+    pub fn spares_elsewhere(&self, id: &str, place: &str, identity: &str) -> Vec<KeyFolder> {
+        let others = self
+            .drives
+            .iter()
+            .filter(|drive| !(drive.place.word() == place && drive.identity == identity))
+            .map(|drive| {
+                let spares = drive.encrypted.join(SPARE_KEYS);
+                KeyFolder::at(spares.join(OTHER_DRIVE).join(id))
+            });
+        std::iter::once(self.own_spare(id)).chain(others).collect()
+    }
     /// Every spare copy that can be reached now: this server's first.
     pub fn spares(&self, id: &str, entry: &Entry) -> Vec<KeyFolder> {
-        let on_drives = self.drives.iter().map(|drive| {
-            if drive.place.word() == entry.place && drive.identity == entry.drive {
-                return Self::drive_spare(drive, &entry.name);
-            }
-            KeyFolder::at(drive.encrypted.join(SPARE_KEYS).join(OTHER_DRIVE).join(id))
-        });
-        std::iter::once(self.own_spare(id))
-            .chain(on_drives)
-            .collect()
+        let mut spares = self.spares_elsewhere(id, &entry.place, &entry.drive);
+        spares.extend(
+            self.drive_of(entry)
+                .map(|drive| Self::drive_spare(drive, &entry.name)),
+        );
+        spares
     }
     /// Every place that can be reached now: the spare copies, then the repository itself.
     fn places(&self, id: &str, entry: &Entry) -> Vec<KeyFolder> {
