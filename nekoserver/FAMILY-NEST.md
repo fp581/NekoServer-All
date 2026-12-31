@@ -426,7 +426,7 @@ your photos and files to the backup.
 
 **Always included.** Besides your photos, files and folders, every backup takes what the apps need to come
 back on a new server, from the media drive, as far as this server has them: the list of app
-passwords (`backups/password-lists`, sealed with your backup password), the nightly backup
+passwords, with the download VPN's file and login (`backups/password-lists`, sealed with your backup password), the nightly backup
 of the apps' settings (`backups/media-applications`), Immich's weekly database copies
 (`backups/immich-database`: albums, people, faces) and Nextcloud's nightly backup
 (`backups/nextcloud-nightly`: its settings, program and database). They go along even when
@@ -613,11 +613,12 @@ the nest must be reachable (shared with your new server's Tailscale account, ste
    after a cut-off one asks only for the rest). A folder that does not fit is left out and
    named, and the others are restored. What the apps need to come back (see **Always
    included**) goes back in its place on the media drive, before the apps are set up. Setup
-   then finds Nextcloud's backup there (and offers to bring Nextcloud back, when Nextcloud's
-   files folder came back too), and the recovery menu finds the app settings and the list of
-   app passwords. You load Immich's database copy by hand: RECOVERY.md says how. The new
-   server's nightly backups keep these copies, as backups from before a new drive, until you
-   restore from them or delete them on the Backups page (**Delete old backups**). Setup waits
+   then asks once whether to bring your apps back as they were, and does it itself: the app
+   logins, the download VPN, every app's settings and lists, Immich's albums and people, and
+   Nextcloud when its files folder came back too. It asks for the backup password of the old
+   server. [RECOVERY.md](RECOVERY.md#setup-brings-your-apps-back) says what it does. The new
+   server's nightly backups keep these copies, as backups from before a new drive, until every
+   app is back and its login works, or you delete them on the Backups page (**Delete old backups**). Setup waits
    for the restore and says how long it has run and how much is restored, so the apps start with their files in place.
    Ctrl+C stops setup there and lets the restore go on in the background. The dashboard's
    Family Nest page says when it has finished. Running `sudo bash install.sh` again then
