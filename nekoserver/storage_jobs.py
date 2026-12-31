@@ -4414,7 +4414,17 @@ def only_here(config, kind, base):
         if migrate.comparison_stopped(lines):
             return None
         found += [os.path.join(rel, line.split(' ', 1)[-1]) for line in lines if counted_line(line)]
-    return found
+    return [path for path in found if not immich_marker(kind, path)]
+
+
+def immich_marker(kind, path):
+    """Whether `path` (in a copy of `kind`) is the marker file Immich keeps in each of its own folders.
+    Immich writes the time into it at every start, so it always differs, and it holds nothing to save."""
+    from modules.photos import IMMICH_FOLDERS, MARKER
+
+    folder, name = os.path.split(path)
+    library, own = os.path.split(folder)
+    return kind == 'photos' and name == MARKER and own in IMMICH_FOLDERS and library in kind_folders(kind)
 
 
 def counted_line(line):
@@ -4545,18 +4555,20 @@ ONLY_HERE_WORDS = {
 
 def only_here_check(job, kind, path, what):
     """A delete without the tick: every file in the copy at `path` must be in the kind's folders where
-    they are now, with the same contents; otherwise nothing is deleted, the copy is flagged, and the
-    result says how many files are only there. Runs with the apps running; a stop leaves all as it was."""
+    they are now, with the same contents; otherwise nothing is deleted, the copy is flagged (with a new
+    look, so the page shows the tick at once), and the result says how many files are only there. Runs
+    with the apps running; a stop leaves all as it was."""
     job.progress('compare')
     found = only_here(job.config, kind, Path(path))
     words = ONLY_HERE_WORDS[what]
     if found is None:
         raise Stop(
             filled(words['unchecked'], kind=KIND_NAMES[kind]) + AND_NOTHING_DELETED,
-            'Press Scan for drives and try again. To delete it anyway, tick that you have saved what you need.',
+            'Press Scan for drives and try again.',
         )
     if found:
         note_newer(job.state, str(path), why='only_here')
+        looked_again(job)
         first = paths_listed([shown_path(p) for p in found[:3]], len(found))
         raise Stop(
             counted(len(found), words, count=number(len(found)), kind=KIND_NAMES[kind], first=first)

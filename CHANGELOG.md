@@ -12,6 +12,7 @@ Small fixes of what was found in 2.0.0.
 - **Removing NekoServer no longer stands still when a drive is missing**: Docker, the program that runs your apps, does not start without its drives. The removal asked it twice all the same and waited a minute each time. Now it sees that Docker can't start, and goes on at once.
 - **Restoring app settings from the USB backup drive says that it is working**: before, the terminal showed nothing for a minute or more after you typed the backup password. Now a line says that the copy is being opened and can take a few minutes.
 - **The alert about a change to your drives that stopped half way asks for what you can do**: before, it said to choose **Retry** also while that button was grey. Now it tells you to restart your server when the drive needs that, or to connect the missing drive first.
+- **An old copy on the Drives page can be deleted without a scan first**: when some of its files differ from yours, the box to tick that you saved what you need now appears at once. The marker files Immich keeps in its own folders no longer count as differences: Immich writes them again at every start.
 
 ## v2.0.0
 

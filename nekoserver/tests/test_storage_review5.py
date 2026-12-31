@@ -203,13 +203,32 @@ class NoProofInsideAChange(Review5):
         self.assertEqual(self.finish(), 0, last_result(self.root))
         self.config = self.saved()
         [copy] = self.look_rows()[0]
-        self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS), 1)
+        with mock.patch.object(
+            storage_jobs, 'look', lambda config, state=None: {'flagged': storage_jobs.newer_why(state)}
+        ):
+            self.assertEqual(self.job('delete_old', ID2, kind='movies', copy=copy['id'], confirm=FILMS_WORDS), 1)
         self.assertIn(
             'missing from Films and shows now, or differs from the version there', last_result(self.root)['message']
         )
+        # Looked at again with the flag set: the page shows the tick with the result, with no scan in between.
+        self.assertEqual(storage_jobs.read_state(storage_jobs.LOOK, self.state)['flagged'], {copy['path']: 'only_here'})
         self.assertTrue(self.found_in_listed('RATING=5 original'))
         [copy] = self.look_rows()[0]
         self.assertTrue(copy['newer_words'], 'flagged once the comparison found it')
+
+    def test_immich_s_own_marker_files_are_no_difference(self):
+        """Immich writes the time into its markers at every start, so they always differ."""
+        library = 'photos/immich-library'
+        old = self.root / f'media/nekoserver-old-photos-{ID}'
+        self.files(old, **{f'{library}/upload/.immich': '1', f'{library}/upload/a.jpg': 'a photo'})
+        self.files(self.root / 'ssd', **{f'{library}/upload/.immich': '2', f'{library}/upload/a.jpg': 'a photo'})
+        self.assertEqual(storage_jobs.only_here(self.config, 'photos', old), [])
+        # Any other file is one, also with a marker's name in a folder that is not Immich's own.
+        self.files(old, **{f'{library}/upload/b.jpg': 'only here', f'{library}/mine/.immich': 'only here'})
+        self.assertEqual(
+            sorted(storage_jobs.only_here(self.config, 'photos', old)),
+            [f'{library}/mine/.immich', f'{library}/upload/b.jpg'],
+        )
 
     def test_move_back_sets_aside_what_it_replaces_or_deletes_in_the_old_copy(self):
         self.moved(**{'library/movies/Old Film/o.mkv': 'old film'})
