@@ -12,6 +12,8 @@ as "$SERVER" -r repo backup --tag kind=photos src >/dev/null
 add_lock repo "$PASSWORD"
 add_lock repo "$SHEET"
 
+started=$SECONDS
+part_locks() {
 echo '== 1: every lock opens'
 for p in "$SERVER" "$PASSWORD" "$SHEET"; do try "opens with ${p:0:4}..." as "$p" -r repo snapshots --compact; done
 try "refuses another word" as "not the password" -r repo snapshots
@@ -56,7 +58,9 @@ try "a key does not remove itself" as "added while away" -r repo key remove "$id
 try "key remove" as "$SERVER" -r repo key remove "$id"
 try "after removal" as "added while away" -r repo snapshots
 cp "part/keys/$new" repo/keys/; try "its file copied back" as "added while away" -r repo snapshots; rm -f "repo/keys/$new"
+}
 
+part_damage() {
 echo '== 7: a damaged data file'
 pack=$(find repo/data -type f -size +1M | head -1); chmod u+w "$pack"
 printf '0123456789abcdef' | dd of="$pack" bs=1 seek=500000 conv=notrunc status=none
@@ -75,7 +79,9 @@ diff -r src "back$W/src" 2>/dev/null || diff -r src back/src && say "the older b
 echo '== copying a good one, and the shared chunking'
 try "copy" as "$SERVER" -r usb copy --from-repo repo --from-password-file <(printf %s "$SERVER")
 say "added when the same files go straight to the copy: $(as "$SERVER" -r usb backup --json --force src | jq 'select(.message_type=="summary").data_blobs')" "new data blobs"
+}
 
+part_commands() {
 echo '== 8: a command that fails, and one that does not hang'
 before=$(snapshots_of repo)
 try "failing command" as "$SERVER" -r repo backup --stdin-from-command --stdin-filename db.sql -- sh -c 'echo half; exit 3'
@@ -99,7 +105,9 @@ done
 echo '== the name cache'
 HOME=$W/home RESTIC_PASSWORD=$SERVER "$R" --no-cache -r repo snapshots >/dev/null; [ -e "$W/home" ] && find "$W/home"
 say "--no-cache leaves files behind: $([ -e "$W/home/.cache" ] && echo yes || echo no)"
+}
 
+part_full() {
 echo '== pruning a nearly full drive'
 truncate -s 400M small.img; mkfs.ext4 -q small.img; mkdir small; sudo mount small.img small; sudo chown "$(id -u)" small
 as "$SERVER" init -r small/r >/dev/null
@@ -113,7 +121,10 @@ try "after 1 MB made free: forget" as "$SERVER" -r small/r forget --keep-last 1
 dd if=/dev/zero of=small/filler bs=1M count="$(($(df -k --output=avail small | tail -1) / 1024 - 1))" 2>/dev/null; df -k small | tail -1
 try "after 1 MB made free: prune --max-repack-size 0" as "$SERVER" -r small/r prune --max-repack-size 0
 df -k small | tail -1; rm -f small/filler; try "and it checks clean" as "$SERVER" -r small/r check --read-data
+}
 
+part_versions() {
+local old; old=$(as "$SERVER" -r repo snapshots --json | jq -r '.[0].id')
 echo '== older versions reading what 0.20.0 wrote'
 for v in 0.14.0 0.15.2 0.16.4 0.16.5 0.17.3 0.18.0 0.18.1 0.19.1; do
   for p in "$PASSWORD" "$SHEET"; do R=/opt/restic/$v try "$v opens, ${p:0:4}" as "$p" -r repo --no-lock snapshots --compact; done
@@ -121,3 +132,7 @@ for v in 0.14.0 0.15.2 0.16.4 0.16.5 0.17.3 0.18.0 0.18.1 0.19.1; do
   diff -r src "$(find back -type d -name src | head -1)" && say "$v: restored files identical"
   R=/opt/restic/$v try "$v checks" as "$SHEET" -r repo --no-lock check --read-data
 done
+}
+
+"part_$1"
+say "part $1 took $((SECONDS - started)) s"

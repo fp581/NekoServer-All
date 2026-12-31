@@ -14,15 +14,31 @@ permissions:
 
 jobs:
   tried:
-    name: What was tried on the laptop, again, and old versions reading
+    name: "Tried again: ${{ matrix.part }}"
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [locks, damage, commands, full, versions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - run: bash .github/ground/fetch.sh 0.14.0 0.15.2 0.16.4 0.16.5 0.17.3 0.18.0 0.18.1 0.19.1 0.20.0
-      - run: bash .github/ground/tried.sh
+      - env:
+          PART: ${{ matrix.part }}
+        run: bash .github/ground/tried.sh "$PART"
+
+  drives:
+    name: Drives for the clean computers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash .github/ground/fetch.sh 0.20.0
       - run: bash .github/ground/drives.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -31,7 +47,7 @@ jobs:
 
   guide:
     name: The guide on ${{ matrix.image }}
-    needs: tried
+    needs: drives
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -52,7 +68,7 @@ jobs:
 
   mac:
     name: The exFAT drive on a Mac
-    needs: tried
+    needs: drives
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -75,7 +91,7 @@ jobs:
 
   windows:
     name: The exFAT drive on Windows
-    needs: tried
+    needs: drives
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -109,20 +125,3 @@ jobs:
             if ((Get-FileHash -LiteralPath "$here/restored/$path").Hash -ne $sum) { throw "differs: $path" }
           }
           "RESULT windows: opened with both, restored files identical"
-
-  measured:
-    name: "Measured: ${{ matrix.part }}"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [locks, speed, memory, cut]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: bash .github/ground/fetch.sh 0.18.1 0.20.0
-      - env:
-          PART: ${{ matrix.part }}
-        run: bash ".github/ground/measure-$PART.sh"

@@ -8,10 +8,10 @@ say() { echo "RESULT $*"; }
 # as <password> <restic arguments...>
 as() { RESTIC_PASSWORD=$1 "$R" --no-cache "${@:2}"; }
 # try <name> <command...>: whether it worked, and its last words.
-try() {
-  local out code
+try() { # what restic says, and how long it took when that is long
+  local out code begun=$SECONDS
   out=$("${@:2}" 2>&1) && code=0 || code=$?
-  say "$1: exit $code: $(tail -n 2 <<<"$out" | tr '\n' ' ' | cut -c1-300)"
+  say "$1: exit $code ($((SECONDS - begun)) s): $(tail -n 2 <<<"$out" | tr '\n' ' ' | cut -c1-300)"
   return 0
 }
 # add_lock <repository> <new password>: the way a program can, through standard input.
