@@ -247,7 +247,25 @@ class PointsAndUsageTests(unittest.TestCase):
         self.assertIn('nearly full (90% or more)', flow('nestBackupCard', nest(status={'usage': nearly}))['page'])
         full = flow('nestBackupCard', nest(status={'usage': {'quota_gb': 100, 'full': True}}))['page']
         self.assertIn('Your space is full. The last backup did not fit', full)
+        self.assertNotIn('choose less', full)  # the earlier backups keep their space all the same
         self.assertNotIn('%', full.split('Full:')[0].split('Last successful backup')[-1])
+
+    def test_a_full_space_is_said_once_on_the_card(self):
+        """The message of the backup that did not fit says all of it; the meter stays."""
+        status = {
+            'state': 'failed',
+            'error_kind': 'storage_full',
+            'message': 'Your space at the nest is full. Ask Gran for a bigger space.',
+            'usage': {'bytes': 97e9, 'quota_gb': 100, 'percent': 97.0, 'nearly_full': True, 'full': True},
+            'always_saved': {'at': NOW - 60, 'snapshot': 's1'},
+        }
+        said = flow('nestBackupCard', nest(status=status))['page']
+        self.assertIn('97.0\xa0GB of 100 GB used', said)
+        self.assertEqual(said.lower().count('space at the nest is full') + said.count('Your space is full'), 1)
+        self.assertNotIn('too full for everything', said)
+        # While the next backup runs, its own message says nothing of it: the card does.
+        again = {**status, 'state': 'uploading', 'message': 'Sending the backup to the nest.'}
+        self.assertIn('Your space is full', flow('nestBackupCard', nest(status=again))['page'])
 
     def test_always_included_is_listed_with_sizes_and_a_slot_that_took_only_that_is_said(self):
         always = [{'path': '/srv/nekoserver/appdata', 'what': 'Your apps and their settings', 'bytes': 2.5e9}]

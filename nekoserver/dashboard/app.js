@@ -4414,7 +4414,7 @@ function nestStatusLines(status) {
 /* What a full or nearly full space says: this home's space at its nest (`mine`), else a
  * family member's space here, which only this server's owner can make bigger. */
 const SPACE_FULL = {
-  mine: 'Your space is full. The last backup did not fit. Ask the nest’s owner for a bigger space, or choose less under What is backed up, and when.',
+  mine: 'Your space is full. The last backup did not fit. Ask the nest’s owner for a bigger space.',
   named:
     '{name}’s space is full. Their last backup did not fit. Make the space bigger under Change size or delete, and tell them the new size.',
   unnamed:
@@ -4430,8 +4430,8 @@ const SPACE_NEARLY_FULL = {
 /* A slot's use. This home measures only what it sent (`at_least`: nearly full from 90%);
  * the nest measures the slot itself (from 95%). `full`: the last backup did not fit, so
  * "Full" is said, never a percentage alone. `slot`: a family member's space on this server,
- * or null for this home's own space at its nest. */
-function nestUsage(usage, words, slot = null) {
+ * or null for this home's own space at its nest. `said`: the card says already that it is full. */
+function nestUsage(usage, words, slot = null, said = false) {
   const u = object(usage);
   const name = text(object(slot).name);
   const whose = firstOf(
@@ -4442,7 +4442,7 @@ function nestUsage(usage, words, slot = null) {
     'unnamed'
   );
   const nodes = [];
-  if (u.full === true) {
+  if (u.full === true && !said) {
     nodes.push(el('p', 'reason', filled(SPACE_FULL[whose], { name: asGiven(name) })));
   }
   if (!numeric(u.percent)) {
@@ -4571,8 +4571,11 @@ function nestBackupCard(c) {
       )
     );
   }
+  // The message of a backup that did not fit says all of it: that the space is full, what was
+  // saved separately, and what to do (nest/client.rs failed_with).
+  const saidFull = status.state === 'failed' && status.error_kind === 'storage_full' && !!text(status.message);
   const saved = object(status.always_saved);
-  if (numeric(saved.at) && saved.at > (lastAt || 0)) {
+  if (!saidFull && numeric(saved.at) && saved.at > (lastAt || 0)) {
     card.append(
       el(
         'p',
@@ -4584,7 +4587,7 @@ function nestBackupCard(c) {
       )
     );
   }
-  card.append(...nestUsage(object(status.usage), nestUsedWords(object(status.usage), nest)));
+  card.append(...nestUsage(object(status.usage), nestUsedWords(object(status.usage), nest), null, saidFull));
   const run = keyed(
     button('Back up now', () => void askFor(c, 'nest-backup'), 'button small'),
     'nest-backup'

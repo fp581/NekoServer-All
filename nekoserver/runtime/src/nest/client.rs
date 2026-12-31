@@ -1299,13 +1299,14 @@ impl<'a> Backup<'a> {
 }
 
 /// What a backup that did not fit says last: whose files it left unsaved, by whether
-/// Immich's photos and Nextcloud's files were part of it, and what to do.
+/// Immich's photos and Nextcloud's files were part of it, and what to do. Backing up less is
+/// no advice: the earlier backups at the nest still hold those files and keep their space.
 fn full_advice(app_files: (bool, bool)) -> &'static str {
     match app_files {
-        (true, true) => "Your photos and Nextcloud files were not saved this time. Ask {who} for more space, or untick Photos (Immich) or Nextcloud files on the Family Nest page.",
-        (true, false) => "Your photos were not saved this time. Ask {who} for more space, or untick Photos (Immich) on the Family Nest page.",
-        (false, true) => "Your Nextcloud files were not saved this time. Ask {who} for more space, or untick Nextcloud files on the Family Nest page.",
-        (false, false) => "Ask {who} for more space, or back up fewer folders.",
+        (true, true) => "Your photos and Nextcloud files were not saved this time. Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
+        (true, false) => "Your photos were not saved this time. Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
+        (false, true) => "Your Nextcloud files were not saved this time. Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
+        (false, false) => "Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
     }
 }
 
@@ -2573,18 +2574,25 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_that_did_not_fit_names_the_files_and_what_to_untick() {
-        for (sent, unticks) in [
-            ((true, true), "untick Photos (Immich) or Nextcloud files"),
-            ((true, false), "untick Photos (Immich) on"),
-            ((false, true), "untick Nextcloud files on"),
+    fn a_backup_that_did_not_fit_names_the_files_and_only_what_helps() {
+        for (sent, files) in [
+            (
+                (true, true),
+                "Your photos and Nextcloud files were not saved",
+            ),
+            ((true, false), "Your photos were not saved"),
+            ((false, true), "Your Nextcloud files were not saved"),
+            ((false, false), ""),
         ] {
             let said = full_advice(sent);
-            assert!(said.contains("not saved this time"), "{said}");
-            assert!(said.contains("Ask {who} for more space"), "{said}");
-            assert!(said.contains(unticks), "{said}");
+            assert!(said.starts_with(files), "{said}");
+            assert!(said.contains("Ask {who} for a bigger space"), "{said}");
+            // The earlier backups keep their space, whatever the next one leaves out.
+            assert!(
+                !said.contains("untick") && !said.contains("fewer"),
+                "{said}"
+            );
         }
-        assert!(full_advice((false, false)).contains("fewer folders"));
     }
 
     #[test]
@@ -3689,7 +3697,12 @@ mod tests {
         let status = read(&place.client_file("status.json"));
         assert_eq!(status["error_kind"], "storage_full");
         let said = status["message"].as_str().unwrap();
-        assert!(said.contains("Your photos were not saved this time. Ask Grandma's house for more space, or untick Photos (Immich)"), "{said}");
+        assert!(
+            said.contains(
+                "Your photos were not saved this time. Ask Grandma's house for a bigger space."
+            ),
+            "{said}"
+        );
         assert_eq!(status["always_saved"]["snapshot"], "s1");
         assert!(
             status["message"]

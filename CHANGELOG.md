@@ -15,6 +15,7 @@ Small fixes of what was found in 2.0.0.
 - **An old copy on the Drives page can be deleted without a scan first**: when some of its files differ from yours, the box to tick that you saved what you need now appears at once. The marker files Immich keeps in its own folders no longer count as differences: Immich writes them again at every start.
 - **The alert about a drive that is not connected no longer calls apps stopped that still run**: before, it said that the apps using an Extra drive were stopped, also while they ran. Now it names the apps that stopped, and the ones that run but can't reach their files.
 - **Setup says what the monthly check keeps, and that the apps are offline meanwhile**: it keeps the newest snapshot of each of the last 3 months, not the newest 3 snapshots. While it works, your apps are offline for 20 minutes or longer. The guides say the same.
+- **A full space at a Family Nest gets advice that helps, once**: before, the page also told you to untick your photos or to back up fewer folders. That frees no space, because the earlier backups at the nest keep it. Now it says to ask for a bigger space, and says so in one place on the card.
 
 ## v2.0.0
 
