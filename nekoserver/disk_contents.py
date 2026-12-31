@@ -64,6 +64,26 @@ def opened(device, fstype, run=subprocess.run, options=None):
             os.rmdir(folder)
 
 
+def on_the_disk(disk, run=subprocess.run):
+    """[{"path", "fstype"}] of the filesystems on `disk` (a storage_jobs.describe row), read from the
+    disk itself now. lsblk repeats what udev noted, which can be a moment behind: a disk with
+    files on it then looks blank."""
+    listed = run(['lsblk', '-n', '-l', '-o', 'PATH', disk['path']], capture_output=True, text=True, check=False)
+    found = []
+    for path in listed.stdout.split():
+        probe = ['blkid', '-p', '-s', 'TYPE', '-o', 'value', path]
+        fstype = run(probe, capture_output=True, text=True, check=False).stdout.strip()
+        if fstype:
+            found.append({'path': path, 'fstype': fstype})
+    return found
+
+
+def not_shown(disk, read=on_the_disk):
+    """Whether a filesystem is on `disk` that its row, and so the page, does not have."""
+    shown = {found['path'] for found in disk['filesystems']}
+    return any(found['path'] not in shown for found in read(disk))
+
+
 def empty(folder):
     """Whether nothing was ever put in the filesystem open at `folder`."""
     return not [entry for entry in folder.iterdir() if entry.name not in OWN_FOLDERS]

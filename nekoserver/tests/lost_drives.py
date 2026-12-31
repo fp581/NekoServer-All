@@ -26,6 +26,7 @@ TB8 = 8001563222016
 
 # As they are, before a test's stand-ins (test_storage_jobs.Jobs opens no disk).
 LOOKS_INTO_DISKS = {name: getattr(disk_contents, name) for name in ('disk_holds_backups', 'empty_linux_filesystem')}
+NOT_SHOWN = disk_contents.not_shown
 
 
 class PowerCut(BaseException):
@@ -81,6 +82,11 @@ class LostDrive(Jobs):
             patch = mock.patch.object(disk_contents, name, lambda row, real=real: real(row, self.opened))
             patch.start()
             self.addCleanup(patch.stop)
+        # What is really on the new disk, when that is more than Linux noted of it.
+        self.on_the_disk = []
+        patch = mock.patch.object(disk_contents, 'not_shown', lambda row: NOT_SHOWN(row, lambda _: self.on_the_disk))
+        patch.start()
+        self.addCleanup(patch.stop)
         self.made, self.cut_at, self.setup_fails = None, None, None
         self.lose('media')
 

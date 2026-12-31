@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -76,8 +77,16 @@ class OnLoops(unittest.TestCase):
             for path, body in files.items():
                 (top / path).parent.mkdir(parents=True, exist_ok=True)
                 (top / path).write_bytes(body)
-        sh('udevadm', 'settle')
+        self.noted_by_linux(device, fstype)
         return sh('blkid', '-s', 'UUID', '-o', 'value', device)
+
+    def noted_by_linux(self, device, fstype):
+        """udev hears of a new filesystem a moment after it was made: waited for, as a person's disk was
+        connected long before."""
+        until = time.monotonic() + 30
+        while sh('lsblk', '-n', '-d', '-o', 'FSTYPE', device) != fstype:
+            self.assertLess(time.monotonic(), until, f'udev never noted {fstype} on {device}')
+            time.sleep(0.2)
 
     @contextlib.contextmanager
     def mounted(self, device):
@@ -92,7 +101,7 @@ class OnLoops(unittest.TestCase):
 
 class ContentsTests(OnLoops):
     def row(self, device, fstype):
-        return {'filesystems': [{'path': device, 'fstype': fstype}]}
+        return {'path': device, 'filesystems': [{'path': device, 'fstype': fstype}]}
 
     def test_each_filesystem_is_looked_into_and_left_as_it_was(self):
         for fstype in ('ext4', 'xfs', 'btrfs', 'exfat', 'vfat'):
@@ -112,6 +121,19 @@ class ContentsTests(OnLoops):
         sh('blockdev', '--flushbufs', device)
         with open(device, 'rb') as stream:
             return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+    def test_a_filesystem_linux_has_not_noted_is_found_on_the_disk_itself(self):
+        whole, parted, blank = self.loop('whole.img'), self.loop('parted.img'), self.loop('empty.img')
+        sh('mkfs.ext4', '-q', whole)
+        sh('sfdisk', parted, stdin='label: gpt\n,\n')
+        sh('udevadm', 'settle')
+        sh('mkfs.ext4', '-q', f'{parted}p1')
+        for device, found in ((whole, whole), (parted, f'{parted}p1')):
+            looks_blank = {'path': device, 'filesystems': []}
+            self.assertEqual(disk_contents.on_the_disk(looks_blank), [{'path': found, 'fstype': 'ext4'}])
+            self.assertTrue(disk_contents.not_shown(looks_blank))
+        self.assertFalse(disk_contents.not_shown({'path': blank, 'filesystems': []}))
+        self.assertFalse(disk_contents.not_shown(self.row(whole, 'ext4')))
 
     def test_a_disk_without_a_filesystem_that_opens_is_neither(self):
         device = self.loop('blank.img')

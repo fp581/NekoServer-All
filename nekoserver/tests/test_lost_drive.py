@@ -77,6 +77,11 @@ class RefusedTests(LostDrive):
         with mock.patch.object(self, 'page_showed'):
             self.refused('What is on that disk has changed')
 
+    def test_a_disk_linux_shows_as_blank_with_a_filesystem_on_it(self):
+        """lsblk repeats what udev noted: the disk itself is read before anything is erased."""
+        self.on_the_disk = [{'path': '/dev/sde1', 'fstype': 'ext4'}]
+        self.refused('What is on that disk has changed', 'Press Scan for drives.')
+
     def test_a_disk_in_use_or_the_usb_backup_drive(self):
         self.new = {**self.new, 'children': [part('sde1', fstype='ext4', uuid='usb-1')]}
         self.refused('It is your USB backup drive.')

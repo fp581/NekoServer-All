@@ -1977,6 +1977,7 @@ def shown_as_it_is(shown, disk):
 
 # The advice of a refusal because the disks are no longer as the page showed them.
 LOOK_AGAIN = 'Press Scan for drives.'
+CHANGED_SINCE_SHOWN = 'What is on that disk has changed since the page showed it.'
 
 
 def as_shown(job, disk):
@@ -1986,13 +1987,17 @@ def as_shown(job, disk):
     rows = looked.get('disks') if isinstance(looked.get('disks'), list) else []
     shown = next((r for r in rows if isinstance(r, dict) and r.get('by_id') == disk['by_id']), None)
     if shown is None or not shown_as_it_is(shown, disk):
-        raise Stop('What is on that disk has changed since the page showed it.' + AND_NOTHING_ERASED, LOOK_AGAIN)
+        raise Stop(CHANGED_SINCE_SHOWN + AND_NOTHING_ERASED, LOOK_AGAIN)
 
 
 def may_be_erased(job, disk):
     """Stop before any erase of `disk` (as it is now): it holds what the page showed, and nothing on it
     may be the only copy left without the person knowing."""
+    import disk_contents
+
     as_shown(job, disk)
+    if disk_contents.not_shown(disk):
+        raise Stop(CHANGED_SINCE_SHOWN + AND_NOTHING_ERASED, LOOK_AGAIN)
     replaced_drive_ticked(job, disk)
     refuse_backups(job, disk)
 
