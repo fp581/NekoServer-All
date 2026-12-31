@@ -5263,18 +5263,25 @@ fn streaming_key_alerts(out: &mut Alerts, s: &Value) {
         );
     }
 }
-/// What to do about a change that stopped half way.
+/// What to do about a change that stopped half way, by the drives it needs. The Drives page
+/// lets a person press Retry only while every one of them can be used (app.js stuckBox).
 const STOPPED_CHANGE: &str = "Open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.";
-/// STOPPED_CHANGE, after a sentence for each drive the change needs that is away (`stuck`,
-/// as storage.rs gives it).
+const STOPPED_CHANGE_DRIVE_AWAY: &str = "Connect the drive that this change needs, then open the Drives page and choose Retry. For a drive you have lost for good, choose Finish without that drive. Until then, app updates, the NekoServer upgrade and adding apps wait for it.";
+const STOPPED_CHANGE_RESTART: &str = "Restart your server. As it starts, NekoServer finishes the change or undoes it. Until then, app updates, the NekoServer upgrade and adding apps wait for it.";
+/// A sentence for each drive the change needs that is away (`stuck`, as storage.rs gives
+/// it), then what to do.
 fn stopped_change_detail(stuck: &Value) -> String {
-    let mut detail: Vec<String> = stuck["needs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(needed_drive_away)
-        .collect();
-    detail.push(STOPPED_CHANGE.to_string());
+    let needs = stuck["needs"].as_array().map_or(&[][..], Vec::as_slice);
+    let away: Vec<&str> = needs.iter().filter_map(|n| n["away"].as_str()).collect();
+    let to_do = if away.is_empty() {
+        STOPPED_CHANGE
+    } else if away.iter().all(|a| *a == crate::storage::AWAY_RESTART) {
+        STOPPED_CHANGE_RESTART
+    } else {
+        STOPPED_CHANGE_DRIVE_AWAY
+    };
+    let mut detail: Vec<String> = needs.iter().filter_map(needed_drive_away).collect();
+    detail.push(to_do.to_string());
     detail.join(" ")
 }
 /// Why a drive a stopped change needs can't be used now, None when it is there.
@@ -6816,12 +6823,14 @@ mod change_alert_tests {
         };
         assert_eq!(needing(Value::Null), STOPPED_CHANGE);
         for (away, said) in [
-            ("missing", "Extra drive d3 is not connected. Open"),
-            ("other", "A different drive is connected in place of Extra drive d3. Open"),
-            ("restart", "Extra drive d3 is connected again, but your server can't use it until you restart it. Open"),
+            ("missing", "Extra drive d3 is not connected. Connect"),
+            ("other", "A different drive is connected in place of Extra drive d3. Connect"),
+            ("restart", "Extra drive d3 is connected again, but your server can't use it until you restart it. Restart your server."),
         ] {
             assert!(needing(json!(away)).starts_with(said), "{away}");
         }
+        // Retry is grey until the restart, so it is not what the alert asks for.
+        assert!(!needing(json!("restart")).contains("Retry"));
         let media = json!({"generated_at": 1e6, "media_change": {"state": "partial", "message": "x", "at": 1e6}});
         assert_eq!(
             raised(media),
