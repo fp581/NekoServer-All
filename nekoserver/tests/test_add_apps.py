@@ -52,7 +52,7 @@ class CatalogueTests(unittest.TestCase):
         self.assertTrue(all(e.get('requires') for e in explanations.EXTRAS))
         added = [e['id'] for e in explanations.EXTRAS if e.get('dashboard') == 'add']
         self.assertEqual(sorted(added), sorted(SHARED['add_apps']['items']))
-        self.assertTrue(set(SHARED['add_apps']['choices']) <= set(added))
+        self.assertLessEqual(set(SHARED['add_apps']['choices']), set(added))
 
     def test_each_part_knows_its_apps_its_tick_and_what_it_needs_first(self):
         config = shipped()
@@ -348,7 +348,7 @@ class StepsTests(unittest.TestCase):
             self.assertIn(explanations.EXTRA_BY_ID[item]['step'], steps, item)
             # An app is connected too: its addresses, its backup and the dashboard.
             if add_apps.item_apps(explanations.EXTRA_BY_ID[item]):
-                self.assertTrue({'gateway_lan', 'app_backup', 'dashboard'} <= set(steps), item)
+                self.assertLessEqual({'gateway_lan', 'app_backup', 'dashboard'}, set(steps), item)
 
     def test_what_came_of_the_add_is_said_in_plain_words(self):
         folder = tempfile.mkdtemp()

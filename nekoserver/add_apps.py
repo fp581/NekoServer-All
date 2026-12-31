@@ -200,7 +200,7 @@ def nest_not_here():
 
     try:
         family = host.current()
-    except (host.Unsupported, OSError, RuntimeError):
+    except (OSError, RuntimeError):  # host.Unsupported is a RuntimeError
         return None
     if family.name == 'arch' and not find_program('restic'):
         # Only Family Nest's own step installs restic, so it is switched on in that setup run.
@@ -219,7 +219,7 @@ def tv_not_here(config):
 
     try:
         family = host.current()
-    except (host.Unsupported, OSError, RuntimeError):
+    except (OSError, RuntimeError):  # host.Unsupported is a RuntimeError
         return None
     reason = tv.unavailable_reason(family)
     if reason:

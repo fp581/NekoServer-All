@@ -784,7 +784,7 @@ class DriveTests(Jobs):
     def test_a_drive_still_in_use_is_refused_before_anything_changes(self):
         with (
             mock.patch.object(storage_jobs, 'run', mock.Mock(side_effect=RuntimeError('umount: target is busy'))),
-            mock.patch.object(storage_jobs.os.path, 'ismount', lambda folder: True),
+            mock.patch.object(storage_jobs.os.path, 'ismount', mock.Mock(return_value=True)),
         ):
             self.assertEqual(self.run_job('release', drive='d3'), 1)
         self.assertIn('It stopped before it changed anything', last_result(self.root)['message'])

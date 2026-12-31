@@ -655,6 +655,16 @@ def remove(config, asked, out):
     return [kind]
 
 
+def say_now_full(config, kind, full, out):
+    """The answer to a change made because the folder new files went to (`full`) ran full:
+    its message says so first, and a note says when the downloads are on that drive too."""
+    out['message'] = NOW_FULL.format(words=WORDS[kind], gb=FULL_BELOW // 1024**3) + out['message']
+    downloads = existing_media.downloads_folder(config, kind)
+    with contextlib.suppress(OSError):
+        if os.stat(downloads).st_dev == os.stat(full).st_dev:
+            out['notes'].append(DOWNLOADS_ON_FULL.format(downloads=downloads))
+
+
 def target(config, asked, out):
     """Where new downloads of a kind go: NekoServer's library, or one of the folders used
     where they are (checked for writing as the apps' account first)."""
@@ -693,11 +703,7 @@ def target(config, asked, out):
         mark(config, kind, entry['path'], False)  # it has the new downloads now: no longer waiting for them
         out['message'] = filled(SAVED_IN[kind], path=technical(entry['path']))
         if asked.get('full'):
-            out['message'] = NOW_FULL.format(words=words, gb=FULL_BELOW // 1024**3) + out['message']
-            downloads = existing_media.downloads_folder(config, kind)
-            with contextlib.suppress(OSError):
-                if os.stat(downloads).st_dev == os.stat(full).st_dev:
-                    out['notes'].append(DOWNLOADS_ON_FULL.format(downloads=downloads))
+            say_now_full(config, kind, full, out)
     if staying:
         out['notes'].append(existing_media.stays_words(staying))
     kept_by_the_app(config, kind, before, out)

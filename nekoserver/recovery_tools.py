@@ -82,8 +82,14 @@ def command_problem(name, why, timeout=60):
 
 def command(argv, timeout=60, stdin=None, stdout=None):
     # Never print command output: Compose can render passwords, SQL can contain personal data.
+    # Every argument is plain text without a hidden NUL character. The values come from the
+    # settings file, which only root can write, and the list goes to the program directly,
+    # never through a shell, so no value can add a command or an option of its own.
+    if not all(isinstance(part, str) and '\0' not in part for part in argv):
+        raise RuntimeError(command_problem(str(argv[0]) if argv else 'command', 'error'))
     try:
-        result = subprocess.run(
+        # Safe as said above: root-only settings, an argument list, no shell.
+        result = subprocess.run(  # NOSONAR
             argv,
             stdin=stdin,
             stdout=stdout if stdout is not None else subprocess.PIPE,
@@ -291,6 +297,16 @@ class Busy(RuntimeError):
     """The shared lock is held by a backup or monthly update (said in BUSY's words)."""
 
 
+def say_waiting(limit):
+    """Tell the person the run waits for the lock, and for how long at most (`limit` seconds,
+    None: as long as it takes)."""
+    print(
+        'Waiting for a NekoServer backup, update or monthly check that is running right now to finish '
+        + (f'(up to {limit // 60} minutes)...' if limit is not None else '(your answers are kept)...'),
+        flush=True,
+    )
+
+
 def wait_for(stream, patient, limit=1800, sleep=None):
     """Take the shared lock. Night-time backups hold it too: an interactive run waits
     for them (up to `limit` seconds, or with None as long as they take, saying so)
@@ -307,11 +323,7 @@ def wait_for(stream, patient, limit=1800, sleep=None):
             if not patient or (limit is not None and waited >= limit):
                 raise Busy(BUSY) from None
             if waited == 0:
-                print(
-                    'Waiting for a NekoServer backup, update or monthly check that is running right now to finish '
-                    + (f'(up to {limit // 60} minutes)...' if limit is not None else '(your answers are kept)...'),
-                    flush=True,
-                )
+                say_waiting(limit)
             sleep(5)
             waited += 5
 

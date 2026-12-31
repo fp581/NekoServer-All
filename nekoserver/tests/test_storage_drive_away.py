@@ -414,7 +414,7 @@ class AtTheStartTests(Jobs):
         self.unplug('d3')
         with (
             mock.patch.object(storage_jobs, 'DRIVE_WAIT_SECONDS', 60),
-            mock.patch.object(storage_jobs.time, 'sleep', lambda seconds: self.plug_in('d3')),
+            mock.patch.object(storage_jobs.time, 'sleep', mock.Mock(side_effect=lambda seconds: self.plug_in('d3'))),
         ):
             self.resume_and_finish()
         self.assertEqual(self.saved()['locations'], {'photos': 'd3'})

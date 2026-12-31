@@ -937,6 +937,11 @@ main > section {
   gap: 4px;
   min-width: 0;
 }
+/* A command with a release's folder in it has no place to break (`…/releases/v2.0.0/…`): it
+   wraps inside its card instead of running past the right edge of a narrow window. */
+.finish-page small {
+  overflow-wrap: anywhere;
+}
 a.button {
   display: inline-block;
   text-decoration: none;
