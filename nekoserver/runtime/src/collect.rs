@@ -2169,6 +2169,9 @@ impl JobSeen {
         if key == "external" && state == "fail" && usb_was_away(&self.saved) {
             row["usb_away"] = json!(true);
         }
+        if key == "external" && state == "partial" && every_file_copied(&self.saved["missing"]) {
+            row["files_copied"] = json!(true);
+        }
         // Said to the page too, so the page needs no rule of its own (it would list the
         // upgrade's schedule as off after every upgrade that worked).
         if !scheduled(key) {
@@ -2640,6 +2643,16 @@ fn with_full_usb_advice(key: &str, said: String) -> String {
     } else {
         said
     }
+}
+/// Whether an incomplete weekly USB copy (`missing`, its report) copied every photo and
+/// file, so that only something else is missing: a database copy, say.
+fn every_file_copied(missing: &Value) -> bool {
+    let none = |key: &str| missing[key].as_u64() == Some(0);
+    none("in_use")
+        && none("unsupported_names")
+        && missing["no_room"].as_u64().unwrap_or(0) == 0
+        && missing["files"].as_array().is_some_and(Vec::is_empty)
+        && missing["source"].is_null()
 }
 /// "3 files were not copied (2 in use, 1 with a name the USB drive cannot store; …)".
 pub(crate) fn partial_reason(missing: &Value) -> String {
@@ -8631,6 +8644,29 @@ mod os_tests {
             failure_reason(&json!({})),
             "The last run failed. Its log shows why."
         );
+    }
+    #[test]
+    fn an_incomplete_usb_copy_tells_whether_every_file_was_copied() {
+        let report = |change: Value| {
+            let mut missing = json!({"in_use": 0, "unsupported_names": 0, "files": []});
+            for (key, value) in change.as_object().unwrap() {
+                missing[key] = value.clone();
+            }
+            missing
+        };
+        assert!(every_file_copied(&report(
+            json!({"database": "No Nextcloud database copy was made this week"})
+        )));
+        for left_out in [
+            json!({"in_use": 1}),
+            json!({"unsupported_names": 2}),
+            json!({"no_room": 1}),
+            json!({"files": ["alice/open.docx"]}),
+            json!({"source": "The Nextcloud files folder is missing"}),
+        ] {
+            assert!(!every_file_copied(&report(left_out.clone())), "{left_out}");
+        }
+        assert!(!every_file_copied(&Value::Null));
     }
     #[test]
     fn partial_backup_is_a_warning_without_its_file_names() {

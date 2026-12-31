@@ -3274,12 +3274,18 @@ function blockedNext(job) {
 const USB_COMES_BACK =
   'If you lose both the apps drive and the media drive, the USB backup drive brings back the photos and Nextcloud files it copies. ' +
   'It also brings back the list of app passwords and the newest app settings. Those two open with your backup password.';
-/* The USB copy is as old as its last good run: said on its card, so nobody unplugs the drive
- * believing it holds this week's photos. */
+/* After a copy that failed, is overdue or left files out, the newest files are not on the USB
+ * drive: said on its card, so nobody unplugs the drive believing it holds this week's photos. */
 const USB_NOT_YET = 'Photos and files added since the last good backup are not on the USB backup drive yet.';
+/* Whether the last copy left files out. The server says when it copied every file and only
+ * something else is missing (collect.rs, "files_copied"). */
+function usbLacksFiles(job) {
+  return ['fail', 'partial', 'stale'].includes(job.status) && job.files_copied !== true;
+}
 /* Lines under a backup's card saying what it holds, where that is not plain from its name. */
 function backupHolds(job) {
-  return job?.id === 'external' ? [USB_NOT_YET, USB_COMES_BACK] : [];
+  if (job?.id !== 'external') return [];
+  return usbLacksFiles(job) ? [USB_NOT_YET, USB_COMES_BACK] : [USB_COMES_BACK];
 }
 function backupCard(job, fresh) {
   const card = el('article', 'card'),

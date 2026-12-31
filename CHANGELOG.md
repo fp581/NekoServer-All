@@ -4,6 +4,12 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag.
 
+## v2.0.1
+
+Small fixes of what was found in 2.0.0.
+
+- **The weekly USB copy says that new photos are missing only when they are**: before, its card on the Backups page always said so, also after a good copy. Now it says so after a copy that failed, is overdue or left files out, and not when every file was copied and only a database copy is missing.
+
 ## v2.0.0
 
 The first stable release of 2.0. It is 2.0.0-rc.19 with its version number and three small changes: a long command on setup's finishing page wraps inside its card in a narrow window, the recovery tools run a command only when every argument is plain text (as 1.2.10 does), and some long functions were split into named parts without changing what they do. A server on 1.2 should update to 1.2.10 first, which makes the upgrade safer.
