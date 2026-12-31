@@ -6,7 +6,7 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 ## v2.0.0
 
-The first stable release of 2.0. It is 2.0.0-rc.19 with its version number changed: nothing else differs. A server on 1.2 should update to 1.2.10 first, which makes the upgrade safer.
+The first stable release of 2.0. It is 2.0.0-rc.19 with its version number and three small changes: a long command on setup's finishing page wraps inside its card in a narrow window, the recovery tools run a command only when every argument is plain text (as 1.2.10 does), and some long functions were split into named parts without changing what they do. A server on 1.2 should update to 1.2.10 first, which makes the upgrade safer.
 
 What is new since 1.2, in short (each release candidate's section below has the details):
 
