@@ -1,0 +1,148 @@
+"""What the end of setup says of a rebuilt server's apps (bring_back.py): what came back and from
+when, and what did not, each with its reason and the one thing to do about it."""
+
+import account_store
+import bring_back
+import download_vpn
+import immich_restore
+from bring_back_journal import (
+    BACK,
+    HAS_DATA,
+    IMMICH,
+    LOGINS,
+    NEXTCLOUD,
+    NOT_HELD,
+    UNFINISHED,
+    VPN,
+    WITHOUT,
+    Journal,
+)
+from neko_common import app_named, media_services
+from translatable import counted, filled, listed
+
+BACK_FROM = 'Brought back from {date}: {parts}.'
+SAID_BACK = {LOGINS: 'your app logins', VPN: 'the download VPN'}
+NOT_BACK_TITLE = 'Not brought back:'
+
+BY_HAND = 'To put its settings back by hand, follow "Putting one app\'s settings back" in APP-BACKUPS.md.'
+IMMICH_BY_HAND = 'To bring them back by hand, follow "Rebuild Immich from the USB drive" in RECOVERY.md.'
+RUN_AGAIN = 'Run  sudo bash install.sh  again: setup goes on where it stopped.'
+NEW_APP = 'The backup does not hold it, so it starts as a new app. There is nothing you need to do.'
+APP_HAS_DATA = 'It already has data on this server, and setup never replaces that.'
+APP_NOT_CHOSEN = 'Its settings are in the backup, but it is not one of the apps you chose.'
+ADD_IT_FIRST = 'If you want it, add it on the Add apps page of the dashboard, then follow APP-BACKUPS.md.'
+IMMICH_HAS_NO_COPY = 'The backups hold no copy of its database that setup can use, so it starts empty.'
+LOGINS_NOT_HELD = 'The backups hold no encrypted list of app passwords.'
+LOGINS_BY_HAND = 'When setup asks for the login of an app, type the one it had before.'
+VPN_NOT_HELD = 'The backups do not hold its file.'
+VPN_AGAIN = "If you used it, add your VPN provider's file again on the Apps page of the dashboard."
+NEXTCLOUD_WAITS = 'Its own step says why.'
+
+# Apps with data of their own on a server that also has the backups of an earlier one, as when the
+# Family Nest answered only after setup had started them.
+OLDER_KEPT = {
+    'one': (
+        '{apps} already has data on this server, so setup left it as it is. Its older settings are in the backup of {date}.'
+    ),
+    'other': (
+        '{apps} already have data on this server, so setup left them as they are. Their older settings are in the backup '
+        'of {date}.'
+    ),
+}
+OLDER_NEXT = (
+    'To use the older settings instead, follow "Putting one app\'s settings back" in APP-BACKUPS.md. If you do not need '
+    "them, press Delete old backups on the dashboard's Backups page."
+)
+
+
+def said(config):
+    """(the line of what came back, or '', [(what did not come back and why, what to do)])."""
+    journal = Journal(config)
+    if journal.answer is None:
+        return '', older_kept(config)
+    if not journal.answer or not bring_back.still_told(journal):
+        return '', []
+    parts = journal.parts()
+    back = [SAID_BACK.get(part) or app_named(part) for part, state in parts.items() if state == BACK]
+    date = bring_back.shown(journal.fact('made'))
+    missing = [row for part, state in parts.items() for row in [not_back(config, journal, part, state)] if row]
+    if LOGINS not in parts:
+        missing.append(row_of(LOGINS, LOGINS_NOT_HELD, LOGINS_BY_HAND))
+    missing += [row_of(app, APP_NOT_CHOSEN, ADD_IT_FIRST) for app in journal.fact('not_chosen') or ()]
+    return filled(BACK_FROM, date=date, parts=listed(back)) if back else '', missing
+
+
+def row_of(part, why, todo):
+    return filled('{part}: {why}', part=bring_back.part_name(part), why=why), todo
+
+
+def not_back(config, journal, part, state):
+    """The row of a part that did not come back; None for one that did, or one nobody misses."""
+    if state == BACK:
+        return None
+    if part == VPN:
+        return vpn_row(config, journal, state)
+    if state == WITHOUT:
+        todo = {LOGINS: LOGINS_BY_HAND, IMMICH: IMMICH_BY_HAND}.get(part, BY_HAND)
+        return row_of(part, filled('It was not brought back, because {why}.', why=journal.why(part).rstrip('.')), todo)
+    if state in UNFINISHED:
+        return unfinished_row(config, part)
+    if part == IMMICH:
+        return row_of(IMMICH, APP_HAS_DATA if state == HAS_DATA else IMMICH_HAS_NO_COPY, IMMICH_BY_HAND)
+    return row_of(part, APP_HAS_DATA, BY_HAND) if state == HAS_DATA else row_of(part, NEW_APP, '')
+
+
+def unfinished_row(config, part):
+    """A part an earlier step of this run stopped before."""
+    if part == IMMICH and immich_restore.waits_for_photos(config):
+        return immich_restore.PHOTOS_FIRST, ''
+    return row_of(part, NEXTCLOUD_WAITS if part == NEXTCLOUD else 'It is not back yet.', RUN_AGAIN)
+
+
+def vpn_row(config, journal, state):
+    """The download VPN is missed only where it was used, or may have been: downloads without it
+    show the home address, so that is said."""
+    if state == WITHOUT:
+        return row_of(
+            VPN, filled('It was not brought back, because {why}.', why=journal.why(VPN).rstrip('.')), VPN_AGAIN
+        )
+    if state == NOT_HELD and download_vpn.wanted(config, config['data_mount']):
+        return row_of(VPN, VPN_NOT_HELD, VPN_AGAIN)
+    return None
+
+
+def older_kept(config):
+    """The row of the apps with data here whose settings are also in an older drive's night."""
+    night = bring_back.older_night(config)
+    if night is None:
+        return []
+    apps = [
+        app_named(app)
+        for app in media_services(config)
+        if app in bring_back.apps_in(night) and not account_store.fresh(config, app)
+    ]
+    return (
+        [(counted(len(apps), OLDER_KEPT, apps=listed(apps), date=bring_back.shown(night.made)), OLDER_NEXT)]
+        if apps
+        else []
+    )
+
+
+def lines(config):
+    """The same for the terminal's last screen, one text for each line."""
+    back, missing = said(config)
+    rows = ['  ' + ' '.join(filter(None, row)) for row in missing]
+    return [line for line in (back, *([NOT_BACK_TITLE, *rows] if rows else [])) if line]
+
+
+def for_page(config):
+    """The same for the finishing page: titled lists of {text, todo}, as its other lists are."""
+    back, missing = said(config)
+    lists = [{'title': 'Your apps from before', 'items': [item(back)]}] if back else []
+    if missing:
+        lists.append({'title': 'Not brought back', 'items': [item(*row) for row in missing]})
+    return lists
+
+
+def item(text, todo=''):
+    return {'text': text, 'todo': todo, 'retry': None}

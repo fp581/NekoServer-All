@@ -17,6 +17,7 @@ import account_store
 import snapshot_restore
 from bring_back_journal import BACK, HAS_DATA, NOT_HELD, PLACING, UNFINISHED, WAITING
 from neko_common import app_named, ensure_directory, safe_path
+from still_working import Progress, said_while
 from translatable import filled, technical
 
 STAGING = '.nekoserver-bringing-back'  # on the drive an app is installed on
@@ -25,6 +26,7 @@ FAILURES = (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.S
 
 APP_BACK = '{app}: its settings and lists are back.'
 STARTED = '{app}: bringing back its settings and lists.'
+STILL = '{app}: still bringing back its settings and lists, {percent}% done.'
 ALREADY_THERE = '{path} is there already, so the restored copy was not put over it'
 
 
@@ -63,9 +65,9 @@ def handed_over(folder, uid, gid):
         )
 
 
-def staged(night, app, stage, account):
+def staged(night, app, stage, account, log):
     """The app's settings from the backup `night`, checked, in the new folder `stage`; returns
-    their folder there, or None when the backup holds none."""
+    their folder there, or None when the backup holds none. It says how far it is on the way."""
     held = APP_FOLDER.format(app=app)
     source = Path(night) / 'payload' / held
     if not source.is_dir() or not any(source.iterdir()):
@@ -73,7 +75,11 @@ def staged(night, app, stage, account):
     ensure_directory(stage.parent, 0o700)
     if stage.exists():
         shutil.rmtree(stage)  # an earlier try that was cut off: only its own half-made copy
-    snapshot_restore.restore(snapshot_restore.APPS, night, stage, preserve_owners=True, within=held)
+    progress = Progress()
+    with said_while(log, lambda: filled(STILL, app=app_named(app), percent=progress.percent)):
+        snapshot_restore.restore(
+            snapshot_restore.APPS, night, stage, preserve_owners=True, within=held, progress=progress
+        )
     handed_over(stage / held, *account)
     return stage / held
 
@@ -104,7 +110,7 @@ def bring(config, journal, app, night, log):
         log(filled(STARTED, app=app_named(app)))
         settings = config.get('media', {})
         account = int(settings.get('uid', 1000)), int(settings.get('gid', 1000))
-        if staged(night, app, stage, account) is None:
+        if staged(night, app, stage, account, log) is None:
             journal.set(app, NOT_HELD)
             return
         journal.set(app, PLACING)

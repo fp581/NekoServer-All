@@ -108,8 +108,10 @@ class LostGroupDriveTests(unittest.TestCase):
             storage.settings_start_empty(lost, run)
         removed = [argv for argv in ran if argv[:3] == ['docker', 'rm', '-f']]
         self.assertEqual(removed, [['docker', 'rm', '-f', 'id-navidrome'], ['docker', 'rm', '-f', 'id-lidarr']])
-        lines = wizard.started_empty_lines()
+        lines = wizard.started_empty_lines(self.config)
         self.assertEqual(len(lines), 1)
+        with mock.patch.object(wizard.bring_back_summary.bring_back, 'apps_back', return_value={'navidrome', 'lidarr'}):
+            self.assertEqual(wizard.started_empty_lines(self.config), [])  # they came back from the backup
         self.assertTrue(lines[0].startswith('Music (Navidrome): set up again on the drive that replaced the lost one'))
         self.assertIn('with empty settings', lines[0])
         self.assertIn('"App settings, from a nightly backup"', lines[0])
@@ -130,7 +132,7 @@ class LostGroupDriveTests(unittest.TestCase):
             mock.patch.object(wizard, 'planned', return_value=(['system'], {'system': {'status': 'success'}})),
         ):
             wizard.finishing_screen({'data_mount': '/srv/nekoserver'}, {}, output=said.append)
-        self.assertIn('\n' + wizard.started_empty_lines()[0], said)
+        self.assertIn('\n' + wizard.started_empty_lines({'data_mount': '/srv/nekoserver'})[0], said)
         self.assertEqual(said[-1], '=' * 64 + '\n')
 
     def test_the_new_drive_never_gets_the_lost_drives_name(self):

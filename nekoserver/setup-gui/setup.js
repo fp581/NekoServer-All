@@ -2401,6 +2401,8 @@
     // What needs fixing or waits for you comes first, above the apps' cards, so it is not
     // buried under every app.
     const first = [
+      // On a rebuilt server: what came back from its backups, and what did not.
+      ...(page.brought_back || []).map(list => itemList(list.title, list.items)),
       itemList('Failed', page.attention, page.attention_note),
       itemList('Action required', page.waiting, page.waiting_note),
       itemList('Still in progress', page.running, 'These finish without you.')

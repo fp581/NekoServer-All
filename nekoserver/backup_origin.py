@@ -127,12 +127,22 @@ def nights_from_before(config, folder):
 
 def restored_from(config, kind, folder, made):
     """After a restore of `kind` from the backup in `folder` worked: the backups of its
-    origin may go from now on, the way any old backup goes. Nothing when the backup is of
-    this drive's own origin, or its origin cannot be told."""
+    origin may go from now on (release_origin)."""
+    release_origin(config, kind, recorded_origin(folder), made)
+
+
+def recorded_origin(folder):
+    """The apps drive (or Linux install) a backup says it was made from; None when it says none."""
+    return read(Path(folder) / MANIFEST, 128_000_000).get('origin')
+
+
+def release_origin(config, kind, recorded, made):
+    """The backups of `kind` with this origin (`recorded`, or by when it was `made`) may go, the
+    way any old backup goes. Nothing when it is this drive's own origin, or can't be told."""
     now = now_for(config, kind)
     if not now:
         return
-    origin = origin_of(read(Path(folder) / MANIFEST, 128_000_000).get('origin'), made, now)
+    origin = origin_of(recorded, made, now)
     if origin is None or origin == now[0]:
         return
     path, let_go = released(config, kind)

@@ -21,6 +21,7 @@ import setup_progress
 setup_progress.own_prompts()
 
 import backup_secrets
+import bring_back
 import capabilities
 import guided_setup
 import host
@@ -960,6 +961,7 @@ def after_the_steps(args, config, states, log):
         # Once the drives are in place: a run is where passwords and the backup key are made.
         if states.get('storage', {}).get('status') == 'success':
             backup_secrets.seal_password_list(config, log)
+            bring_back.settle(config)
         note_unfinished(config, states, log)
         # Also after a run with a step still pending (Tailscale not signed in, say), or
         # earlier releases' files would pile up with every upgrade: only folders no service

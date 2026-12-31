@@ -33,6 +33,7 @@ import questions
 from bring_back_journal import BACK, IMMICH, LOGINS, NEXTCLOUD, NOT_HELD, UNFINISHED, VPN, WAITING, WITHOUT, Journal
 from neko_common import app_named, ensure_directory, immich_wanted, media_services, nextcloud_enabled, verify_storage
 from recovery_tools import lock
+from still_working import said_while
 from translatable import counted, filled, listed
 
 NIGHTS = 'backups/media-applications'  # the nightly app backups, on the media drive (app_snapshot.rs)
@@ -49,6 +50,8 @@ UNREADABLE_USB = (
 OWN_STEP = (IMMICH, NEXTCLOUD)  # brought back by their own steps, later in the run
 NOT_APPS = (LOGINS, VPN, *OWN_STEP)
 DONE = 'done'  # in the journal: this step has nothing left to do
+SETTLED = 'settled'  # in the journal: every login works, and the old backups may go
+SETTLED_NOW = set()  # the journals settled in this run: its last screen still says what came back
 PASSWORD_TRIES = 3
 # The old server's backup password, once it opened something in this run: kept in memory only,
 # for the other backups it opens. Never written anywhere.
@@ -77,6 +80,7 @@ LEFT_OUT_UNATTENDED = {
     'one': 'A backup of your old server holds settings of {apps}. Nobody is at the terminal, so it starts empty.',
     'other': 'A backup of your old server holds settings of {apps}. Nobody is at the terminal, so they start empty.',
 }
+STILL_OPENING = 'Still opening the app settings on the USB backup drive.'
 OPENING_NIGHT = 'Opening the app settings on the USB backup drive. This can take a few minutes.'
 PART_NAMES = {LOGINS: 'Your app logins', VPN: 'The download VPN'}
 NOT_BACK = '{part}: not brought back, because {why}.'
@@ -93,6 +97,7 @@ class Run:
     path: Path
     made: float
     on_usb: bool = False
+    origin: str | None = None  # the apps drive it says it was made from (backup_origin.py)
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,7 @@ class Found:
     not_chosen: tuple = ()  # in that night, but not among the apps chosen now
     password_list: Run | None = None
     immich: immich_copies.Copy | None = None
+    immich_starts_empty: bool = False  # chosen, with nothing here, and no copy it can use
     nextcloud: float | None = None  # when Nextcloud's newest backup was made
     all_new: bool = False  # none of the media apps chosen has anything on this drive yet
 
@@ -156,6 +162,10 @@ def apps_in(night):
         return set()
 
 
+def with_origin(run):
+    return replace(run, origin=backup_origin.recorded_origin(run.path))
+
+
 def password_lists_in(*folders):
     """The encrypted lists of app passwords in `folders`, newest first."""
     runs = [run for folder in folders for run in runs_in(folder, LIST, backup_secrets.ARCHIVE_NAME)]
@@ -181,7 +191,8 @@ def newest_on_usb(config):
             from_the_old_drive(config, APPS_KIND, nights),
             from_the_old_drive(config, LISTS_KIND, password_lists_in(root / USB_LISTS)),
         )
-        return [replace(runs[0], path=runs[0].path.relative_to(root), on_usb=True) if runs else None for runs in found]
+        newest = [with_origin(runs[0]) if runs else None for runs in found]
+        return [run and replace(run, path=run.path.relative_to(root), on_usb=True) for run in newest]
 
     return on_usb(config, look) or (None, None)
 
@@ -202,13 +213,17 @@ def read_from(config, run, use):
     return done[0]
 
 
-def immich_copy(config):
-    """The newest copy of Immich's database that can go into an Immich with none yet; None
-    without one, or where Immich has a database already."""
+def needs_database(config):
+    """Immich is chosen, and has no database on this drive yet."""
     from modules import photos
 
-    if not immich_wanted(config) or photos.has_files(photos.database_folder(config)):
-        return None
+    return immich_wanted(config) and not photos.has_files(photos.database_folder(config))
+
+
+def immich_copy(config):
+    """The newest copy of Immich's database that this release can put back, or None."""
+    from modules import photos
+
     return immich_copies.newest(config, photos.version_supported)
 
 
@@ -227,7 +242,7 @@ def night_for(config, fresh, usb_night):
     nights = runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
     for night in from_the_old_drive(config, APPS_KIND, nights):
         if apps_in(night) & set(fresh):
-            return night
+            return with_origin(night)
     return usb_night()
 
 
@@ -247,19 +262,22 @@ def found(config):
     held = set(fresh) if night is None or night.on_usb else apps_in(night)
     media = Path(config['media_mount'])
     lists = password_lists_in(*(media / folder for folder in account_store.PASSWORD_LIST_FOLDERS))
+    immich_is_new = needs_database(config)
+    copy = immich_copy(config) if immich_is_new else None
     result = Found(
         apps=tuple(app for app in fresh if app in held) if night else (),
         night=night,
         not_in_night=tuple(app for app in fresh if app not in held) if night else (),
         not_chosen=tuple(sorted(app for app in held - set(chosen) if app in account_store.APPS)) if night else (),
-        immich=immich_copy(config),
+        immich=copy,
+        immich_starts_empty=immich_is_new and copy is None,
         nextcloud=nextcloud_backup(config),
         all_new=bool(chosen) and len(fresh) == len(chosen),
     )
     if not result.anything:
         return result
     old = from_the_old_drive(config, LISTS_KIND, lists)
-    return replace(result, password_list=old[0] if old else usb_runs()[1])
+    return replace(result, password_list=with_origin(old[0]) if old else usb_runs()[1])
 
 
 def run(ctx):
@@ -304,8 +322,8 @@ def begin(ctx, journal):
         ctx.log(STARTS_EMPTY)
         return None
     journal.begin(True, parts_of(held), made=held.made, not_chosen=list(held.not_chosen), **sources(held))
-    for app in held.not_in_night:
-        journal.set(app, NOT_HELD)
+    for part in (*held.not_in_night, *((IMMICH,) if held.immich_starts_empty else ())):
+        journal.set(part, NOT_HELD)
     return None
 
 
@@ -342,7 +360,7 @@ def sources(held):
     import immich_restore
 
     def source(run):
-        return run and {'folder': str(run.path), 'made': run.made, 'on_usb': run.on_usb}
+        return run and {'folder': str(run.path), 'made': run.made, 'on_usb': run.on_usb, 'origin': run.origin}
 
     copy = held.immich and immich_restore.to_load(held.immich)
     return {'night': source(held.night), 'password_list': source(held.password_list), immich_restore.COPY: copy}
@@ -351,7 +369,7 @@ def sources(held):
 def source_run(journal, name):
     """A source from the journal, as the Run it was."""
     saved = journal.fact(name)
-    return saved and Run(Path(saved['folder']), saved['made'], saved['on_usb'])
+    return saved and Run(Path(saved['folder']), saved['made'], saved['on_usb'], saved.get('origin'))
 
 
 def bring_all(ctx, journal):
@@ -442,13 +460,14 @@ def opened_night(ctx, journal):
     ctx.log(OPENING_NIGHT)
 
     def open_it(password):
-        return read_from(
-            ctx.config, night, lambda copy: backup_secrets.open_app_settings(copy, into, password, out=ctx.log)
-        )
+        with said_while(ctx.log, lambda: STILL_OPENING):
+            return read_from(
+                ctx.config, night, lambda copy: backup_secrets.open_app_settings(copy, into, password, out=ctx.log)
+            )
 
     if with_old_password(ctx, open_it, variant='usb') is None:
         return None
-    journal.note(night={'folder': str(into), 'made': night.made, 'on_usb': False})
+    journal.note(night={**journal.fact('night'), 'folder': str(into), 'on_usb': False})
     return into
 
 
@@ -482,6 +501,48 @@ def nextcloud_back(config):
     journal = Journal(config)
     if journal.state(NEXTCLOUD) in UNFINISHED:
         journal.set(NEXTCLOUD, BACK)
+
+
+def settle(config):
+    """At the end of a run: the unpacked list of app passwords goes once every login works, and
+    the old drive's backups may go once every app is back as well. Until then they are kept,
+    whatever number of backups the settings ask for (backup_origin.py)."""
+    journal = Journal(config)
+    if not journal.answer or not journal.fact(DONE) or journal.fact(SETTLED):
+        return
+    logins_work = not account_store.enabled(config) or old_logins.settled(
+        config, account_store.selected(config, ('media', 'photos', 'nextcloud'))
+    )
+    whole = set(journal.parts().values()) <= {BACK, NOT_HELD} and not journal.fact('not_chosen')
+    # This drive's id is written by the first backup job: without it nothing is let go yet.
+    if not logins_work or not whole or backup_origin.apps_now(config) is None:
+        return
+    for name, kind in (('night', APPS_KIND), ('password_list', LISTS_KIND)):
+        source = source_run(journal, name)
+        if source:
+            backup_origin.release_origin(config, kind, source.origin, source.made)
+    journal.note(**{SETTLED: True})
+    SETTLED_NOW.add(journal.path)
+
+
+def apps_back(config):
+    """The apps whose settings came back from the old server's backup."""
+    return {part for part, state in Journal(config).parts().items() if state == BACK}
+
+
+def still_told(journal):
+    """The end of setup says what came back until all of it is settled, and in the run that
+    settled it."""
+    return not journal.fact(SETTLED) or journal.path in SETTLED_NOW
+
+
+def older_night(config):
+    """The newest night of an earlier apps drive that nobody let go, on a drive with backups of
+    its own; None without one."""
+    if backup_origin.apps_now(config) is None:
+        return None
+    nights = runs_in(Path(config['media_mount']) / NIGHTS, NIGHT, backup_origin.MANIFEST)
+    return next(iter(from_the_old_drive(config, APPS_KIND, nights)), None)
 
 
 def go_on_without(ctx, failed):

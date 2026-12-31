@@ -15,6 +15,7 @@ two never say different things.
 
 from urllib.parse import urlsplit
 
+import bring_back_summary
 import guided_setup
 import phone_guide
 import wizard
@@ -341,6 +342,8 @@ def page(config, summary, pin_set=False, judged=None, retryable=(), elsewhere=Fa
         'heading': heading,
         'subheading': subheading,
         'outcome': (judged or {}).get('outcome') or summary.get('outcome', 'pending'),
+        # What a rebuilt server got back from its backups, and what it did not: said first.
+        'brought_back': bring_back_summary.for_page(config),
         'apps': apps,
         'reach_note': REACH_NOTE,
         'portal': {'url': portal['url'], 'state': portal['state'], 'words': reach_said(portal)} if portal else None,

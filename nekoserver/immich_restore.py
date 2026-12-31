@@ -22,6 +22,7 @@ import questions
 import snapshot_restore
 from bring_back_journal import BACK, HAS_DATA, IMMICH, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import checked_run, ensure_directory, ensure_room, json_object, photo_library, safe_path
+from still_working import said_while
 from translatable import filled, technical
 
 COPY = 'immich_copy'  # the journal's name for the copy to load (to_load)
@@ -54,6 +55,7 @@ CHANGED = 'the copy of its database does not match its checksum, so it is damage
 NOT_LOADED = 'the copy of its database did not load. What the database said: {said}'
 EMPTY_COPY = 'the copy of its database holds nothing'
 LOADING = 'Immich: bringing back its albums, people and accounts from the backup of {day}. This can take a while.'
+STILL_LOADING = 'Immich: still bringing back its albums, people and accounts.'
 LOADED = 'Immich: its albums, people and accounts are back.'
 
 
@@ -109,7 +111,8 @@ def load(ctx, journal, base, installed, run=subprocess.run):
             journal.set(IMMICH, HAS_DATA)  # an Immich that was used: never replaced
             return
         ctx.log(filled(LOADING, day=immich_copies.made_at(copy['name']).date().isoformat()))
-        loaded_beside(ctx.config, base, run, copy)
+        with said_while(ctx.log, lambda: STILL_LOADING):
+            loaded_beside(ctx.config, base, run, copy)
         journal.set(IMMICH, PLACING)
     put_in_place(base, run)
     if account_store.enabled(ctx.config):
