@@ -147,11 +147,16 @@ impl Keeper {
         {
             return Ok(id); // it has a key that works
         }
+        let gone = known
+            .as_ref()
+            .map(|entry| entry.gone.clone())
+            .unwrap_or_default();
         let repository = KeyFolder::at(drive.encrypted.join(name));
         let found = FoundKeys::gather(
             &repository,
             &Self::drive_spare(drive, name),
             &self.spares_elsewhere(&id, drive.place.word(), &drive.identity),
+            &gone,
         )?;
         let opener = self.opener(&found, typed)?;
         let mut entry = Entry {
@@ -160,10 +165,7 @@ impl Keeper {
             name: name.into(),
             config: common::sha(&opener.config),
             locks: found.as_locks(known.as_ref(), &opener.file, person),
-            gone: known
-                .as_ref()
-                .map(|entry| entry.gone.clone())
-                .unwrap_or_default(),
+            gone,
         };
         if takes_over || known.is_some() {
             entry.retire(|lock| lock.kind == Kind::Server);
@@ -250,11 +252,13 @@ impl FoundKeys {
     /// server and on the other drives. Those may be older than the last change of the locks,
     /// so they give good copies of the locks that belong here, and give others only when no
     /// lock is left here: a password that was taken away may then open the backups again,
-    /// which is better than nothing opening them.
+    /// which is better than nothing opening them. A lock that this server's own record says
+    /// is `gone` is never taken, wherever a copy of it is left.
     fn gather(
         repository: &KeyFolder,
         beside: &KeyFolder,
         elsewhere: &[KeyFolder],
+        gone: &BTreeSet<String>,
     ) -> Result<FoundKeys> {
         let places: Vec<&KeyFolder> = [repository, beside].into_iter().chain(elsewhere).collect();
         let mut configs = vec![];
@@ -268,11 +272,11 @@ impl FoundKeys {
             let found = |name: &String| Some((name.clone(), copy_of(name)?));
             names.iter().filter_map(found).collect()
         };
-        let here = names_in(&places[..2])?;
+        let here = names_in(&places[..2], gone)?;
         let mut locks = whole(&here);
         let some_damaged = locks.len() < here.len();
         if locks.is_empty() {
-            locks = whole(&names_in(&places[2..])?);
+            locks = whole(&names_in(&places[2..], gone)?);
         }
         Ok(FoundKeys {
             configs,
@@ -318,12 +322,13 @@ impl FoundKeys {
     }
 }
 
-fn names_in(places: &[&KeyFolder]) -> Result<BTreeSet<String>> {
+/// The key files in `places`, without those that are `gone`.
+fn names_in(places: &[&KeyFolder], gone: &BTreeSet<String>) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     for place in places {
         names.extend(place.names()?);
     }
-    Ok(names)
+    Ok(&names - gone)
 }
 
 fn label_of(key_file: &[u8]) -> Option<(Kind, u64)> {

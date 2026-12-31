@@ -502,6 +502,34 @@ fn a_rebuilt_server_opens_the_drives_with_the_password_or_the_sheet() {
     home.nothing_leaked();
 }
 
+/// This server lost only its own key, in the middle of a change: the old password is still in
+/// the repository, but the record says that it is gone.
+#[test]
+#[ignore = "needs restic: tests/backup-keys-real-tests.sh"]
+fn a_removed_password_does_not_open_the_drive_for_a_server_that_removed_it() {
+    let home = Home::new("removed");
+    let id = home.record_ids()[0].clone();
+    let photos = home.base.join("media/photos");
+    copy(&photos.join("keys"), &home.base.join("old-keys"));
+    home.done(
+        "password",
+        &json!({"person": "lidor", "secret": NEW, "login": false}),
+    );
+    copy(&home.base.join("old-keys"), &photos.join("keys"));
+    assert!(opens(&photos, OLD));
+    std::fs::remove_file(home.keeper.home.join(format!("{id}.key"))).unwrap();
+
+    let (_, bad) = checked(&home.keeper).unwrap();
+    assert!(bad.is_some(), "a missing server key is said");
+    copy(&home.base.join("old-keys"), &photos.join("keys"));
+    let request = |typed: &str| json!({"place": "media", "name": "photos", "person": "lidor", "takes_over": false, "secret": typed});
+    home.refused("open", &request(OLD));
+    home.ask("open", &request(NEW));
+    assert!(opens(&photos, NEW) && opens(&photos, &home.sheet) && !opens(&photos, OLD));
+    home.all_good();
+    home.spares_match();
+}
+
 /// "Wrong" is never said for damage, and the other backup drive has a copy that helps.
 #[test]
 #[ignore = "needs restic: tests/backup-keys-real-tests.sh"]
