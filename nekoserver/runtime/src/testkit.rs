@@ -17,6 +17,24 @@ pub fn this_test_program() -> PathBuf {
     std::env::current_exe().expect("the test program's own path")
 }
 
+/// Writes a small program for a test to run. A child process writes it: written here, it could
+/// still be open in another test's child when it is started, and Linux then refuses to.
+pub fn write_program(path: &Path, text: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("sh");
+    let mut input = child.stdin.take().expect("its input");
+    input
+        .write_all(text.as_bytes())
+        .expect("the program's text");
+    drop(input);
+    assert!(child.wait().expect("sh ends").success());
+}
+
 /// `path` last read and changed `seconds` after 1970 (as a file written long ago), or left
 /// as it is when it cannot be.
 pub fn set_times(path: &Path, seconds: u64) {

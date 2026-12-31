@@ -12,9 +12,9 @@
 use crate::common::{Error, Result};
 use crate::words::{filled, Technical};
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,8 +22,9 @@ use std::time::{Duration, Instant};
 /// How much of restic's error output is kept: enough for its last lines.
 const STDERR_KEPT: usize = 16 * 1024;
 
-/// Where restic is and which repository it opens, with the password to open it.
-#[derive(Clone, Debug)]
+/// Where restic is and which repository it opens, with the password to open it. It cannot be
+/// printed (no `Debug`): the password would be in what is printed.
+#[derive(Clone)]
 pub struct Restic {
     pub program: PathBuf,
     /// `rest:http://user:password@100.x.y.z:8765/user/` or a local folder.
@@ -73,100 +74,125 @@ impl Restic {
         limit: Duration,
         line: &mut dyn FnMut(&str),
     ) -> Result<Finished> {
-        let mut child = self.command(args).spawn().map_err(|e| {
-            Error::new(&filled(
-                "NekoServer couldn't start restic, the program that makes these backups: {error}",
-                &[("error", &e)],
-            ))
-        })?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| Error::new("NekoServer couldn't read what restic said"))?;
-        let mut stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| Error::new("NekoServer couldn't read what restic said"))?;
-        let (send, lines) = mpsc::channel();
-        // restic --json writes its "error" lines (the files it could not read) to its error
-        // output, not with the progress: they are handed on with the progress too, so the
-        // page can list the skipped files.
-        let send_errors = send.clone();
-        let errors = thread::spawn(move || {
-            let mut kept = Vec::new();
-            let mut chunk = [0u8; 4096];
-            let mut partial = Vec::new();
-            while let Ok(n) = stderr.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                kept.extend_from_slice(&chunk[..n]);
-                if kept.len() > STDERR_KEPT {
-                    kept.drain(..kept.len() - STDERR_KEPT);
-                }
-                partial.extend_from_slice(&chunk[..n]);
-                while let Some(end) = partial.iter().position(|b| *b == b'\n') {
-                    let text = String::from_utf8_lossy(&partial[..end]).into_owned();
-                    partial.drain(..=end);
-                    if text.starts_with("{\"message_type\":\"error\"") {
-                        let _ = send_errors.send(text);
-                    }
-                }
-                if partial.len() > 1 << 20 {
-                    partial.clear(); // a line that long is no JSON line of restic's
-                }
-            }
-            String::from_utf8_lossy(&kept).into_owned()
-        });
-        let reader = thread::spawn(move || {
-            for read in BufReader::new(stdout).lines() {
-                let Ok(text) = read else { break };
-                if send.send(text).is_err() {
-                    break;
-                }
-            }
-        });
-        let started = Instant::now();
-        let mut out = String::new();
-        let mut timed_out = false;
-        loop {
-            match lines.recv_timeout(Duration::from_millis(500)) {
-                Ok(text) => {
-                    line(&text);
-                    if out.len() < 4 * 1024 * 1024 {
-                        out.push_str(&text);
-                        out.push('\n');
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            if started.elapsed() > limit {
-                timed_out = true;
-                let _ = child.kill();
-                break;
-            }
+        follow(start(&mut self.command(args))?, limit, line)
+    }
+
+    /// Run restic and answer the one question it asks (a new password) on its standard
+    /// input: neither a file nor the command line ever holds the answer, and restic takes it
+    /// as it is, where it would cut the spaces off the ends of a password file's text.
+    pub fn run_answering(
+        &self,
+        args: &[String],
+        answer: &str,
+        limit: Duration,
+    ) -> Result<Finished> {
+        let mut child = start(self.command(args).stdin(Stdio::piped()))?;
+        if let Some(mut input) = child.stdin.take() {
+            // restic may end before it asks (a wrong password): how it ended says why.
+            let _ = input.write_all(format!("{answer}\n").as_bytes());
         }
-        let _ = reader.join();
-        let status = child.wait()?;
-        let stderr = errors.join().unwrap_or_default();
-        let code = match (timed_out, status.code()) {
-            (true, _) => 130,
-            (false, Some(code)) => code,
-            // Killed by a signal (the service was stopped): restic's own "interrupted".
-            (false, None) => 130,
-        };
-        Ok(Finished {
-            code,
-            stdout: out,
-            stderr,
-        })
+        follow(child, limit, &mut |_| {})
     }
 
     /// Run restic and wait for it.
     pub fn run(&self, args: &[String], limit: Duration) -> Result<Finished> {
         self.stream(args, limit, &mut |_| {})
     }
+}
+
+fn start(command: &mut Command) -> Result<Child> {
+    command.spawn().map_err(|e| {
+        Error::new(&filled(
+            "NekoServer couldn't start restic, the program that makes these backups: {error}",
+            &[("error", &e)],
+        ))
+    })
+}
+
+/// Reads what a started restic says until it ends, or stops it after `limit`.
+fn follow(mut child: Child, limit: Duration, line: &mut dyn FnMut(&str)) -> Result<Finished> {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::new("NekoServer couldn't read what restic said"))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| Error::new("NekoServer couldn't read what restic said"))?;
+    let (send, lines) = mpsc::channel();
+    // restic --json writes its "error" lines (the files it could not read) to its error
+    // output, not with the progress: they are handed on with the progress too, so the
+    // page can list the skipped files.
+    let send_errors = send.clone();
+    let errors = thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let mut partial = Vec::new();
+        while let Ok(n) = stderr.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            kept.extend_from_slice(&chunk[..n]);
+            if kept.len() > STDERR_KEPT {
+                kept.drain(..kept.len() - STDERR_KEPT);
+            }
+            partial.extend_from_slice(&chunk[..n]);
+            while let Some(end) = partial.iter().position(|b| *b == b'\n') {
+                let text = String::from_utf8_lossy(&partial[..end]).into_owned();
+                partial.drain(..=end);
+                if text.starts_with("{\"message_type\":\"error\"") {
+                    let _ = send_errors.send(text);
+                }
+            }
+            if partial.len() > 1 << 20 {
+                partial.clear(); // a line that long is no JSON line of restic's
+            }
+        }
+        String::from_utf8_lossy(&kept).into_owned()
+    });
+    let reader = thread::spawn(move || {
+        for read in BufReader::new(stdout).lines() {
+            let Ok(text) = read else { break };
+            if send.send(text).is_err() {
+                break;
+            }
+        }
+    });
+    let started = Instant::now();
+    let mut out = String::new();
+    let mut timed_out = false;
+    loop {
+        match lines.recv_timeout(Duration::from_millis(500)) {
+            Ok(text) => {
+                line(&text);
+                if out.len() < 4 * 1024 * 1024 {
+                    out.push_str(&text);
+                    out.push('\n');
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if started.elapsed() > limit {
+            timed_out = true;
+            let _ = child.kill();
+            break;
+        }
+    }
+    let _ = reader.join();
+    let status = child.wait()?;
+    let stderr = errors.join().unwrap_or_default();
+    let code = match (timed_out, status.code()) {
+        (true, _) => 130,
+        (false, Some(code)) => code,
+        // Killed by a signal (the service was stopped): restic's own "interrupted".
+        (false, None) => 130,
+    };
+    Ok(Finished {
+        code,
+        stdout: out,
+        stderr,
+    })
 }
 
 /// The words `args` makes from plain strings.
@@ -466,6 +492,32 @@ mod tests {
             .trim(),
             "prune"
         );
+    }
+
+    #[test]
+    fn an_answer_reaches_restic_as_it_is_and_never_its_command_line() {
+        let folder = crate::testkit::temp_dir().join(format!("neko-answer-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("restic");
+        // It says its own command line, then what it was answered.
+        crate::testkit::write_program(
+            &program,
+            "#!/bin/sh\ntr '\\0' ' ' </proc/$$/cmdline\necho\ncat\n",
+        );
+        let restic = Restic {
+            program,
+            repository: "/nowhere".into(),
+            password: "the first one".into(),
+            cache: folder.clone(),
+        };
+        let words = args(&["key", "add"]);
+        let done = restic
+            .run_answering(&words, " new 🐱 ", Duration::from_secs(10))
+            .unwrap();
+        let (line, answer) = done.stdout.split_once('\n').unwrap();
+        assert!(line.contains("key add") && !line.contains("new") && !line.contains("first"));
+        assert_eq!(answer, " new 🐱 \n");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
