@@ -6,6 +6,7 @@ from translatable import counted, filled, listed
 import known_fixes
 import os
 import account_store
+import bring_back
 import setup_progress
 import subprocess
 import sys
@@ -113,12 +114,19 @@ def connected_without_you(ctx, settings, cmd):
     the dashboard or the next run at a terminal, and never holds the step or the upgrade
     up. Returns its exit code."""
     cmd = connecting(ctx, settings, cmd)
-    if settings.get('configure_indexers', True) and 'prowlarr' in media_services(ctx.config):
+    wanted = settings.get('configure_indexers', True) and not bring_back.sources_are_back(ctx.config)
+    if wanted and 'prowlarr' in media_services(ctx.config):
         cmd += ['--indexers', '--no-picker']
     from recovery_tools import lock
 
     with lock(ctx.config):
         return subprocess.run(cmd, check=False, stdin=subprocess.DEVNULL).returncode
+
+
+SOURCES_BACK = (
+    'Prowlarr: its download sources came back from the backup, so setup adds no others. To add more, open Prowlarr from '
+    'Apps on the dashboard.'
+)
 
 
 def connected_with_you(ctx, settings, cmd):
@@ -130,7 +138,10 @@ def connected_with_you(ctx, settings, cmd):
     # used where it is or copied: the connecting step does not ask for "sources".
     optional = []
     if settings.get('configure_indexers', True) and 'prowlarr' in services:
-        optional.append('indexers')
+        if bring_back.sources_are_back(ctx.config):
+            ctx.log(SOURCES_BACK)
+        else:
+            optional.append('indexers')
     # The playback test is not one of them: it is never asked during the run
     # (witness_playback), so it is no reason to ask "ask them again?".
     ctx.optional_kept = guided_setup.optional_kept(ctx, optional)

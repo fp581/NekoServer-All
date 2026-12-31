@@ -6,6 +6,11 @@ Changes merged after the newest tag below go here, one plain line each, until th
 
 ## v2.0.1
 
+- **A rebuilt server gets its apps back in one setup run**: on a new apps drive, setup finds the backups of your old server (on the media drive, from a Family Nest or on the USB backup drive) and asks once whether to bring your apps back as they were. It then puts back the app logins, the download VPN, every app's settings and lists from the same night, Immich's albums and people, and Nextcloud. It says how far it is while it works, goes on where it stopped after a power cut, and ends by saying what came back and what did not. It never replaces an app that already has data, and it never restores anything when nobody is at the terminal.
+- **Setup asks less on a rebuilt server**: it takes each app's old login from the encrypted list, and it offers no download sources when Prowlarr came back with its own.
+- **A login question can be left for later**: the setup window has a button for it, and in the terminal it is Ctrl+D.
+- **Bazarr gets time to start**: setup asks a slow Bazarr again before it says that Bazarr is still starting.
+- **The recovery menu is named in its own messages**: when `install.sh --recover` can't start, the message gives back that command, not the one for setup.
 - **The download VPN is in the backups now**: the VPN file, its login and its switch travel in the encrypted list of app passwords, which only your backup password opens. Without a backup password they are in no backup, as before.
 
 ## v2.0.0

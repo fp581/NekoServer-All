@@ -24,6 +24,7 @@ import bring_back_journal as steps  # noqa: E402
 import download_vpn  # noqa: E402
 import installer  # noqa: E402
 import questions  # noqa: E402
+import recovery_tools  # noqa: E402
 import snapshot_restore  # noqa: E402
 from rebuilt_server import DAY, LAST_NIGHT, NEW, OLD, PASSWORD, RebuiltServer  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
@@ -66,7 +67,7 @@ class StepTests(unittest.TestCase):
         stand_ins = (
             (snapshot_restore.os, 'geteuid', lambda: 0),
             (bring_back, 'verify_storage', lambda config: None),
-            (bring_back, 'lock', lambda config: contextlib.nullcontext()),
+            (recovery_tools, 'lock', lambda config: contextlib.nullcontext()),
             (bring_back.guided_setup, 'interactive', lambda ctx: self.interactive),
             (questions, 'yes_no', self.yes_no),
             (questions, 'ask', self.ask),

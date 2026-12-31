@@ -748,12 +748,14 @@ def correct_all_unverified(config, apps, value, asking):
     for app in apps:
         entry = value['apps'].get(app)
         if entry and entry['state'] == 'needs_setup':
-            correct_unverified(config, app, entry, value, asking)
+            with contextlib.suppress(EOFError):  # left for later: the next run asks again
+                correct_unverified(config, app, entry, value, asking)
 
 
 def correct_unverified(config, app, entry, value, asking):
     """A saved login the app did not take: kept (Enter alone), or replaced by the login
-    the app really has (c), which is then saved. True when it was replaced."""
+    the app really has (c), which is then saved. True when it was replaced. Left for later
+    (EOFError, from the question's own button or Ctrl+D), nothing has changed."""
     prompt, password_prompt, output = asking
     output(filled("{app}: the saved login didn't work.", app=APPS[app][0]))
     from_list = listed_login(app, entry) is not None
@@ -771,11 +773,11 @@ def correct_unverified(config, app, entry, value, asking):
         )
     while True:
         if from_list:
-            answer = questions.ask('login_from_list', prompt, app=APPS[app][0]).strip().lower()
+            answer = questions.ask('login_from_list', prompt, leave=True, app=APPS[app][0]).strip().lower()
         elif restored(entry):
-            answer = questions.ask('login_restored', prompt, app=CATALOG[app][0]).strip().lower()
+            answer = questions.ask('login_restored', prompt, leave=True, app=CATALOG[app][0]).strip().lower()
         else:
-            answer = questions.ask('login_retry', prompt, app=APPS[app][0]).strip().lower()
+            answer = questions.ask('login_retry', prompt, leave=True, app=APPS[app][0]).strip().lower()
         if answer in ('', 'c'):
             break
         setup_progress.say_as(setup_progress.TERMINAL, output, 'Press Enter alone, or type c.')

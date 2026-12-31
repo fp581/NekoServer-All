@@ -57,12 +57,8 @@ def handed_over(folder, uid, gid):
     inside = [Path(parent) / name for parent, dirs, files in os.walk(folder) for name in dirs + files]
     for path in [*inside, folder]:
         now = path.lstat()
-        os.chown(
-            path,
-            uid if now.st_uid == owner.st_uid else now.st_uid,
-            gid if now.st_gid == owner.st_gid else now.st_gid,
-            follow_symlinks=False,
-        )
+        to = uid if now.st_uid == owner.st_uid else now.st_uid, gid if now.st_gid == owner.st_gid else now.st_gid
+        os.chown(path, *to, follow_symlinks=False)
 
 
 def staged(night, app, stage, account, log):

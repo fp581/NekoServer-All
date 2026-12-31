@@ -32,6 +32,9 @@ OPTIONAL = ' Press Enter alone to skip this.'
 # The skip button of a step's own question, which leaves the step for the next run of setup
 # (shown with leave=True, as Ctrl+D in the terminal), when the question has no label of its own.
 FINISH_LATER = 'Finish this step later'
+# The same on a question about one app's login: the app keeps running, and the next run asks again.
+LEAVE_LOGIN = 'Leave this login for later'
+LEAVE_LOGIN_HOW = ' Ctrl+D leaves this login for later.'
 
 # Words several questions share: the screens they come on and their answers.
 NAS = 'A NAS (a storage device on your home network)'
@@ -221,7 +224,8 @@ Q = {
         'hint': 'If you changed the password in {app} yourself, tell NekoServer the new one.',
         'kind': 'choice',
         'choices': [('', TRY_SAVED_LOGIN), ('c', 'I changed it: here is the new one')],
-        'how': 'Press Enter alone to try again, or type c and press Enter to enter the new login.',
+        'how': 'Press Enter alone to try again, or type c and press Enter to enter the new login.' + LEAVE_LOGIN_HOW,
+        'skip_label': LEAVE_LOGIN,
         'example': {'app': 'Jellyfin'},
     },
     # The list of app passwords restored from a backup has a login for the app that has not
@@ -236,7 +240,9 @@ Q = {
             ('', TRY_SAVED_LOGIN),
         ],
         'main': 'c',
-        'how': 'Type c and press Enter to use the login from the list, or press Enter alone to try the saved login again.',
+        'how': 'Type c and press Enter to use the login from the list, or press Enter alone to try the saved login again.'
+        + LEAVE_LOGIN_HOW,
+        'skip_label': LEAVE_LOGIN,
         'example': {'app': 'Jellyfin'},
     },
     # After setup brought the app back from its backup (account_store.mark_restored).
@@ -247,7 +253,9 @@ Q = {
         'kind': 'choice',
         'choices': [('c', 'Enter the login it had before (recommended)'), ('', TRY_SAVED_LOGIN)],
         'main': 'c',
-        'how': 'Type c and press Enter to enter the login it had before, or press Enter alone to try the saved login again.',
+        'how': 'Type c and press Enter to enter the login it had before, or press Enter alone to try the saved login again.'
+        + LEAVE_LOGIN_HOW,
+        'skip_label': LEAVE_LOGIN,
         'example': {'app': 'Nextcloud'},
     },
     'app_signed_in': {
@@ -831,13 +839,13 @@ def shown(key, choices=None, leave=False, extra=None, **values):
         yield
 
 
-def ask(key, prompt=None, choices=None, **values):
+def ask(key, prompt=None, choices=None, leave=False, **values):
     """Ask the question in both places and return what was answered, as typed: the window's
     buttons give the same answers the terminal takes. `choices`: [(answer, label)] for a
-    list made at run time (the connections of this PC, the drives). EOFError when the
-    question was left (Ctrl+D, or the window's Skip on a step that can be left)."""
+    list made at run time (the connections of this PC, the drives). `leave`: as for shown.
+    EOFError when the question was left (Ctrl+D, or the window's button for it)."""
     prompt = prompt or input
-    with shown(key, choices, **values):
+    with shown(key, choices, leave=leave, **values):
         return prompt(terminal(key, choices, **values))
 
 

@@ -726,6 +726,13 @@ class InstallScriptTests(unittest.TestCase):
             result, _ = self.run_script(self.root)
         self.assertNotIn('Started as root', result.stdout)
 
+    def test_the_recovery_menu_is_named_when_that_was_the_command(self):
+        """Started without sudo, the message gives back the command that was typed, not a setup."""
+        not_root = (('if ((EUID != 0)); then\n    if command -v sudo', 'if ((1 != 0)); then\n    if command -v true'),)
+        for args, command in (((), 'sudo bash install.sh\n'), (('--recover',), 'sudo bash install.sh --recover\n')):
+            result, _ = self.run_script(self.root, args=args, replace=not_root)
+            self.assertEqual(result.stderr, f'Run it with sudo:  {command}')
+
     def test_another_processor_is_named_in_words(self):
         # A 32-bit PC (i686) is not called "a Raspberry Pi or another ARM board".
         uname = self.root / 'bin/uname'

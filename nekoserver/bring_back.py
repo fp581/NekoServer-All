@@ -32,7 +32,6 @@ import old_logins
 import questions
 from bring_back_journal import BACK, IMMICH, LOGINS, NEXTCLOUD, NOT_HELD, UNFINISHED, VPN, WAITING, WITHOUT, Journal
 from neko_common import app_named, ensure_directory, immich_wanted, media_services, nextcloud_enabled, verify_storage
-from recovery_tools import lock
 from still_working import said_while
 from translatable import counted, filled, listed
 
@@ -392,6 +391,8 @@ def bring_all(ctx, journal):
 
 def bring_apps(ctx, journal):
     """The media apps' settings brought back from the night; {app: why} of those that failed."""
+    from recovery_tools import lock  # which loads the installer, which loads this file
+
     apps = [part for part in journal.parts() if part not in NOT_APPS]
     left = [app for app in apps if journal.state(app) in UNFINISHED]
     night = opened_night(ctx, journal) if left else None
@@ -528,6 +529,13 @@ def settle(config):
 def apps_back(config):
     """The apps whose settings came back from the old server's backup."""
     return {part for part, state in Journal(config).parts().items() if state == BACK}
+
+
+def sources_are_back(config):
+    """Prowlarr came back with the download sources it had, and this is still the rebuild: setup
+    then offers no others, as one the person had removed would come back with them."""
+    journal = Journal(config)
+    return journal.state('prowlarr') == BACK and still_told(journal)
 
 
 def still_told(journal):
