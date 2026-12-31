@@ -187,7 +187,8 @@ def restore(ctx, journal, copy, app):
     postgres = Postgres(base, DATABASE, DATABASE, run)
     postgres.start(app_named(NEXTCLOUD))
     if journal.state(NEXTCLOUD) == WAITING:
-        restore_files(config, copy['made'], ctx.log)
+        # Backups made here since hold the files of the Nextcloud that was replaced.
+        restore_files(config, copy['made'] if app_replace.replaces(journal, NEXTCLOUD) else None, ctx.log)
         ctx.log(filled(LOADING, date=date))
         with said_while(ctx.log, lambda: STILL_LOADING):
             loaded_beside(config, postgres, copy)
@@ -250,7 +251,7 @@ def upgraded(base, run):
 
 def restore_files(config, made, log):
     """Everyone's files put back from the USB backup drive, the only backup that holds them:
-    the ones there were when the database copy was `made`."""
+    the ones there were at the last backup (`made`: as for files_restore.files_at_last_backup)."""
     target = cloud_files(config)
 
     def from_usb(root):

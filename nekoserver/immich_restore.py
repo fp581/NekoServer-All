@@ -106,9 +106,13 @@ def photos_back(ctx, journal, upload):
         journal.set(PHOTOS, BACK)  # put back by hand meanwhile
         return True
     if not photo_restore.sources(ctx.config, lambda look: bring_back.on_usb(ctx.config, look)):
-        return replacing and photos_there(upload)
+        if replacing and photos_there(upload):
+            journal.set(PHOTOS, BACK)  # as after a Family Nest's restore, which brings the library itself
+            return True
+        return False
     journal.set(PHOTOS, PLACING)
-    made = immich_copies.made_at(journal.fact(COPY)['name']).timestamp()
+    # Backups made here since hold the photos of the Immich that was replaced.
+    made = immich_copies.made_at(journal.fact(COPY)['name']).timestamp() if replacing else None
     photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look), made)
     journal.set(PHOTOS, BACK)
     return True

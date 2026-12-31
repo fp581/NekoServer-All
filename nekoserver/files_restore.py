@@ -57,8 +57,8 @@ def files_at_last_backup(root, sources, made=None):
     the backup at `root`: the files its newest list names. When the last backup has no list that
     can be read, the newest version of everything it ever saved, as that one may hold files no
     list names. `sources`: [(the folder's name where it goes, the folder in the backup)].
-    `made`: when the app's database copy was made: a list from long after it is of another
-    server's files, and is not the one."""
+    `made`: given when this server has made backups of its own since the old one's: a list from
+    long after that time is of this server's files, and is not the one."""
     sums = checksums(root)
     listed = saved_files.inventories(root)
     fitting = [row for row in listed if made is None or saved_files.list_time(row[0]) <= made + SAME_RUN]

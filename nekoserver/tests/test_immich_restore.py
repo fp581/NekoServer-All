@@ -141,6 +141,13 @@ class ImmichRestoreTests(unittest.TestCase):
         self.assertEqual((waiting['status'], state, self.postgres.calls), ('needs_setup', steps.WAITING, 0))
         self.assertTrue(immich_restore.waits_for_photos(self.config))
 
+    def test_photos_a_nest_brought_back_are_enough_for_an_immich_that_is_replaced(self):
+        self.new_server('replaced')
+        journal = steps.Journal(self.config)
+        journal.extend({steps.PHOTOS: steps.WAITING}, **{immich_restore.app_replace.REPLACING: [steps.IMMICH]})
+        self.assertEqual(self.run_once(), (None, steps.BACK))
+        self.assertEqual(steps.Journal(self.config).unfinished(), [])
+
     def test_a_later_run_offers_to_start_without_the_photos(self):
         self.new_server('never', photos=False)
         self.run_once()

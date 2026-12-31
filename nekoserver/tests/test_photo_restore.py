@@ -109,6 +109,20 @@ class PhotoRestoreTests(unittest.TestCase):
         self.restore()
         self.assertEqual(self.restored(), PHOTOS)
 
+    def test_with_backups_made_here_since_the_old_servers_list_is_the_one(self):
+        """The old Immich takes the place of one that was used here: the newest list names only
+        the new one's photos. Without that, a newer list than the database copy still counts."""
+        self.backup(self.archive, PHOTOS)
+        newer = self.archive / saved_files.INVENTORY_DIR / '20270103T020000Z.json.gz'
+        only = {'upload/new/photo.jpg': {'copy': 'photo.jpg', 'sha256': digest(b'new')}}
+        with gzip.open(newer, 'wt') as out:
+            json.dump({'format': 'neko-inventory-v2', 'files': only}, out)
+        sources = [(name, self.archive / name) for name in photo_restore.FOLDERS]
+        made = saved_files.list_time(self.archive / f'{STAMP}.json.gz')
+        found, _ = files_restore.files_at_last_backup(self.archive, sources, made)
+        self.assertEqual({str(path) for _, path, _ in found}, set(PHOTOS))
+        self.assertEqual(files_restore.files_at_last_backup(self.archive, sources)[1], list(only))
+
     def test_a_damaged_list_of_checksums_does_not_keep_the_photos_away(self):
         self.backup(self.archive, PHOTOS)
         (self.archive / neko_common.LEDGER_NAME).write_text('cut off')

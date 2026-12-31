@@ -48,7 +48,8 @@ def photos_from(root, library, log, place, made):
 
 def restore(config, log, on_usb, made=None):
     """The photos brought back into Immich's library from the backups that are here: the media
-    drive's copy first, the USB backup drive's for what is still missing then. `made`: when Immich's database copy was made."""
+    drive's copy first, the USB backup drive's for what is still missing then. `made`: as for
+    files_restore.files_at_last_backup."""
     library = photo_library(config)
     library.mkdir(mode=0o755, parents=True, exist_ok=True)
     here = sources(config, on_usb)
