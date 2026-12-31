@@ -425,17 +425,29 @@ def question(files, backup):
     return lines, f'Bring Nextcloud back from the backup of {backup.date}?'
 
 
+def ids_to_restore(config):
+    """The instance ids in Nextcloud's files folder, when this drive has nothing of Nextcloud's
+    settings yet; else none."""
+    files = cloud_files(config)
+    if not files.is_dir() or not any(files.iterdir()) or not untouched(Path(config['data_mount'])):
+        return set()
+    return own_ids(files)
+
+
+def has_backups(config):
+    """The media drive holds a nightly backup or a monthly snapshot of a Nextcloud."""
+    media = Path(config['media_mount'])
+    return bool(monthly_snapshots(media / NIGHTLY_DIR, nightly=True) or monthly_snapshots(media / MONTHLY_DIR))
+
+
 def offered(ctx, app, ask=None, interactive=None, run=None):
     """Setup's offer for the state above: (True, None) when Nextcloud was brought back, or
     (False, the line the refusal adds: what was found), (False, None) when that state is
     not this one. `app`: the Nextcloud step's own pieces (compose_base, status,
     settings_problem)."""
     config = ctx.config
-    data = Path(config['data_mount'])
     files = cloud_files(config)
-    if not files.is_dir() or not any(files.iterdir()) or not untouched(data):
-        return False, None
-    ids = own_ids(files)
+    ids = ids_to_restore(config)
     if not ids:
         return False, None
     backup, said = found_backup(config, ids, ctx.log)

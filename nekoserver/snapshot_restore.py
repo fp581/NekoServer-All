@@ -148,7 +148,16 @@ def check_row(kind, snapshot, row, inventory):
     return rel
 
 
-def verify(kind, snapshot):
+def inside(row, folder):
+    """Whether a line of the list is about `folder` or something in it. One that names nothing
+    readable counts too, so that check_row refuses it."""
+    path = row.get('path') if isinstance(row, dict) else None
+    return not isinstance(path, str) or path == folder or path.startswith(folder + '/')
+
+
+def verify(kind, snapshot, within=None):
+    """The snapshot's manifest, once every file it lists matches. `within`: only this folder of
+    it (appdata/sonarr, say) is looked at, and only its files are in the manifest returned."""
     snapshot = safe_path(Path(snapshot))
     manifest_path = safe_path(snapshot / 'manifest.json')
     if not manifest_path.is_file() or manifest_path.stat().st_size > 128_000_000:
@@ -159,22 +168,26 @@ def verify(kind, snapshot):
     rows = manifest.get('files')
     if not isinstance(rows, list) or not rows or len(rows) > 200_000:
         raise RuntimeError('the snapshot\'s list of files is not valid, so it may be damaged')
+    if within is not None:
+        rows = [row for row in rows if inside(row, within)]
     inventory = {}
     for row in rows:
         inventory[str(check_row(kind, snapshot, row, inventory))] = row
     payload = safe_path(snapshot / 'payload')
-    actual = set()
-    for parent, dirs, files in os.walk(payload, followlinks=False):
+    actual = set() if within is None else {within}
+    for parent, dirs, files in os.walk(payload / (within or ''), followlinks=False):
         for name in dirs + files:
             actual.add(str(safe_path(Path(parent) / name).relative_to(payload)))
     # Top-level parents (app snapshots) are created privately by the worker, unlisted.
     synthetic = set(kind.roots)
     if actual - synthetic != set(inventory) - synthetic:
         raise RuntimeError('the snapshot has files missing, or files its list does not name, so it may be damaged')
-    return manifest
+    return {**manifest, 'files': rows}
 
 
-def restore(kind, snapshot, destination, preserve_owners=False):
+def restore(kind, snapshot, destination, preserve_owners=False, within=None):
+    """The snapshot's files, checked, in the new folder `destination`; with `within` (as for
+    verify) only that folder's."""
     snapshot = safe_path(Path(snapshot))
     destination = safe_path(Path(destination))
     if not destination.is_absolute() or destination.exists():
@@ -187,7 +200,7 @@ def restore(kind, snapshot, destination, preserve_owners=False):
             f'The folder {destination.parent} does not exist, so nothing was restored. Create it first '
             f'(sudo mkdir -p "{destination.parent}"), or choose a new folder inside one that exists'
         )
-    manifest = verify(kind, snapshot)
+    manifest = verify(kind, snapshot, within)
     ensure_room(destination.parent, sum(r['size'] for r in manifest['files'] if r['kind'] != 'directory'))
     if preserve_owners and os.geteuid() != 0:
         raise RuntimeError('giving the files back their owners needs sudo: run the command again with sudo')

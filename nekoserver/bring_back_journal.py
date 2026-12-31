@@ -1,0 +1,73 @@
+"""What setup has done so far of bringing a rebuilt server's apps back (bring_back.py), saved
+on the apps drive after each part: after a power cut the next setup run goes on where the last
+one stopped, without asking again, and nothing is brought back twice."""
+
+from pathlib import Path
+
+from neko_common import atomic_json, read_journal, safe_path
+
+FILE = 'installer/bring-back.json'  # on the apps drive
+FORMAT = 'neko-bring-back-v1'
+
+# How far one part (an app, the logins, the download VPN, Immich's database) is.
+WAITING = 'waiting'  # to be brought back; nothing of it is in its place yet
+PLACING = 'placing'  # checked and complete in the staging folder, being put in its place
+BACK = 'back'  # in its place
+HAS_DATA = 'has-data'  # the app has data on this server already, so it was left as it is
+NOT_HELD = 'not-held'  # the backup does not hold it
+WITHOUT = 'without'  # it could not be brought back, and the person went on without it
+UNFINISHED = frozenset({WAITING, PLACING})
+
+LOGINS, VPN, IMMICH = 'logins', 'vpn', 'immich'  # the parts beside the apps
+
+
+class Journal:
+    """The record. `answer`: the person's answer (True, False, or None when not asked yet)."""
+
+    def __init__(self, config):
+        self.path = safe_path(Path(config['data_mount']) / FILE)
+        self.saved = read_journal(self.path, FORMAT) or {'format': FORMAT}
+
+    @property
+    def answer(self):
+        answer = self.saved.get('answer')
+        return answer if isinstance(answer, bool) else None
+
+    def begin(self, answer, parts=(), **facts):
+        """The answer to setup's question, with the parts to bring back and what they come from."""
+        self.saved = {
+            'format': FORMAT,
+            'answer': answer,
+            'parts': {part: {'state': WAITING} for part in parts},
+            **facts,
+        }
+        self.save()
+
+    def fact(self, name):
+        return self.saved.get(name)
+
+    def note(self, **facts):
+        self.saved.update(facts)
+        self.save()
+
+    def parts(self):
+        """{part: its state}, in the order they are brought back."""
+        saved = self.saved.get('parts')
+        return {part: record.get('state') for part, record in saved.items()} if isinstance(saved, dict) else {}
+
+    def state(self, part):
+        return self.parts().get(part)
+
+    def why(self, part):
+        """Why a part was not brought back, in words ('' when nothing went wrong)."""
+        return (self.saved.get('parts') or {}).get(part, {}).get('why', '')
+
+    def set(self, part, state, why=''):
+        self.saved.setdefault('parts', {})[part] = {'state': state, **({'why': why} if why else {})}
+        self.save()
+
+    def unfinished(self):
+        return [part for part, state in self.parts().items() if state in UNFINISHED]
+
+    def save(self):
+        atomic_json(self.path, self.saved)

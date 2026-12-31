@@ -5,6 +5,7 @@ before Immich is installed (modules/photos.py immich_release)."""
 import datetime as dt
 from pathlib import Path
 import re
+from typing import NamedTuple
 
 from backup_origin import own_path, read
 from neko_common import sha256_file
@@ -15,6 +16,14 @@ STAMP = '%Y%m%dT%H%M%S'
 NOTE_FORMAT = 'neko-immich-dump-v1'
 NOTE_LIMIT = 64_000
 CLOCK_WRONG = dt.timedelta(days=1)  # a copy dated further ahead was made while the clock was wrong
+
+
+class Copy(NamedTuple):
+    """A copy of Immich's database that can be trusted."""
+
+    version: str  # the Immich release that made it
+    made: dt.datetime
+    path: Path  # on the USB backup drive it is valid only while that drive is open
 
 
 def made_at(name):
@@ -37,7 +46,7 @@ def version_noted(copy, usable):
 
 
 def newest_in(folder, usable):
-    """(version, when it was made) of the newest copy in `folder` that can be trusted, or None."""
+    """The newest copy in `folder` that can be trusted (Copy), or None."""
     if not folder.is_dir():
         return None
     latest = dt.datetime.now(dt.timezone.utc) + CLOCK_WRONG
@@ -45,7 +54,7 @@ def newest_in(folder, usable):
     for made, copy in sorted(((made, copy) for made, copy in dated if made and made <= latest), reverse=True):
         version = version_noted(copy, usable)
         if version:
-            return version, made
+            return Copy(version, made, copy)
     return None
 
 
@@ -62,8 +71,8 @@ def newest_on_usb(config, usable):
 
 
 def newest(config, usable):
-    """(version, when it was made) of the newest copy on the media drive, else on the USB
-    backup drive; None without one, or when a drive can't be read."""
+    """The newest copy on the media drive, else on the USB backup drive (Copy); None without
+    one, or when a drive can't be read."""
     try:
         found = newest_in(Path(config['media_mount']) / 'backups' / FOLDER, usable)
     except OSError:

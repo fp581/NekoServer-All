@@ -44,6 +44,16 @@ def major(tag):
     return int(tag[1:].split('.')[0])
 
 
+def version_supported(value):
+    """A release name of a major version this NekoServer can run."""
+    return version_ok(value) and major(value) <= IMMICH_MAJOR
+
+
+def database_folder(config):
+    """Where Immich's database lives, on the apps drive."""
+    return Path(config['data_mount']) / 'appdata' / 'immich' / 'postgres'
+
+
 def immich_api(path, opener):
     """GitHub's JSON answer about Immich's releases, or None when the answer is no JSON
     (a proxy's web page, say, or one cut off)."""
@@ -432,12 +442,11 @@ def version_of_copy(ctx, wanted):
     None. A version in the settings is the person's own (setup never writes one), and wins."""
     if wanted != 'auto':
         return None
-    found = immich_copies.newest(ctx.config, lambda v: version_ok(v) and major(v) <= IMMICH_MAJOR)
+    found = immich_copies.newest(ctx.config, version_supported)
     if found is None:
         return None
-    version, made = found
-    ctx.log(filled(VERSION_OF_COPY, version=version, day=made.date().isoformat()))
-    return version
+    ctx.log(filled(VERSION_OF_COPY, version=found.version, day=found.made.date().isoformat()))
+    return found.version
 
 
 def immich_release(ctx, env, wanted, places):
@@ -534,7 +543,7 @@ def _run(ctx):
         )
     subprocess.run(['docker', 'info'], check=True, stdout=subprocess.DEVNULL, timeout=120)
     compose_dir = data / 'compose' / 'immich'
-    db = data / 'appdata' / 'immich' / 'postgres'
+    db = database_folder(cfg)
     # Where setup put the photos: the SSD, or the media drive ("locations").
     upload = photo_library(cfg)
     archive = media / relative_path(opts.get('archive_dir', 'photos/archive'))

@@ -1,0 +1,150 @@
+"""A server built again on a new apps drive, for the tests of bring_back.py: its drives are
+folders of a temporary folder, with the backups of the server before it, made in the formats
+the background program writes (app_snapshot.rs, backup.rs, usb_app_settings.rs)."""
+
+import contextlib
+import hashlib
+import json
+import os
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import backup_secrets
+import immich_copies
+import snapshot_restore
+
+OLD, NEW = 'a' * 32, 'b' * 32  # the ids of the apps drive that is gone, and of this one
+LAST_NIGHT = 1_798_000_000  # when the old server made its newest backup
+DAY = 86400
+PASSWORD = 'the old backup password'
+
+
+def digest(body):
+    return hashlib.sha256(body).hexdigest()
+
+
+class RebuiltServer:
+    """The drives, the settings, and what the old server left on its backup drive."""
+
+    def __init__(self, root, services=('jellyfin', 'sonarr', 'radarr')):
+        self.root = Path(root)
+        self.data, self.media, self.usb = self.root / 'ssd', self.root / 'hdd', self.root / 'usb'
+        self.home = self.root / 'root'  # root's own folder, for the opened list of app passwords
+        for folder in (self.data / 'installer', self.media / 'backups', self.usb, self.home):
+            folder.mkdir(parents=True)
+        self.plugged_in = False
+        self.said = []
+        self.config = {
+            'data_mount': str(self.data),
+            'media_mount': str(self.media),
+            'media': {'services': list(services), 'uid': os.getuid(), 'gid': os.getgid()},
+            'media_apps': {'photos': False},
+            'photos': {'deploy_immich': False, 'external_backup_uuid': 'usb-1234'},
+            'nextcloud': {'enabled': False},
+        }
+        self.ctx = SimpleNamespace(config=self.config, log=self.said.append, apply=True, persist_config=lambda: None)
+
+    def with_photos(self):
+        self.config['media_apps']['photos'] = self.config['photos']['deploy_immich'] = True
+
+    def look_on_usb(self, uuid, fstype, look):
+        """modules/capacity.look_on_usb for this server's USB backup drive."""
+        try:
+            return look(self.usb) if self.plugged_in and uuid else None
+        except OSError:
+            return None
+
+    @contextlib.contextmanager
+    def in_place(self):
+        """The USB backup drive and root's folder are this server's, never the computer's."""
+        import account_store
+        from modules import capacity
+
+        with (
+            mock.patch.object(capacity, 'look_on_usb', self.look_on_usb),
+            mock.patch.object(account_store, 'RESTORED', self.home),
+            mock.patch.object(account_store.restored_login, '__defaults__', (self.home,)),
+        ):
+            yield self
+
+    def drive_id(self, origin=NEW, since=float(LAST_NIGHT + DAY)):
+        """A backup job has written this apps drive's id on it."""
+        record = {'format': 'neko-origin-v1', 'id': origin, 'since': since}
+        (self.data / 'installer/origin.json').write_text(json.dumps(record))
+
+    def night(self, files, made=LAST_NIGHT, origin=OLD, folder=None, owner=None):
+        """A nightly backup of the apps' settings holding `files` ({path under appdata: bytes})."""
+        run = (folder or self.media / 'backups/media-applications') / f'snapshot-{made * 1_000_000}-7'
+        uid, gid = owner or (os.getuid(), os.getgid())
+        rows = []
+        for rel, body in files.items():
+            path = run / 'payload/appdata' / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+            rows.append({'path': f'appdata/{rel}', 'kind': 'file', 'mode': 0o640, 'size': len(body)})
+            rows[-1]['sha256'] = digest(body)
+        payload = run / 'payload'
+        for found in sorted((payload / 'appdata').rglob('*')):
+            if found.is_dir():
+                rel = str(found.relative_to(payload))
+                rows.append({'path': rel, 'kind': 'directory', 'mode': 0o750, 'size': 0})
+        rows = [{**row, 'uid': uid, 'gid': gid, 'mtime': made, 'mtime_nsec': 0} for row in rows]
+        manifest = {'format': snapshot_restore.APPS.format, 'files': rows, 'origin': origin, 'created_at': made}
+        (run / 'manifest.json').write_text(json.dumps(manifest))
+        return run
+
+    def old_key(self):
+        keys = self.root / 'old-keys'
+        if not keys.exists():
+            backup_secrets.create_key(PASSWORD, keys)
+        return keys
+
+    def seal(self, folder, members, archive):
+        """`members` (paths in `folder`) in the CMS envelope `archive`, with the old key beside it."""
+        keys = self.old_key()
+        packed = subprocess.run(
+            ['tar', '--create', '--file', '-', '-C', str(folder), '--', *members], capture_output=True, check=True
+        ).stdout
+        seal = ['openssl', 'cms', '-encrypt', '-binary', '-aes256', '-outform', 'DER', '-out', str(archive)]
+        subprocess.run([*seal, str(keys / backup_secrets.CERT_NAME)], input=packed, check=True)
+        for name in (backup_secrets.KEY_NAME, backup_secrets.CERT_NAME):
+            (archive.parent / name).write_bytes((keys / name).read_bytes())
+
+    def password_list(self, files, made=LAST_NIGHT, origin=OLD, folder=None):
+        """An encrypted list of app passwords holding `files` ({path on the old apps drive: text})."""
+        plain = self.root / 'old-ssd'
+        for rel, text in files.items():
+            path = plain / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        run = (folder or self.media / 'backups/password-lists') / f'{made * 1_000_000}-0'
+        run.mkdir(parents=True)
+        self.seal(plain, sorted(files), run / backup_secrets.ARCHIVE_NAME)
+        sums = {
+            key: digest((run / name).read_bytes())
+            for key, name in (
+                ('secrets', backup_secrets.ARCHIVE_NAME),
+                ('secrets_key', backup_secrets.KEY_NAME),
+                ('secrets_cert', backup_secrets.CERT_NAME),
+            )
+        }
+        manifest = {'format': 'neko-maintenance-v1', 'kind': 'password-list', 'sha256': sums, 'origin': origin}
+        (run / 'manifest.json').write_text(json.dumps({**manifest, 'created_at': made}))
+        return run
+
+    def immich_copy(self, sql=b'SELECT 1;\n', version='v3.4.3', stamp='20261220T020000Z', folder=None):
+        """A copy of Immich's database, with its note."""
+        folder = folder or self.media / 'backups' / immich_copies.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        copy = folder / f'immich-{stamp}.sql'
+        copy.write_bytes(sql)
+        note = {'format': immich_copies.NOTE_FORMAT, 'immich_version': version, 'sha256': digest(sql)}
+        copy.with_name(copy.name + '.json').write_text(json.dumps(note))
+        return copy
+
+    def settings(self, app):
+        """Every file of the app's settings on this apps drive: {path: bytes}."""
+        folder = self.data / 'appdata' / app
+        return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob('*') if p.is_file()}
