@@ -65,3 +65,14 @@ jobs:
       - env:
           IMAGE: ${{ matrix.image }}
         run: bash .github/ground/guide-host.sh "$IMAGE"
+
+  cut:
+    name: A first copy cut off, its index repaired
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash .github/ground/fetch.sh 0.20.0
+      - run: bash .github/ground/measure-cut.sh
