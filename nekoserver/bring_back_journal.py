@@ -18,7 +18,8 @@ NOT_HELD = 'not-held'  # the backup does not hold it
 WITHOUT = 'without'  # it could not be brought back, and the person went on without it
 UNFINISHED = frozenset({WAITING, PLACING})
 
-LOGINS, VPN, IMMICH = 'logins', 'vpn', 'immich'  # the parts beside the apps
+LOGINS, VPN = 'logins', 'vpn'  # the parts beside the media apps ...
+IMMICH, NEXTCLOUD = 'immich', 'nextcloud'  # ... and the apps brought back in steps of their own
 
 
 class Journal:

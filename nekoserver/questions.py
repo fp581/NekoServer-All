@@ -594,6 +594,39 @@ Q = {
         'example': {'name': 'A photo taken on the phone appears in Immich'},
     },
     # ---- a server built again: its apps brought back from the backups (bring_back.py)
+    'bring_back': {
+        'screen': BRING_BACK,
+        'title': 'Bring your apps back as they were on {date}?',
+        'hint': 'Setup found a backup of your old server on {place}. It holds {held}. Setup puts everything in place '
+        'before the apps start. The backup is not changed. If you start with empty apps, setup does not ask again.',
+        'kind': 'yesno',
+        'yes': 'Bring everything back',
+        'no': 'Start with empty apps',
+        'example': {
+            'date': '2026-12-30 04:15 CET',
+            'place': 'the media drive',
+            'held': "the settings and lists of Jellyfin and Sonarr, Immich's albums and people, and your app logins, and "
+            'the download VPN if you used it',
+        },
+    },
+    'old_backup_password': {
+        'screen': BRING_BACK,
+        'title': 'What is the backup password of your old server?',
+        'hint': "You chose it when you set that server up. It opens your app logins. It is not the dashboard PIN or an app's "
+        'password.',
+        'kind': 'secret',
+        'send': 'Open the backup',
+        'skip': '',
+        'skip_label': 'Go on without the logins',
+        'variants': {
+            'logins': {},
+            'usb': {
+                'hint': 'You chose it when you set that server up. The app settings on the USB backup drive open only with '
+                "it. It is not the dashboard PIN or an app's password.",
+                'skip_label': 'Go on without the app settings',
+            },
+        },
+    },
     'bring_back_without': {
         'screen': BRING_BACK,
         'title': 'Go on without {parts}?',

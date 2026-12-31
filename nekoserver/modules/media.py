@@ -39,7 +39,8 @@ from neko_common import (
 )
 
 
-DEPENDENCIES = ['docker', 'account_credentials']  # its logins are chosen before it first starts
+# Its logins are chosen, and a rebuilt server's settings are back, before it first starts.
+DEPENDENCIES = ['docker', 'account_credentials', 'bring_back']
 DESCRIPTION = 'Install the apps for films, shows and music'
 SERVICES = ('jellyfin', 'navidrome', 'sonarr', 'radarr', 'bazarr', 'lidarr', 'prowlarr', 'seerr', 'qbittorrent')
 

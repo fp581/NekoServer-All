@@ -1,4 +1,4 @@
-"""Setup brings a rebuilt server's apps back from its backups.
+"""Setup brings a rebuilt server's apps back from its backups, in one run after one question.
 
 The case: the apps drive is new (it broke, or the whole server was built again from a Family
 Nest or the USB backup drive), and the backups of the old one are there: the nightly backup of
@@ -7,22 +7,33 @@ this, every app would start empty beside its own backup (#199).
 
 `found` looks for them. It reads only: whether a backup is from before the apps drive was
 replaced (backup_origin.py), and which apps have nothing on this drive yet
-(account_store.fresh). An app that has data already is never among them."""
+(account_store.fresh). An app that has data already is never among them.
+
+`run` is the step (modules/bring_back.py), after the Family Nest's restore and before the apps
+first start: the question, the old server's logins and download VPN (old_logins.py), then the
+apps' settings from one night (app_restore.py). Immich's database and Nextcloud come back in
+their own steps, which find the answer in the journal (immich_restore.py, nextcloud_restore.py).
+The backups are only read, and nothing is restored in a run with nobody at the terminal."""
 
 import contextlib
 from dataclasses import dataclass, replace
+import getpass
 from pathlib import Path
 import re
 
 import account_store
+import app_restore
 import backup_origin
 import backup_secrets
+import guided_setup
 import immich_copies
 import nextcloud_restore
+import old_logins
 import questions
-from bring_back_journal import LOGINS, VPN
-from neko_common import app_named, immich_wanted, media_services, nextcloud_enabled
-from translatable import filled, listed
+from bring_back_journal import BACK, IMMICH, LOGINS, NEXTCLOUD, NOT_HELD, UNFINISHED, VPN, WAITING, WITHOUT, Journal
+from neko_common import app_named, ensure_directory, immich_wanted, media_services, nextcloud_enabled, verify_storage
+from recovery_tools import lock
+from translatable import counted, filled, listed
 
 NIGHTS = 'backups/media-applications'  # the nightly app backups, on the media drive (app_snapshot.rs)
 NIGHT = re.compile(r'snapshot-(\d+)-\d+', re.ASCII)
@@ -35,6 +46,38 @@ UNREADABLE_USB = (
     "Setup couldn't read the USB backup drive. Check that it is connected and that no backup is running on it, then "
     'try again.'
 )
+OWN_STEP = (IMMICH, NEXTCLOUD)  # brought back by their own steps, later in the run
+NOT_APPS = (LOGINS, VPN, *OWN_STEP)
+DONE = 'done'  # in the journal: this step has nothing left to do
+PASSWORD_TRIES = 3
+# The old server's backup password, once it opened something in this run: kept in memory only,
+# for the other backups it opens. Never written anywhere.
+GIVEN = {}
+
+ON_THE_MEDIA_DRIVE, ON_THE_USB_DRIVE = 'the media drive', 'the USB backup drive'
+HELD_APPS = 'the settings and lists of {apps}'
+HELD_USB = 'the settings and lists of your apps'
+HELD_IMMICH = "Immich's albums and people"
+HELD_LOGINS = 'your app logins, and the download VPN if you used it'
+WRONG_PASSWORD = "That password doesn't open the backup. It is the backup password you chose on your old server."
+WITHOUT_LOGINS = (
+    'Setup goes on without the old logins. It asks for the login each app had before, once the app is back.'
+)
+NO_LIST_OPENED = 'the backup password of your old server was not given'
+OPENED_NIGHT = 'night'  # in the staging folder
+NO_PASSWORD = 'the backup on the USB backup drive opens only with the backup password of your old server'
+STARTS_EMPTY = (
+    'The apps start empty, as you chose. The backup of your old server stays, and RECOVERY.md says how to use it later.'
+)
+WITH_YOU = (
+    'The backups hold the apps of your old server, and setup brings them back only when you run it yourself. Run  sudo '
+    'bash install.sh  in a terminal on the server.'
+)
+LEFT_OUT_UNATTENDED = {
+    'one': 'A backup of your old server holds settings of {apps}. Nobody is at the terminal, so it starts empty.',
+    'other': 'A backup of your old server holds settings of {apps}. Nobody is at the terminal, so they start empty.',
+}
+OPENING_NIGHT = 'Opening the app settings on the USB backup drive. This can take a few minutes.'
 PART_NAMES = {LOGINS: 'Your app logins', VPN: 'The download VPN'}
 NOT_BACK = '{part}: not brought back, because {why}.'
 STOPPED_HERE = (
@@ -62,7 +105,8 @@ class Found:
     not_chosen: tuple = ()  # in that night, but not among the apps chosen now
     password_list: Run | None = None
     immich: immich_copies.Copy | None = None
-    nextcloud: bool = False
+    nextcloud: float | None = None  # when Nextcloud's newest backup was made
+    all_new: bool = False  # none of the media apps chosen has anything on this drive yet
 
     @property
     def anything(self):
@@ -73,7 +117,7 @@ class Found:
         """When the newest thing it brings back was saved: the night first, as most apps are in it."""
         if self.night:
             return self.night.made
-        return self.immich.made.timestamp() if self.immich else None
+        return self.immich.made.timestamp() if self.immich else self.nextcloud
 
 
 def runs_in(folder, named, needs):
@@ -168,13 +212,12 @@ def immich_copy(config):
     return immich_copies.newest(config, photos.version_supported)
 
 
-def nextcloud_waits(config):
-    """This server's Nextcloud files are here, its settings are not, and there is a backup of it."""
-    return (
-        nextcloud_enabled(config)
-        and bool(nextcloud_restore.ids_to_restore(config))
-        and nextcloud_restore.has_backups(config)
-    )
+def nextcloud_backup(config):
+    """When Nextcloud's newest backup was made, where its files are here and its settings are
+    not; else None."""
+    if not nextcloud_enabled(config) or not nextcloud_restore.ids_to_restore(config):
+        return None
+    return nextcloud_restore.newest_made(config)
 
 
 def night_for(config, fresh, usb_night):
@@ -210,12 +253,235 @@ def found(config):
         not_in_night=tuple(app for app in fresh if app not in held) if night else (),
         not_chosen=tuple(sorted(app for app in held - set(chosen) if app in account_store.APPS)) if night else (),
         immich=immich_copy(config),
-        nextcloud=nextcloud_waits(config),
+        nextcloud=nextcloud_backup(config),
+        all_new=bool(chosen) and len(fresh) == len(chosen),
     )
     if not result.anything:
         return result
     old = from_the_old_drive(config, LISTS_KIND, lists)
     return replace(result, password_list=old[0] if old else usb_runs()[1])
+
+
+def run(ctx):
+    """The step: asked once, then every part brought back, from where an earlier run left it. Its
+    result, or None when it is done."""
+    if not ctx.apply:
+        ctx.log('This run only looked: nothing was brought back from a backup.')
+        return None
+    journal = Journal(ctx.config)
+    if journal.answer is None:
+        waiting = begin(ctx, journal)
+        if waiting:
+            return waiting
+    if not journal.answer:
+        return None
+    if not journal.fact(DONE):
+        if not guided_setup.interactive(ctx):
+            return {'status': 'needs_setup', 'reason': WITH_YOU}
+        bring_all(ctx, journal)
+    return None
+
+
+def begin(ctx, journal):
+    """What the backups hold, and the person's answer to bringing it back, saved with where each
+    part comes from. The step's result when nobody can answer yet, else None."""
+    held = found(ctx.config)
+    if not held.anything:
+        return None
+    if not guided_setup.interactive(ctx):
+        # Every app new: a server being rebuilt, whose apps must not start before the question.
+        if held.all_new:
+            return {'status': 'needs_setup', 'reason': WITH_YOU}
+        if held.apps:
+            names = [app_named(app) for app in held.apps]
+            ctx.log(counted(len(names), LEFT_OUT_UNATTENDED, apps=listed(names)))
+        return None
+    answer = questions.yes_no('bring_back', date=shown(held.made), place=place(held), held=listed(contents(held)))
+    if answer is None:
+        return {'status': 'needs_setup', 'reason': WITH_YOU}
+    if not answer:
+        journal.begin(False)
+        ctx.log(STARTS_EMPTY)
+        return None
+    journal.begin(True, parts_of(held), made=held.made, not_chosen=list(held.not_chosen), **sources(held))
+    for app in held.not_in_night:
+        journal.set(app, NOT_HELD)
+    return None
+
+
+def place(held):
+    """Where the backup is, in the question's words."""
+    first = held.night or held.immich
+    return ON_THE_USB_DRIVE if first and first.on_usb else ON_THE_MEDIA_DRIVE
+
+
+def contents(held):
+    """What the backups hold, as the question lists it."""
+    rows = []
+    if held.night:
+        names = listed([app_named(app) for app in held.apps])
+        rows.append(HELD_USB if held.night.on_usb else filled(HELD_APPS, apps=names))
+    if held.immich:
+        rows.append(HELD_IMMICH)
+    if held.nextcloud:
+        rows.append(app_named(NEXTCLOUD))
+    if held.password_list:
+        rows.append(HELD_LOGINS)
+    return rows
+
+
+def parts_of(held):
+    """The parts to bring back, in their order: the logins and the VPN first, as the apps' first
+    start needs them."""
+    own_steps = [part for part, there in ((IMMICH, held.immich), (NEXTCLOUD, held.nextcloud)) if there]
+    return [*((LOGINS, VPN) if held.password_list else ()), *held.apps, *own_steps]
+
+
+def sources(held):
+    """Where the parts come from, as the journal keeps it."""
+    import immich_restore
+
+    def source(run):
+        return run and {'folder': str(run.path), 'made': run.made, 'on_usb': run.on_usb}
+
+    copy = held.immich and immich_restore.to_load(held.immich)
+    return {'night': source(held.night), 'password_list': source(held.password_list), immich_restore.COPY: copy}
+
+
+def source_run(journal, name):
+    """A source from the journal, as the Run it was."""
+    saved = journal.fact(name)
+    return saved and Run(Path(saved['folder']), saved['made'], saved['on_usb'])
+
+
+def bring_all(ctx, journal):
+    """Every part of this step brought back. RuntimeError when setup stops for one that could not
+    be, with the rest in place and the journal saying what is left."""
+    config = ctx.config
+    verify_storage(config)
+    bring_logins(ctx, journal)
+    old_logins.restore_vpn(config, journal, ctx.log)
+    failed = bring_apps(ctx, journal)
+    if failed:
+        go_on_without(ctx, failed)
+        for app, why in failed.items():
+            journal.set(app, WITHOUT, why)
+    app_restore.tidied(opened_folder(config))
+    if account_store.enabled(config):
+        old_logins.take_logins(config, *back_and_empty(config, journal))
+    journal.note(**{DONE: True})
+
+
+def bring_apps(ctx, journal):
+    """The media apps' settings brought back from the night; {app: why} of those that failed."""
+    apps = [part for part in journal.parts() if part not in NOT_APPS]
+    left = [app for app in apps if journal.state(app) in UNFINISHED]
+    night = opened_night(ctx, journal) if left else None
+    if left and night is None:
+        return dict.fromkeys(left, NO_PASSWORD)
+    with lock(ctx.config):
+        return app_restore.restore_apps(ctx.config, journal, apps, night, ctx.log)
+
+
+def bring_logins(ctx, journal):
+    """The old server's logins, once its backup password opens their list."""
+    if journal.state(LOGINS) != WAITING:
+        return
+    run = source_run(journal, 'password_list')
+
+    def unpack(password):
+        read_from(ctx.config, run, lambda folder: old_logins.unpack(journal, folder, password, ctx.log))
+        return True
+
+    if not with_old_password(ctx, unpack):
+        ctx.log(WITHOUT_LOGINS)
+        for part in (LOGINS, VPN):
+            journal.set(part, WITHOUT, NO_LIST_OPENED)
+
+
+def with_old_password(ctx, use, variant='logins'):
+    """`use(password)` with the old server's backup password: the one that opened something in
+    this run already, else asked for, up to PASSWORD_TRIES times. None when the person goes on
+    without it."""
+    if 'password' in GIVEN:
+        with contextlib.suppress(backup_secrets.WrongPassword):
+            return use(GIVEN['password'])
+    for _ in range(PASSWORD_TRIES):
+        try:
+            password = questions.ask('old_backup_password', getpass.getpass, variant=variant)
+        except EOFError:
+            return None
+        if not password:
+            return None
+        try:
+            done = use(password)
+        except backup_secrets.WrongPassword:
+            ctx.log(WRONG_PASSWORD)
+            continue
+        GIVEN['password'] = password
+        return done
+    return None
+
+
+def opened_folder(config):
+    """Where a night from the USB backup drive is opened: on the apps drive, for this step only."""
+    return Path(config['data_mount']) / app_restore.STAGING / OPENED_NIGHT
+
+
+def opened_night(ctx, journal):
+    """The folder of the night to restore from. One on the USB backup drive is opened first, and
+    the journal then names the opened copy, so the drive and the password are needed once. None
+    without the password."""
+    night = source_run(journal, 'night')
+    if not night.on_usb:
+        return night.path
+    into = opened_folder(ctx.config)
+    ensure_directory(into.parent, 0o700)
+    app_restore.tidied(into)  # half-opened by a run that was cut off
+    ensure_directory(into.parent, 0o700)
+    ctx.log(OPENING_NIGHT)
+
+    def open_it(password):
+        return read_from(
+            ctx.config, night, lambda copy: backup_secrets.open_app_settings(copy, into, password, out=ctx.log)
+        )
+
+    if with_old_password(ctx, open_it, variant='usb') is None:
+        return None
+    journal.note(night={'folder': str(into), 'made': night.made, 'on_usb': False})
+    return into
+
+
+def back_and_empty(config, journal):
+    """(the apps that are back, the apps that start empty): those that come back in a later step
+    of their own are in neither."""
+    states = journal.parts()
+    chosen = {account.split('_')[0] for account in account_store.selected(config, ('media', 'photos', 'nextcloud'))}
+    back = [app for app in chosen if states.get(app) == BACK]
+    later = {part for part in OWN_STEP if states.get(part) in UNFINISHED}
+    return back, [app for app in chosen if app not in back and app not in later]
+
+
+def nextcloud_given(config):
+    """For the Nextcloud step: whether the person said yes to bringing it back here already."""
+    journal = Journal(config)
+    return journal.answer is True and journal.state(NEXTCLOUD) in UNFINISHED
+
+
+def open_for_nextcloud(ctx, run, into):
+    """Nextcloud's own password files unpacked from its backup: with the password given in this
+    run when it opens them, else asked for as Nextcloud's step always did."""
+    if 'password' in GIVEN:
+        with contextlib.suppress(backup_secrets.WrongPassword):
+            return backup_secrets.restore(run, into, GIVEN['password'], out=ctx.log)
+    return backup_secrets.asked_restore(run, into, out=ctx.log)
+
+
+def nextcloud_back(config):
+    """The Nextcloud step brought Nextcloud back."""
+    journal = Journal(config)
+    if journal.state(NEXTCLOUD) in UNFINISHED:
+        journal.set(NEXTCLOUD, BACK)
 
 
 def go_on_without(ctx, failed):

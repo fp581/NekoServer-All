@@ -435,17 +435,20 @@ def ids_to_restore(config):
     return own_ids(files)
 
 
-def has_backups(config):
-    """The media drive holds a nightly backup or a monthly snapshot of a Nextcloud."""
+def newest_made(config):
+    """When the newest nightly backup or monthly snapshot of a Nextcloud on the media drive was
+    made (seconds), or None without one."""
     media = Path(config['media_mount'])
-    return bool(monthly_snapshots(media / NIGHTLY_DIR, nightly=True) or monthly_snapshots(media / MONTHLY_DIR))
+    runs = monthly_snapshots(media / NIGHTLY_DIR, nightly=True) + monthly_snapshots(media / MONTHLY_DIR)
+    return max((manifest['created_at'] for _, manifest in runs), default=None)
 
 
-def offered(ctx, app, ask=None, interactive=None, run=None):
+def offered(ctx, app, ask=None, interactive=None, run=None, given=False, ask_password=None):
     """Setup's offer for the state above: (True, None) when Nextcloud was brought back, or
     (False, the line the refusal adds: what was found), (False, None) when that state is
     not this one. `app`: the Nextcloud step's own pieces (compose_base, status,
-    settings_problem)."""
+    settings_problem). `given`: the person said yes already, when setup asked about every app
+    (bring_back.py); `ask_password`: as for restore."""
     config = ctx.config
     files = cloud_files(config)
     ids = ids_to_restore(config)
@@ -462,13 +465,13 @@ def offered(ctx, app, ask=None, interactive=None, run=None):
     lines, asked = question(files, backup)
     for line in lines:
         ctx.log(line)
-    if not (ask or guided_setup.yes_no)(asked):
+    if not given and not (ask or guided_setup.yes_no)(asked):
         return (
             False,
             f'This server\'s Nextcloud backup of {backup.date} is on the media drive. You chose not to bring it back.',
         )
     try:
-        restore(ctx, backup, ids, app, run or subprocess.run)
+        restore(ctx, backup, ids, app, run or subprocess.run, ask_password)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
         return False, TryAgain(RESTORE_FAILED.format(date=backup.date, why=str(exc).rstrip('.')))
     return True, None

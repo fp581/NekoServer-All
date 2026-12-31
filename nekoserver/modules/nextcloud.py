@@ -2,6 +2,7 @@
 
 import json
 import account_store
+import bring_back
 from translatable import as_given, counted, filled, technical
 from translatable import listed as listing  # a local "listed" (occ's answer) is in listed_accounts
 import neko_common
@@ -34,7 +35,8 @@ from recovery_tools import lock
 
 # account_credentials: Nextcloud's administrator password is chosen there before it
 # is installed (the other apps get their accounts afterwards, in the accounts step).
-DEPENDENCIES = ['docker', 'recovery', 'account_credentials']
+# bring_back: a rebuilt server's one question about its backups is answered there.
+DEPENDENCIES = ['docker', 'recovery', 'account_credentials', 'bring_back']
 DESCRIPTION = 'Install Nextcloud: your own cloud for files, calendars and contacts'
 HTML, POSTGRES = 'appdata/nextcloud/html', 'appdata/nextcloud/postgres'  # under the data SSD
 DEFINITION = 'compose/nextcloud'  # the folder of its Compose file, there too
@@ -1004,6 +1006,7 @@ def restore_pieces(ctx, opts):
             ctx.persist_config()
         if account_store.enabled(config):
             account_store.mark_restored(config, 'nextcloud')
+        bring_back.nextcloud_back(config)
 
     return SimpleNamespace(compose_base=compose_base, status=status, settings_problem=settings_problem, adopt=adopt)
 
@@ -1036,7 +1039,12 @@ def run(ctx):
         if fresh:
             # Only the SSD replaced: setup offers to bring this server's own Nextcloud back
             # from its backup on the HDD (nextcloud_restore), else it installs a new one.
-            restored, found = nextcloud_restore.offered(ctx, restore_pieces(ctx, opts))
+            restored, found = nextcloud_restore.offered(
+                ctx,
+                restore_pieces(ctx, opts),
+                given=bring_back.nextcloud_given(config),
+                ask_password=lambda run_, into: bring_back.open_for_nextcloud(ctx, run_, into),
+            )
             fresh = not restored
             if fresh:
                 first_install(ctx, opts, chosen, image, (folder, manifest, env, managed), found)

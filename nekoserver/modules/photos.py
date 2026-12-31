@@ -18,7 +18,8 @@ from neko_common import (
     immich_wanted,
 )
 
-DEPENDENCIES = ['docker', 'account_credentials']  # Immich's login is chosen before it first starts
+# Immich's login is chosen, and setup asked about a rebuilt server's backup, before it first starts.
+DEPENDENCIES = ['docker', 'account_credentials', 'bring_back']
 DESCRIPTION = 'Install Immich: photos and videos from your phones'
 IMMICH_COMPOSE = 'https://github.com/immich-app/immich/releases/download/{version}/docker-compose.yml'
 IMMICH_MAJOR = SHARED['immich_major']['supported']

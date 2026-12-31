@@ -17,6 +17,7 @@ STEP_EXPLANATIONS = {
     'server_os': 'Stops this server from going to sleep and keeps its logs from growing without end.',
     'docker': 'Installs Docker, which runs each app in its own container, with its data on the apps drive.',
     'recovery_checkpoint': 'Saves a note of how Docker is set up, so a reinstall can connect your apps again.',
+    'bring_back': 'On a rebuilt server, brings your apps back from the backups of the old one, once you say yes. Otherwise it does nothing.',
     'media': 'Installs Jellyfin (films and shows), Navidrome (music), Seerr, Sonarr, Radarr, Bazarr (subtitles), Lidarr, Prowlarr and qBittorrent.',
     'photos': 'Installs Immich, your own photo backup and gallery, with an archive copy of every original.',
     'photo_preservation': 'Schedules a weekly copy of the photo originals and the photo database to the media drive.',
@@ -470,6 +471,8 @@ ASKED_DURING = {
     'assistant': 'Which AI model to use',
     'download_vpn': "Where your VPN provider's file is, if none is saved yet (and its login, if it needs one)",
     'phone': 'Signing in to Tailscale, and setting up your phone',
+    # Asked before the apps start, when the apps drive is another one now (asked_during).
+    'bring_back': 'Whether to bring your apps back as they were, from your backups (with the backup password)',
     # Asked right after Tailscale and the drives, when the step's own rule says so (asked_during).
     'family_nest': 'Whether to restore your folders from a Family Nest (with its Recovery Kit and passphrase)',
 }
@@ -542,6 +545,8 @@ def asked_during(config, now, key):
     """Setup stops to ask about this part, with the switches as they stand (`now`)."""
     if key in now and not counts(now, key):
         return False
+    if key == 'bring_back':
+        return APPS_DRIVE_ROLE in drives_changed(config)
     if key == 'family_nest':
         from modules import family_nest
 
@@ -602,8 +607,9 @@ RECOVER_COMMAND = 'sudo bash install.sh --recover'
 APPS_DRIVE_ROLE = 'data_ssd'
 NEW_DRIVE_HAPPENS = {
     APPS_DRIVE_ROLE: (
-        'The apps drive is a different one now, and setup copies nothing to it from the old one: the apps start with new '
-        'accounts and settings. To restore the old ones after setup, open the recovery menu:  {command}'
+        'The apps drive is a different one now, and setup copies nothing to it from the old one. If your backups hold the '
+        "apps' settings, setup asks whether to bring them back. Otherwise the apps start with new accounts and settings. To "
+        'restore anything else after setup, open the recovery menu:  {command}'
     ),
     'media_hdd': (
         'The media drive is a different one now, and setup copies nothing to it from the old one. Files and backups that '

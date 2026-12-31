@@ -52,6 +52,7 @@ STEPS = {
     'server_os': 'No-sleep and log limits',
     'docker': 'Docker',
     'recovery_checkpoint': 'Recovery checkpoint',
+    'bring_back': 'Your apps from before',
     'media': 'Media apps',
     'photos': 'Immich (photos)',
     'photo_preservation': JOB_NAMES['archive'],
@@ -90,6 +91,7 @@ STEP_GROUPS = (
         'Your apps',
         (
             'account_credentials',
+            'bring_back',
             'media',
             'photos',
             'nextcloud',

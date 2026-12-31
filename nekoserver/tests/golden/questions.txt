@@ -22,6 +22,8 @@ backup_secrets.py
     Confirm backup password:
     Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time):
 bring_back.py
+    Bring your apps back as they were on {date}? — Setup found a backup of your old server on {place}. It holds {held}. Setup puts everything in place before the apps start. The backup is not changed. If you start with empty apps, setup does not ask again.
+    What is the backup password of your old server? — You chose it when you set that server up. It opens your app logins. It is not the dashboard PIN or an app's password. | What is the backup password of your old server? — You chose it when you set that server up. The app settings on the USB backup drive open only with it. It is not the dashboard PIN or an app's password.
     Go on without {parts}? — Setup could not bring this back; the reason is above. Going on starts it empty, and setup does not offer to bring it back again. The backup stays, and RECOVERY.md says how to use it by hand.
 download_vpn.py
     What is the password for this VPN file? — Setup saves it with the VPN file, where only the system can read it.

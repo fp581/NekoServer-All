@@ -28,8 +28,9 @@ def digest(body):
 class RebuiltServer:
     """The drives, the settings, and what the old server left on its backup drive."""
 
-    def __init__(self, root, services=('jellyfin', 'sonarr', 'radarr')):
+    def __init__(self, root, services=('jellyfin', 'sonarr', 'radarr'), keys=None):
         self.root = Path(root)
+        self.keys = keys or self.root / 'old-keys'  # the old server's; making them takes a second
         self.data, self.media, self.usb = self.root / 'ssd', self.root / 'hdd', self.root / 'usb'
         self.home = self.root / 'root'  # root's own folder, for the opened list of app passwords
         for folder in (self.data / 'installer', self.media / 'backups', self.usb, self.home):
@@ -99,19 +100,21 @@ class RebuiltServer:
         return run
 
     def old_key(self):
-        keys = self.root / 'old-keys'
-        if not keys.exists():
-            backup_secrets.create_key(PASSWORD, keys)
-        return keys
+        if not self.keys.exists():
+            backup_secrets.create_key(PASSWORD, self.keys)
+        return self.keys
 
     def seal(self, folder, members, archive):
         """`members` (paths in `folder`) in the CMS envelope `archive`, with the old key beside it."""
+        packed = self.root / 'packed.tar'
+        subprocess.run(['tar', '--create', '--file', str(packed), '-C', str(folder), '--', *members], check=True)
+        self.seal_file(packed, archive)
+
+    def seal_file(self, plain, archive):
+        """The file `plain` in the CMS envelope `archive`, with the old key beside it."""
         keys = self.old_key()
-        packed = subprocess.run(
-            ['tar', '--create', '--file', '-', '-C', str(folder), '--', *members], capture_output=True, check=True
-        ).stdout
         seal = ['openssl', 'cms', '-encrypt', '-binary', '-aes256', '-outform', 'DER', '-out', str(archive)]
-        subprocess.run([*seal, str(keys / backup_secrets.CERT_NAME)], input=packed, check=True)
+        subprocess.run([*seal, str(keys / backup_secrets.CERT_NAME)], input=plain.read_bytes(), check=True)
         for name in (backup_secrets.KEY_NAME, backup_secrets.CERT_NAME):
             (archive.parent / name).write_bytes((keys / name).read_bytes())
 
