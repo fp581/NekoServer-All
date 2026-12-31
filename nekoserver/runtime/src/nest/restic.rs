@@ -208,7 +208,9 @@ pub enum Event {
     /// The snapshot was saved.
     Summary {
         snapshot_id: String,
-        data_added: u64,
+        /// What was added at the nest, as it was sent: packed. "data_added" is the size
+        /// before that, up to twice as much. None from a restic before 0.17, which does not say.
+        data_sent: Option<u64>,
         files_new: u64,
         files_changed: u64,
         total_bytes: u64,
@@ -246,7 +248,7 @@ pub fn event(line: &str) -> Event {
         },
         "summary" if v["snapshot_id"].is_string() => Event::Summary {
             snapshot_id: v["snapshot_id"].as_str().unwrap_or("").to_string(),
-            data_added: number(&v, "data_added"),
+            data_sent: v["data_added_packed"].as_u64(),
             files_new: number(&v, "files_new"),
             files_changed: number(&v, "files_changed"),
             total_bytes: number(&v, "total_bytes_processed"),
@@ -500,10 +502,20 @@ mod tests {
 
     #[test]
     fn summary_unreadable_and_failure_lines_are_read() {
-        let summary = r#"{"message_type":"summary","files_new":30,"files_changed":0,"data_added":314595856,"total_bytes_processed":314572800,"snapshot_id":"4f2a9c1e0b"}"#;
+        let summary = r#"{"message_type":"summary","files_new":30,"files_changed":0,"data_added":314595856,"data_added_packed":157000000,"total_bytes_processed":314572800,"snapshot_id":"4f2a9c1e0b"}"#;
         assert!(
-            matches!(event(summary), Event::Summary { ref snapshot_id, data_added: 314595856, .. } if snapshot_id == "4f2a9c1e0b")
+            matches!(event(summary), Event::Summary { ref snapshot_id, data_sent: Some(157_000_000), .. } if snapshot_id == "4f2a9c1e0b")
         );
+        // An earlier restic says only the size before packing, which is not what was sent.
+        let earlier =
+            r#"{"message_type":"summary","data_added":314595856,"snapshot_id":"4f2a9c1e0b"}"#;
+        assert!(matches!(
+            event(earlier),
+            Event::Summary {
+                data_sent: None,
+                ..
+            }
+        ));
         let error = r#"{"message_type":"error","error":{"message":"open /home/a/locked.db: permission denied"},"during":"archival","item":"/home/a/locked.db"}"#;
         assert_eq!(
             event(error),

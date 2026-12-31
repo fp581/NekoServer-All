@@ -16,6 +16,7 @@ Small fixes of what was found in 2.0.0.
 - **The alert about a drive that is not connected no longer calls apps stopped that still run**: before, it said that the apps using an Extra drive were stopped, also while they ran. Now it names the apps that stopped, and the ones that run but can't reach their files.
 - **Setup says what the monthly check keeps, and that the apps are offline meanwhile**: it keeps the newest snapshot of each of the last 3 months, not the newest 3 snapshots. While it works, your apps are offline for 20 minutes or longer. The guides say the same.
 - **A full space at a Family Nest gets advice that helps, once**: before, the page also told you to untick your photos or to back up fewer folders. That frees no space, because the earlier backups at the nest keep it. Now it says to ask for a bigger space, and says so in one place on the card.
+- **"New data sent" on the Family Nest page is what was really sent**: before, it was the size of the files before they were packed, up to about twice as much. With a restic too old to say what it sent, the page gives no number.
 
 ## v2.0.0
 

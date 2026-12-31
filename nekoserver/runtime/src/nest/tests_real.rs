@@ -599,11 +599,11 @@ fn an_interrupted_upload_is_resumed() {
     job.join().unwrap().unwrap();
     let done = nest.status();
     assert_eq!(done["state"], "completed", "{done}");
-    let added = done["last_success"]["data_added"].as_u64().unwrap();
-    eprintln!("data added by the retry: {added} of 800000000 bytes");
+    let sent = done["last_success"]["data_sent"].as_u64().unwrap();
+    eprintln!("data sent by the retry: {sent} of 800000000 bytes");
     assert!(
-        added < 400_000_000,
-        "the retry sent again what the nest had: {added} bytes"
+        sent < 400_000_000,
+        "the retry sent again what the nest had: {sent} bytes"
     );
 }
 

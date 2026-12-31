@@ -708,7 +708,8 @@ struct Ended {
     reason: String,
     unreadable: Vec<String>,
     unreadable_count: u64,
-    data_added: u64,
+    /// What was sent to the nest, when restic says it.
+    data_sent: Option<u64>,
     files_new: u64,
     /// The files restic read and saved.
     total_files: u64,
@@ -723,7 +724,7 @@ impl Ended {
             reason,
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         }
@@ -1021,7 +1022,7 @@ impl<'a> Backup<'a> {
             reason: String::new(),
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         };
@@ -1048,9 +1049,9 @@ impl<'a> Backup<'a> {
                     ended.unreadable.push(item);
                 }
             }
-            Event::Summary { snapshot_id, data_added, files_new, total_files, .. } => {
+            Event::Summary { snapshot_id, data_sent, files_new, total_files, .. } => {
                 ended.snapshot = snapshot_id;
-                ended.data_added = data_added;
+                ended.data_sent = data_sent;
                 ended.files_new = files_new;
                 ended.total_files = total_files;
             }
@@ -1110,7 +1111,7 @@ impl<'a> Backup<'a> {
             let _ = refresh_snapshots(self.place, &self.invite);
             return Ok(());
         }
-        self.status["last_success"] = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_added": ended.data_added});
+        self.status["last_success"] = json!({"at": super::now(), "snapshot": ended.snapshot, "files_new": ended.files_new, "data_sent": ended.data_sent});
         self.status["attempt"] = json!(0);
         self.status["next_retry_at"] = Value::Null;
         self.status["error_kind"] = Value::Null;
@@ -1123,11 +1124,7 @@ impl<'a> Backup<'a> {
         }
         if ended.kind == Kind::Done {
             self.status["unreadable"] = Value::Null;
-            let words = filled(
-                "Backup completed. New data sent: {size}.",
-                &[("size", &super::size_words(ended.data_added))],
-            );
-            self.say("completed", &words)?;
+            self.say("completed", &completed_words(ended.data_sent))?;
         } else {
             self.status["unreadable"] =
                 json!({"count": ended.unreadable_count, "items": ended.unreadable});
@@ -1307,6 +1304,17 @@ fn full_advice(app_files: (bool, bool)) -> &'static str {
         (true, false) => "Your photos were not saved this time. Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
         (false, true) => "Your Nextcloud files were not saved this time. Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
         (false, false) => "Ask {who} for a bigger space. Then press Back up now on the Family Nest page.",
+    }
+}
+
+/// What a completed backup says, with how much was sent when restic says it.
+fn completed_words(sent: Option<u64>) -> String {
+    match sent {
+        Some(sent) => filled(
+            "Backup completed. New data sent: {size}.",
+            &[("size", &super::size_words(sent))],
+        ),
+        None => "Backup completed.".to_string(),
     }
 }
 
@@ -3529,6 +3537,18 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_backup_says_what_was_sent_only_when_it_is_known() {
+        assert_eq!(
+            completed_words(Some(3_200_000_000)),
+            format!(
+                "Backup completed. New data sent: {}.",
+                super::super::size_words(3_200_000_000)
+            )
+        );
+        assert_eq!(completed_words(None), "Backup completed.");
+    }
+
+    #[test]
     fn a_backup_with_files_skipped_still_counts_as_a_backup() {
         let (root, place, invite) = paired_place("skipped");
         let lock = crate::testkit::lock_now(&place.client_file("backup.lock"));
@@ -3538,7 +3558,7 @@ mod tests {
             reason: String::new(),
             unreadable: vec!["/srv/Downloads/part.tmp".into()],
             unreadable_count: 1,
-            data_added: 10,
+            data_sent: Some(10),
             files_new: 1,
             total_files: 0,
         };
@@ -3595,7 +3615,7 @@ mod tests {
             reason: String::new(),
             unreadable: vec!["/srv/photos/a.jpg".into()],
             unreadable_count: 500,
-            data_added: 10,
+            data_sent: Some(10),
             files_new: 1,
             total_files: 100,
         };
@@ -3802,7 +3822,7 @@ mod tests {
             reason: "no route".into(),
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         };
@@ -4012,7 +4032,7 @@ mod tests {
             reason: "connection lost".into(),
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         };
@@ -4049,7 +4069,7 @@ mod tests {
             reason: "connection lost".into(),
             unreadable: vec![],
             unreadable_count: 0,
-            data_added: 0,
+            data_sent: None,
             files_new: 0,
             total_files: 0,
         };
