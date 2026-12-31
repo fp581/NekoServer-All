@@ -575,7 +575,7 @@ def _run(ctx):
     checked_model(json.loads(shown.stdout), upload, db, cfg)
     compose_up(base, 'Immich', ctx.log, 1200)
     ctx.log(
-        f'Immich is running. It keeps your photos in {upload}. A weekly copy of them goes to {archive}, a separate folder: a '
+        f'Immich is running. It keeps your photos in {upload}. A nightly copy of them goes to {archive}, a separate folder: a '
         'photo deleted in Immich stays in that copy.'
     )
     immich_copies.earlier_left(cfg, base, upload, ctx.log)

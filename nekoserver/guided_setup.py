@@ -27,6 +27,8 @@ THE_JOBS = {
     'host': 'the server settings backup',
     'maintenance': 'the monthly check',
 }
+# The Immich database backup on the day of the weekly USB copy, which has a time of its own.
+DATABASE_BEFORE_USB = 'the Immich database backup on the USB copy’s day'
 # When a nightly job that a backup time moved runs first (the backups page's review).
 NEXT_NIGHT = 'the next night'
 
@@ -1492,19 +1494,20 @@ def times_settled(ctx, output, how):
 def jobs_moved(config, now, chosen):
     """On a server set up by an older release the music backup, the server settings backup
     and Immich's database copy had times of their own; from "backup_times" they keep a
-    fixed distance from the daily and weekly times (job_times). Each one `chosen` moves,
+    fixed distance from the daily or weekly time (job_times). Each one `chosen` moves,
     in words ("the music backup moves from 03:45 to 22:30"), so nothing changes unsaid."""
     from neko_common import BACKUP_TIMES, job_times, photo_schedule
 
     after = job_times({**config, BACKUP_TIMES: chosen})
-    weekly = photo_schedule(config) == 'weekly'
-    database = 'photo_database_weekly' if weekly else 'photo_database'
-    moved = []
-    for job, words in (
+    jobs = [
         ('music', THE_JOBS['music']),
         ('host', THE_JOBS['host']),
-        (database, THE_JOBS['database']),
-    ):
+        ('photo_database', THE_JOBS['database']),
+    ]
+    if photo_schedule(config) == 'weekly':
+        jobs.append(('photo_database_weekly', DATABASE_BEFORE_USB))
+    moved = []
+    for job, words in jobs:
         before, later = job_said(now, job), job_said(after, job)
         if before != later:
             moved.append(f'{words} moves from {before} to {later}')
@@ -1559,6 +1562,13 @@ def daily_words(config):
 
     if music_backed_up(config):
         parts.append(filled('{backup} 30 minutes before it', backup=THE_JOBS['music']))
+    if media_group(config, 'photos'):
+        before = (
+            '{backup} 2 hours 45 minutes before it'
+            if parts
+            else '{backup} 2 hours 45 minutes before the time you choose'
+        )
+        parts.append(filled(before, backup=THE_JOBS['database']))
     # The settings copy runs an hour after the daily time on every server (job_times),
     # with or without media apps.
     hour_after = '{backup} an hour after it' if parts else '{backup} an hour after the time you choose'
@@ -1581,7 +1591,7 @@ def weekly_words(config):
     what = listed(taken + ['the password list', 'the app settings'])
     if not photos:
         return what
-    return filled('{copied}, with {backup} 45 minutes before it', copied=what, backup=THE_JOBS['database'])
+    return filled('{copied}, with {backup} 90 minutes before it', copied=what, backup=THE_JOBS['database'])
 
 
 WEEKLY_HINT = 'Type a time of day as HH:MM, for example 03:00.'

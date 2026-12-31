@@ -19,6 +19,7 @@ Small fixes of what was found in 2.0.0.
 - **"New data sent" on the Family Nest page is what was really sent**: before, it was the size of the files before they were packed, up to about twice as much. With a restic too old to say what it sent, the page gives no number.
 - **The databases of Immich and Nextcloud no longer restart themselves on a very slow drive**: when a check of the database took too long, what was left of it could make the database restart all its processes, and the app lost its connection for a moment. The databases now run under a small helper process that clears such leftovers. Setup starts both databases again once for this change.
 - **After a rebuild, setup says why Immich shows no photos yet, and what to do**: this happens when the Family Nest answers only after setup made a new, empty Immich. The photo files come back, but the list of your photos, albums and people is still in the backup. Setup now names the copy that brings them back, as it does for Nextcloud. RECOVERY.md has the steps.
+- **After a rebuild, Immich lists your photos up to the night before**: Immich's database, the list of your photos and albums, was copied once a week, so a rebuilt server could miss up to a week of photos in Immich. Now it is copied every night, and the newest 7 copies are kept instead of 4. The copy is made before the Family Nest's nightly backup and before the weekly USB copy, so both take the newest one along. Immich pauses for a minute or two each night for it.
 
 ## v2.0.0
 

@@ -428,7 +428,7 @@ class InstallerFlowTests(unittest.TestCase):
                 template['photos']['database_keep'],
                 template['maintenance']['keep_snapshots'],
             ),
-            (3, 3, 4, 3),  # 3 nightly backups of each kind, 1 to 7 at most
+            (3, 3, 7, 3),  # 3 nightly backups of each kind, 1 to 7 at most
         )
         config = json.loads(self.config.read_text())
         config.pop('backup_counts_reviewed', None)  # an older settings file
@@ -460,7 +460,29 @@ class InstallerFlowTests(unittest.TestCase):
             self.assertIs(saved['app_backup']['keep_snapshots_earlier'], True)
             self.assertNotIn('backup_counts_reviewed', saved)
         self.assertIn('the newest 14 nightly app backups are still kept', '\n'.join(logged))
-        self.assertIn('the newest 8 weekly Immich database copies are still kept', '\n'.join(logged))
+        self.assertIn('the newest 8 Immich database copies are still kept', '\n'.join(logged))
+
+    def test_the_four_weekly_database_copies_become_a_week_of_nightly_ones_once(self):
+        """Four copies reached back four weeks, and would reach back four days now."""
+
+        def reviewed(**photos):
+            config = {'photos': photos}
+            lines, changed = installer.keep_a_week_of_database_copies(config)
+            self.assertTrue(changed)
+            return config, lines
+
+        config, lines = reviewed(database_keep=4)
+        self.assertEqual(config['photos']['database_keep'], 7)
+        self.assertIn('every night now, not once a week, and the newest 7 copies are kept, not 4', lines[0])
+        # A 4 written after that is someone's choice.
+        config['photos']['database_keep'] = 4
+        self.assertEqual(installer.keep_a_week_of_database_copies(config), ([], False))
+        self.assertEqual(config['photos']['database_keep'], 4)
+        # Any other count was chosen, and the older schedule made a copy every night already.
+        for photos in ({'database_keep': 2}, {'database_keep': 4, 'backup_schedule': 'legacy'}, {}):
+            with self.subTest(photos):
+                config, lines = reviewed(**photos)
+                self.assertEqual((config['photos'], lines), (photos, []))
 
     def test_the_earlier_defaults_are_asked_about_once_and_the_answer_kept(self):
         config = {
@@ -477,7 +499,7 @@ class InstallerFlowTests(unittest.TestCase):
                 config['host_backup']['keep_snapshots'],
                 config['photos']['database_keep'],
             ),
-            (14, 14, 4),
+            (14, 14, 7),
         )
         self.assertTrue(config[installer.RETENTION_REVIEWED])
         # Reviewed: an 8 seen later is a choice, never asked about or changed again.

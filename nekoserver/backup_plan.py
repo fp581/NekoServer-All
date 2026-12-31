@@ -10,8 +10,8 @@ nothing on a drive.
 
 Two backups are counted by the 1-to-7 rule: the nightly app backups ("app_backup") and the
 nightly settings backups ("host_backup"). Each has its own count; a count is a number of
-backups of that one kind that finished, not of days. The weekly Immich database copies
-and the monthly snapshots have counts of their own (4 and 3, unchanged). The photo
+backups of that one kind that finished, not of days. The nightly Immich database copies
+and the monthly snapshots have counts of their own (7 and 3). The photo
 archive, the films, shows and music, and the offline copy are never counted: nothing is
 removed from them because "only N are kept".
 
@@ -27,7 +27,15 @@ from pathlib import Path
 
 import placement
 from modules import app_backup, host_backup, storage
-from neko_common import SHARED, job_times, media_group, media_services, music_backed_up, photo_schedule
+from neko_common import (
+    DATABASE_KEEP_DEFAULT,
+    SHARED,
+    job_times,
+    media_group,
+    media_services,
+    music_backed_up,
+    photo_schedule,
+)
 
 DEFAULT, LEAST, MOST = app_backup.KEEP_DEFAULT, app_backup.KEEP_LEAST, app_backup.KEEP_MOST
 # The backups the 1-to-7 count applies to: (what is counted, their folder on the backup drive).
@@ -191,8 +199,18 @@ def covers(keep, every_days, unit):
     return f'about the last {keep} {unit}{"" if keep == 1 else "s"}, when every backup runs', days
 
 
-def weekly(times, day='usb_day', time='usb'):
-    return f'every week, {DAYS[times[day]]} at {times[time]}'
+def weekly(times):
+    return f'every week, {DAYS[times["usb_day"]]} at {times["usb"]}'
+
+
+def nightly_photos(times):
+    """When the job for Immich's photos and database runs: each night, but on the USB copy's day
+    before that copy (photo_preservation.database_calendar)."""
+    nightly, before_usb = times['photo_database'], times['photo_database_weekly']
+    said = f'every night at {nightly}'
+    return (
+        said if nightly == before_usb else f'{said}, but on {DAYS[times["photo_database_weekly_day"]]} at {before_usb}'
+    )
 
 
 def same_drive(config, row, choice, drive):
@@ -258,11 +276,8 @@ def table(config, held=None):
         'host',
     )
     if media_group(config, 'photos'):
-        often = (
-            weekly(times)
-            if photo_schedule(config) == 'weekly'
-            else f"every {photos.get('archive_interval_minutes', 360)} minutes"
-        )
+        one_job = photo_schedule(config) == 'weekly'
+        often = nightly_photos(times) if one_job else f"every {photos.get('archive_interval_minutes', 360)} minutes"
         row(
             'photo_archive',
             'Your photos and videos (Immich)',
@@ -272,16 +287,16 @@ def table(config, held=None):
             (FROM_THE_FIRST, None),
             same=same_drive(config, 'photos', placement.DATA, drive),
         )
-        keep = photos.get('database_keep', 4)
+        keep = photos.get('database_keep', DATABASE_KEEP_DEFAULT)
         row(
             'photo_database',
             "Immich's database: albums, people, faces and settings",
             (drive, 'backups/immich-database'),
-            weekly(times, 'photo_database_weekly_day', 'photo_database_weekly'),
-            kept_words(keep, 'weekly copies'),
-            covers(keep, 7, 'week'),
+            nightly_photos(times) if one_job else f"every night at {times['photo_database']}",
+            kept_words(keep, 'nightly copies'),
+            covers(keep, 1, 'night'),
             same=same_drive(config, 'photos', placement.INSTALL, drive),
-            note='This count is its own (4 on a new server); the 1-to-7 number does not apply to it.',
+            note='This count is its own (7 on a new server); the 1-to-7 number does not apply to it.',
         )
     keep = config.get('maintenance', {}).get(app_backup.KEEP, 3)
     row(

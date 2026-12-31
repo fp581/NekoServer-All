@@ -427,7 +427,7 @@ your photos and files to the backup.
 **Always included.** Besides your photos, files and folders, every backup takes what the apps need to come
 back on a new server, from the media drive, as far as this server has them: the list of app
 passwords (`backups/password-lists`, sealed with your backup password), the nightly backup
-of the apps' settings (`backups/media-applications`), Immich's weekly database copies
+of the apps' settings (`backups/media-applications`), Immich's nightly database copies
 (`backups/immich-database`: albums, people, faces) and Nextcloud's nightly backup
 (`backups/nextcloud-nightly`: its settings, program and database). They go along even when
 you choose nothing else, and count toward your space. The page lists them with their size.

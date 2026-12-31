@@ -1920,8 +1920,8 @@ fn job_row(
         return json!({"id":key,"name":name,"status":"disabled","last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":why,"restore":[]});
     }
     let (state, reason) = job.verdict(now);
-    // The service that does the work, for the page's log commands (the weekly photo
-    // schedule's, an upgrade's own instance).
+    // The service that does the work, for the page's log commands (the one job of the
+    // photos and the database, an upgrade's own instance).
     let mut row = json!({"id":key,"name":name,"status":state,"last_success":job.success,"last_attempt":job.start,"timer":job.timer,"reason":reason,"restore":restore_tests(cfg,key),"unit":format!("{}.service", job.unit)});
     job.mark(&mut row, state, away);
     let journal = Path::new(common::journal("maintenance"));
@@ -2014,15 +2014,15 @@ impl JobSeen {
         (now, ok, look): (f64, bool, bool),
         (key, unit, base_max): (&'static str, &'static str, f64),
     ) -> JobSeen {
-        let weekly =
+        // One job a night for both (its name in the settings is from when it was weekly).
+        let one_photo_job =
             cfg["photos"]["backup_schedule"] == "weekly" && ["archive", "database"].contains(&key);
-        let report_key = if weekly { "database" } else { key };
-        let unit = if weekly {
+        let report_key = if one_photo_job { "database" } else { key };
+        let unit = if one_photo_job {
             "nekoserver-immich-db-backup"
         } else {
             unit
         };
-        let max = job_max(cfg, key, weekly, base_max);
         let mut saved = if ok {
             common::json(
                 &Path::new(text(&cfg["data_mount"]))
@@ -2057,6 +2057,11 @@ impl JobSeen {
         let start = num(&saved["started_at"], 0.0, now + 60.0);
         // Never succeeded: due one interval (plus a day) after its schedule was set up.
         let installed = timer_installed_at(&unit);
+        let max = if one_photo_job {
+            photo_job_max(installed, now)
+        } else {
+            job_max(cfg, key, base_max)
+        };
         let mut timer = timer_of(&unit);
         // A failed monthly check's next night comes before next month's run.
         if key == "maintenance" {
@@ -2067,7 +2072,7 @@ impl JobSeen {
             // A run with no start time can't be judged as fresh.
             start.as_f64().is_none_or(|t| now - t > max)
         } else {
-            let weekly = weekly || ["updates", "external"].contains(&key);
+            let weekly = ["updates", "external"].contains(&key);
             // A run done in part ran too (the settings backup with Steam open, say): the
             // job is not overdue, and its own reason stays on the card.
             let partial = common::shown_time(&saved["last_partial"], now).as_f64();
@@ -2242,11 +2247,23 @@ fn restart_done(saved: &mut Value, booted: f64) {
     }
     saved["missing"] = json!(left);
 }
+/// How long (seconds) a job that runs every night may go without a success.
+const NIGHTLY_MAX: f64 = 172800.0;
+/// The same for one that ran once a week.
+const WEEKLY_MAX: f64 = 864000.0;
+/// How long (seconds) the photos' and the database's one job may go without a success. Up to
+/// 2.0.0 it ran once a week, so for the first nights of a schedule just written (`installed`)
+/// a copy made the week before is not overdue.
+fn photo_job_max(installed: Option<f64>, now: f64) -> f64 {
+    if installed.is_some_and(|at| now - at <= NIGHTLY_MAX) {
+        WEEKLY_MAX
+    } else {
+        NIGHTLY_MAX
+    }
+}
 /// How long (seconds) job `key` may go without a success before it is overdue.
-fn job_max(cfg: &Value, key: &str, weekly: bool, base_max: f64) -> f64 {
-    if weekly {
-        864000.0
-    } else if key == "archive" {
+fn job_max(cfg: &Value, key: &str, base_max: f64) -> f64 {
+    if key == "archive" {
         cfg["photos"]["archive_interval_minutes"]
             .as_u64()
             .filter(|v| (15..=10080).contains(v))
@@ -10648,14 +10665,19 @@ mod split_helpers {
         assert_eq!(job_status(&json!({"status": "pass"}), true), "partial");
 
         let every = |minutes: u64| json!({"photos": {"archive_interval_minutes": minutes}});
-        assert_eq!(job_max(&every(60), "archive", true, 100.0), 864000.0);
-        assert_eq!(job_max(&every(60), "archive", false, 100.0), 7200.0);
-        assert_eq!(job_max(&every(60), "archive", false, 1e6), 1e6);
+        assert_eq!(job_max(&every(60), "archive", 100.0), 7200.0);
+        assert_eq!(job_max(&every(60), "archive", 1e6), 1e6);
         // Out of the setting's range (15 minutes to a week): the job's own limit.
-        assert_eq!(job_max(&every(10), "archive", false, 100.0), 100.0);
-        assert_eq!(job_max(&every(10081), "archive", false, 100.0), 100.0);
-        assert_eq!(job_max(&every(15), "archive", false, 100.0), 1800.0);
-        assert_eq!(job_max(&every(60), "music", false, 100.0), 100.0);
+        assert_eq!(job_max(&every(10), "archive", 100.0), 100.0);
+        assert_eq!(job_max(&every(10081), "archive", 100.0), 100.0);
+        assert_eq!(job_max(&every(15), "archive", 100.0), 1800.0);
+        assert_eq!(job_max(&every(60), "music", 100.0), 100.0);
+        // The nightly copy of the photos and the database: overdue after two nights, but not
+        // on the day its schedule took the place of the weekly one.
+        let now = 100.0 * 86400.0;
+        assert_eq!(photo_job_max(Some(now - 3600.0), now), WEEKLY_MAX);
+        assert_eq!(photo_job_max(Some(now - 3.0 * 86400.0), now), NIGHTLY_MAX);
+        assert_eq!(photo_job_max(None, now), NIGHTLY_MAX);
 
         let none = json!({});
         assert_eq!(
@@ -10712,7 +10734,7 @@ mod job_pins {
         let report = |key: &str, saved: Value| {
             fs::write(jobs.join(format!("{key}.json")), saved.to_string()).unwrap()
         };
-        // The weekly photo schedule: the archive's row reads the database job's report,
+        // One job for the photos and the database: the archive's row reads the database job's report,
         // and names its unit.
         report(
             "database",

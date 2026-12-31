@@ -1219,7 +1219,7 @@ class LocationTests(unittest.TestCase):
         self.assertIn('the media drive: 1800 GB free, the most room  (recommended)', said)
         self.assertIn('The backups follow wherever you choose', said)
         # Photos on the media drive have their archive copy there too.
-        self.assertIn('so is their weekly archive copy', said)
+        self.assertIn('so is their archive copy', said)
         self.assertEqual(ctx.saved, 1)
         # A big SSD: photos and music there.
         self.config.pop('locations')

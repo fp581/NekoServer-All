@@ -331,8 +331,8 @@ const JOB_UNITS = {
   upgrade: 'nekoserver-upgrade-resume.service',
   cards: 'nekoserver-cards.service'
 };
-/* The service a job runs as: the status says (the weekly photo schedule runs the
-   database copy, an upgrade runs as nekoserver-upgrade@<release>), else the usual one. */
+/* The service a job runs as: the status says (one job copies the photos and the
+   database, an upgrade runs as nekoserver-upgrade@<release>), else the usual one. */
 function jobUnit(job) {
   const said = text(job?.unit);
   return /^nekoserver-[A-Za-z0-9@._-]{1,80}\.service$/.test(said) ? said : JOB_UNITS[job?.id] || null;
@@ -908,7 +908,7 @@ function issueCollector() {
   return { rows, add };
 }
 /* The jobs that stop apps for a while, each with the one app it pauses ('' for all): the
- * nightly app backup, the weekly Immich database copy, the weekly USB copy, the monthly
+ * nightly app backup, the nightly Immich database copy, the weekly USB copy, the monthly
  * run, the weekly update night (each app is stopped while its new version goes in), a
  * NekoServer upgrade (its setup restarts the apps) and the weekly and monthly system updates
  * (a new Docker package restarts every app). */
@@ -3275,7 +3275,7 @@ const USB_COMES_BACK =
   'If you lose both the apps drive and the media drive, the USB backup drive brings back the photos and Nextcloud files it copies. ' +
   'It also brings back the list of app passwords and the newest app settings. Those two open with your backup password.';
 /* After a copy that failed, is overdue or left files out, the newest files are not on the USB
- * drive: said on its card, so nobody unplugs the drive believing it holds this week's photos. */
+ * drive: said on its card, so nobody unplugs the drive believing it holds the newest photos. */
 const USB_NOT_YET = 'Photos and files added since the last good backup are not on the USB backup drive yet.';
 /* Whether the last copy left files out. The server says when it copied every file and only
  * something else is missing (collect.rs, "files_copied"). */

@@ -3257,11 +3257,11 @@ def choose_locations(context, input_fn=None, interactive=None, inventory=None):
 # Said when the photos are on the media drive: its weekly photo archive is on that drive
 # too (backup.rs), so only the USB copy is on another drive.
 PHOTOS_ON_MEDIA = (
-    "Immich's photos are on the media drive, and so is their weekly archive copy. The archive keeps older "
+    "Immich's photos are on the media drive, and so is their archive copy. The archive keeps older "
     'versions, but losing that drive loses both.'
 )
 PHOTOS_ON_ONE_DRIVE = (
-    "Immich's photos are on the one drive of this server, and so is their weekly archive copy. The archive keeps older "
+    "Immich's photos are on the one drive of this server, and so is their archive copy. The archive keeps older "
     'versions, but losing that drive loses both.'
 )
 # ... and what follows, by whether the server has an offline backup.

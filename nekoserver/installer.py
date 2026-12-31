@@ -40,9 +40,11 @@ from neko_common import (
     default_settings,
     NO_SETTINGS,
     BUNDLE_MANIFEST,
+    DATABASE_KEEP_DEFAULT,
     MEDIA_APPS,
     OPTIONAL_STEPS,
     PHOTO_SCHEDULE_DEFAULT,
+    photo_schedule,
     readable_output,
     stopping_on_hangup,
 )
@@ -328,7 +330,7 @@ def require_settings(config):
 # (group, key, earlier default, current default, what is counted)
 # (The nightly app and settings backups have their own review, review_backup_counts:
 # their count is 1 to 7, 3 by default.)
-RETIRED_DEFAULTS = (('photos', 'database_keep', 8, 4, 'weekly Immich database copies'),)
+RETIRED_DEFAULTS = (('photos', 'database_keep', 8, DATABASE_KEEP_DEFAULT, 'Immich database copies'),)
 
 # Set in the settings once the earlier defaults were reviewed: a number seen after that is
 # someone's choice, also when it equals an earlier default.
@@ -377,6 +379,33 @@ def retire_old_defaults(config, ask=None):
     return lines, True
 
 
+# Immich's database was copied once a week until 2.0.0, and the newest 4 copies kept. It is copied
+# every night now, and 4 copies would reach back only 4 days.
+WEEKLY_DATABASE_KEEP = 4
+# Set in the settings once that count was looked at: a 4 seen after that is someone's choice.
+NIGHTLY_DATABASE_COPIES = 'nightly_database_copies'
+MORE_DATABASE_COPIES = (
+    "Backups: Immich's database is copied every night now, not once a week, and the newest {new} copies are kept, not "
+    '{old}. To change it, set "database_keep" under "photos" in my-config.json.'
+)
+
+
+def keep_a_week_of_database_copies(config):
+    """The count of Immich's database copies raised once, on a server that made them weekly and
+    keeps the 4 of the earlier template. More copies take the place of none, so nobody is
+    asked. Returns (lines for the log, whether the settings changed)."""
+    if config.get(NIGHTLY_DATABASE_COPIES) is True:
+        return [], False
+    config[NIGHTLY_DATABASE_COPIES] = True
+    photos = config.get('photos')
+    if photo_schedule(config) != 'weekly' or not isinstance(photos, dict):
+        return [], True
+    if photos.get('database_keep') != WEEKLY_DATABASE_KEEP:
+        return [], True
+    photos['database_keep'] = DATABASE_KEEP_DEFAULT
+    return [filled(MORE_DATABASE_COPIES, new=DATABASE_KEEP_DEFAULT, old=WEEKLY_DATABASE_KEEP)], True
+
+
 def review_backup_counts(config, ask=None, held=None):
     """A new server keeps 3 nightly app backups and 3 nightly settings backups,
     and 1 to 7 at most. A server set up earlier may keep more (up to 3650), or every one
@@ -415,16 +444,21 @@ def review_backup_counts(config, ask=None, held=None):
 
 
 def review_retention(ctx, apply):
-    """The earlier backup counts reviewed (retire_old_defaults, review_backup_counts),
-    asking only when someone is at the keyboard; the answers saved with --apply."""
+    """The earlier backup counts reviewed (keep_a_week_of_database_copies, retire_old_defaults,
+    review_backup_counts), asking only when someone is at the keyboard; the answers saved
+    with --apply."""
     import backup_plan
 
     ask = guided_setup.yes_no if apply and sys.stdin.isatty() else None
-    lines, changed = retire_old_defaults(ctx.config, ask)
-    more, counts = review_backup_counts(ctx.config, ask, lambda group: backup_plan.held(ctx.config, group))
-    for line in lines + more:
-        ctx.log(line)
-    if (changed or counts) and apply:
+    reviews = (
+        keep_a_week_of_database_copies(ctx.config),
+        retire_old_defaults(ctx.config, ask),
+        review_backup_counts(ctx.config, ask, lambda group: backup_plan.held(ctx.config, group)),
+    )
+    for lines, _ in reviews:
+        for line in lines:
+            ctx.log(line)
+    if any(changed for _, changed in reviews) and apply:
         ctx.persist_config()
 
 

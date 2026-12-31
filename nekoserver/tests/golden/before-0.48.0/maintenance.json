@@ -149,7 +149,7 @@
     "archive_interval_minutes": 360,
     "archive_min_age_seconds": 600,
     "backup_schedule": "legacy",
-    "database_keep": 4,
+    "database_keep": 7,
     "backup_weekday": "Mon",
     "backup_time": "05:00",
     "database_backup_time": "04:30"

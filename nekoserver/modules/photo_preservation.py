@@ -1,13 +1,20 @@
-"""Install combined weekly photo preservation, retiring old frequent archive timers."""
+"""Install the nightly photo and database copy, retiring old frequent archive timers."""
 
 import native_runtime
 import subprocess
-from neko_common import PHOTO_SCHEDULE_DEFAULT, RESUME_TIMEOUT, SYSTEMD_UNITS, not_ours
+from neko_common import (
+    DATABASE_KEEP_DEFAULT,
+    PHOTO_SCHEDULE_DEFAULT,
+    RESUME_TIMEOUT,
+    SYSTEMD_UNITS,
+    WEEKDAYS,
+    not_ours,
+)
 from pathlib import Path
 from neko_common import safe_path, relative_path, atomic_write, host_timezone, forget_last_run, immich_wanted, job_times
 
 DEPENDENCIES = ['photos']
-DESCRIPTION = 'Copy your photos and the Immich database to the media drive every week'
+DESCRIPTION = 'Copy your photos and the Immich database to the media drive every night'
 
 
 def command_line(binary, guard, data, media, age, archive, keep):
@@ -15,7 +22,7 @@ def command_line(binary, guard, data, media, age, archive, keep):
     return f'{binary} preservation --config {guard} --data {data} --media {media} --min-age {age} --archive-dir {archive} --db-keep {keep}'
 
 
-# The weekly run pauses Immich for its last photos and the database copy (backup.rs
+# The nightly run pauses Immich for its last photos and the database copy (backup.rs
 # paused_backup). Its resume starts Immich again: when the run ends in any way
 # (ExecStopPost), and at boot after a power cut.
 RESUME = 'nekoserver-immich-resume'
@@ -44,21 +51,27 @@ DB_BACKUP = ' --db-backup'
 DB_JOB = 'nekoserver-immich-db-backup'
 
 
+def database_calendar(times, zone):
+    """The OnCalendar lines of the Immich database copy, one copy a day: every night at the same
+    time, but on the USB copy's day before it, as the USB copy takes the copy along (on the day
+    before when the 90 minutes cross midnight)."""
+    nightly, before_usb = times['photo_database'], times['photo_database_weekly']
+    if nightly == before_usb:
+        return f'OnCalendar=*-*-* {nightly}:00 {zone}\n'
+    usb_day = times['photo_database_weekly_day']
+    others = ','.join(day for day in WEEKDAYS if day != usb_day)
+    return f'OnCalendar={others} *-*-* {nightly}:00 {zone}\nOnCalendar={usb_day} *-*-* {before_usb}:00 {zone}\n'
+
+
 def calendars(cfg, schedule, interval):
     """The [Timer] lines of the photo jobs, from the times setup asked for (backup_times).
-    The weekly schedule has one job: the Immich database copy just before the USB copy,
-    which takes the copy along (on the day before it when the 45 minutes cross midnight).
-    The old daily schedule has the archive pass every `interval` minutes and the database
-    copy every night."""
+    The "weekly" schedule has one job a night for the photos and the database
+    (database_calendar). The old one has the archive pass every `interval` minutes, and the
+    database copy every night."""
     times = job_times(cfg)
     zone = host_timezone(cfg)
     if schedule == 'weekly':
-        return {
-            DB_JOB: (
-                f'OnCalendar={times["photo_database_weekly_day"]} *-*-* {times["photo_database_weekly"]}:00 {zone}\n'
-                'Persistent=true\n'
-            )
-        }
+        return {DB_JOB: database_calendar(times, zone) + 'Persistent=true\n'}
     return {
         'nekoserver-photo-preservation': f'OnBootSec=10min\nOnUnitInactiveSec={interval}min\n',
         DB_JOB: f'OnCalendar=*-*-* {times["photo_database"]}:00 {zone}\nPersistent=true\n',
@@ -147,7 +160,7 @@ def write_managed_unit(name, target, content):
 
 # What the step says once the photo backup to the media drive is on, by its schedule.
 PRESERVATION_ON = {
-    'weekly': 'Photo copy to the media drive is on: every week, a copy of the photo originals and of their database.',
+    'weekly': 'Photo copy to the media drive is on: every night, a copy of the photo originals and of their database.',
     'periodic': (
         'Photo copy to the media drive is on: a regular archive of the photo originals, and a copy of their '
         'database every night.'
@@ -169,7 +182,7 @@ def run(ctx):
     interval, age = archive_timing(opts)
     archive = relative_path(opts.get('archive_dir', 'photos/archive'))
     binary = native_runtime.deploy_on_ssd(cfg)
-    keep = opts.get('database_keep', 4)
+    keep = opts.get('database_keep', DATABASE_KEEP_DEFAULT)
     if type(keep) is not int or not 0 <= keep <= 520:
         raise RuntimeError(
             '"database_keep" under "photos" in my-config.json must be a whole number from 0 to 520. Setup stops until '
