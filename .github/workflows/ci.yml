@@ -264,6 +264,45 @@ jobs:
             BIN="$(cargo test --locked --no-run --color never 2>&1 | sed -n 's/^ *Executable unittests src\/main.rs (\(.*\))$/\1/p' | tail -1)" \
             bash ../tests/nest-real-tests.sh
 
+  backup-keys:
+    # The keys of the encrypted backups with the real restic (tests/backup-keys-real-tests.sh):
+    # the version Family Nest has today, and the one the encrypted backups are designed for.
+    name: Backup keys (restic ${{ matrix.version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "0.18.1"
+            sha256: 680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d
+          - version: "0.20.0"
+            sha256: 0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
+    defaults:
+      run:
+        working-directory: ${{ env.RELEASE_DIR }}/runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: restic's own release, checked against its fixed checksum
+        env:
+          VERSION: ${{ matrix.version }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          curl -sSf --retry 5 --retry-all-errors --retry-delay 10 --proto '=https' --proto-redir '=https' -L \
+            "https://github.com/restic/restic/releases/download/v$VERSION/restic_${VERSION}_linux_amd64.bz2" -o "$RUNNER_TEMP/restic.bz2"
+          echo "$SHA256  $RUNNER_TEMP/restic.bz2" | sha256sum -c -
+          bunzip2 "$RUNNER_TEMP/restic.bz2"
+          chmod +x "$RUNNER_TEMP/restic"
+      - name: Build the tests
+        run: cargo test --locked --no-run
+      - name: Backup keys tests
+        run: RESTIC="$RUNNER_TEMP/restic" bash ../tests/backup-keys-real-tests.sh
+
   build-runtime:
     # The runtime builds the way install.sh builds it on a server: with the oldest Rust
     # Cargo.toml allows (a distribution's own), for the PC itself; and the static release
