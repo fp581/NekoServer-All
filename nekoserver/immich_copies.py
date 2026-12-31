@@ -23,7 +23,8 @@ class Copy(NamedTuple):
 
     version: str  # the Immich release that made it
     made: dt.datetime
-    path: Path  # on the USB backup drive it is valid only while that drive is open
+    path: Path
+    on_usb: bool = False  # its path is then the one inside the USB backup drive
 
 
 def made_at(name):
@@ -62,12 +63,12 @@ def newest_on_usb(config, usable):
     """newest_in the USB backup drive the settings name, which is only read."""
     from modules.capacity import look_on_usb
 
+    def look(root):
+        found = newest_in(root / FOLDER, usable)
+        return found and found._replace(path=found.path.relative_to(root), on_usb=True)
+
     photos = config.get('photos') or {}
-    return look_on_usb(
-        photos.get('external_backup_uuid', ''),
-        photos.get('external_backup_fstype', 'ext4'),
-        lambda root: newest_in(root / FOLDER, usable),
-    )
+    return look_on_usb(photos.get('external_backup_uuid', ''), photos.get('external_backup_fstype', 'ext4'), look)
 
 
 def newest(config, usable):

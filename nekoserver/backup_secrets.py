@@ -59,6 +59,10 @@ WRONG_PASSWORD = (
 NOT_WRITTEN = 'Nothing was restored: {reason}. Choose a folder on a drive you can write to, with free space.'
 
 
+class WrongPassword(RuntimeError):
+    """The password given does not open the backup: another one may."""
+
+
 def openssl(args, data=b'', password=None, timeout=120):
     """Run openssl, handing any password over a pipe (never argv or environment)."""
     fds = ()
@@ -356,8 +360,8 @@ def opening_key(key, cert, password, damaged, key_dir=KEY_DIR, out=print):
         )
     if not same and own_cert.is_file() and unlocks(password, own_key):
         # The password is right for this server's key, which was made after this backup.
-        raise RuntimeError(EARLIER_KEY)
-    raise RuntimeError(WRONG_PASSWORD)
+        raise WrongPassword(EARLIER_KEY)
+    raise WrongPassword(WRONG_PASSWORD)
 
 
 def restore_password():

@@ -401,10 +401,35 @@ def update(config, app, **changes):
 
 def mark_restored(config, app):
     """Setup brought the app back from its backup, with the accounts it had then: the login
-    made for it in this setup is not the app's, so it is never used to make an account, and
-    the login the app had before is asked for (correct_unverified)."""
+    made for it in this setup is not the app's, so it is never used to make an account. The
+    login the app had before is taken from an opened list of app passwords (restored_login);
+    without one it is asked for (correct_unverified)."""
     if get(config, app):
-        update(config, app, allow_create=False, restored=True)
+        update(config, app, allow_create=False, restored=True, **login_from_list(app))
+
+
+def login_from_list(app):
+    """The changes that give an app's saved login the one from an opened list of app passwords."""
+    found = restored_login(app)
+    if not found:
+        return {}
+    return {'username': found[0], 'password': found[1], 'state': 'planned', 'source': 'custom-existing'}
+
+
+def keep_old_login(config, app):
+    """An app that starts empty on a rebuilt server gets its first account with the login the
+    old server had, from an opened list of app passwords, so phones and computers go on with it.
+    Only while setup has not made that account yet, and only a login setup may make. True when
+    it was taken."""
+    entry, found = get(config, app), restored_login(app)
+    if not found or not entry or entry['state'] != 'planned' or not entry['allow_create']:
+        return False
+    try:
+        validate_login(app, *found)
+    except ValueError:
+        return False
+    update(config, app, username=found[0], password=found[1], source='custom')
+    return True
 
 
 def restored(entry):

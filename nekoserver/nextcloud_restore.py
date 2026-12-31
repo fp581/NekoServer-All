@@ -114,6 +114,7 @@ EARLIER_LEFT = (
     'database" in RECOVERY.md, with this copy: {copy} . If you do not need it, press "Delete old backups" on the '
     "dashboard's Backups page."
 )
+DOWNLOADING = '{app}: downloading the app. This can take a while on a slow connection.'
 DAMAGED = (
     'The Nextcloud backup on the media drive (of {dates}) is damaged: a file of it does not match its checksum, so it '
     'was not brought back'
@@ -707,8 +708,8 @@ def pins_kept(data, base, run, log):
     return False
 
 
-def database_started(base, run):
-    """Waits until the database answers over the network. The Postgres image makes a new
+def database_started(base, run, user='nextcloud'):
+    """Waits until the database (Nextcloud's, or Immich's: immich_restore.py) answers over the network. The Postgres image makes a new
     database with a server that answers only inside its container, on its socket, then stops
     that one and starts the real one. Its health check asks on the socket, so it can call the
     first one healthy, and a copy loaded then would lose its server."""
@@ -721,7 +722,7 @@ def database_started(base, run):
         '-h',
         '127.0.0.1',
         '-U',
-        'nextcloud',
+        user,
         '-d',
         'postgres',
     ]
@@ -876,12 +877,12 @@ def earlier_left(config, base, log, run=subprocess.run):
             return
 
 
-def downloaded(base, log):
-    """Nextcloud's images on this PC, downloaded as compose_up does it (cut off, it goes on)."""
-    named = services_to_pull(base, 'Nextcloud', compose_services(base, 'Nextcloud'))
+def downloaded(base, log, app='Nextcloud'):
+    """The app's images on this PC, downloaded as compose_up does it (cut off, it goes on)."""
+    named = services_to_pull(base, app, compose_services(base, app))
     if named:
-        log('Nextcloud: downloading the app. This can take a while on a slow connection.')
-        pull_images([*base, 'pull', '--quiet', *named], 'Nextcloud', log)
+        log(filled(DOWNLOADING, app=app))
+        pull_images([*base, 'pull', '--quiet', *named], app, log)
 
 
 def scanned_all(base, run):

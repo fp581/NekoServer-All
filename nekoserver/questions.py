@@ -47,6 +47,7 @@ CONNECTING = 'Connecting your apps'
 ALERTS = 'Alerts on your phone'
 YOUR_MEDIA = 'Media you already have'
 NEST = 'Family Nest'
+BRING_BACK = 'Your apps from before'
 VPN = 'Downloads through a VPN'
 STEAM = 'Steam on your TV'
 
@@ -591,6 +592,30 @@ Q = {
         'yes': 'Yes, I saw it work',
         'no': NOT_YET,
         'example': {'name': 'A photo taken on the phone appears in Immich'},
+    },
+    # ---- a server built again: its apps brought back from the backups (bring_back.py)
+    'bring_back_without': {
+        'screen': BRING_BACK,
+        'title': 'Go on without {parts}?',
+        'hint': 'Setup could not bring this back; the reason is above. Going on starts it empty, and setup does not '
+        'offer to bring it back again. The backup stays, and RECOVERY.md says how to use it by hand.',
+        # The safe answer stands out: nothing starts empty while it can still be tried again.
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'above': True,
+        'yes': 'Go on without it',
+        'no': 'Stop here, to try again',
+        'example': {'parts': 'Sonarr'},
+    },
+    'immich_without_photos': {
+        'screen': BRING_BACK,
+        'title': 'Start Immich empty, without your old albums?',
+        'hint': "Immich's albums and people are in the backup, but its photos are not on this server yet. Choose this "
+        'only if you do not have the photos any more. The backup stays.',
+        'main': setup_progress.ANSWER_NO,
+        'kind': 'yesno',
+        'yes': 'Start Immich empty',
+        'no': 'Wait for the photos',
     },
     # ---- Family Nest: restoring this home's folders on a new server (modules/family_nest.py)
     'nest_restore': {

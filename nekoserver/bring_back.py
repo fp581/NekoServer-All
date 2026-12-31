@@ -19,7 +19,10 @@ import backup_origin
 import backup_secrets
 import immich_copies
 import nextcloud_restore
-from neko_common import immich_wanted, media_services, nextcloud_enabled
+import questions
+from bring_back_journal import LOGINS, VPN
+from neko_common import app_named, immich_wanted, media_services, nextcloud_enabled
+from translatable import filled, listed
 
 NIGHTS = 'backups/media-applications'  # the nightly app backups, on the media drive (app_snapshot.rs)
 NIGHT = re.compile(r'snapshot-(\d+)-\d+', re.ASCII)
@@ -30,6 +33,12 @@ MICROSECONDS = 1e6  # the times in the backups' folder names
 APPS_KIND, LISTS_KIND = 'apps', 'passwords'  # as backup_origin names them
 UNREADABLE_USB = (
     "Setup couldn't read the USB backup drive. Check that it is connected and that no backup is running on it, then "
+    'try again.'
+)
+PART_NAMES = {LOGINS: 'Your app logins', VPN: 'The download VPN'}
+NOT_BACK = '{part}: not brought back, because {why}.'
+STOPPED_HERE = (
+    'Setup stops here, so nothing starts empty: {parts}. The backup is not changed. Fix the problem named above, then '
     'try again.'
 )
 
@@ -207,6 +216,21 @@ def found(config):
         return result
     old = from_the_old_drive(config, LISTS_KIND, lists)
     return replace(result, password_list=old[0] if old else usb_runs()[1])
+
+
+def go_on_without(ctx, failed):
+    """What could not be brought back ({part: why}), said, and the one question before an app
+    starts empty: go on without it, or stop here and try again. RuntimeError when setup stops."""
+    names = [part_name(part) for part in failed]
+    for name, why in zip(names, failed.values()):
+        ctx.log(filled(NOT_BACK, part=name, why=why.rstrip('.')))
+    if not questions.yes_no('bring_back_without', parts=listed(names)):
+        raise RuntimeError(filled(STOPPED_HERE, parts=listed(names)))
+
+
+def part_name(part):
+    """What a part of the journal is called to the person: the app's name, or what it is."""
+    return PART_NAMES.get(part) or app_named(part)
 
 
 def shown(seconds):

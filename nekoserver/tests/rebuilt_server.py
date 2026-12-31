@@ -66,6 +66,9 @@ class RebuiltServer:
             mock.patch.object(capacity, 'look_on_usb', self.look_on_usb),
             mock.patch.object(account_store, 'RESTORED', self.home),
             mock.patch.object(account_store.restored_login, '__defaults__', (self.home,)),
+            # This server's own backup key: none yet.
+            mock.patch.object(backup_secrets.restore, '__defaults__', (self.root / 'new-keys', print)),
+            mock.patch.object(backup_secrets.open_app_settings, '__defaults__', (self.root / 'new-keys', print)),
         ):
             yield self
 

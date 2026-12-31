@@ -1,6 +1,7 @@
 """Immich upstream Compose deployment and additive photo archive configuration."""
 
 import immich_copies
+import immich_restore
 from translatable import counted, filled, listed, technical
 from neko_common import SHARED, checked_run, compose_image_override, compose_up, fetch, findmnt
 import os, re, secrets, stat, subprocess, urllib.request, json, shutil
@@ -564,7 +565,6 @@ def _run(ctx):
     for target in (upload, archive, inbox):
         ensure_directory(target, 0o755)
     verify_storage(cfg)
-    immich_folders_back(upload, db, ctx.log)
     atomic_write(compose_dir / HARDENING, hardening(), 0o600)
     base = [
         'docker',
@@ -579,6 +579,10 @@ def _run(ctx):
     ]
     shown = checked_run([*base, 'config', '--format', 'json'], 60, 'Immich (docker compose config)')
     checked_model(json.loads(shown.stdout), upload, db, cfg)
+    waiting = immich_restore.before_first_start(ctx, base, upload, env_value(env.read_text(), 'IMMICH_VERSION'))
+    if waiting:
+        return waiting
+    immich_folders_back(upload, db, ctx.log)
     compose_up(base, 'Immich', ctx.log, 1200)
     ctx.log(
         f'Immich is running. It keeps your photos in {upload}. A weekly copy of them goes to {archive}, a separate folder: a '

@@ -21,6 +21,8 @@ backup_secrets.py
     Backup password:
     Confirm backup password:
     Backup password that protected this backup (for backups made before 0.28.5: your sudo password at the time):
+bring_back.py
+    Go on without {parts}? — Setup could not bring this back; the reason is above. Going on starts it empty, and setup does not offer to bring it back again. The backup stays, and RECOVERY.md says how to use it by hand.
 download_vpn.py
     What is the password for this VPN file? — Setup saves it with the VPN file, where only the system can read it.
     What is the username for this VPN file? — Your OpenVPN file asks for a username and password. Many providers give special ones for this (called "service credentials" or "manual setup"), not the ones you sign in to their website with.
@@ -44,6 +46,8 @@ guided_setup.py
     {keep}: press Enter. To choose your own times, type change:
     When should the daily backups run? (HH:MM, Enter for {now['app']}):
     At what time should the monthly check start? (HH:MM before {night_end}:00, Enter for {offered}{why}):
+immich_restore.py
+    Start Immich empty, without your old albums? — Immich's albums and people are in the backup, but its photos are not on this server yet. Choose this only if you do not have the photos any more. The backup stays.
 installer.py
     {said} Keep the newest {backup_plan.DEFAULT} {what} from now on?
 media-connect.py
