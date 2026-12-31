@@ -400,7 +400,8 @@ if "$apply"; then
     # A system update is only finished after a restart; change no service before it. It can
     # be one setup itself installed on an earlier run (capabilities.py RESTART_FIRST).
     echo 'NekoServer setup cannot run on this server yet.' >&2
-    echo 'A restart is needed first. A Linux update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this server (sudo reboot), then run  sudo '"$same_way"'  again: setup carries on where it stopped.' >&2
+    echo 'A restart is needed first. A Linux update, which can be one setup itself has just installed, changed parts of Linux that only take effect after a restart, and setup cannot continue safely before then. Restart this server (sudo reboot), then run  sudo bash install.sh  again: setup carries on where it stopped.' >&2
+    ! "$recover" || echo "To open the recovery menu after the restart, run  sudo $same_way  instead." >&2
     exit 3
   fi
   if [[ "$family" == debian ]] && ! "$recover" && command -v python3 >/dev/null; then
