@@ -96,6 +96,10 @@ NOT_CHECKED = {
         "the family's own slots, which are image files mounted under /srv, not to the drives"
     ),
     'nest-kit': 'opens a Recovery Kit given on the command line during setup; it writes to no drive',
+    'backup-keys': (
+        'the keys of the encrypted backups: it knows each repository by the drive it was made on, leaves any other '
+        'drive alone, and stops writing when the drive goes'
+    ),
     'home-address': (
         'reads the network and keeps its note under /run; the setup it starts when the address '
         'changed checks the drives itself'

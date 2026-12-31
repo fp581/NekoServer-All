@@ -120,6 +120,7 @@ SYSTEM_PATHS = (
     '/etc/nekoserver-dashboard',
     '/etc/nekoserver-control',
     '/etc/nekoserver-backups',
+    '/etc/nekoserver-keys',  # this server's keys to the encrypted backups, which the password still opens
     GATEWAY_SETTINGS,
     '/etc/nekoserver-os',
     '/etc/nekoserver-heartbeat',

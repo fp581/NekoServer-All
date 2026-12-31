@@ -4,6 +4,7 @@ mod array_health;
 mod assist;
 mod backup;
 mod backup_here;
+mod backup_keys;
 mod cards;
 mod cardset;
 mod clean_stop;
@@ -160,7 +161,7 @@ fn entry() -> Result<()> {
         return serve::hardware();
     }
     if mode == "--help" || mode.is_empty() {
-        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, diagnostic-report, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
+        println!("nekoserver-runtime {VERSION}\nCommands: serve, control, hardware, collect, preservation, weekly, home-address, media-health, music-backup, cards, app-snapshot, app-resume, notify, hdd-policy, host-snapshot, host-resume, immich-resume, cloud-resume, seal-passwords, backup-keys, heartbeat, storage-guard, gateway-guard, drive-return, nas-watch, name-lookup, name-lookup-check, maintenance, maintenance-resume, update-check, update-apps, system-check, system-update, check-compose, check-drives, download-vpn, job-states, diagnostic-report, nest, nest-kit, jellyfin-streaming-sync\nUse COMMAND --help for options.");
         return Ok(());
     }
     let allowed = match mode.as_str() {
@@ -182,7 +183,7 @@ fn entry() -> Result<()> {
         "check-drives" => vec!["config", "drives", "writable"],
         "download-vpn" => vec!["config", "file", "login"],
         "name-lookup" | "name-lookup-check" => vec![],
-        "nest" => vec!["config", "job"],
+        "nest" | "backup-keys" => vec!["config", "job"],
         "nest-kit" => vec!["kit", "find"],
         "notify" => vec!["config", "snapshot", "state", "runtime", "test"],
         "media-health" => vec!["config", "output", "checking"],
@@ -288,6 +289,7 @@ fn entry() -> Result<()> {
         "diagnostic-report" => report::run(&a),
         "nest" => nest::run(&a),
         "nest-kit" => kit::read_command(&a),
+        "backup-keys" => backup_keys::run(&a),
         "hdd-policy" => os_policy::run(&a),
         "music-backup" => music_backup::run(&a),
         "cards" => cards::job::run(&a),

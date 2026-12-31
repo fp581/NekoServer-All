@@ -218,9 +218,14 @@ fn copied_now(selected: &[Source], leave_steam: bool) -> (Vec<Source>, Vec<Strin
 }
 /// Never copied: the home certificate authority's private keys, which every device that
 /// installed its certificate trusts for any website (Caddy makes a new authority when
-/// it is missing), and the dashboard PIN's hash (setup asks for a PIN when there is
-/// none). A drive taken away then holds neither.
-const NEVER_KEPT: [&str; 2] = ["caddy-state/caddy/pki", "etc/nekoserver-control/pin.json"];
+/// it is missing), the dashboard PIN's hash (setup asks for a PIN when there is
+/// none), and the keys this server opens the encrypted backups with (a key must not lie
+/// beside its lock). A drive taken away then holds none of them.
+const NEVER_KEPT: [&str; 3] = [
+    "caddy-state/caddy/pki",
+    "etc/nekoserver-control/pin.json",
+    "etc/nekoserver-keys",
+];
 /// Sockets, FIFOs, devices and nested filesystems are skipped and listed rather than
 /// failing the backup; hard-linked files are copied as independent files. Python's
 /// __pycache__ folders are left out: Python rebuilds them, and a program's first run
@@ -233,7 +238,9 @@ fn walk(
     skipped: &mut Vec<Value>,
 ) -> Result<()> {
     if relative.file_name() == Some("__pycache__".as_ref())
-        || NEVER_KEPT.iter().any(|tail| source.ends_with(tail))
+        || source
+            .ancestors()
+            .any(|above| NEVER_KEPT.iter().any(|tail| above.ends_with(tail)))
     {
         return Ok(());
     }
@@ -1033,6 +1040,32 @@ mod tests {
                 .any(|p| p.contains("pki") || p.contains("pin.json")),
             "{paths:?}"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+    /// Whatever folder a person adds to this backup: the whole of /etc, the folder itself, or
+    /// one file in it.
+    #[test]
+    fn the_keys_of_the_encrypted_backups_are_never_copied() {
+        let root =
+            crate::testkit::temp_dir().join(format!("neko-host-keys-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let keys = root.join("etc/nekoserver-keys");
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("media-photos.key"), "a key").unwrap();
+        fs::write(root.join("etc/hosts"), "127.0.0.1 localhost").unwrap();
+        let added = [
+            root.join("etc"),
+            keys.clone(),
+            keys.join("media-photos.key"),
+        ];
+        let selected: Vec<Source> = added
+            .iter()
+            .enumerate()
+            .map(|(n, path)| (n.to_string(), path.clone(), true, false))
+            .collect();
+        let (files, _, _) = inventory(&selected).unwrap();
+        let paths: Vec<&str> = files.iter().filter_map(|r| r["path"].as_str()).collect();
+        assert_eq!(paths, ["0", "0/hosts"]);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

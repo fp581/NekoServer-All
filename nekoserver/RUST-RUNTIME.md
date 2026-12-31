@@ -16,6 +16,7 @@ This page is the technical reference for the compiled program that runs NekoServ
 | host-snapshot, host-resume | The nightly backup of the server's own settings, Steam and Samba, and starting Samba again after one that was cut off |
 | immich-resume, cloud-resume | Start Immich or Nextcloud again after a copy that was cut off |
 | seal-passwords | Encrypts the list of app passwords for the backup password |
+| backup-keys | The keys of the encrypted backups, a feature that is still being built and is switched off: `check` (the nightly check and repair) and the changes of what opens them (`--job`, the request as JSON on standard input). While it is off, the command does nothing |
 | download-vpn | The Downloads through a VPN card's changes |
 | heartbeat | The check-in with the outside service of the outage warnings |
 | storage-guard, gateway-guard, check-drives, check-compose | The checks before Docker, the home gateway, a backup or an update starts |
