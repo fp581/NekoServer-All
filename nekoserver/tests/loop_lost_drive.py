@@ -15,7 +15,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -81,12 +80,10 @@ class OnLoops(unittest.TestCase):
         return sh('blkid', '-s', 'UUID', '-o', 'value', device)
 
     def noted_by_linux(self, device, fstype):
-        """udev hears of a new filesystem a moment after it was made: waited for, as a person's disk was
-        connected long before."""
-        until = time.monotonic() + 30
-        while sh('lsblk', '-n', '-d', '-o', 'FSTYPE', device) != fstype:
-            self.assertLess(time.monotonic(), until, f'udev never noted {fstype} on {device}')
-            time.sleep(0.2)
+        """udev misses some of the filesystems made here one right after another: it is told to look
+        again, as it does when a person connects a disk."""
+        disk_contents.noted_again({'path': device})
+        self.assertEqual(sh('lsblk', '-n', '-d', '-o', 'FSTYPE', device), fstype)
 
     @contextlib.contextmanager
     def mounted(self, device):

@@ -64,13 +64,24 @@ def opened(device, fstype, run=subprocess.run, options=None):
             os.rmdir(folder)
 
 
+def devices_of(disk, run=subprocess.run):
+    """The /dev paths of `disk` and of its partitions."""
+    listed = run(['lsblk', '-n', '-l', '-o', 'PATH', disk['path']], capture_output=True, text=True, check=False)
+    return listed.stdout.split()
+
+
+def noted_again(disk, run=subprocess.run):
+    """udev told to look at `disk` again, so the next scan shows what is really on it."""
+    run(['udevadm', 'trigger', '--action=change', *devices_of(disk, run)], capture_output=True, check=False)
+    run(['udevadm', 'settle', '--timeout=60'], capture_output=True, check=False)
+
+
 def on_the_disk(disk, run=subprocess.run):
     """[{"path", "fstype"}] of the filesystems on `disk` (a storage_jobs.describe row), read from the
-    disk itself now. lsblk repeats what udev noted, which can be a moment behind: a disk with
-    files on it then looks blank."""
-    listed = run(['lsblk', '-n', '-l', '-o', 'PATH', disk['path']], capture_output=True, text=True, check=False)
+    disk itself now. lsblk repeats what udev noted when it last looked, and udev can miss a
+    filesystem made since: a disk with files on it then looks blank."""
     found = []
-    for path in listed.stdout.split():
+    for path in devices_of(disk, run):
         probe = ['blkid', '-p', '-s', 'TYPE', '-o', 'value', path]
         fstype = run(probe, capture_output=True, text=True, check=False).stdout.strip()
         if fstype:

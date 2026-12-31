@@ -83,10 +83,14 @@ class LostDrive(Jobs):
             patch.start()
             self.addCleanup(patch.stop)
         # What is really on the new disk, when that is more than Linux noted of it.
-        self.on_the_disk = []
-        patch = mock.patch.object(disk_contents, 'not_shown', lambda row: NOT_SHOWN(row, lambda _: self.on_the_disk))
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.on_the_disk, self.noted_again = [], []
+        for name, stand_in in (
+            ('not_shown', lambda row: NOT_SHOWN(row, lambda _: self.on_the_disk)),
+            ('noted_again', lambda row: self.noted_again.append(row['path'])),
+        ):
+            patch = mock.patch.object(disk_contents, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.made, self.cut_at, self.setup_fails = None, None, None
         self.lose('media')
 

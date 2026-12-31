@@ -81,6 +81,7 @@ class RefusedTests(LostDrive):
         """lsblk repeats what udev noted: the disk itself is read before anything is erased."""
         self.on_the_disk = [{'path': '/dev/sde1', 'fstype': 'ext4'}]
         self.refused('What is on that disk has changed', 'Press Scan for drives.')
+        self.assertEqual(self.noted_again, ['/dev/sde'], 'the next scan shows it')
 
     def test_a_disk_in_use_or_the_usb_backup_drive(self):
         self.new = {**self.new, 'children': [part('sde1', fstype='ext4', uuid='usb-1')]}

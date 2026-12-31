@@ -1997,6 +1997,7 @@ def may_be_erased(job, disk):
 
     as_shown(job, disk)
     if disk_contents.not_shown(disk):
+        disk_contents.noted_again(disk)
         raise Stop(CHANGED_SINCE_SHOWN + AND_NOTHING_ERASED, LOOK_AGAIN)
     replaced_drive_ticked(job, disk)
     refuse_backups(job, disk)
