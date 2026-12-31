@@ -513,7 +513,9 @@ def password_page(what, **rules):
         yield
 
 
-class RunEnds(SystemExit):
+# A SystemExit on purpose, not an Exception: steps catch Exception and go on to the next
+# one, and this must end the run (recovery_tools.set_aside: the shared lock is not held).
+class RunEnds(SystemExit):  # NOSONAR
     """The whole setup run ends here: a program run inside setup (run_program) does not
     end with it alone, so setup does not go on with that program's step."""
 
