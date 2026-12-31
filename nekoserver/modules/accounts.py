@@ -26,7 +26,7 @@ def why_waiting(config, pending):
     its photos are restored has an account all the same: its own reason is said."""
     without_photos = 'immich' in pending and account_setup.immich_waits_for_its_photos(config)
     others = [app for app in pending if app != 'immich' or not without_photos]
-    said = [account_setup.PHOTOS_FIRST_SAID] if without_photos else []
+    said = ['. '.join(account_setup.photos_first(config))] if without_photos else []
     if others:
         said.append(counted(len(others), NOT_SET_UP, apps=listed([technical(app) for app in others])))
     return ' '.join(said)

@@ -1,6 +1,7 @@
 """Setup puts a rebuilt server's Immich database back from its newest copy, before Immich first
-starts (bring_back.py). The copy holds the albums, the people and the accounts; the photos
-themselves must be here already, as Immich doesn't start without the files its database knows.
+starts (bring_back.py). The copy holds the albums, the people and the accounts. The photos
+themselves come first (photo_restore.py), as Immich doesn't start without the files its database
+knows.
 
 Only Immich's database runs meanwhile. The copy is loaded into a database of its own beside the
 empty one, which takes the empty one's place only once it loaded without an error. The journal
@@ -18,10 +19,12 @@ import bring_back
 import guided_setup
 import immich_copies
 import nextcloud_restore
+import photo_restore
 import questions
 import snapshot_restore
-from bring_back_journal import BACK, HAS_DATA, IMMICH, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
+from bring_back_journal import BACK, HAS_DATA, IMMICH, PHOTOS, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
 from neko_common import checked_run, ensure_directory, ensure_room, json_object, photo_library, safe_path
+from recovery_tools import staged_sql
 from still_working import said_while
 from translatable import filled, technical
 
@@ -30,20 +33,18 @@ WAITED = 'immich_waited'  # ... and for a run that ended with Immich waiting for
 PHOTO_FOLDERS = ('upload', 'library')  # Immich's own folders that hold the originals
 USER, ADMIN_DATABASE = 'postgres', 'postgres'
 DATABASE, RESTORING, BEFORE = 'immich', 'immich_restoring', 'immich_before'
-# pg_dump empties the search path, and Immich's search functions are then not found: the one line
-# Immich's own guide changes too (docs.immich.app/administration/backup-and-restore).
-EMPTY_PATH = b"SELECT pg_catalog.set_config('search_path', '', false);\n"
-IMMICH_PATH = b"SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);\n"
 START_SECONDS, ASK_SECONDS, LOAD_SECONDS = 1800, 300, 6 * 3600
 
+# Why Immich is not started yet, and what to do.
 PHOTOS_FIRST = (
-    'Immich waits for its photos: its albums and people are in the backup, but the photos are not on this server yet. '
-    'Run  sudo bash install.sh --recover  , choose "Restore something from a backup", then "Photos and videos '
-    '(Immich)", and copy them back as it says. Then run  sudo bash install.sh  again: it brings back the albums and '
-    'people, and starts Immich.'
+    'Immich waits for its photos: its albums and people are in the backup, but setup found no backup of the photos '
+    'themselves',
+    'Connect your USB backup drive, then run  sudo bash install.sh  again: setup brings the photos, albums and people '
+    'back, and starts Immich.',
 )
+PHOTOS_FIRST_SAID = '. '.join(PHOTOS_FIRST)
 ONLY_WITH_YOU = (
-    "Immich's albums and people are in the backup, and setup brings them back only when you run it yourself. Run  sudo "
+    "Immich's photos, albums and people are in the backup, and setup brings them back only when you run it yourself. Run  sudo "
     'bash install.sh  in a terminal on the server.'
 )
 NO_PHOTOS = 'its photos were not on this server, and you chose to start it empty'
@@ -75,27 +76,50 @@ def before_first_start(ctx, base, upload, installed):
     journal = Journal(ctx.config)
     if journal.state(IMMICH) not in UNFINISHED:
         return None
-    if not photos_there(upload):
-        return wait_for_photos(ctx, journal)
     if not guided_setup.interactive(ctx):
         return {'status': 'needs_setup', 'reason': ONLY_WITH_YOU}
     try:
+        if not photos_back(ctx, journal, upload):
+            return wait_for_photos(ctx, journal)
         load(ctx, journal, base, installed)
     except app_restore.FAILURES as exc:
         why = snapshot_restore.failure_reason(exc)
         bring_back.go_on_without(ctx, {IMMICH: why})
-        journal.set(IMMICH, WITHOUT, why)
+        go_on_empty(journal, why)
     return None
 
 
+def go_on_empty(journal, why):
+    """Immich starts empty, as the person chose; photos brought back so far stay in its library."""
+    for part in (PHOTOS, IMMICH):
+        if journal.state(part) in UNFINISHED:
+            journal.set(part, WITHOUT, why)
+
+
+def photos_back(ctx, journal, upload):
+    """Whether Immich's photos are on this server, brought back from a backup first when they
+    were not. A library that is only partly back is finished before anything else."""
+    if journal.state(PHOTOS) not in UNFINISHED:
+        return photos_there(upload)
+    if journal.state(PHOTOS) == WAITING and photos_there(upload):
+        journal.set(PHOTOS, BACK)  # put back by hand meanwhile
+        return True
+    if not photo_restore.sources(ctx.config, lambda look: bring_back.on_usb(ctx.config, look)):
+        return False
+    journal.set(PHOTOS, PLACING)
+    photo_restore.restore(ctx.config, ctx.log, lambda look: bring_back.on_usb(ctx.config, look))
+    journal.set(PHOTOS, BACK)
+    return True
+
+
 def wait_for_photos(ctx, journal):
-    """Immich is left not started until its photos are back. Asked at each later run, as they may
-    never come: start it empty, without the old albums."""
-    if journal.fact(WAITED) and guided_setup.interactive(ctx) and questions.yes_no('immich_without_photos'):
-        journal.set(IMMICH, WITHOUT, NO_PHOTOS)
+    """No backup of the photos is connected: Immich is not started, or, at a later run that finds
+    none either, started empty when the person says the photos are gone."""
+    if journal.fact(WAITED) and questions.yes_no('immich_without_photos'):
+        go_on_empty(journal, NO_PHOTOS)
         return None
     journal.note(**{WAITED: True})
-    return {'status': 'needs_setup', 'reason': PHOTOS_FIRST}
+    return {'status': 'needs_setup', 'reason': PHOTOS_FIRST_SAID}
 
 
 def load(ctx, journal, base, installed, run=subprocess.run):
@@ -139,17 +163,19 @@ def loaded_beside(config, base, run, copy):
 
 
 def ready_to_load(copy, target):
-    """The copy written to `target` with its search path line changed, its own bytes checked
-    against the checksum in its note on the way."""
+    """The copy written to `target` with the one line changed that Immich's own guide changes
+    (recovery_tools.staged_sql), its own bytes checked against its note's checksum on the way."""
     expected = json_object(copy.with_name(copy.name + '.json')).get('sha256')
     ensure_room(target.parent, copy.stat().st_size, "Immich's database")
-    digest, changed = hashlib.sha256(), False
-    with copy.open('rb') as rows, open(target, 'wb', opener=lambda p, f: os.open(p, f, 0o600)) as out:
+    digest = hashlib.sha256()
+
+    def counted(rows):
         for row in rows:
             digest.update(row)
-            if row == EMPTY_PATH and not changed:
-                row, changed = IMMICH_PATH, True
-            out.write(row)
+            yield row
+
+    with copy.open('rb') as rows, open(target, 'wb', opener=lambda p, f: os.open(p, f, 0o600)) as out:
+        out.writelines(staged_sql(counted(rows)))
     if digest.hexdigest() != expected:
         raise RuntimeError(CHANGED)
 
@@ -204,5 +230,8 @@ def to_load(copy):
 
 
 def waits_for_photos(config):
-    """Immich is not started yet, because its photos are not on this server."""
-    return Journal(config).state(IMMICH) in UNFINISHED and not photos_there(photo_library(config))
+    """Immich is not started yet, because its photos are not all on this server."""
+    journal = Journal(config)
+    return journal.state(IMMICH) in UNFINISHED and (
+        journal.state(PHOTOS) in UNFINISHED or not photos_there(photo_library(config))
+    )

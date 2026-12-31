@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import neko_common as nc  # noqa: E402
-import recovery_wizard as rw  # noqa: E402
+import saved_files  # noqa: E402
 
 
 class LongNameTests(unittest.TestCase):
@@ -41,11 +41,11 @@ class LongNameTests(unittest.TestCase):
             (folder / version).write_bytes(b'edited')
             (folder / nc.NAMES_FILE).write_text(json.dumps({'format': 'neko-names-v1', 'names': {stem: name}}))
             (folder / nc.latest_note(name)).write_text(version)
-            chosen = rw.latest_versions([('alice', Path(tmp) / 'usb/alice')])
+            chosen = saved_files.latest_versions([('alice', Path(tmp) / 'usb/alice')])
             self.assertEqual(len(chosen), 1)
             path, target, _, count = chosen[0]
             self.assertEqual((path.name, target, count), (version, Path('alice/files') / name, 2))
-            self.assertEqual(rw.live_name('alice/files/' + version, Path(tmp) / 'usb'), 'alice/files/' + name)
+            self.assertEqual(saved_files.live_name('alice/files/' + version, Path(tmp) / 'usb'), 'alice/files/' + name)
 
 
 if __name__ == '__main__':

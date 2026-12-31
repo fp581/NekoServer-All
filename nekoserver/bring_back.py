@@ -11,8 +11,9 @@ replaced (backup_origin.py), and which apps have nothing on this drive yet
 
 `run` is the step (modules/bring_back.py), after the Family Nest's restore and before the apps
 first start: the question, the old server's logins and download VPN (old_logins.py), then the
-apps' settings from one night (app_restore.py). Immich's database and Nextcloud come back in
-their own steps, which find the answer in the journal (immich_restore.py, nextcloud_restore.py).
+apps' settings from one night (app_restore.py). Immich's photos and database, and
+Nextcloud, come back in their own steps, which find the answer in the journal (photo_restore.py,
+immich_restore.py, nextcloud_restore.py).
 The backups are only read, and nothing is restored in a run with nobody at the terminal."""
 
 import contextlib
@@ -30,8 +31,29 @@ import immich_copies
 import nextcloud_restore
 import old_logins
 import questions
-from bring_back_journal import BACK, IMMICH, LOGINS, NEXTCLOUD, NOT_HELD, UNFINISHED, VPN, WAITING, WITHOUT, Journal
-from neko_common import app_named, ensure_directory, immich_wanted, media_services, nextcloud_enabled, verify_storage
+import saved_files
+from bring_back_journal import (
+    BACK,
+    IMMICH,
+    LOGINS,
+    NEXTCLOUD,
+    NOT_HELD,
+    PHOTOS,
+    UNFINISHED,
+    VPN,
+    WAITING,
+    WITHOUT,
+    Journal,
+)
+from neko_common import (
+    app_named,
+    ensure_directory,
+    immich_wanted,
+    media_services,
+    nextcloud_enabled,
+    photo_library,
+    verify_storage,
+)
 from still_working import said_while
 from translatable import counted, filled, listed
 
@@ -46,7 +68,7 @@ UNREADABLE_USB = (
     "Setup couldn't read the USB backup drive. Check that it is connected and that no backup is running on it, then "
     'try again.'
 )
-OWN_STEP = (IMMICH, NEXTCLOUD)  # brought back by their own steps, later in the run
+OWN_STEP = (PHOTOS, IMMICH, NEXTCLOUD)  # brought back by their own steps, later in the run
 NOT_APPS = (LOGINS, VPN, *OWN_STEP)
 DONE = 'done'  # in the journal: this step has nothing left to do
 SETTLED = 'settled'  # in the journal: every login works, and the old backups may go
@@ -59,6 +81,7 @@ GIVEN = {}
 ON_THE_MEDIA_DRIVE, ON_THE_USB_DRIVE = 'the media drive', 'the USB backup drive'
 HELD_APPS = 'the settings and lists of {apps}'
 HELD_USB = 'the settings and lists of your apps'
+HELD_PHOTOS = 'your photos and videos'
 HELD_IMMICH = "Immich's albums and people"
 HELD_LOGINS = 'your app logins, and the download VPN if you used it'
 WRONG_PASSWORD = "That password doesn't open the backup. It is the backup password you chose on your old server."
@@ -81,7 +104,7 @@ LEFT_OUT_UNATTENDED = {
 }
 STILL_OPENING = 'Still opening the app settings on the USB backup drive.'
 OPENING_NIGHT = 'Opening the app settings on the USB backup drive. This can take a few minutes.'
-PART_NAMES = {LOGINS: 'Your app logins', VPN: 'The download VPN'}
+PART_NAMES = {LOGINS: 'Your app logins', VPN: 'The download VPN', PHOTOS: 'Your photos and videos'}
 NOT_BACK = '{part}: not brought back, because {why}.'
 STOPPED_HERE = (
     'Setup stops here, so nothing starts empty: {parts}. The backup is not changed. Fix the problem named above, then '
@@ -109,6 +132,7 @@ class Found:
     not_chosen: tuple = ()  # in that night, but not among the apps chosen now
     password_list: Run | None = None
     immich: immich_copies.Copy | None = None
+    photos: bool | None = None  # Immich's photos are not here: whether a backup of them is; None when they are
     immich_starts_empty: bool = False  # chosen, with nothing here, and no copy it can use
     nextcloud: float | None = None  # when Nextcloud's newest backup was made
     all_new: bool = False  # none of the media apps chosen has anything on this drive yet
@@ -173,11 +197,24 @@ def password_lists_in(*folders):
 
 def on_usb(config, look):
     """What `look` finds on the USB backup drive the settings name, given its folder; None
-    when it isn't connected. The drive is only read."""
+    when it isn't connected. The drive is only read. An OSError of `look` itself (a drive that
+    filled up, say) is raised as it is, never taken for a drive that isn't there."""
     from modules.capacity import look_on_usb
 
+    failed = []
+
+    def looked(root):
+        try:
+            return look(root)
+        except OSError as exc:
+            failed.append(exc)
+            return None
+
     photos = config.get('photos') or {}
-    return look_on_usb(photos.get('external_backup_uuid', ''), photos.get('external_backup_fstype', 'ext4'), look)
+    found = look_on_usb(photos.get('external_backup_uuid', ''), photos.get('external_backup_fstype', 'ext4'), looked)
+    if failed:
+        raise failed[0]
+    return found
 
 
 def newest_on_usb(config):
@@ -193,7 +230,9 @@ def newest_on_usb(config):
         newest = [with_origin(runs[0]) if runs else None for runs in found]
         return [run and replace(run, path=run.path.relative_to(root), on_usb=True) for run in newest]
 
-    return on_usb(config, look) or (None, None)
+    with contextlib.suppress(OSError):
+        return on_usb(config, look) or (None, None)
+    return None, None
 
 
 def read_from(config, run, use):
@@ -224,6 +263,21 @@ def immich_copy(config):
     from modules import photos
 
     return immich_copies.newest(config, photos.version_supported)
+
+
+def photos_held(config):
+    """Whether a backup of Immich's photos is connected, when the photos themselves are not on
+    this server; None when they are."""
+    import immich_restore
+    import photo_restore
+
+    if immich_restore.photos_there(photo_library(config)):
+        return None
+    if saved_files.holds_photos(photo_restore.media_copy(config)):
+        return True
+    with contextlib.suppress(OSError):
+        return bool(on_usb(config, saved_files.holds_photos))
+    return False
 
 
 def nextcloud_backup(config):
@@ -269,6 +323,7 @@ def found(config):
         not_in_night=tuple(app for app in fresh if app not in held) if night else (),
         not_chosen=tuple(sorted(app for app in held - set(chosen) if app in account_store.APPS)) if night else (),
         immich=copy,
+        photos=photos_held(config) if copy else None,
         immich_starts_empty=immich_is_new and copy is None,
         nextcloud=nextcloud_backup(config),
         all_new=bool(chosen) and len(fresh) == len(chosen),
@@ -338,6 +393,8 @@ def contents(held):
     if held.night:
         names = listed([app_named(app) for app in held.apps])
         rows.append(HELD_USB if held.night.on_usb else filled(HELD_APPS, apps=names))
+    if held.photos:
+        rows.append(HELD_PHOTOS)
     if held.immich:
         rows.append(HELD_IMMICH)
     if held.nextcloud:
@@ -350,7 +407,8 @@ def contents(held):
 def parts_of(held):
     """The parts to bring back, in their order: the logins and the VPN first, as the apps' first
     start needs them."""
-    own_steps = [part for part, there in ((IMMICH, held.immich), (NEXTCLOUD, held.nextcloud)) if there]
+    later = ((PHOTOS, held.photos is not None), (IMMICH, held.immich), (NEXTCLOUD, held.nextcloud))
+    own_steps = [part for part, there in later if there]
     return [*((LOGINS, VPN) if held.password_list else ()), *held.apps, *own_steps]
 
 

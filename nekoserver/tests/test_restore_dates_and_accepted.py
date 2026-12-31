@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import recovery_wizard as wizard
+import saved_files  # noqa: E402
 
 CHANGED = 1_600_000_000_123_456_789  # 2020-09-13, in ns
 MENU = ', accepted as lost in the recovery menu'  # how the repair menu (accept_lost) ends its reason
@@ -27,19 +28,19 @@ class OriginalDateTests(unittest.TestCase):
         self.file.write_bytes(b'photo')
 
     def test_a_restored_file_gets_its_originals_date_back(self):
-        wizard.original_date(self.file, None, CHANGED)
+        saved_files.original_date(self.file, None, CHANGED)
         info = self.file.stat()
         self.assertEqual((info.st_mtime_ns, info.st_atime_ns), (CHANGED, CHANGED))
 
     def test_through_the_open_restore_folder(self):
         folder = os.open(self.folder, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, folder)
-        wizard.original_date('IMG_0001.jpg', folder, CHANGED)
+        saved_files.original_date('IMG_0001.jpg', folder, CHANGED)
         self.assertEqual(self.file.stat().st_mtime_ns, CHANGED)
 
     def test_with_no_date_noted_the_file_keeps_the_time_of_the_restore(self):
         before = self.file.stat().st_mtime_ns
-        wizard.original_date(self.file, None, None)
+        saved_files.original_date(self.file, None, None)
         self.assertEqual(self.file.stat().st_mtime_ns, before)
 
     def test_a_link_gets_the_date_and_what_it_points_to_does_not(self):
@@ -48,15 +49,15 @@ class OriginalDateTests(unittest.TestCase):
         before = target.stat().st_mtime_ns
         link = self.folder / 'link'
         link.symlink_to(target)
-        wizard.original_date(link, None, CHANGED)
+        saved_files.original_date(link, None, CHANGED)
         self.assertEqual(target.stat().st_mtime_ns, before)
         self.assertEqual(link.lstat().st_mtime_ns, CHANGED)
 
     def test_a_date_the_drive_cannot_hold_or_a_file_gone_leaves_things_as_they_are(self):
         before = self.file.stat().st_mtime_ns
-        wizard.original_date(self.file, None, 10**30)  # OverflowError
+        saved_files.original_date(self.file, None, 10**30)  # OverflowError
         self.assertEqual(self.file.stat().st_mtime_ns, before)
-        wizard.original_date(self.folder / 'gone.jpg', None, CHANGED)  # OSError
+        saved_files.original_date(self.folder / 'gone.jpg', None, CHANGED)  # OSError
 
 
 class AcceptedCheckTests(unittest.TestCase):

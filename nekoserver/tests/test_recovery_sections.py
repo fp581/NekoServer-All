@@ -35,6 +35,7 @@ import installer  # noqa: E402
 import questions  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 import recovery_wizard  # noqa: E402
+import saved_files  # noqa: E402
 
 
 def answers(*values):
@@ -276,13 +277,13 @@ class EmptyBackupTests(Server, unittest.TestCase):
     def test_the_look_stops_at_the_first_file(self):
         folder = self.root / 'tree'
         (folder / 'a/b').mkdir(parents=True)
-        self.assertFalse(recovery_wizard.holds_a_file([folder, self.root / 'not there']))
+        self.assertFalse(saved_files.holds_a_file([folder, self.root / 'not there']))
         self.write('tree/a/b/photo.jpg', b'photo')
-        self.assertTrue(recovery_wizard.holds_a_file([folder]))
+        self.assertTrue(saved_files.holds_a_file([folder]))
         with mock.patch.object(recovery_wizard.os, 'scandir', side_effect=OSError(5, 'Input/output error')):
-            self.assertTrue(recovery_wizard.holds_a_file([folder]))
-        with mock.patch.object(recovery_wizard, 'LOOKED_IN', 1):  # more folders than are looked in
-            self.assertTrue(recovery_wizard.holds_a_file([folder]))
+            self.assertTrue(saved_files.holds_a_file([folder]))
+        with mock.patch.object(saved_files, 'LOOKED_IN', 1):  # more folders than are looked in
+            self.assertTrue(saved_files.holds_a_file([folder]))
 
 
 class RestoreChoiceTests(Server, unittest.TestCase):

@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import neko_common  # noqa: E402
+import saved_files  # noqa: E402
 from modules import media  # noqa: E402
 
 try:
@@ -3753,7 +3754,7 @@ class RestoreListChoiceTests(unittest.TestCase):
     def inventory(folder, stamp, files):
         import gzip
 
-        path = folder / recovery_wizard_module().INVENTORY_DIR / f'{stamp}.json.gz'
+        path = folder / saved_files.INVENTORY_DIR / f'{stamp}.json.gz'
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {'format': 'neko-inventory-v2', 'files': {k: {'copy': k, 'sha256': '0' * 64} for k in files}}
         with gzip.open(path, 'wt') as stream:

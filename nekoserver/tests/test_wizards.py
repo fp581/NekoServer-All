@@ -22,6 +22,7 @@ import backup_secrets  # noqa: E402
 import first_checkup
 import neko_common  # noqa: E402
 import recovery_wizard  # noqa: E402
+import saved_files  # noqa: E402
 import wizard  # noqa: E402
 from modules import capacity  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
@@ -2026,8 +2027,8 @@ class RecoveryWizardTests(unittest.TestCase):
         out, left = self.repair(None)
         self.assertEqual((self.root / archive / dated).read_bytes(), b'photo as it is now')
         self.assertEqual(left['archive']['damaged'], [])
-        self.assertEqual(recovery_wizard.live_name('a/b.neko-20261020T010000Z-2.jpg'), 'a/b.jpg')
-        self.assertEqual(recovery_wizard.live_name('a/plain.jpg'), 'a/plain.jpg')
+        self.assertEqual(saved_files.live_name('a/b.neko-20261020T010000Z-2.jpg'), 'a/b.jpg')
+        self.assertEqual(saved_files.live_name('a/plain.jpg'), 'a/plain.jpg')
 
     def test_a_dated_version_never_takes_a_later_live_edit(self):
         archive = 'hdd/photos/archive'

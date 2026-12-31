@@ -1,0 +1,178 @@
+"""Setup puts a rebuilt server's photos back into Immich's library (photo_restore.py): the files
+of the last backup, checked, from whichever backup has a good copy, never over a photo that is
+there, and finished by the next run wherever a run was cut off."""
+
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import gzip
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bring_back  # noqa: E402
+import neko_common  # noqa: E402
+import photo_restore  # noqa: E402
+import saved_files  # noqa: E402
+from rebuilt_server import RebuiltServer, digest  # noqa: E402
+from roomy import roomy_drive  # noqa: E402
+
+STAMP = '20261220T020000Z'
+CHANGED = 1_600_000_000_000_000_000
+PHOTOS = {
+    'upload/ana/ab/beach.jpg': b'beach',
+    'upload/ana/cd/party.mp4': b'party' * 50,
+    'library/ben/2024/cat.jpg': b'cat',
+}
+
+
+class PowerCut(BaseException):
+    """The computer stops: nothing in the code under test may catch it and go on."""
+
+
+class PhotoRestoreTests(unittest.TestCase):
+    def setUp(self):
+        roomy_drive(self)
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.new_server()
+
+    def new_server(self, name='server'):
+        self.server = RebuiltServer(Path(self.folder.name) / name)
+        self.server.with_photos()
+        self.config = self.server.config
+        self.library = neko_common.photo_library(self.config)
+        self.archive = photo_restore.media_copy(self.config)
+
+    def backup(self, root, files, listed=None):
+        """A photo backup at `root`: its saved copies, their checksums, and the list of the files
+        there were at the last backup (`listed`: {path: (saved copy's name, content)})."""
+        for path, body in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(body)
+        rows = {path: {'sha256': digest(body), 'mtime_ns': CHANGED} for path, body in files.items()}
+        (root / neko_common.LEDGER_NAME).write_text(json.dumps({'format': 'neko-ledger-v1', 'entries': rows}))
+        listed = listed or {path: (path.rsplit('/', 1)[1], body) for path, body in files.items()}
+        entries = {path: {'copy': copy, 'sha256': digest(body)} for path, (copy, body) in listed.items()}
+        folder = root / saved_files.INVENTORY_DIR
+        folder.mkdir()
+        with gzip.open(folder / f'{STAMP}.json.gz', 'wt') as out:
+            json.dump({'format': 'neko-inventory-v2', 'files': entries}, out)
+
+    def restore(self):
+        with self.server.in_place():
+            photo_restore.restore(
+                self.config, self.server.said.append, lambda look: bring_back.on_usb(self.config, look)
+            )
+
+    def restored(self):
+        return {str(p.relative_to(self.library)): p.read_bytes() for p in self.library.rglob('*') if p.is_file()}
+
+    def test_the_photos_of_the_media_drives_copy_come_back_in_their_places(self):
+        self.backup(self.archive, PHOTOS)
+        self.restore()
+        self.assertEqual(self.restored(), PHOTOS)
+        photo = self.library / 'library/ben/2024/cat.jpg'
+        self.assertEqual((photo.stat().st_mode & 0o777, photo.stat().st_mtime_ns), (0o600, CHANGED))
+        self.assertIn('your photos and videos are back (3 files)', self.server.said[-1])
+        self.assertEqual(photo_restore.not_restored(self.config)[0], 0)
+
+    def test_the_usb_drive_alone_brings_them_back(self):
+        self.backup(self.server.usb, PHOTOS)
+        with self.server.in_place():
+            self.assertEqual(photo_restore.sources(self.config, lambda look: bring_back.on_usb(self.config, look)), [])
+        self.server.plugged_in = True
+        self.restore()
+        self.assertEqual(self.restored(), PHOTOS)
+
+    def test_only_the_files_of_the_last_backup_each_as_it_was_then(self):
+        """A deleted photo stays deleted, and an edited one comes back in its newest version."""
+        edited = 'upload/ana/ab/beach.neko-20261213T020000Z.jpg'
+        saved = {**PHOTOS, 'upload/ana/ab/deleted.jpg': b'gone', edited: b'beach, edited'}
+        listed = {path: (path.rsplit('/', 1)[1], body) for path, body in PHOTOS.items()}
+        listed['upload/ana/ab/beach.jpg'] = (edited.rsplit('/', 1)[1], b'beach, edited')
+        self.backup(self.archive, saved, listed)
+        self.restore()
+        self.assertEqual(self.restored(), {**PHOTOS, 'upload/ana/ab/beach.jpg': b'beach, edited'})
+
+    def test_a_backup_without_a_list_gives_everything_it_saved(self):
+        self.backup(self.archive, PHOTOS)
+        next((self.archive / saved_files.INVENTORY_DIR).iterdir()).write_bytes(b'cut off')
+        self.restore()
+        self.assertEqual(self.restored(), PHOTOS)
+
+    def test_a_damaged_list_of_checksums_does_not_keep_the_photos_away(self):
+        self.backup(self.archive, PHOTOS)
+        (self.archive / neko_common.LEDGER_NAME).write_text('cut off')
+        self.restore()
+        self.assertEqual(self.restored(), PHOTOS)
+
+    def test_a_photo_that_is_there_is_never_written_over(self):
+        self.backup(self.archive, PHOTOS)
+        kept = self.library / 'library/ben/2024/cat.jpg'
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(b'newer cat')
+        self.restore()
+        self.assertEqual(self.restored(), {**PHOTOS, 'library/ben/2024/cat.jpg': b'newer cat'})
+
+    def test_what_one_backup_lost_comes_from_the_other(self):
+        self.backup(self.archive, PHOTOS)
+        self.backup(self.server.usb, PHOTOS)
+        (self.archive / 'upload/ana/ab/beach.jpg').write_bytes(b'bleach')  # damaged
+        (self.archive / 'library/ben/2024/cat.jpg').unlink()  # missing
+        self.server.plugged_in = True
+        self.restore()
+        self.assertEqual(self.restored(), PHOTOS)
+
+    def test_a_photo_no_backup_has_is_named_and_a_damaged_one_never_restored(self):
+        self.backup(self.archive, PHOTOS)
+        (self.archive / 'upload/ana/ab/beach.jpg').write_bytes(b'bleach')
+        self.restore()
+        self.assertNotIn('upload/ana/ab/beach.jpg', self.restored())
+        count, names = photo_restore.not_restored(self.config)
+        self.assertEqual((count, names.read_text()), (1, 'upload/ana/ab/beach.jpg\n'))
+        self.assertIn('1 photo or video could not be brought back', self.server.said[-1])
+
+    def test_cut_off_at_any_file_the_next_run_goes_on_without_copying_twice(self):
+        for point in ('utime', 'link', 'unlink'):
+            for cut in range(1, 2 * len(PHOTOS) + 1 if point == 'unlink' else len(PHOTOS) + 1):
+                self.new_server(f'{point}-{cut}')
+                self.backup(self.archive, PHOTOS)
+                self.cut_off(point, cut)
+                whole = set(self.restored()) & set(PHOTOS)
+                with mock.patch.object(photo_restore, 'put', side_effect=photo_restore.put) as put:
+                    self.restore()
+                self.assertEqual(self.restored(), PHOTOS, (point, cut))
+                self.assertEqual({str(call.args[2]) for call in put.call_args_list}, set(PHOTOS) - whole)
+
+    def cut_off(self, point, count):
+        """The power goes right before the `count`th call of os.<point>."""
+        real, left = getattr(os, point), [count]
+
+        def counted(*args, **kwargs):
+            left[0] -= 1
+            if left[0] <= 0:
+                raise PowerCut
+            return real(*args, **kwargs)
+
+        with mock.patch.object(os, point, counted), self.assertRaises(PowerCut):
+            self.restore()
+
+    def test_a_drive_that_fills_up_is_said_as_that_and_not_as_a_missing_usb_drive(self):
+        self.backup(self.server.usb, PHOTOS)
+        self.server.plugged_in = True
+        with (
+            mock.patch.object(photo_restore, 'put', side_effect=OSError(28, 'No space left on device')),
+            self.assertRaisesRegex(OSError, 'No space left'),
+        ):
+            self.restore()
+
+
+if __name__ == '__main__':
+    unittest.main()

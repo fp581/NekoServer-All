@@ -20,14 +20,16 @@ import account_setup  # noqa: E402
 import bring_back  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
 import immich_restore  # noqa: E402
+import recovery_tools  # noqa: E402
 from neko_common import photo_library  # noqa: E402
 from rebuilt_server import RebuiltServer  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
 
 VERSION = 'v3.4.3'
-SQL = (
-    b'SET x;\n' + immich_restore.EMPTY_PATH + b'CREATE TABLE asset;\nCREATE TABLE album;\n' + immich_restore.EMPTY_PATH
-)
+EMPTY_PATH, PUBLIC_PATH = recovery_tools.SEARCH_PATH_EMPTY + b'\n', recovery_tools.SEARCH_PATH_PUBLIC + b'\n'
+# An album's description may hold the very same text: a row is never changed.
+SQL = b'SET x;\n' + EMPTY_PATH + b'CREATE TABLE asset;\nCREATE TABLE album;\nCOPY album FROM stdin;\n' + EMPTY_PATH
+SQL += b'\\.\n'
 BASE = ['docker', 'compose', '-p', 'neko-immich']
 
 
@@ -113,7 +115,8 @@ class ImmichRestoreTests(unittest.TestCase):
         self.server.immich_copy(SQL)
         self.postgres = Postgres()
         found = bring_back.found(self.config).immich
-        steps.Journal(self.config).begin(True, [steps.IMMICH], **{immich_restore.COPY: immich_restore.to_load(found)})
+        parts = [steps.IMMICH] if photos else [steps.PHOTOS, steps.IMMICH]
+        steps.Journal(self.config).begin(True, parts, **{immich_restore.COPY: immich_restore.to_load(found)})
 
     def photos_back(self):
         (self.upload / 'upload/beach.jpg').write_bytes(b'photo')
@@ -138,7 +141,7 @@ class ImmichRestoreTests(unittest.TestCase):
         self.assertEqual(self.run_once(), (None, steps.BACK))
         self.assert_back()
         # The one line Immich needs changed is changed, once, and nothing else.
-        self.assertEqual(self.postgres.loaded, SQL.replace(immich_restore.EMPTY_PATH, immich_restore.IMMICH_PATH, 1))
+        self.assertEqual(self.postgres.loaded, SQL.replace(EMPTY_PATH, PUBLIC_PATH, 1))
         immich_restore.account_store.mark_restored.assert_called_with(self.config, 'immich')
 
     def test_cut_off_after_any_command_the_next_run_finishes(self):
@@ -159,17 +162,38 @@ class ImmichRestoreTests(unittest.TestCase):
         self.assertEqual(self.run_once(), (None, steps.HAS_DATA))
         self.assertEqual(self.postgres.databases, {'postgres': 0, 'immich': 5})
 
-    def test_without_its_photos_immich_waits_and_nothing_is_loaded(self):
+    def test_without_a_backup_of_its_photos_immich_waits_and_nothing_is_loaded(self):
         self.new_server('no-photos', photos=False)
         waiting, state = self.run_once()
         self.assertEqual((waiting['status'], state), ('needs_setup', steps.WAITING))
-        self.assertIn('--recover', waiting['reason'])
+        self.assertIn('Connect your USB backup drive', waiting['reason'])
         self.assertFalse(self.asked.called)
         self.assertEqual(self.postgres.calls, 0)
         self.assertTrue(account_setup.immich_waits_for_its_photos(self.config))
-        self.photos_back()
-        self.assertFalse(immich_restore.waits_for_photos(self.config))
+        self.assertEqual(account_setup.photos_first(self.config), immich_restore.PHOTOS_FIRST)
+        self.photos_back()  # by hand
         self.assertEqual(self.run_once(), (None, steps.BACK))
+        self.assertFalse(immich_restore.waits_for_photos(self.config))
+
+    def test_its_photos_are_brought_back_first_and_then_its_albums(self):
+        self.new_server('usb-photos', photos=False)
+        self.server.plugged_in = True
+        photo = self.server.usb / 'upload/ana/beach.jpg'
+        photo.parent.mkdir(parents=True)
+        photo.write_bytes(b'photo')
+        self.assertEqual(self.run_once(), (None, steps.BACK))
+        self.assertEqual((self.upload / 'upload/ana/beach.jpg').read_bytes(), b'photo')
+        self.assertEqual(steps.Journal(self.config).state(steps.PHOTOS), steps.BACK)
+        self.assert_back()
+
+    def test_a_library_that_is_only_partly_back_never_gets_its_albums(self):
+        """The USB drive was unplugged half way: the next run waits for it again."""
+        self.new_server('unplugged', photos=False)
+        steps.Journal(self.config).set(steps.PHOTOS, steps.PLACING)
+        self.photos_back()
+        waiting, state = self.run_once()
+        self.assertEqual((waiting['status'], state, self.postgres.calls), ('needs_setup', steps.WAITING, 0))
+        self.assertTrue(immich_restore.waits_for_photos(self.config))
 
     def test_a_later_run_offers_to_start_without_the_photos(self):
         self.new_server('never', photos=False)

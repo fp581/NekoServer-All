@@ -5,6 +5,7 @@ import account_store
 import bring_back
 import download_vpn
 import immich_restore
+import photo_restore
 from bring_back_journal import (
     BACK,
     HAS_DATA,
@@ -12,16 +13,17 @@ from bring_back_journal import (
     LOGINS,
     NEXTCLOUD,
     NOT_HELD,
+    PHOTOS,
     UNFINISHED,
     VPN,
     WITHOUT,
     Journal,
 )
 from neko_common import app_named, media_services
-from translatable import counted, filled, listed
+from translatable import counted, filled, listed, technical
 
 BACK_FROM = 'Brought back from {date}: {parts}.'
-SAID_BACK = {LOGINS: 'your app logins', VPN: 'the download VPN'}
+SAID_BACK = {LOGINS: 'your app logins', VPN: 'the download VPN', PHOTOS: 'your photos and videos'}
 NOT_BACK_TITLE = 'Not brought back:'
 
 BY_HAND = 'To put its settings back by hand, follow "Putting one app\'s settings back" in APP-BACKUPS.md.'
@@ -34,6 +36,7 @@ ADD_IT_FIRST = 'If you want it, add it on the Add apps page of the dashboard, th
 IMMICH_HAS_NO_COPY = 'The backups hold no copy of its database that setup can use, so it starts empty.'
 LOGINS_NOT_HELD = 'The backups hold no encrypted list of app passwords.'
 LOGINS_BY_HAND = 'When setup asks for the login of an app, type the one it had before.'
+PHOTOS_ELSEWHERE = 'If you have them on a phone or another drive, add them to Immich again from there.'
 VPN_NOT_HELD = 'The backups do not hold its file.'
 VPN_AGAIN = "If you used it, add your VPN provider's file again on the Apps page of the dashboard."
 NEXTCLOUD_WAITS = 'Its own step says why.'
@@ -68,6 +71,9 @@ def said(config):
     missing = [row for part, state in parts.items() for row in [not_back(config, journal, part, state)] if row]
     if LOGINS not in parts:
         missing.append(row_of(LOGINS, LOGINS_NOT_HELD, LOGINS_BY_HAND))
+    count, names = photo_restore.not_restored(config)
+    if count and parts.get(PHOTOS) == BACK:
+        missing.append((counted(count, photo_restore.SOME_LOST, list=technical(str(names))), PHOTOS_ELSEWHERE))
     missing += [row_of(app, APP_NOT_CHOSEN, ADD_IT_FIRST) for app in journal.fact('not_chosen') or ()]
     return filled(BACK_FROM, date=date, parts=listed(back)) if back else '', missing
 
@@ -79,6 +85,8 @@ def row_of(part, why, todo):
 def not_back(config, journal, part, state):
     """The row of a part that did not come back; None for one that did, or one nobody misses."""
     if state == BACK:
+        return None
+    if part == PHOTOS:  # said with Immich, which waits for them
         return None
     if part == VPN:
         return vpn_row(config, journal, state)
@@ -95,7 +103,7 @@ def not_back(config, journal, part, state):
 def unfinished_row(config, part):
     """A part an earlier step of this run stopped before."""
     if part == IMMICH and immich_restore.waits_for_photos(config):
-        return immich_restore.PHOTOS_FIRST, ''
+        return immich_restore.PHOTOS_FIRST_SAID, ''
     return row_of(part, NEXTCLOUD_WAITS if part == NEXTCLOUD else 'It is not back yet.', RUN_AGAIN)
 
 

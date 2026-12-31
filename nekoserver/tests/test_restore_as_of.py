@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from roomy import roomy_drive  # noqa: E402
 import recovery_wizard
+import saved_files  # noqa: E402
 
 EDIT = 'keep.neko-20261101T030000Z.txt'
 
@@ -319,22 +320,22 @@ class RestoreAsOfTests(Restoring):
         bad = self.tree / 'bad.json.gz'
         for files in ({'../etc/passwd': 'passwd'}, {'alice/files/a.txt': '../b'}, {'a': 1}):
             bad.write_bytes(gzip.compress(json.dumps({'format': 'neko-inventory-v1', 'files': files}).encode()))
-            self.assertIsNone(recovery_wizard.read_inventory(bad))
+            self.assertIsNone(saved_files.read_inventory(bad))
         bad.write_bytes(gzip.compress(json.dumps({'format': 'other', 'files': {}}).encode()))
-        self.assertIsNone(recovery_wizard.read_inventory(bad))
-        self.assertIsNone(recovery_wizard.read_inventory(self.tree / 'missing.json.gz'))
+        self.assertIsNone(saved_files.read_inventory(bad))
+        self.assertIsNone(saved_files.read_inventory(self.tree / 'missing.json.gz'))
 
     def test_backup_dates_are_shown_in_this_computer_s_own_time(self):
         # A household in Israel sees 05:00 for its 05:00 backup, not UTC's 03:00.
         self.addCleanup(zone('Asia/Jerusalem'))
-        self.assertEqual(recovery_wizard.readable('20261101T030000Z'), '2026-11-01 05:00 IST')
+        self.assertEqual(saved_files.readable('20261101T030000Z'), '2026-11-01 05:00 IST')
         self.assertEqual(recovery_wizard.when(1793502000 * 10**6), '2026-11-01 05:00 IST')
         _, out = self.restore('1', '1', '1', 'yes')
         self.assertIn('As of the last backup (2026-11-01 05:00 IST)', out)
 
     def test_lists_are_newest_first_also_two_in_one_second(self):
         self.inventory('20261101T030000Z-1', {})
-        names = [p.name for p, _ in recovery_wizard.inventories(self.tree)]
+        names = [p.name for p, _ in saved_files.inventories(self.tree)]
         self.assertEqual(names, ['20261101T030000Z-1.json.gz', '20261101T030000Z.json.gz', '20261025T030000Z.json.gz'])
 
 
@@ -441,7 +442,7 @@ class FileFolderFileTests(Restoring):
             ('neko-inventory-v2', {'alice/files/a': {'copy': '../a', 'sha256': sha(b'a')}}),
         ):
             self.write(bad, gzip.compress(json.dumps({'format': kind, 'files': files}).encode()))
-            self.assertIsNone(recovery_wizard.read_inventory(bad), (kind, files))
+            self.assertIsNone(saved_files.read_inventory(bad), (kind, files))
 
 
 if __name__ == '__main__':

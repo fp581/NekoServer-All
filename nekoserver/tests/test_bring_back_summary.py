@@ -19,6 +19,7 @@ import backup_origin  # noqa: E402
 import bring_back  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
 import bring_back_summary  # noqa: E402
+import photo_restore  # noqa: E402
 import snapshot_restore  # noqa: E402
 import still_working  # noqa: E402
 from neko_common import SHARED  # noqa: E402
@@ -79,6 +80,16 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(rows[f'Lidarr: {bring_back_summary.APP_NOT_CHOSEN}'], bring_back_summary.ADD_IT_FIRST)
         back, missing = bring_back_summary.for_page(self.config)
         self.assertEqual((back['title'], len(missing['items'])), ('Your apps from before', len(rows)))
+
+    def test_photos_no_backup_had_are_counted_with_the_list_of_their_names(self):
+        self.journal({steps.LOGINS: [steps.BACK], steps.PHOTOS: [steps.BACK], steps.IMMICH: [steps.BACK]})
+        listed = self.server.data / photo_restore.LIST_FILE
+        listed.parent.mkdir(parents=True)
+        listed.write_text('upload/a.jpg\nupload/b.jpg\n')
+        back, missing = bring_back_summary.said(self.config)
+        self.assertIn('your photos and videos and Immich', back)
+        self.assertTrue(missing[0][0].startswith('2 photos or videos could not be brought back'), missing)
+        self.assertIn(str(listed), missing[0][0])
 
     def test_immich_without_its_photos_says_how_to_go_on(self):
         self.server.with_photos()

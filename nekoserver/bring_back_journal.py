@@ -19,7 +19,8 @@ WITHOUT = 'without'  # it could not be brought back, and the person went on with
 UNFINISHED = frozenset({WAITING, PLACING})
 
 LOGINS, VPN = 'logins', 'vpn'  # the parts beside the media apps ...
-IMMICH, NEXTCLOUD = 'immich', 'nextcloud'  # ... and the apps brought back in steps of their own
+# ... and what comes back in the apps' own steps: Immich's photos, its database, and Nextcloud.
+PHOTOS, IMMICH, NEXTCLOUD = 'photos', 'immich', 'nextcloud'
 
 
 class Journal:
