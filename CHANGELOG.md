@@ -4,6 +4,10 @@
 
 Changes merged after the newest tag below go here, one plain line each, until the next tag.
 
+## v2.0.1
+
+- **The download VPN is in the backups now**: the VPN file, its login and its switch travel in the encrypted list of app passwords, which only your backup password opens. Without a backup password they are in no backup, as before.
+
 ## v2.0.0
 
 The first stable release of 2.0. It is 2.0.0-rc.19 with its version number and three small changes: a long command on setup's finishing page wraps inside its card in a narrow window, the recovery tools run a command only when every argument is plain text (as 1.2.10 does), and some long functions were split into named parts without changing what they do. A server on 1.2 should update to 1.2.10 first, which makes the upgrade safer.

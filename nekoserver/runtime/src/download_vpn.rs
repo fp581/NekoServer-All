@@ -41,6 +41,17 @@ pub(crate) fn files(data: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The files the encrypted list of app passwords takes along (maintenance.rs
+/// sealed_members), as paths in `data`: the VPN file, its login and the dashboard's switch.
+/// Named one by one, so nothing else in the folder travels; a link is never followed.
+pub(crate) fn sealed_files(data: &Path) -> Vec<String> {
+    ["wireguard", "openvpn", "user", "password", "choice"]
+        .into_iter()
+        .map(|key| format!("{}/{}", fact("folder"), fact(key)))
+        .filter(|name| fs::symlink_metadata(data.join(name)).is_ok_and(|m| m.is_file()))
+        .collect()
+}
+
 /// The two kinds of file a VPN provider gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
