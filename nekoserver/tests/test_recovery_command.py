@@ -1,5 +1,6 @@
 """recovery_tools.command runs only plain-text arguments, never a value with a hidden NUL."""
 
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import sys
 import unittest
 from pathlib import Path
