@@ -1222,6 +1222,101 @@ A beta: Family Nest is a big change and will have bugs. It is tagged `v2.0.0-bet
   - **Recovery Kit**, saved encrypted with a passphrase on a USB key (or kept as a line of text), so a new server can get the backups back.
 - **Restore from a Family Nest during setup.** On a server that replaces a lost one, setup asks right after Tailscale and the drives, before the apps: choose the USB key with the Recovery Kit from a list (and type its passphrase), or type the kit. Setup pairs, tests the connection, lists the restore points and restores the chosen one into the folders' places in the background, never over files that are there.
 
+## v1.2.10
+
+A safer upgrade to 2.0. When this server upgrades to the next release, it is this release's own upgrade program that runs the new release's setup, checks the result and puts the old release back if needed. So the upgrade to 2.0 follows this release's rules, not 2.0's. This release brings those rules up to 2.0's, so the upgrade to 2.0 no longer fails, or leaves the server needing you, for reasons that have nothing to do with 2.0. Let the update night install 1.2.10 (or press **Upgrade NekoServer**) before 2.0.
+
+### Fixed
+- **A step that only waits for you no longer fails an upgrade.** Tailscale signed out after its 180 days (and the steps that wait on it) counted as a step the upgrade broke: the new release was put back, the way back failed the same check, and the server was left needing you, with app updates and the monthly check stopped. Such a step now does not count, after the upgrade or after the way back.
+- **A step that was already failing before an upgrade no longer fails it.** Phone alerts with the push site down, say: the upgrade failed on it, then the way back failed on it too. The upgrade now notes the steps that were failing before it began, and those steps failing again count neither against the new release nor against the way back. A step only the new release has still counts.
+- **A setup refused before any step ran changes nothing.** When the new release's setup refused to start (a restart waiting after a kernel update, another setup running), the upgrade ran the old release's setup to put it back, which was refused the same way and left the server needing you. The upgrade now stops there and says the server stays on its release.
+- **An upgrade that changed nothing is tried again.** A download cut off, a full SSD or a refusal was recorded like an upgrade that failed and was put back, and the update night then never tried that release again by itself. It now tries it again on the next update night. A release that really failed and was put back is still left to **Upgrade NekoServer**.
+- **An upgrade waits for an unfinished Drives page change**, instead of setting up a release over drives half switched.
+- **The services that finish a monthly update may name a newer release.** When the newer release finished a stuck monthly update for an upgrade and its own setup then failed or was refused, every later setup, Add and drive move refused, saying the server already runs the newer release.
+- The way back keeps in its record which of the new release's services it removed, so 2.0 never takes the server for upgraded when a way back did not pass.
+
+### Tests
+- Setup for real upgrades from **v1.2.9** too.
+
+## v1.2.9
+
+Streaming in Jellyfin works again from start to end: the TMDB key can be given from the dashboard, the dashboard says when it is missing, and what you find in Jellyfin's search appears in its libraries with posters and plays.
+
+### Fixed
+- **The TMDB key pasted on the dashboard is kept.** On Your apps, the card "Streaming in Jellyfin needs a TMDB key" always failed with "The key could not be kept on the apps drive. Is it connected?", on every server since 1.2.3. The dashboard's control service may write to only a few folders on the apps drive, and the key went into the secrets folder, which is not one of them. The key now waits in a folder of its own, `secrets/streaming-key` (readable by root only). Setup makes it when streaming in Jellyfin is set up, and the control service may write to that folder and nothing else of the secrets folder. A key left at the old place still reaches Jellyfin. If the folder is not there yet (setup not run since the update), the card says to run the upgrade or setup again instead of asking whether the drive is connected.
+- **Films and shows found in Jellyfin's search appear, with their posters, and play.** The streaming plugin writes what a search finds into the libraries "Streaming films" and "Streaming shows" and asks Jellyfin for a quick scan of just those titles. That scan often missed them (always, on a server whose two libraries were made while empty), and what it did add had no poster or details. NekoServer now watches the two folders: a few seconds after the plugin has written something, it checks whether Jellyfin lists every new film, show and episode with a poster, and if not asks Jellyfin to scan that library, fetching what is missing (at most every 20 seconds per library; a minute and a half later it looks once more, for the rest of a show's episodes). Setup also has Jellyfin scan every library once when it makes the two libraries, or when one lists nothing while its folder holds titles.
+
+### Added
+- **Needs attention says when streaming in Jellyfin has no TMDB key.** Until it has one, films and shows the server doesn't have keep loading and never play. The alert (sent to the phone too) says how to get the free key on themoviedb.org and where to paste it (Your apps, the card "Streaming in Jellyfin needs a TMDB key"); its guide leads there.
+
+### Changed
+- **NekoServer is now free software under the GNU GPL, version 3** (LICENSE). Until now the project had no licence, which legally meant nobody could copy, change or share it.
+
+## v1.2.8
+
+Upgrades say how far they are, mostly skip the long compile, and setup no longer says a server is upgraded when it is not.
+
+### Fixed
+- **Setup says which release the server really runs.** After `sudo bash install.sh --finish-update` from a newer folder, setup's first page said "NekoServer 1.2.7 is set up on this PC" while every service still ran 1.2.4, and did not offer the update. `--finish-update` points only the three services that finish a monthly update at the newer release; setup took the newest release any service named. It now takes the release most services run, so it says 1.2.4 and offers **Review this NekoServer update** first. Found on a real server.
+- **An upgrade finishes a stuck monthly update itself.** A monthly update that its own release could never finish (1.2.4's Byparr health check, fixed in 1.2.5) blocked every upgrade, including the one with the fix: "An app update or the monthly check is not finished yet". The upgrade now lets the new release finish it first, as `sudo bash install.sh --finish-update` does by hand, and then goes on. If it cannot be finished, nothing else changes.
+
+### Added
+- **A progress bar for Upgrade NekoServer.** The NekoServer tab shows the upgrade's stage (downloading, the background program, setting up, checking) and, while the background program is compiled, how many of its crates are done of those Cargo.lock holds for the build. The upgrade's log says it too. It shows from the next upgrade on (the dashboard doing the upgrade to 1.2.8 is the older one).
+- **The background program comes ready-built with each release.** CI builds the static runtime from the release's tag and attaches it to the release with its build record. Setup uses it only when the record names this release and the static build, the program's checksum is the record's, and every source file's checksum matches the folder setup runs from; otherwise it compiles it as before. This skips most of an upgrade's 13 minutes. See RUST-RUNTIME.md, "The release's ready-built runtime".
+
+### Tests
+- Setup for real upgrades from **v1.2.7** too.
+
+## v1.2.7
+
+Three fixes to the monthly check and upgrades, found while testing 2.0.0.
+
+### Fixed
+- **A monthly check that did not finish is said on the dashboard.** One stuck for hours (tried again every hour, with the nightly backups and setup waiting for it) showed nothing; its row on Backups now fails with the step it stopped at and what waits for it, and Needs attention lists it.
+- **The three monthly snapshots kept are of three different months.** A monthly check run again in the same month (by hand, or on the next nights after a failure) pushed earlier months' snapshots out; it now replaces that month's.
+- **An upgrade cut off while it was being undone is finished.** The next start could close it on the newer release with its services already removed. And the older release's setup now gets its own settings file on the way back, not the newer release's.
+
+### Tests
+- Setup for real upgrades from **v1.2.6** too.
+
+## v1.2.6
+
+The monthly check and upgrades recover well on a slow or busy server, and the dashboard's PIN is harder to wear down.
+
+### Fixed
+- **A monthly check that fails no longer stops every app every hour.** The monthly check installs nothing, but a failure was undone like a failed update: every app stopped and its data put back from the snapshot, every hour, until one try passed, and its record held back every backup and setup. It now starts the apps again, says which one was slow, and closes its record.
+- A monthly night that fails early is reported with its next night (the dashboard promised a retry that was never set); one app that will not start no longer leaves the others stopped; an app has two minutes to stop for the nightly backup, not 30 seconds.
+- **Upgrades:** a release that was put back is not tried again every week; the upgrade's setup waits for the backups' lock instead of failing at random; it needs room on the SSD first; it starts on the update night only while the night lasts; a second start no longer marks the running upgrade as failed.
+- **The dashboard's PIN:** a program on the server can no longer pose as a Tailscale device to use up every device's tries; wrong PINs and lockouts are remembered over a restart of the control service; one account has one count. Ask Neko cannot be kept busy without the PIN.
+- **Setup:** the setup window highlights the safe answer where the terminal's default is no (a drive lost for good, a NAS disk's password); the failure card no longer contradicts "Retry this step now?"; an optional step that failed no longer shows as "completed".
+
+### Tests
+- Setup for real upgrades from **v1.2.5** too.
+
+## v1.2.5
+
+Moving between 1.2 and the 2.0 beta works both ways.
+
+### Fixed
+- **The monthly check and the update night no longer fail on Byparr.** Byparr's own image looks at its health every 15 minutes, and its first look comes before it is ready, so it said "starting" for 15 minutes after every restart. The monthly check and the update night wait 5 minutes for every app to be healthy, so they failed on it every time ("prowlarr was not ready after 5 minutes"), undid the night's work, and retried every hour, stopping the apps each time. NekoServer now gives Byparr a health check every 30 seconds.
+- **A failed upgrade to the beta is put back cleanly.** The beta's setup points switched-off schedules (a music backup switched off, say) at its own folder, `/v2.0.0-beta.2/`. 1.2.4 did not read that as a release folder, so after a failed upgrade to the beta the put-back ended as "needs you" ("these services do not run 1.2.4"). 1.2.5 uses the beta's own rule for release folders.
+- **An old download folder never sets itself up over the beta.** 1.2.4 read a beta's folder name as no release, so `sudo bash install.sh` in an old NekoServer-All folder would have set 1.2.4 up over a server running the beta. 1.2.5 refuses with "this server already runs 2.0.0-beta.x … run git pull". Old beta folders are also cleaned up like any other.
+- **A release folder is matched as a whole path part:** "v2.0.0" was found inside "v2.0.0-beta.3", so its folders were kept for good.
+- **A Jellyfin plugin download that GitHub turns away is tried again** (three times, 30 seconds apart), then left for the next run with the reason.
+
+### Tests
+- Setup for real also upgrades from **v1.2.4**. CI retries its download of the shell formatter, the release-name check reads numbered betas, the download-sources check no longer fails on sites Cloudflare blocks now and then, and no test reads the machine's own monthly-check record.
+
+## v1.2.4 — (in progress)
+
+The way to the 2.0.0 beta, and a button to join it.
+
+### Added
+- **Join the beta from the dashboard.** **Join the beta** (and **Leave the beta**) on the Updates page's NekoServer tab, with the PIN. Joining looks for the newest beta at once. The choice is kept on the SSD and wins over `my-config.json`, so running setup again does not undo it. Before, the only way was to edit `my-config.json` and run setup again.
+
+### Fixed
+- **Servers read the numbered betas of 2.0.0.** 1.2.3 and older read a tag such as `v2.0.0-beta.2` as no release at all and said "is not newer than this release", so no server could move to the 2.0.0 beta from the dashboard. Releases now rank 1.2.4 < 2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0-rc.1 < 2.0.0, in setup and in the dashboard, with the beta's own rule.
+
 ## v1.2.3 — (in progress)
 
 Upgrades from the dashboard finish the job, and films and shows can be deleted in Jellyfin.

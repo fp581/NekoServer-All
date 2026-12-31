@@ -1,0 +1,16 @@
+name: Idea
+description: Suggest something NekoServer could do, or do better.
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: Describe what you are trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Optional. Any idea of how it could look or work.
