@@ -14,6 +14,7 @@ Small fixes of what was found in 2.0.0.
 - **The alert about a change to your drives that stopped half way asks for what you can do**: before, it said to choose **Retry** also while that button was grey. Now it tells you to restart your server when the drive needs that, or to connect the missing drive first.
 - **An old copy on the Drives page can be deleted without a scan first**: when some of its files differ from yours, the box to tick that you saved what you need now appears at once. The marker files Immich keeps in its own folders no longer count as differences: Immich writes them again at every start.
 - **The alert about a drive that is not connected no longer calls apps stopped that still run**: before, it said that the apps using an Extra drive were stopped, also while they ran. Now it names the apps that stopped, and the ones that run but can't reach their files.
+- **Setup says what the monthly check keeps, and that the apps are offline meanwhile**: it keeps the newest snapshot of each of the last 3 months, not the newest 3 snapshots. While it works, your apps are offline for 20 minutes or longer. The guides say the same.
 
 ## v2.0.0
 

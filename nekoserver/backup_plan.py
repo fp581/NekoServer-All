@@ -292,7 +292,8 @@ def table(config, held=None):
         kept_words(keep, 'monthly snapshots'),
         covers(keep, 30, 'month'),
         same=same_drive(config, placement.CORE, placement.INSTALL, drive),
-        note='This count is its own (3 on a new server); the 1-to-7 number does not apply to it.',
+        note='NekoServer keeps one snapshot per month, the newest. This count is its own (3 on a new server); the 1-to-7 '
+        'number does not apply to it.',
     )
     offline_row(config, times, row)
     if music_backed_up(config):

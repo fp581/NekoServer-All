@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT))
 
 import backup_plan  # noqa: E402
 import installer  # noqa: E402
-from modules import app_backup, host_backup, storage  # noqa: E402
+from modules import app_backup, host_backup, maintenance, storage  # noqa: E402
+from translatable import counted  # noqa: E402
 
 COUNTED = ('app_backup', 'host_backup')
 
@@ -352,6 +353,15 @@ class TableTests(unittest.TestCase):
         backup_plan.note_earlier(config)
         row = self.rows(config)['app_backup']
         self.assertEqual((row['covers'], row['covers_days']), ('as far back as the first backup', None))
+
+    def test_the_monthly_snapshots_are_said_as_kept_one_per_month(self):
+        """A second snapshot of a month takes the place of the first (maintenance.rs one_per_month),
+        so "the newest 3 snapshots" would be untrue; and the apps are offline while it is made."""
+        said = counted(3, maintenance.MONTHLY_KEEPS)
+        self.assertIn('the newest complete snapshot of each of the last 3 months', said)
+        for text in (said, counted(1, maintenance.MONTHLY_KEEPS), maintenance.MONTHLY_KEEPS_ALL):
+            self.assertIn('Your apps are offline meanwhile, for 20 minutes or longer', text)
+        self.assertIn('one snapshot per month, the newest', self.rows(template())['monthly']['note'])
 
     def test_the_count_field_is_only_on_the_two_counted_backups(self):
         """The 1-to-7 count is never offered for the photo archive, the database

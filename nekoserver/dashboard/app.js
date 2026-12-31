@@ -10664,7 +10664,7 @@ const GUIDES = {
   updates: {
     title: 'App updates and the monthly check',
     intro:
-      'Every day, NekoServer looks for new app versions. Each one waits a few days, then installs on the weekly update night, one app at a time, after a snapshot of that app. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores. It updates nothing.',
+      'Every day, NekoServer looks for new app versions. Each one waits a few days, then installs on the weekly update night, one app at a time, after a snapshot of that app. On the 1st, the monthly check compares every backup copy and tests that a snapshot restores. Your apps are offline meanwhile, for 20 minutes or longer. It updates nothing.',
     steps: [
       'App updates on the Updates page shows each app’s version, what is waiting and when it installs. Update now and Install at the next update night take the same steps: a snapshot, the update, a check, and an attempt to restore the previous version if the check fails.',
       'An app is offline for a few minutes while it updates. If an update fails and the previous version is restored, the app runs that version, and NekoServer tries the update again next week.',

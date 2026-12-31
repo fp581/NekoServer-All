@@ -423,20 +423,22 @@ APP_UPDATES_ON = {
         'version has been out for {count} days, one app at a time, after a snapshot of it.'
     ),
 }
-# The monthly check, by the number of complete monthly snapshots kept (0: all of them).
+# The monthly check, by the number of monthly snapshots kept (0: every month's). Each is the
+# newest complete one of its month (maintenance.rs one_per_month).
 MONTHLY_KEEPS = {
     'one': (
-        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
-        'keeps the newest complete monthly snapshot.'
+        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. Your '
+        'apps are offline meanwhile, for 20 minutes or longer. NekoServer keeps the newest complete snapshot only.'
     ),
     'other': (
-        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
-        'keeps the newest {count} complete monthly snapshots.'
+        'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. Your '
+        'apps are offline meanwhile, for 20 minutes or longer. NekoServer keeps the newest complete snapshot of each of '
+        'the last {count} months.'
     ),
 }
 MONTHLY_KEEPS_ALL = (
-    'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. It '
-    'keeps all complete monthly snapshots.'
+    'On the 1st, NekoServer checks every backup, takes a snapshot of every app and tests bringing files back. Your '
+    'apps are offline meanwhile, for 20 minutes or longer. NekoServer keeps the newest complete snapshot of every month.'
 )
 
 
