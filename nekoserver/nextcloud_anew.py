@@ -1,0 +1,288 @@
+"""Setup brings Nextcloud back on a rebuilt server whose Nextcloud files are gone too: both drives
+lost, say, with the USB backup drive left (bring_back.py). Its program and settings are in no
+backup that is left, so setup installs a new Nextcloud of the same major version, puts every
+person's files back from the USB backup drive, and loads the newest copy of the old database:
+the accounts, calendars, contacts and shares. RECOVERY.md has the same steps for doing it by
+hand ("Nextcloud's database"). With the files still here, nextcloud_restore.py does it instead.
+
+Nextcloud is stopped meanwhile. The journal says how far it is, and a run cut off is finished by
+the next one."""
+
+import os
+from pathlib import Path
+import subprocess
+
+import account_store
+import app_restore
+import bring_back
+import files_restore
+import guided_setup
+import nextcloud_restore as nextcloud
+import saved_files
+import snapshot_restore
+from bring_back_journal import BACK, NEXTCLOUD, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
+from neko_common import app_named, checked_run, cloud_files, compose_up, ensure_directory, ensure_room, safe_path
+from postgres_copy import Postgres
+from still_working import said_while
+from translatable import counted, filled, technical
+
+COPY = 'nextcloud_copy'  # the journal's name for the database copy to load (newest_copy)
+USB_FILES = 'nextcloud'  # on the USB backup drive: a folder for each person (backup.rs)
+USB_DUMPS = 'nextcloud-database'
+LIST_FILE = 'reports/nextcloud-files-not-restored.txt'  # on the apps drive
+DATABASE = 'nextcloud'  # the database and its administrator in Nextcloud's Compose file
+STOP_SECONDS, UPGRADE_SECONDS = 300, 3600
+UP_TO_DATE = 3  # occ upgrade's exit code when there is nothing to upgrade
+
+FILES = files_restore.Words(
+    "Nextcloud's files",
+    "Nextcloud: bringing back everyone's files from the USB backup drive. Many files can take hours.",
+    "Nextcloud: still bringing back everyone's files, {done} of {total} ({size} of {whole}).",
+)
+LOADING = 'Nextcloud: bringing back its accounts, calendars, contacts and shares from the backup of {date}.'
+STILL_LOADING = 'Nextcloud: still bringing back its accounts, calendars, contacts and shares.'
+LOADED = 'Nextcloud: its accounts, calendars, contacts and shares are back, from the backup of {date}.'
+NO_FILES = 'Nextcloud: no USB backup drive with its files is connected, so it comes back without the files.'
+ENCRYPTED = (
+    "Nextcloud: the files of {person} are encrypted by Nextcloud itself, and no backup holds the keys. They can't be read "
+    'any more, so setup does not bring them back.'
+)
+SOME_LOST = {
+    'one': '{count} file in Nextcloud could not be brought back. Its name is in {list} .',
+    'other': '{count} files in Nextcloud could not be brought back. Their names are in {list} .',
+}
+CHANGED = 'the copy of its database does not match its checksum, so it is damaged or was changed'
+OTHER_VERSION = (
+    'the copy of its database was made by Nextcloud {made}, and another version is installed here. A copy goes back only '
+    'into the same major version (the first number)'
+)
+NOT_UPGRADED = 'its old database could not be brought up to the version installed here (occ upgrade: error {code})'
+NO_ACCOUNT = "its settings don't name the account it uses for its database"
+ONLY_WITH_YOU = (
+    "Nextcloud's accounts and files are in the backup, and setup brings them back only when you run it yourself. Run  "
+    'sudo bash install.sh  in a terminal on the server.'
+)
+
+
+# ---- What the backups hold ----------------------------------------------------------------
+
+
+def wanted(config):
+    """Nothing of Nextcloud is on this server: neither its settings nor a file of anyone's."""
+    files = cloud_files(config)
+    return nextcloud.untouched(Path(config['data_mount'])) and not (files.is_dir() and any(files.iterdir()))
+
+
+def dumps_in(folder, on_usb):
+    """The weekly database copies in `folder`, as newest_copy gives one."""
+    return [
+        copy_row(path.parent, path.name, note['created_at'], note.get('sha256'), note.get('nextcloud_version'), on_usb)
+        for path, note in nextcloud.dump_notes(Path(folder))
+    ]
+
+
+def copy_row(folder, name, made, sha256, version, on_usb):
+    return {
+        'folder': str(folder),
+        'name': name,
+        'made': made,
+        'sha256': sha256,
+        'version': str(version or ''),
+        'on_usb': on_usb,
+    }
+
+
+def nights_in(media):
+    """The database copies of Nextcloud's nightly backups."""
+    return [
+        copy_row(
+            path,
+            nextcloud.SQL,
+            manifest['created_at'],
+            manifest['sha256'].get('database'),
+            manifest.get('nextcloud_version'),
+            False,
+        )
+        for path, manifest in nextcloud.monthly_snapshots(media / nextcloud.NIGHTLY_DIR, nightly=True)
+    ]
+
+
+def newest_copy(config):
+    """The newest copy of Nextcloud's database that names its version and matches its checksum, on
+    the media drive or the USB backup drive; None without one."""
+    media = Path(config['media_mount'])
+    here = [*dumps_in(media / nextcloud.DUMPS_DIR, False), *nights_in(media)]
+    found = newest_good(here, media)
+    if found:
+        return found
+    return bring_back.on_usb(
+        config,
+        lambda root: newest_good(
+            [{**row, 'folder': USB_DUMPS} for row in dumps_in(root / USB_DUMPS, True)],
+            root,
+        ),
+    )
+
+
+def newest_good(rows, root):
+    for row in sorted(rows, key=lambda row: row['made'], reverse=True):
+        path = root / row['folder'] / row['name']
+        if major(row) and nextcloud.read_checked(path, row['sha256'], lambda stream: True):
+            return row
+    return None
+
+
+def major(copy):
+    """The major version that made the copy ("31"), or '' when its note names none."""
+    first = copy['version'].split('.')[0]
+    return first if first.isdecimal() and first.isascii() else ''
+
+
+# ---- Bringing it back ---------------------------------------------------------------------
+
+
+def coming_back(config):
+    """The database copy to load once Nextcloud is installed, while that is still to be done."""
+    journal = Journal(config)
+    return journal.fact(COPY) if journal.state(NEXTCLOUD) in UNFINISHED else None
+
+
+def image(config, asked):
+    """The image to install: the major version the copy was made by, as it goes back only into
+    that one. An image the person named in the settings stays."""
+    copy = coming_back(config)
+    return f'nextcloud:{major(copy)}-apache' if copy and asked == 'auto' else asked
+
+
+def bring_back_into(ctx, base, status, run=subprocess.run):
+    """Called with a Nextcloud just installed and running (`base`: its docker compose command;
+    `status`: its own status). Returns the step's result when it must wait, else None, with
+    Nextcloud running."""
+    copy = coming_back(ctx.config)
+    if not copy:
+        return None
+    if not guided_setup.interactive(ctx):
+        return {'status': 'needs_setup', 'reason': ONLY_WITH_YOU}
+    journal = Journal(ctx.config)
+    try:
+        restore(ctx, journal, copy, (base, status, run))
+    except app_restore.FAILURES as exc:
+        why = snapshot_restore.failure_reason(exc)
+        bring_back.go_on_without(ctx, {NEXTCLOUD: why})
+        journal.set(NEXTCLOUD, WITHOUT, why)
+        compose_up(base, app_named(NEXTCLOUD), ctx.log, nextcloud.READY_WAIT)
+    return None
+
+
+def restore(ctx, journal, copy, app):
+    """The files, then the database, then Nextcloud started and told what changed."""
+    base, status, run = app
+    config, date = ctx.config, nextcloud.shown(copy['made'])
+    if installed_major(config) != major(copy):
+        raise RuntimeError(filled(OTHER_VERSION, made=technical(copy['version'])))
+    # Redis too: it remembers the new Nextcloud's settings, and holds nothing else.
+    checked_run([*base, 'stop', 'nextcloud', 'cron', 'redis'], STOP_SECONDS, 'Nextcloud (docker compose stop)')
+    postgres = Postgres(base, DATABASE, DATABASE, run)
+    postgres.start(app_named(NEXTCLOUD))
+    if journal.state(NEXTCLOUD) == WAITING:
+        restore_files(config, ctx.log)
+        ctx.log(filled(LOADING, date=date))
+        with said_while(ctx.log, lambda: STILL_LOADING):
+            loaded_beside(config, postgres, copy)
+        journal.set(NEXTCLOUD, PLACING)
+    postgres.put_in_place()
+    upgraded(base, run)
+    nextcloud.computers_keep_their_files(base, run, started=False)
+    compose_up(base, app_named(NEXTCLOUD), ctx.log, nextcloud.READY_WAIT)
+    nextcloud.ready(base, status)
+    ctx.log('Nextcloud: finding its files again. This can take a while.')
+    nextcloud.scanned_all(base, run)
+    if account_store.enabled(config):
+        account_store.mark_restored(config, NEXTCLOUD)
+    journal.set(NEXTCLOUD, BACK)
+    ctx.log(filled(LOADED, date=date))
+
+
+def installed_major(config):
+    """The major version of the program installed here, from its own version file."""
+    found = nextcloud.VERSION.search((Path(config['data_mount']) / nextcloud.VERSION_PHP).read_bytes())
+    return found[1].decode() if found else ''
+
+
+def loaded_beside(config, postgres, copy):
+    """The copy, checked again as it is copied to the apps drive, loaded beside the new, empty
+    database as the account Nextcloud signs in with."""
+    config_php = (Path(config['data_mount']) / nextcloud.CONFIG_PHP).read_bytes()
+    user = nextcloud.DB_USER.search(config_php)
+    if not user:
+        raise RuntimeError(NO_ACCOUNT)
+    stage = safe_path(Path(config['data_mount']) / app_restore.STAGING / NEXTCLOUD)
+    ensure_directory(stage, 0o700)
+    sql = stage / nextcloud.SQL
+    sql.unlink(missing_ok=True)
+    source = bring_back.Run(Path(copy['folder']), copy['made'], copy['on_usb'])
+
+    def fetch(folder):
+        ensure_room(stage, (folder / copy['name']).stat().st_size, "Nextcloud's database")
+        nextcloud.checked_copy(folder / copy['name'], sql, copy['sha256'])
+
+    try:
+        bring_back.read_from(config, source, fetch)
+        postgres.load_beside(sql, user[1].decode())
+    finally:
+        app_restore.tidied(stage)
+
+
+def upgraded(base, run):
+    """The database brought up to the program's own version, when the copy was made by an earlier
+    one of the same major version: until then Nextcloud takes hardly any other command. In a
+    container of its own, as Nextcloud must not answer anyone yet."""
+    occ = ['run', '--rm', '-T', '-u', 'www-data', '--entrypoint', 'php', 'nextcloud', 'occ', 'upgrade']
+    done = run([*base, *occ, '--no-interaction'], capture_output=True, text=True, timeout=UPGRADE_SECONDS, check=False)
+    if done.returncode not in (0, UP_TO_DATE):
+        raise RuntimeError(filled(NOT_UPGRADED, code=done.returncode))
+
+
+# ---- The files ----------------------------------------------------------------------------
+
+
+def restore_files(config, log):
+    """Everyone's files put back from the USB backup drive, the only backup that holds them."""
+    target = cloud_files(config)
+
+    def from_usb(root):
+        people = [person for person in saved_files.cloud_users(root) if readable(root, person, log)]
+        if not people:
+            return None
+        sources = [(f'{person}/files', root / USB_FILES / person / 'files') for person in people]
+        work = files_restore.bring_from(root / USB_FILES, sources, target, FILES, log)
+        return people, work.lost
+
+    found = bring_back.on_usb(config, from_usb)
+    if not found:
+        log(NO_FILES)
+        return
+    people, lost = found
+    for person in people:
+        given_to_nextcloud(target / person)
+    names = Path(config['data_mount']) / LIST_FILE
+    files_restore.write_names(names, lost)
+    if lost:
+        log(counted(len(lost), SOME_LOST, list=technical(str(names))))
+
+
+def readable(root, person, log):
+    if not saved_files.encrypted_by_nextcloud(root / USB_FILES / person / 'files'):
+        return True
+    log(filled(ENCRYPTED, person=technical(person)))
+    return False
+
+
+def given_to_nextcloud(folder):
+    """The folder and everything in it belong to Nextcloud (www-data), which writes there."""
+    if not folder.is_dir():
+        return
+    os.chown(folder, nextcloud.WWW_DATA, nextcloud.WWW_DATA, follow_symlinks=False)
+    for _, dirs, names, inside in os.fwalk(folder, follow_symlinks=False):
+        for name in dirs + names:
+            os.chown(name, nextcloud.WWW_DATA, nextcloud.WWW_DATA, dir_fd=inside, follow_symlinks=False)

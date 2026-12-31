@@ -4,8 +4,6 @@ nothing, and finished by the next run wherever a run was cut off."""
 
 import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
 import contextlib
-import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,7 +18,9 @@ import account_setup  # noqa: E402
 import bring_back  # noqa: E402
 import bring_back_journal as steps  # noqa: E402
 import immich_restore  # noqa: E402
+import postgres_copy  # noqa: E402
 import recovery_tools  # noqa: E402
+from fake_postgres import FakePostgres, PowerCut  # noqa: E402
 from neko_common import photo_library  # noqa: E402
 from rebuilt_server import RebuiltServer  # noqa: E402
 from roomy import roomy_drive  # noqa: E402
@@ -33,60 +33,6 @@ SQL += b'\\.\n'
 BASE = ['docker', 'compose', '-p', 'neko-immich']
 
 
-class PowerCut(BaseException):
-    """The computer stops: nothing in the code under test may catch it and go on."""
-
-
-class Postgres:
-    """Immich's database container: {database: how many tables}, and what psql does to them."""
-
-    def __init__(self):
-        self.databases = {'postgres': 0, 'immich': 0}
-        self.loaded = b''
-        self.calls = 0
-        self.cut_at = None
-        self.refuses_the_copy = False
-
-    def __call__(self, argv, stdin=None, **kwargs):
-        said = b''
-        if 'psql' in argv:
-            database = argv[argv.index('-d') + 1]
-            commands = [argv[n + 1] for n, word in enumerate(argv) if word == '-c']
-            try:
-                said = '\n'.join(filter(None, (self.command(sql, database) for sql in commands))).encode()
-                if not commands:
-                    self.load(database, stdin.read())
-            except ValueError as exc:
-                return subprocess.CompletedProcess(argv, 3, b'', f'ERROR:  {exc}'.encode())
-        self.calls += 1
-        if self.calls == self.cut_at:
-            raise PowerCut
-        return subprocess.CompletedProcess(argv, 0, said, b'')
-
-    def load(self, database, sql):
-        if self.refuses_the_copy:
-            raise ValueError('type "vector" does not exist')
-        self.loaded = sql
-        self.databases[database] = sql.count(b'CREATE TABLE')
-
-    def command(self, sql, database):
-        if sql.startswith('SELECT datname'):
-            return '\n'.join(self.databases)
-        if sql.startswith('SELECT count'):
-            return str(self.databases[database])
-        if made := re.fullmatch(r'CREATE DATABASE (\w+)', sql):
-            self.databases[made[1]] = 0
-        elif dropped := re.fullmatch(r'DROP DATABASE IF EXISTS (\w+)', sql):
-            self.databases.pop(dropped[1], None)
-        elif renamed := re.fullmatch(r'ALTER DATABASE (\w+) RENAME TO (\w+)', sql):
-            if renamed[2] in self.databases:
-                raise ValueError(f'database "{renamed[2]}" already exists')
-            self.databases[renamed[2]] = self.databases.pop(renamed[1])
-        else:
-            raise AssertionError(sql)
-        return ''
-
-
 class ImmichRestoreTests(unittest.TestCase):
     def setUp(self):
         roomy_drive(self)
@@ -94,7 +40,7 @@ class ImmichRestoreTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         for target, name, stand_in in (
             (immich_restore.nextcloud_restore, 'downloaded', mock.Mock()),
-            (immich_restore, 'checked_run', mock.Mock()),
+            (postgres_copy, 'checked_run', mock.Mock()),
             (immich_restore.account_store, 'enabled', mock.Mock(return_value=True)),
             (immich_restore.account_store, 'mark_restored', mock.Mock()),
         ):
@@ -113,7 +59,7 @@ class ImmichRestoreTests(unittest.TestCase):
         if photos:
             self.photos_back()
         self.server.immich_copy(SQL)
-        self.postgres = Postgres()
+        self.postgres = FakePostgres()
         found = bring_back.found(self.config).immich
         parts = [steps.IMMICH] if photos else [steps.PHOTOS, steps.IMMICH]
         steps.Journal(self.config).begin(True, parts, **{immich_restore.COPY: immich_restore.to_load(found)})

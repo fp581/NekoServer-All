@@ -14,6 +14,7 @@ import subprocess
 import time
 from types import SimpleNamespace
 
+import nextcloud_anew
 import nextcloud_restore
 
 from neko_common import (
@@ -1028,7 +1029,7 @@ def run(ctx):
         partial = [f for f in (env, managed, manifest) if f.exists()]
         if partial and not manifest.exists() or manifest.exists() and len(partial) < 3:
             start_cut_off_setup_again(ctx, data, partial)
-        image = opts.get('image', 'auto')
+        image = nextcloud_anew.image(config, opts.get('image', 'auto'))
         chosen = account_store.get(config, 'nextcloud') if account_store.enabled(config) else None
         if account_store.enabled(config) and chosen is None:
             raise RuntimeError(
@@ -1062,6 +1063,9 @@ def run(ctx):
         command(base + ['config', '-q'])
         compose_up(base, 'Nextcloud', ctx.log, 1800)
         finish_install(base, ctx.log)
+        waiting = nextcloud_anew.bring_back_into(ctx, base, status)
+        if waiting:
+            return waiting
         account_folders(base, config, folder, given_back, ctx.log)
         if opts.get('image', 'auto') == 'auto':
             config['nextcloud']['image'] = image

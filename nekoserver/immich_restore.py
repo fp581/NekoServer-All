@@ -23,7 +23,8 @@ import photo_restore
 import questions
 import snapshot_restore
 from bring_back_journal import BACK, HAS_DATA, IMMICH, PHOTOS, PLACING, UNFINISHED, WAITING, WITHOUT, Journal
-from neko_common import checked_run, ensure_directory, ensure_room, json_object, photo_library, safe_path
+from neko_common import app_named, ensure_directory, ensure_room, json_object, photo_library, safe_path
+from postgres_copy import Postgres
 from recovery_tools import staged_sql
 from still_working import said_while
 from translatable import filled, technical
@@ -31,9 +32,7 @@ from translatable import filled, technical
 COPY = 'immich_copy'  # the journal's name for the copy to load (to_load)
 WAITED = 'immich_waited'  # ... and for a run that ended with Immich waiting for its photos
 PHOTO_FOLDERS = ('upload', 'library')  # Immich's own folders that hold the originals
-USER, ADMIN_DATABASE = 'postgres', 'postgres'
-DATABASE, RESTORING, BEFORE = 'immich', 'immich_restoring', 'immich_before'
-START_SECONDS, ASK_SECONDS, LOAD_SECONDS = 1800, 300, 6 * 3600
+USER, DATABASE = 'postgres', 'immich'
 
 # Why Immich is not started yet, and what to do.
 PHOTOS_FIRST = (
@@ -53,8 +52,6 @@ OTHER_VERSION = (
     'into the version that made it'
 )
 CHANGED = 'the copy of its database does not match its checksum, so it is damaged or was changed'
-NOT_LOADED = 'the copy of its database did not load. What the database said: {said}'
-EMPTY_COPY = 'the copy of its database holds nothing'
 LOADING = 'Immich: bringing back its albums, people and accounts from the backup of {day}. This can take a while.'
 STILL_LOADING = 'Immich: still bringing back its albums, people and accounts.'
 LOADED = 'Immich: its albums, people and accounts are back.'
@@ -127,39 +124,35 @@ def load(ctx, journal, base, installed, run=subprocess.run):
     copy = journal.fact(COPY) or {}
     if copy.get('version') != installed:
         raise RuntimeError(filled(OTHER_VERSION, made=technical(copy.get('version')), installed=technical(installed)))
-    nextcloud_restore.downloaded(base, ctx.log, 'Immich')
-    checked_run([*base, 'up', '-d', '--wait', 'database'], START_SECONDS, "Immich's database (docker compose up)")
-    nextcloud_restore.database_started(base, run, USER)
+    postgres = Postgres(base, USER, DATABASE, run)
+    nextcloud_restore.downloaded(base, ctx.log, app_named(IMMICH))
+    postgres.start(app_named(IMMICH))
     if journal.state(IMMICH) == WAITING:
-        if tables(base, run, DATABASE):
+        if postgres.tables(DATABASE):
             journal.set(IMMICH, HAS_DATA)  # an Immich that was used: never replaced
             return
         ctx.log(filled(LOADING, day=immich_copies.made_at(copy['name']).date().isoformat()))
         with said_while(ctx.log, lambda: STILL_LOADING):
-            loaded_beside(ctx.config, base, run, copy)
+            loaded_beside(ctx.config, postgres, copy)
         journal.set(IMMICH, PLACING)
-    put_in_place(base, run)
+    postgres.put_in_place()
     if account_store.enabled(ctx.config):
         account_store.mark_restored(ctx.config, IMMICH)
     journal.set(IMMICH, BACK)
     ctx.log(LOADED)
 
 
-def loaded_beside(config, base, run, copy):
-    """The copy loaded into a new database beside Immich's, all of it or nothing."""
+def loaded_beside(config, postgres, copy):
+    """The copy, made ready on the apps drive, loaded beside Immich's empty database."""
     stage = safe_path(Path(config['data_mount']) / app_restore.STAGING / IMMICH)
     ensure_directory(stage, 0o700)
     try:
         sql = stage / 'immich.sql'
         source = bring_back.Run(Path(copy['folder']), 0.0, copy['on_usb'])
         bring_back.read_from(config, source, lambda folder: ready_to_load(folder / copy['name'], sql))
-        asked(base, run, f'DROP DATABASE IF EXISTS {RESTORING}', f'CREATE DATABASE {RESTORING}')
-        with sql.open('rb') as rows:
-            psql(base, run, RESTORING, ['-q', '--single-transaction'], LOAD_SECONDS, rows)
+        postgres.load_beside(sql)
     finally:
         app_restore.tidied(stage)
-    if not tables(base, run, RESTORING):
-        raise RuntimeError(EMPTY_COPY)
 
 
 def ready_to_load(copy, target):
@@ -178,45 +171,6 @@ def ready_to_load(copy, target):
         out.writelines(staged_sql(counted(rows)))
     if digest.hexdigest() != expected:
         raise RuntimeError(CHANGED)
-
-
-def put_in_place(base, run):
-    """The loaded database takes the name of the empty one, both renames together or neither. Run
-    again after a power cut, it does what is left."""
-    if RESTORING in databases(base, run):
-        renames = (f'ALTER DATABASE {DATABASE} RENAME TO {BEFORE}', f'ALTER DATABASE {RESTORING} RENAME TO {DATABASE}')
-        psql(base, run, ADMIN_DATABASE, ['--single-transaction', *commands(renames)], ASK_SECONDS)
-    asked(base, run, f'DROP DATABASE IF EXISTS {BEFORE}')
-
-
-def commands(sql):
-    return [part for command in sql for part in ('-c', command)]
-
-
-def asked(base, run, *sql):
-    """What Postgres answers to these commands, each on its own, as lines."""
-    return psql(base, run, ADMIN_DATABASE, ['-At', *commands(sql)], ASK_SECONDS).split()
-
-
-def databases(base, run):
-    return asked(base, run, 'SELECT datname FROM pg_database')
-
-
-def tables(base, run, database):
-    """How many tables of Immich's own the database holds: none in one no Immich has used."""
-    counted = "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"
-    return int(psql(base, run, database, ['-At', *commands([counted])], ASK_SECONDS))
-
-
-def psql(base, run, database, args, seconds, rows=None):
-    """psql in Immich's database container, stopped at the first error; what it printed."""
-    argv = [*base, 'exec', '-T', 'database', 'psql', '-U', USER, '-d', database]
-    argv += ['-v', nextcloud_restore.STOP_ON_ERROR, *args]
-    done = run(argv, stdin=rows or subprocess.DEVNULL, capture_output=True, timeout=seconds, check=False)
-    if done.returncode:
-        said = (done.stderr or b'').decode(errors='replace').strip().splitlines()[-1:] or ['no details']
-        raise RuntimeError(filled(NOT_LOADED, said=technical(said[0])))
-    return done.stdout.decode(errors='replace').strip()
 
 
 def to_load(copy):

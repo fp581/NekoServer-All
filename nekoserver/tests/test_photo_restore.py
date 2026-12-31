@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bring_back  # noqa: E402
+import files_restore  # noqa: E402
 import neko_common  # noqa: E402
 import photo_restore  # noqa: E402
 import saved_files  # noqa: E402
@@ -49,6 +50,7 @@ class PhotoRestoreTests(unittest.TestCase):
         self.config = self.server.config
         self.library = neko_common.photo_library(self.config)
         self.archive = photo_restore.media_copy(self.config)
+        self.names = self.server.data / photo_restore.LIST_FILE
 
     def backup(self, root, files, listed=None):
         """A photo backup at `root`: its saved copies, their checksums, and the list of the files
@@ -81,7 +83,7 @@ class PhotoRestoreTests(unittest.TestCase):
         photo = self.library / 'library/ben/2024/cat.jpg'
         self.assertEqual((photo.stat().st_mode & 0o777, photo.stat().st_mtime_ns), (0o600, CHANGED))
         self.assertIn('your photos and videos are back (3 files)', self.server.said[-1])
-        self.assertEqual(photo_restore.not_restored(self.config)[0], 0)
+        self.assertFalse(self.names.exists())
 
     def test_the_usb_drive_alone_brings_them_back(self):
         self.backup(self.server.usb, PHOTOS)
@@ -135,8 +137,7 @@ class PhotoRestoreTests(unittest.TestCase):
         (self.archive / 'upload/ana/ab/beach.jpg').write_bytes(b'bleach')
         self.restore()
         self.assertNotIn('upload/ana/ab/beach.jpg', self.restored())
-        count, names = photo_restore.not_restored(self.config)
-        self.assertEqual((count, names.read_text()), (1, 'upload/ana/ab/beach.jpg\n'))
+        self.assertEqual((files_restore.names_in(self.names), self.names.read_text()), (1, 'upload/ana/ab/beach.jpg\n'))
         self.assertIn('1 photo or video could not be brought back', self.server.said[-1])
 
     def test_cut_off_at_any_file_the_next_run_goes_on_without_copying_twice(self):
@@ -146,7 +147,7 @@ class PhotoRestoreTests(unittest.TestCase):
                 self.backup(self.archive, PHOTOS)
                 self.cut_off(point, cut)
                 whole = set(self.restored()) & set(PHOTOS)
-                with mock.patch.object(photo_restore, 'put', side_effect=photo_restore.put) as put:
+                with mock.patch.object(files_restore, 'put', side_effect=files_restore.put) as put:
                     self.restore()
                 self.assertEqual(self.restored(), PHOTOS, (point, cut))
                 self.assertEqual({str(call.args[2]) for call in put.call_args_list}, set(PHOTOS) - whole)
@@ -168,7 +169,7 @@ class PhotoRestoreTests(unittest.TestCase):
         self.backup(self.server.usb, PHOTOS)
         self.server.plugged_in = True
         with (
-            mock.patch.object(photo_restore, 'put', side_effect=OSError(28, 'No space left on device')),
+            mock.patch.object(files_restore, 'put', side_effect=OSError(28, 'No space left on device')),
             self.assertRaisesRegex(OSError, 'No space left'),
         ):
             self.restore()

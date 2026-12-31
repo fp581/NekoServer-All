@@ -1,10 +1,14 @@
 """What the end of setup says of a rebuilt server's apps (bring_back.py): what came back and from
 when, and what did not, each with its reason and the one thing to do about it."""
 
+from pathlib import Path
+
 import account_store
 import bring_back
 import download_vpn
+import files_restore
 import immich_restore
+import nextcloud_anew
 import photo_restore
 from bring_back_journal import (
     BACK,
@@ -37,6 +41,7 @@ IMMICH_HAS_NO_COPY = 'The backups hold no copy of its database that setup can us
 LOGINS_NOT_HELD = 'The backups hold no encrypted list of app passwords.'
 LOGINS_BY_HAND = 'When setup asks for the login of an app, type the one it had before.'
 PHOTOS_ELSEWHERE = 'If you have them on a phone or another drive, add them to Immich again from there.'
+FILES_ELSEWHERE = 'A computer that synced them uploads the ones it still has.'
 VPN_NOT_HELD = 'The backups do not hold its file.'
 VPN_AGAIN = "If you used it, add your VPN provider's file again on the Apps page of the dashboard."
 NEXTCLOUD_WAITS = 'Its own step says why.'
@@ -71,11 +76,20 @@ def said(config):
     missing = [row for part, state in parts.items() for row in [not_back(config, journal, part, state)] if row]
     if LOGINS not in parts:
         missing.append(row_of(LOGINS, LOGINS_NOT_HELD, LOGINS_BY_HAND))
-    count, names = photo_restore.not_restored(config)
-    if count and parts.get(PHOTOS) == BACK:
-        missing.append((counted(count, photo_restore.SOME_LOST, list=technical(str(names))), PHOTOS_ELSEWHERE))
+    missing += names_lost(config, parts)
     missing += [row_of(app, APP_NOT_CHOSEN, ADD_IT_FIRST) for app in journal.fact('not_chosen') or ()]
     return filled(BACK_FROM, date=date, parts=listed(back)) if back else '', missing
+
+
+def names_lost(config, parts):
+    """The rows of the photos and of Nextcloud's files that no backup had a good copy of."""
+    rows = []
+    for part, module, todo in ((PHOTOS, photo_restore, PHOTOS_ELSEWHERE), (NEXTCLOUD, nextcloud_anew, FILES_ELSEWHERE)):
+        listed = Path(config['data_mount']) / module.LIST_FILE
+        count = files_restore.names_in(listed)
+        if count and parts.get(part) == BACK:
+            rows.append((counted(count, module.SOME_LOST, list=technical(str(listed))), todo))
+    return rows
 
 
 def row_of(part, why, todo):

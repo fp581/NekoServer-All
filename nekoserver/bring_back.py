@@ -13,7 +13,7 @@ replaced (backup_origin.py), and which apps have nothing on this drive yet
 first start: the question, the old server's logins and download VPN (old_logins.py), then the
 apps' settings from one night (app_restore.py). Immich's photos and database, and
 Nextcloud, come back in their own steps, which find the answer in the journal (photo_restore.py,
-immich_restore.py, nextcloud_restore.py).
+immich_restore.py, nextcloud_restore.py, nextcloud_anew.py).
 The backups are only read, and nothing is restored in a run with nobody at the terminal."""
 
 import contextlib
@@ -135,6 +135,7 @@ class Found:
     photos: bool | None = None  # Immich's photos are not here: whether a backup of them is; None when they are
     immich_starts_empty: bool = False  # chosen, with nothing here, and no copy it can use
     nextcloud: float | None = None  # when Nextcloud's newest backup was made
+    nextcloud_copy: dict | None = None  # its database, when its files are gone too (nextcloud_anew.py)
     all_new: bool = False  # none of the media apps chosen has anything on this drive yet
 
     @property
@@ -281,11 +282,20 @@ def photos_held(config):
 
 
 def nextcloud_backup(config):
-    """When Nextcloud's newest backup was made, where its files are here and its settings are
-    not; else None."""
-    if not nextcloud_enabled(config) or not nextcloud_restore.ids_to_restore(config):
-        return None
-    return nextcloud_restore.newest_made(config)
+    """(when Nextcloud's newest backup was made, the copy of its database to load into a new
+    Nextcloud, where its files are gone too); (None, None) without a backup, or where Nextcloud's
+    settings are on this drive already."""
+    import nextcloud_anew
+
+    if not nextcloud_enabled(config):
+        return None, None
+    if nextcloud_restore.ids_to_restore(config):
+        return nextcloud_restore.newest_made(config), None
+    copy = None
+    if nextcloud_anew.wanted(config):
+        with contextlib.suppress(OSError):
+            copy = nextcloud_anew.newest_copy(config)
+    return copy and copy['made'], copy
 
 
 def night_for(config, fresh, usb_night):
@@ -317,6 +327,7 @@ def found(config):
     lists = password_lists_in(*(media / folder for folder in account_store.PASSWORD_LIST_FOLDERS))
     immich_is_new = needs_database(config)
     copy = immich_copy(config) if immich_is_new else None
+    nextcloud_made, nextcloud_copy = nextcloud_backup(config)
     result = Found(
         apps=tuple(app for app in fresh if app in held) if night else (),
         night=night,
@@ -325,7 +336,8 @@ def found(config):
         immich=copy,
         photos=photos_held(config) if copy else None,
         immich_starts_empty=immich_is_new and copy is None,
-        nextcloud=nextcloud_backup(config),
+        nextcloud=nextcloud_made,
+        nextcloud_copy=nextcloud_copy,
         all_new=bool(chosen) and len(fresh) == len(chosen),
     )
     if not result.anything:
@@ -384,7 +396,8 @@ def begin(ctx, journal):
 def place(held):
     """Where the backup is, in the question's words."""
     first = held.night or held.immich
-    return ON_THE_USB_DRIVE if first and first.on_usb else ON_THE_MEDIA_DRIVE
+    on_the_usb_drive = first.on_usb if first else bool(held.nextcloud_copy and held.nextcloud_copy['on_usb'])
+    return ON_THE_USB_DRIVE if on_the_usb_drive else ON_THE_MEDIA_DRIVE
 
 
 def contents(held):
@@ -415,12 +428,17 @@ def parts_of(held):
 def sources(held):
     """Where the parts come from, as the journal keeps it."""
     import immich_restore
+    import nextcloud_anew
 
     def source(run):
         return run and {'folder': str(run.path), 'made': run.made, 'on_usb': run.on_usb, 'origin': run.origin}
 
-    copy = held.immich and immich_restore.to_load(held.immich)
-    return {'night': source(held.night), 'password_list': source(held.password_list), immich_restore.COPY: copy}
+    return {
+        'night': source(held.night),
+        'password_list': source(held.password_list),
+        immich_restore.COPY: held.immich and immich_restore.to_load(held.immich),
+        nextcloud_anew.COPY: held.nextcloud_copy,
+    }
 
 
 def source_run(journal, name):

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import zlib
 
 from neko_common import backup_files, latest_note, saved_names, saved_versions, sha256_file, valid_ledger_path
@@ -380,3 +381,50 @@ def holds_a_file(folders):
 def holds_photos(base):
     """A photo backup at `base` holds a photo: under the folders a restore takes them from."""
     return holds_a_file(base / name for name in ('upload', 'library', REPLACED))
+
+
+def cloud_users(usb):
+    folder = Path(usb) / 'nextcloud'
+    if not folder.is_dir():
+        return []
+    return sorted(p.name for p in folder.iterdir() if (p / 'files').is_dir() and not p.is_symlink())
+
+
+def encrypted_by_nextcloud(folder, sample=200):
+    """Nextcloud's server-side encryption starts each file with an "HBEGIN:" header. The
+    first `sample` files are read through their open folders (os.fwalk), as the restore
+    wrote them: by its whole path, a file deep in long folder names is longer than Linux
+    opens (4096 bytes), and the menu stopped with a traceback after the restore."""
+    seen = 0
+    for _, dirs, names, folder_fd in os.fwalk(folder, follow_symlinks=False):
+        dirs.sort()
+        for name in sorted(names):
+            if seen >= sample:
+                return False
+            header = encryption_header(name, folder_fd)
+            if header is None:
+                continue
+            seen += 1
+            if header:
+                return True
+    return False
+
+
+def encryption_header(name, folder_fd):
+    """Whether the file `name` in the open folder starts with Nextcloud's "HBEGIN:"; None
+    when it is no file to count (a symlink, something else, or one that can't be opened)."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder_fd)
+    except OSError:
+        return None  # a symlink, or not readable
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        try:
+            return os.read(fd, 7) == b'HBEGIN:'
+        except OSError:
+            return False  # a file, counted, that could not be read
+    except OSError:
+        return None
+    finally:
+        os.close(fd)

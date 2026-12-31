@@ -1,0 +1,183 @@
+"""Nextcloud brought back onto a rebuilt server whose Nextcloud files are gone too
+(nextcloud_anew.py): the same major version, everyone's files from the USB backup drive and the
+old database, finished by the next run wherever a run was cut off."""
+
+import real_computer_guard  # noqa: F401  (first of all: no test touches the real computer, TESTING.md)
+import contextlib
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bring_back  # noqa: E402
+import bring_back_journal as steps  # noqa: E402
+import nextcloud_anew  # noqa: E402
+import nextcloud_restore  # noqa: E402
+import postgres_copy  # noqa: E402
+from fake_postgres import FakePostgres, PowerCut  # noqa: E402
+from neko_common import cloud_files  # noqa: E402
+from rebuilt_server import DAY, LAST_NIGHT, RebuiltServer, digest  # noqa: E402
+from roomy import roomy_drive  # noqa: E402
+
+SQL = b'CREATE TABLE oc_users;\nCREATE TABLE oc_calendars;\nCREATE TABLE oc_share;\n'
+FILES = {'ana/files/letter.odt': b'letter', 'ana/files/trip/map.pdf': b'map', 'ben/files/list.txt': b'list'}
+BASE = ['docker', 'compose', '-p', 'neko-nextcloud']
+
+
+class NextcloudAnewTests(unittest.TestCase):
+    def setUp(self):
+        roomy_drive(self)
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.given = []
+        for target, name, stand_in in (
+            (postgres_copy, 'checked_run', mock.Mock()),
+            (nextcloud_anew, 'checked_run', mock.Mock()),
+            (nextcloud_anew, 'compose_up', mock.Mock()),
+            (nextcloud_anew.os, 'chown', lambda path, uid, gid, **how: self.given.append((str(path), uid))),
+            (nextcloud_anew.account_store, 'enabled', mock.Mock(return_value=True)),
+            (nextcloud_anew.account_store, 'mark_restored', mock.Mock()),
+        ):
+            patch = mock.patch.object(target, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.new_server()
+
+    def new_server(self, name='server'):
+        self.server = RebuiltServer(Path(self.folder.name) / name)
+        self.config = self.server.config
+        self.config['nextcloud']['enabled'] = True
+        self.server.plugged_in = True
+        for path, body in FILES.items():
+            (self.server.usb / 'nextcloud' / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.server.usb / 'nextcloud' / path).write_bytes(body)
+        self.dump(self.server.usb / 'nextcloud-database')
+        self.postgres = FakePostgres('nextcloud')
+
+    def dump(self, folder, sql=SQL, version='31.0.8', made=LAST_NIGHT, stamp='20261220T020000Z'):
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f'nextcloud-{stamp}.sql'
+        path.write_bytes(sql)
+        note = {'nextcloud_version': version, 'created_at': made, 'sha256': digest(sql)}
+        (folder / f'{path.name}.json').write_text(json.dumps(note))
+        return path
+
+    def found(self):
+        with self.server.in_place():
+            return bring_back.found(self.config)
+
+    def installed(self):
+        """The journal after a yes, and a new Nextcloud as setup has just installed it."""
+        steps.Journal(self.config).begin(True, [steps.NEXTCLOUD], **{nextcloud_anew.COPY: self.found().nextcloud_copy})
+        config_php = self.server.data / nextcloud_restore.CONFIG_PHP
+        config_php.parent.mkdir(parents=True)
+        config_php.write_text("<?php $CONFIG = array('dbuser' => 'oc_admin');")
+        version = self.server.data / nextcloud_restore.VERSION_PHP
+        version.write_text("<?php $OC_VersionString = '31.0.12';")
+        cloud_files(self.config).mkdir(parents=True)
+
+    def run_once(self, interactive=True, answer=None):
+        ready = {'installed': True, 'maintenance': False, 'needsDbUpgrade': False}
+        with (
+            self.server.in_place(),
+            mock.patch.object(nextcloud_anew.guided_setup, 'interactive', return_value=interactive),
+            mock.patch.object(bring_back.questions, 'yes_no', return_value=answer),
+        ):
+            waiting = nextcloud_anew.bring_back_into(self.server.ctx, BASE, lambda base: ready, self.postgres)
+        return waiting, steps.Journal(self.config).state(steps.NEXTCLOUD)
+
+    def assert_back(self):
+        files = cloud_files(self.config)
+        self.assertEqual({str(p.relative_to(files)): p.read_bytes() for p in files.rglob('*') if p.is_file()}, FILES)
+        self.assertEqual(self.postgres.databases, {'postgres': 0, 'nextcloud': 3})
+        self.assertFalse((self.server.data / bring_back.app_restore.STAGING).exists())
+
+    def test_the_copy_is_found_only_where_nothing_of_nextcloud_is(self):
+        copy = self.found().nextcloud_copy
+        self.assertEqual((copy['version'], copy['on_usb'], self.found().made), ('31.0.8', True, LAST_NIGHT))
+        cloud_files(self.config).mkdir(parents=True)
+        (cloud_files(self.config) / 'someone.txt').write_text('x')
+        self.assertIsNone(self.found().nextcloud_copy)
+
+    def test_the_newest_good_copy_on_the_media_drive_comes_first(self):
+        folder = self.server.media / nextcloud_restore.DUMPS_DIR
+        good = self.dump(folder, made=LAST_NIGHT - DAY, stamp='20261219T020000Z')
+        self.dump(folder).write_bytes(b'damaged')
+        copy = self.found().nextcloud_copy
+        self.assertEqual((copy['name'], copy['folder'], copy['on_usb']), (good.name, str(folder), False))
+
+    def test_the_same_major_version_is_installed(self):
+        self.assertEqual(nextcloud_anew.image(self.config, 'auto'), 'auto')
+        self.installed()
+        self.assertEqual(nextcloud_anew.image(self.config, 'auto'), 'nextcloud:31-apache')
+        self.assertEqual(nextcloud_anew.image(self.config, 'nextcloud:32-apache'), 'nextcloud:32-apache')
+
+    def test_files_and_accounts_come_back_and_computers_keep_theirs(self):
+        self.installed()
+        self.assertEqual(self.run_once(), (None, steps.BACK))
+        self.assert_back()
+        self.assertEqual(self.postgres.owners['nextcloud_restoring'], 'oc_admin')
+        self.assertIn(('letter.odt', nextcloud_restore.WWW_DATA), self.given)
+        commands = [command for command in self.postgres.others if ' occ ' in command]
+        order = ['occ upgrade', 'occ maintenance:data-fingerprint', 'occ files:scan --all']
+        self.assertEqual([next(o for o in order if o in command) for command in commands], order)
+        # Upgraded, and told what changed, before anyone's computer can reach it.
+        self.assertTrue(all(' run --rm ' in command for command in commands[:2]), commands)
+        nextcloud_anew.account_store.mark_restored.assert_called_with(self.config, 'nextcloud')
+
+    def test_cut_off_after_any_command_the_next_run_finishes(self):
+        for cut in range(1, 100):
+            self.new_server(f'cut-{cut}')
+            self.installed()
+            self.postgres.cut_at = cut
+            with contextlib.suppress(PowerCut):
+                self.run_once()
+            whole = self.postgres.calls < cut
+            self.assertEqual(self.run_once(), (None, steps.BACK), cut)
+            self.assert_back()
+            if whole:
+                break
+        self.assertGreater(cut, 10)
+
+    def test_nothing_is_restored_with_nobody_there(self):
+        self.installed()
+        waiting, state = self.run_once(interactive=False)
+        self.assertEqual((waiting['status'], state, self.postgres.calls), ('needs_setup', steps.WAITING, 0))
+
+    def test_a_copy_that_does_not_load_leaves_the_new_nextcloud_as_it_was(self):
+        self.installed()
+        self.postgres.refuses_the_copy = True
+        with self.assertRaises(RuntimeError):
+            self.run_once(answer=False)
+        self.assertEqual(self.postgres.databases['nextcloud'], 0)
+        nextcloud_anew.compose_up.reset_mock()
+        self.assertEqual(self.run_once(answer=True), (None, steps.WITHOUT))
+        nextcloud_anew.compose_up.assert_called_once()  # it runs again, empty
+
+    def test_a_copy_of_another_major_version_is_not_loaded(self):
+        """The person's settings named another image than the one the copy needs."""
+        self.installed()
+        (self.server.data / nextcloud_restore.VERSION_PHP).write_text("$OC_VersionString = '32.0.3';")
+        self.assertEqual(self.run_once(answer=True)[1], steps.WITHOUT)
+        self.assertIn('31.0.8', steps.Journal(self.config).why(steps.NEXTCLOUD))
+        self.assertEqual(self.postgres.calls, 0)
+
+    def test_files_nextcloud_encrypted_are_said_and_left(self):
+        for path in FILES:
+            if path.startswith('ana/'):
+                (self.server.usb / 'nextcloud' / path).write_bytes(b'HBEGIN:cipher')
+        self.installed()
+        self.run_once()
+        self.assertFalse((cloud_files(self.config) / 'ana').exists())
+        self.assertTrue((cloud_files(self.config) / 'ben/files/list.txt').is_file())
+        self.assertTrue(any('ana' in line and 'encrypted' in line for line in self.server.said))
+
+
+if __name__ == '__main__':
+    unittest.main()
