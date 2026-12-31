@@ -10,6 +10,7 @@ Small fixes of what was found in 2.0.0.
 
 - **The weekly USB copy says that new photos are missing only when they are**: before, its card on the Backups page always said so, also after a good copy. Now it says so after a copy that failed, is overdue or left files out, and not when every file was copied and only a database copy is missing.
 - **Removing NekoServer no longer stands still when a drive is missing**: Docker, the program that runs your apps, does not start without its drives. The removal asked it twice all the same and waited a minute each time. Now it sees that Docker can't start, and goes on at once.
+- **Restoring app settings from the USB backup drive says that it is working**: before, the terminal showed nothing for a minute or more after you typed the backup password. Now a line says that the copy is being opened and can take a few minutes.
 
 ## v2.0.0
 

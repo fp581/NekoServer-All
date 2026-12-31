@@ -153,6 +153,21 @@ class UsbAppSettingsTests(unittest.TestCase):
         for path in self.copy.iterdir():
             self.assertNotIn(b'jellyfin-api-key-123', path.read_bytes())
 
+    def test_it_says_that_it_works_before_the_long_step(self):
+        """The copy is read, checked and decrypted for minutes, with nothing on the screen."""
+        said = []
+
+        def long_step(copy):
+            self.assertEqual(said, [backup_secrets.OPENING_APP_SETTINGS])
+            raise RuntimeError('reached')
+
+        with (
+            mock.patch.object(backup_secrets, 'app_settings_files', long_step),
+            self.assertRaisesRegex(RuntimeError, 'reached'),
+        ):
+            backup_secrets.open_app_settings(self.copy, self.root / 'opened', PASSWORD, out=said.append)
+        self.assertIn('a few minutes', said[0])
+
     def test_a_wrong_password_or_a_damaged_copy_restores_nothing(self):
         into = self.root / 'opened'
         with self.assertRaises(RuntimeError) as wrong:

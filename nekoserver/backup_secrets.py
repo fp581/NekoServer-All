@@ -485,10 +485,17 @@ def app_settings_files(copy):
     return files, sha256(files['secrets_key']) != sums['secrets_key']
 
 
+# Said before the copy is read, checked and decrypted, which shows nothing until it is done.
+OPENING_APP_SETTINGS = (
+    'Opening the app settings from the USB backup drive. This can take a few minutes. Keep the drive connected.'
+)
+
+
 def open_app_settings(copy, into, password, key_dir=KEY_DIR, out=print):
     """Decrypt a weekly copy of the app settings (USB drive, app-settings/<snapshot>) into
     `into`, a new private folder: the nightly snapshot it was made of, its manifest and
     payload, for app-recovery.py to restore and check file by file as one on the HDD."""
+    out(OPENING_APP_SETTINGS)
     files, damaged = app_settings_files(copy)
     into = absolute(into, 'Folder')
     if into.exists() or not into.parent.is_dir():
