@@ -94,12 +94,12 @@ for word in ' space at both ends ' 'emoji 🐱 "quote" '"'"'one'"'"' \ $HOME `x`
   rm -rf pw; as "$SERVER" init -r pw >/dev/null
   add_lock pw "$word" >/dev/null; try "added by stdin, opened by environment: ${word:0:20}" as "$word" -r pw key list
   try "opened by stdin" sh -c 'printf "%s\n" "$1" | "$2" --no-cache -r pw key list' _ "$word" "$R"
-  try "opened at a terminal" python3 "$OLDPWD/.github/ground/terminal.py" "$word" "$R" --no-cache -r pw key list
+  try "opened at a terminal" timeout 60 python3 "$OLDPWD/.github/ground/terminal.py" "$word" "$R" --no-cache -r pw key list
   try "opened by a password file" as x -r pw --password-file <(printf %s "$word") key list
   rm -rf pw; as "$SERVER" init -r pw >/dev/null
   RESTIC_PASSWORD=$SERVER "$R" --no-cache -r pw key add --new-password-file <(printf %s "$word") >/dev/null
   try "added by a file, opened by environment: ${word:0:20}" as "$word" -r pw key list
-  try "added by a file, opened at a terminal" python3 "$OLDPWD/.github/ground/terminal.py" "$word" "$R" --no-cache -r pw key list
+  try "added by a file, opened at a terminal" timeout 60 python3 "$OLDPWD/.github/ground/terminal.py" "$word" "$R" --no-cache -r pw key list
 done
 
 echo '== the name cache'

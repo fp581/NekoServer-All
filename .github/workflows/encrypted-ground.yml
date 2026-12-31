@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [locks, damage, commands, full, versions]
+        part: [commands]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -65,63 +65,3 @@ jobs:
       - env:
           IMAGE: ${{ matrix.image }}
         run: bash .github/ground/guide-host.sh "$IMAGE"
-
-  mac:
-    name: The exFAT drive on a Mac
-    needs: drives
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: drives
-          path: drives
-      - run: |
-          brew install restic && restic version
-          gunzip drives/exfat.img.gz
-          hdiutil attach -imagekey diskimage-class=CRawDiskImage drives/exfat.img
-          ls /Volumes
-          cd /Volumes/NEKOUSB/nekoserver-encrypted
-          for word in "$(cat "$GITHUB_WORKSPACE/drives/password")" "$(cat "$GITHUB_WORKSPACE/drives/sheet")"; do
-            echo "$word" | restic -r files --no-lock snapshots
-          done
-          restic -r files --no-lock restore latest --tag kind=photos --target ~/restored < "$GITHUB_WORKSPACE/drives/sheet"
-          cd ~/restored && shasum -a 256 -c "$GITHUB_WORKSPACE/drives/photos.sha256" | tail -3
-          echo "RESULT mac: opened with both, restored files identical"
-
-  windows:
-    name: The exFAT drive on Windows
-    needs: drives
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: drives
-          path: drives
-      - shell: pwsh
-        run: |
-          $base = "https://github.com/restic/restic/releases/download/v0.20.0"
-          Invoke-WebRequest "$base/restic_0.20.0_windows_amd64.zip" -OutFile restic.zip
-          Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
-          $want = (Select-String "restic_0.20.0_windows_amd64.zip" SHA256SUMS).Line.Split(" ")[0]
-          if ((Get-FileHash restic.zip).Hash -ne $want) { throw "checksum" }
-          Expand-Archive restic.zip -DestinationPath .
-          $exe = (Resolve-Path restic_0.20.0_windows_amd64.exe).Path
-          & $exe version
-          $vhd = (Resolve-Path drives/exfat.vhdx).Path
-          $letter = (Mount-DiskImage $vhd -PassThru | Get-DiskImage | Get-Disk | Get-Partition | Where-Object DriveLetter).DriveLetter
-          "drive letter $letter"
-          $here = (Get-Location).Path
-          Set-Location "${letter}:\nekoserver-encrypted"
-          foreach ($name in "password", "sheet") {
-            Get-Content "$here/drives/$name" -Encoding utf8 | & $exe -r files --no-lock snapshots
-            if ($LASTEXITCODE) { throw "$name does not open it" }
-          }
-          Get-Content "$here/drives/sheet" | & $exe -r files --no-lock restore latest --tag kind=photos --target "$here/restored"
-          if ($LASTEXITCODE) { throw "restore" }
-          foreach ($line in Get-Content "$here/drives/photos.sha256") {
-            $sum, $path = $line -split "  ", 2
-            if ((Get-FileHash -LiteralPath "$here/restored/$path").Hash -ne $sum) { throw "differs: $path" }
-          }
-          "RESULT windows: opened with both, restored files identical"

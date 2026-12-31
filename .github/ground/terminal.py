@@ -8,7 +8,7 @@ password, command = sys.argv[1], sys.argv[2:]
 child, terminal = pty.fork()
 if child == 0:
     os.execv(command[0], command)
-said, typed = b'', False
+said, answered = b'', 0
 while True:
     try:
         part = os.read(terminal, 4096)
@@ -17,8 +17,8 @@ while True:
     if not part:
         break
     said += part
-    if not typed and b'password' in said:
+    if said.count(b'enter password') > answered:
         os.write(terminal, password.encode() + b'\n')
-        typed = True
+        answered += 1
 sys.stdout.write(said.decode(errors='replace'))
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))

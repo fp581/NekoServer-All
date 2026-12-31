@@ -12,7 +12,7 @@ fi
 useradd -m helper; echo 'helper ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/helper
 cat >/tmp/typed.sh <<'IN'
 say() { echo "RESULT $*"; }
-step() { local name=$1 out code; shift; out=$("$@" 2>&1) && code=0 || code=$?; say "$name: exit $code: $(tail -n 3 <<<"$out" | tr '\n\r' '  ' | cut -c1-300)"; }
+step() { local name=$1 out code; shift; out=$(timeout 90 "$@" 2>&1) && code=0 || code=$?; say "$name: exit $code: $(tail -n 3 <<<"$out" | tr '\n\r' '  ' | cut -c1-300)"; }
 IN
 cat >/tmp/helper.sh <<'IN'
 . /tmp/typed.sh
@@ -50,7 +50,7 @@ import os, pty, sys
 child, terminal = pty.fork()
 if child == 0:
     os.execv(sys.argv[2], sys.argv[2:])
-said, typed = b'', False
+said, answered = b'', 0
 while True:
     try:
         part = os.read(terminal, 4096)
@@ -59,9 +59,9 @@ while True:
     if not part:
         break
     said += part
-    if not typed and b'password' in said:
+    if said.count(b'enter password') > answered:
         os.write(terminal, sys.argv[1].encode() + b'\n')
-        typed = True
+        answered += 1
 sys.stdout.write(said.decode(errors='replace'))
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))
 IN
