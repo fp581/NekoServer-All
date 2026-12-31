@@ -559,13 +559,12 @@ def opened_night(ctx, journal):
 
 
 def back_and_empty(config, journal):
-    """(the apps that are back, the apps that start empty): those that come back in a later step
-    of their own are in neither."""
+    """(the media apps that are back, the apps that start empty). Immich and Nextcloud get their
+    old logins in their own steps."""
     states = journal.parts()
     chosen = {account.split('_')[0] for account in account_store.selected(config, ('media', 'photos', 'nextcloud'))}
-    back = [app for app in chosen if states.get(app) == BACK]
-    later = {part for part in OWN_STEP if states.get(part) in UNFINISHED}
-    return back, [app for app in chosen if app not in back and app not in later]
+    back = sorted(app for app in chosen if states.get(app) == BACK and app not in OWN_STEP)
+    return back, sorted(app for app in chosen if states.get(app) != BACK and app not in journal.unfinished())
 
 
 def nextcloud_given(config):

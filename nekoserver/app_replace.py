@@ -7,7 +7,7 @@ beside its folder, once its old settings are checked and ready. An app that can'
 keeps what it has. Immich and Nextcloud are set aside as a whole, with their Compose files, and
 their own steps install them again as on a new apps drive."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import stat
@@ -79,14 +79,14 @@ def found(config, journal):
         if app in held and app not in done and not account_store.fresh(config, app)
     )
     made, copy = older_nextcloud(config) if NEXTCLOUD not in done else (None, None)
-    return Older(
+    older = Older(
         apps=apps,
         night=night if apps else None,
         immich=older_immich(config) if IMMICH not in done else None,
         nextcloud=made,
         nextcloud_copy=copy,
-        password_list=bring_back.older_list(config),
     )
+    return replace(older, password_list=bring_back.older_list(config)) if older.parts else older
 
 
 def older_immich(config):
