@@ -3707,7 +3707,8 @@ fn this_pc_zone(localtime: &Path, etc_timezone: &Path) -> Option<String> {
 /// else (setup says it once, before the choice is made).
 const SAME_DRIVE: &str = "One drive holds the apps, your files and their backups. The backups protect you from a mistake, like a deleted or changed file, but not from losing that drive. Add a second drive for the backups, or a USB drive for the weekly copy, and run setup again.";
 /// What a drive's "unavailable" alert says, by its status. `stopped`: the apps it
-/// stopped, named first so the page shows them before "Show more" ("" for none).
+/// stopped, named first so the page shows them before "Show more". With none, nothing is
+/// said of stopped apps: one that uses an Extra drive can still run (drive_state_alert).
 /// A drive whose status is "wrong_drive" is connected and mounted, but is not the one
 /// setup chose: a reformat gives a drive a new identity, a replaced drive has another,
 /// or another part of the drive is mounted there. "Reconnect it" could not help there;
@@ -3717,9 +3718,9 @@ fn unavailable_detail(status: &str, stopped: &[&str]) -> String {
     let apps = listed(stopped, How::And);
     let named: &crate::words::Named = &[("apps", &apps), ("steps", &WRONG_DRIVE_STEPS)];
     let sentence = match (status == "wrong_drive", stopped.is_empty()) {
-        (true, true) => "A different drive is connected in its place, or this drive was reformatted or replaced. The apps that use it are stopped so nothing is saved on the wrong drive. {steps}",
+        (true, true) => "A different drive is connected in its place, or this drive was reformatted or replaced. {steps}",
         (true, false) => "A different drive is connected in its place, or this drive was reformatted or replaced. Stopped so nothing is saved on the wrong drive: {apps}. {steps}",
-        (false, true) => "The drive is not plugged in, or your server can't open it. The apps that use it are stopped so nothing is saved in its place. Connect it again. The apps then start automatically within a minute. If they don't, restart your server.",
+        (false, true) => "The drive is not plugged in, or your server can't open it. Connect it again. If your apps still can't use it after a minute, restart your server.",
         (false, false) => "The drive is not plugged in, or your server can't open it. Stopped until it is connected again, so nothing is saved in its place: {apps}. Connect it again. The apps then start automatically within a minute. If they don't, restart your server.",
     };
     filled(sentence, named)
@@ -11780,6 +11781,22 @@ mod missing_drive_tests {
                 {"unit": "nekoserver-gateway-lan.service", "name": "Home network gateway (HTTPS)",
                  "enabled": true, "active": "failed"}],
             "applications": [{"id": "jellyfin", "name": "Jellyfin", "state": DOCKER_DOWN}]})
+    }
+    /// An Extra drive pulled out leaves the app that uses it running: the alert must not
+    /// say that it is stopped.
+    #[test]
+    fn a_missing_drive_calls_no_app_stopped_that_still_runs() {
+        for status in ["missing", "wrong_drive"] {
+            assert!(!unavailable_detail(status, &[]).contains("topped"));
+            assert!(unavailable_detail(status, &["Immich"]).contains("Immich"));
+        }
+        let shown = alerts(&json!({
+            "storage": [{"id": "d3", "name": "Extra drive d3", "status": "missing", "apps": ["immich"]}],
+            "applications": [{"id": "immich", "name": "Immich", "state": "running"}]}));
+        let detail = text(&shown[0]["detail"]);
+        assert!(detail.contains("can't reach their files"), "{detail}");
+        assert!(detail.contains("Immich"), "{detail}");
+        assert!(!detail.contains("stopped"), "{detail}");
     }
     /// The drill: with the media drive out, Home led with "Shared folders (Samba) is not
     /// running", and the drive, its cause, came after it and the gateway.
