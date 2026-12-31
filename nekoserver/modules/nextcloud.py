@@ -615,9 +615,12 @@ def model(config, image, first_admin=None):
     services = {
         # A minute to stop (Docker's default is 10 s): Postgres writes out what it holds in
         # memory first, so it starts again without having to recover (backups, updates and
-        # shutting the PC down all stop it).
+        # shutting the PC down all stop it). An init process, so that Postgres is not PID 1:
+        # as PID 1 it is handed what a health check that ran too long leaves behind, takes its
+        # end for a crash of its own and restarts every connection.
         'database': {
             'image': 'postgres:17-bookworm',
+            'init': True,
             'restart': 'unless-stopped',
             'stop_grace_period': '60s',
             'environment': {
