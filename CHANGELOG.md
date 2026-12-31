@@ -18,6 +18,7 @@ Small fixes of what was found in 2.0.0.
 - **A full space at a Family Nest gets advice that helps, once**: before, the page also told you to untick your photos or to back up fewer folders. That frees no space, because the earlier backups at the nest keep it. Now it says to ask for a bigger space, and says so in one place on the card.
 - **"New data sent" on the Family Nest page is what was really sent**: before, it was the size of the files before they were packed, up to about twice as much. With a restic too old to say what it sent, the page gives no number.
 - **The databases of Immich and Nextcloud no longer restart themselves on a very slow drive**: when a check of the database took too long, what was left of it could make the database restart all its processes, and the app lost its connection for a moment. The databases now run under a small helper process that clears such leftovers. Setup starts both databases again once for this change.
+- **After a rebuild, setup says why Immich shows no photos yet, and what to do**: this happens when the Family Nest answers only after setup made a new, empty Immich. The photo files come back, but the list of your photos, albums and people is still in the backup. Setup now names the copy that brings them back, as it does for Nextcloud. RECOVERY.md has the steps.
 
 ## v2.0.0
 

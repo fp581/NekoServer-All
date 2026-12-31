@@ -1,20 +1,42 @@
-"""The Immich version of the newest copy of Immich's database, for a rebuilt server: a copy
+"""The copies of Immich's database, for a rebuilt server. The version of the newest one: a copy
 goes back only into the Immich version that made it, and that version can be chosen only
-before Immich is installed (modules/photos.py immich_release)."""
+before Immich is installed (modules/photos.py immich_release). And the copy of an earlier
+Immich that a new, empty one does not show (earlier_left)."""
 
 import datetime as dt
 from pathlib import Path
 import re
+import subprocess
 
+import backup_origin
 from backup_origin import own_path, read
 from neko_common import sha256_file
+from translatable import filled, technical
 
+IMMICH_DATABASE = 'database'  # its database's service in Immich's Compose file
 FOLDER = 'immich-database'  # on the USB backup drive, and in backups/ on the media drive (backup.rs)
 COPY = re.compile(r'immich-(\d{8}T\d{6})Z\.sql', re.ASCII)
 STAMP = '%Y%m%dT%H%M%S'
 NOTE_FORMAT = 'neko-immich-dump-v1'
 NOTE_LIMIT = 64_000
 CLOCK_WRONG = dt.timedelta(days=1)  # a copy dated further ahead was made while the clock was wrong
+# When an Immich was set up: it writes a row with the time into this table at its first start, and
+# one at each new version. The oldest time tells one Immich's database from another's, also after
+# a copy was loaded by hand.
+FIRST_START = 'SELECT min("createdAt") FROM version_history'
+ASK_FIRST_START = f"psql -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -At -c '{FIRST_START}'"
+VERSION_ROWS = re.compile(rb'COPY public\.version_history \(')  # where the table's rows begin in a copy
+END_OF_ROWS = b'\\.\n'
+# "2026-12-20 02:00:00.123+00": a time as Postgres writes it, with its zone's hours (and minutes).
+WRITTEN_TIME = re.compile(r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:\.\d+)?([+-]\d\d):?(\d\d)?', re.ASCII)
+EARLIER_LEFT = (
+    "Immich: the media drive also holds a copy of your earlier Immich's database, from {day}, made by Immich {version}. "
+    'Setup does not put it back by itself, so Immich does not show your earlier photos, albums and people yet. Photo '
+    'files that a restore brought back are in {files}. To see them in Immich again, follow "Rebuild Immich from the USB '
+    'drive" in RECOVERY.md from step 3, with this copy: {copy} . Upload nothing to Immich before that, because the copy '
+    'replaces what the new Immich holds. If you do not need the copy, press "Delete old backups" on the dashboard\'s '
+    'Backups page.'
+)
 
 
 def made_at(name):
@@ -69,3 +91,78 @@ def newest(config, usable):
     except OSError:
         found = None
     return found or newest_on_usb(config, usable)
+
+
+def oldest_time(text):
+    """The oldest of the times in `text`, as Postgres writes them; None without one."""
+    found = (''.join((when, hours, minutes or '00')) for when, hours, minutes in WRITTEN_TIME.findall(text))
+    return min((dt.datetime.strptime(when, '%Y-%m-%d %H:%M:%S%z') for when in found), default=None)
+
+
+def running_since(base, run):
+    """When the running Immich was set up, or None when its database does not say. `base`: Docker
+    Compose for Immich's project."""
+    asked = [*base, 'exec', '-T', IMMICH_DATABASE, 'sh', '-c', ASK_FIRST_START]
+    try:
+        done = run(asked, capture_output=True, text=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired:
+        return None
+    return oldest_time(done.stdout or '') if done.returncode == 0 else None
+
+
+def copy_since(copy):
+    """When the Immich of the database copy `copy` was set up, or None when it does not say."""
+    try:
+        with open(copy, 'rb') as lines:
+            if not any(map(VERSION_ROWS.match, lines)):
+                return None
+            rows = list(iter(lambda: next(lines, END_OF_ROWS), END_OF_ROWS))
+    except OSError:
+        return None
+    return oldest_time(b''.join(rows).decode(errors='replace'))
+
+
+def from_before(config):
+    """(copy, its note, when it was made) of the copies on the media drive made with an earlier apps
+    drive and not yet given up by the owner, newest first. Until the first backup on a new
+    drive has written its id, every copy there is from an earlier one."""
+    folder = Path(config['media_mount']) / 'backups' / FOLDER
+    if not folder.is_dir():
+        return []
+    now = backup_origin.apps_now(config)
+    _, given_up = backup_origin.released(config, 'immich')
+    found = []
+    for copy in folder.iterdir():
+        made = made_at(copy.name)
+        note = read(copy.with_name(copy.name + '.json'), NOTE_LIMIT)
+        if made is None or note.get('format') != NOTE_FORMAT:
+            continue
+        recorded = note.get('origin')
+        origin = backup_origin.origin_of(recorded, made.timestamp(), now) if now else recorded or backup_origin.EARLIER
+        if not (now and origin == now[0]) and origin not in given_up:
+            found.append((copy, note, made))
+    return sorted(found, key=lambda row: row[2], reverse=True)
+
+
+def earlier_left(config, base, files, log, run=subprocess.run):
+    """Says that the media drive holds a database copy of an earlier Immich than the running one, as
+    when a Family Nest answered only after setup had installed a new one: its photos are in
+    `files`, but Immich shows none of them. Not once the copy was loaded by hand (the running
+    Immich is then the earlier one)."""
+    copies = from_before(config)
+    running = running_since(base, run) if copies else None
+    if running is None:
+        return
+    for copy, note, made in copies:
+        since = copy_since(copy)
+        if since is not None and since < running:
+            log(
+                filled(
+                    EARLIER_LEFT,
+                    day=made.date().isoformat(),
+                    version=technical(str(note.get('immich_version'))),
+                    files=technical(str(files)),
+                    copy=technical(str(copy)),
+                )
+            )
+            return

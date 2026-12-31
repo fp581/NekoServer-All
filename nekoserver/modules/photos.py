@@ -258,8 +258,7 @@ GPU_DEVICE = Path('/dev/dri')
 # the setting every other app has: no program in it can gain rights after it starts. Its
 # database also gets an init process, as Nextcloud's has (nextcloud.model says why).
 HARDENING = 'security.yaml'
-IMMICH_DATABASE = 'database'
-IMMICH_SERVICES = ('immich-server', 'immich-machine-learning', 'redis', IMMICH_DATABASE)
+IMMICH_SERVICES = ('immich-server', 'immich-machine-learning', 'redis', immich_copies.IMMICH_DATABASE)
 
 
 def hardening():
@@ -267,7 +266,7 @@ def hardening():
     lines = ['services:']
     for service in IMMICH_SERVICES:
         lines += [f'  {service}:', '    security_opt:', '      - no-new-privileges=true']
-        if service == IMMICH_DATABASE:
+        if service == immich_copies.IMMICH_DATABASE:
             lines.append('    init: true')
     return '\n'.join(lines) + '\n'
 
@@ -579,6 +578,7 @@ def _run(ctx):
         f'Immich is running. It keeps your photos in {upload}. A weekly copy of them goes to {archive}, a separate folder: a '
         'photo deleted in Immich stays in that copy.'
     )
+    immich_copies.earlier_left(cfg, base, upload, ctx.log)
 
 
 def run(context):
