@@ -5,3 +5,4 @@ nekoserver/lab export-ignore
 docs/media export-ignore
 .github export-ignore
 nekoserver/release export-ignore
+plans export-ignore
